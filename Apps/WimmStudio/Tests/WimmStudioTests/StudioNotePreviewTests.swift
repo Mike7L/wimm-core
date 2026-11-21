@@ -164,6 +164,33 @@ final class StudioNotePreviewTests: XCTestCase {
         } catch StudioNoteEditError.changedElsewhere { }
     }
 
+    /// Autosave writes on every pause: each save continues from the snapshot the last one left,
+    /// and the pauses of one edit fold into a single version after the baseline.
+    func testAutosavesContinueFromTheirOwnSnapshotAndFoldIntoOneVersion() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("note.txt")
+        try "Исходный текст".write(to: file, atomically: true, encoding: .utf8)
+        let sidecar = FileStore.metadataURL(forRecordingURL: file)
+        try FileStore.mutateSidecar(at: sidecar) { meta in
+            meta = ["noteCard": ["schema": Schemas.noteCard, "note_file": file.lastPathComponent,
+                                 "refined_text": "До правки"]]
+            return true
+        }
+        var content = StudioNoteContent(note: note(file, text: "Исходный текст", refined: "До правки"), metadata: [:], versions: [])
+        let history = NoteVersionStore(directory: dir.appendingPathComponent("history"))
+        for text in ["До правки и", "До правки и после", "До правки и после паузы"] {
+            let versions = try await StudioNoteWriter.save(text, content: content, history: history)
+            content = content.saved(text, versions: versions)
+        }
+        let meta = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: sidecar)) as? [String: Any])
+        XCTAssertEqual((meta["noteCard"] as? [String: Any])?["refined_text"] as? String, "До правки и после паузы")
+        XCTAssertEqual(content.bodyText, "До правки и после паузы")
+        XCTAssertEqual(content.versions.map(\.text), ["До правки", "До правки и после паузы"])
+        XCTAssertEqual(content.versions.map(\.source), [.baseline, .manual])
+    }
+
     /// Opt-in native renders: no real library and no model calls. They also exercise the
     /// asynchronous note/source load rather than drawing a second implementation of the UI.
     @MainActor

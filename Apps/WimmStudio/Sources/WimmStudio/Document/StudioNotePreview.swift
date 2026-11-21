@@ -21,14 +21,26 @@ struct StudioNotePreview: View {
     @State private var selectedTabID = "body"
     @State private var selectedVersionID: UUID?
     @State private var isEditing = false
+    /// «Готово» is writing the last of the draft; the editor waits for it.
     @State private var isSaving = false
     @State private var draft = ""
+    @State private var autosave: Task<Void, Never>?
+    /// Saves run one after another, each checked against the body the previous one left.
+    @State private var saveChain: Task<SaveOutcome, Never>?
+    @State private var saveStatus: SaveStatus = .idle
+    /// An autosave already changed the body: leaving the editor reloads the tabs.
+    @State private var savedDuringEdit = false
     @State private var error: String?
     @State private var isStale = false
     @State private var confirmsTrash = false
     @State private var isTrashing = false
     @State private var playback = NoteAudioPlayer()
     private let history = NoteVersionStore()
+
+    /// A pause in typing this long writes the draft.
+    static let autosaveDelay: Duration = .milliseconds(800)
+    private enum SaveStatus { case idle, saving, saved }
+    private enum SaveOutcome { case unchanged, saved, failed }
 
     private var isBusy: Bool { isEditing || isSaving || isTrashing }
 
@@ -54,6 +66,7 @@ struct StudioNotePreview: View {
                                 .background(.background, in: RoundedRectangle(cornerRadius: 6))
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
                                 .disabled(isSaving)
+                                .onChange(of: draft) { _, _ in scheduleAutosave() }
                         } else if let tab = content.visibleTabs.first(where: { $0.id == selectedTabID }) {
                             tabContent(tab, content: content)
                                 .id(tab.id)
@@ -79,6 +92,8 @@ struct StudioNotePreview: View {
             if !busy, isStale { Task { await load(initial: false) } }
         }
         .task(id: entry.id) { await load(initial: true) }
+        // The editor never loses typed text: a view torn down mid-edit still writes it.
+        .onDisappear { flushDraft() }
         // A transcript that lands while the note is open (the local run after a
         // recording) must show up without reopening it.
         .onReceive(NotificationCenter.default.publisher(for: .studioNoteChanged)) { note in
@@ -173,9 +188,15 @@ struct StudioNotePreview: View {
             }
             Spacer(minLength: 12)
             if isEditing {
-                Button("Отмена") { isEditing = false; error = nil }.disabled(isSaving)
-                Button(isSaving ? "Сохраняю…" : "Сохранить") { saveDraft() }
+                switch saveStatus {
+                case .saving: Text("Сохраняю…").foregroundStyle(.secondary).font(.caption)
+                case .saved: Text("Сохранено").foregroundStyle(.secondary).font(.caption)
+                case .idle: EmptyView()
+                }
+                Button("Готово") { finishEditing() }
                     .keyboardShortcut("s", modifiers: .command).disabled(isSaving)
+                // Escape leaves the editor the same way; the text is already saved.
+                Button("") { finishEditing() }.keyboardShortcut(.cancelAction).disabled(isSaving).hidden()
             } else {
                 if let text = selectedText(content) {
                     Button {
@@ -185,7 +206,7 @@ struct StudioNotePreview: View {
                         .buttonStyle(.borderless).help("Копировать текст").accessibilityLabel("Копировать текст")
                 }
                 if content.editsBody(tabID: selectedTabID) {
-                    Button { draft = content.bodyText; error = nil; isEditing = true } label: {
+                    Button { startEditing(content) } label: {
                         Image(systemName: "square.and.pencil")
                     }
                     .buttonStyle(.borderless).help("Править текст").accessibilityLabel("Править текст")
@@ -367,24 +388,78 @@ struct StudioNotePreview: View {
         }
     }
 
-    private func saveDraft() {
-        guard let snapshot = content, !isSaving else { return }
+    // MARK: Editing
+
+    private func startEditing(_ content: StudioNoteContent) {
+        draft = content.bodyText
+        error = nil
+        saveStatus = .idle
+        savedDuringEdit = false
+        isEditing = true
+    }
+
+    private func scheduleAutosave() {
+        guard isEditing, !isSaving else { return }
+        autosave?.cancel()
+        autosave = Task {
+            try? await Task.sleep(for: Self.autosaveDelay)
+            guard !Task.isCancelled, isEditing, !isSaving else { return }
+            // A cleared editor is usually a rewrite in progress; only «Готово» saves it empty.
+            guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            _ = await persist(draft)
+        }
+    }
+
+    /// «Готово», ⌘S and Escape: write what is left and leave the editor.
+    private func finishEditing() {
+        guard isEditing, !isSaving else { return }
+        autosave?.cancel()
+        isSaving = true
         let text = draft
-        guard text != snapshot.bodyText else { isEditing = false; return }
-        isSaving = true; error = nil
         Task {
+            let outcome = await persist(text)
+            isSaving = false
+            guard outcome != .failed else { return }
+            isEditing = false
+            saveStatus = .idle
+            // The edit gives the note a text of its own, next to the transcript it came from.
+            if outcome == .saved || savedDuringEdit { await load(initial: false, select: "body") }
+        }
+    }
+
+    private func flushDraft() {
+        autosave?.cancel()
+        guard isEditing, let content, draft != content.bodyText else { return }
+        let text = draft
+        Task { _ = await persist(text) }
+    }
+
+    private func persist(_ text: String) async -> SaveOutcome {
+        let previous = saveChain
+        let task = Task { () -> SaveOutcome in
+            _ = await previous?.value
+            guard let snapshot = content else { return .failed }
+            guard text != snapshot.bodyText else { return .unchanged }
+            saveStatus = .saving
             do {
                 let history = history
-                _ = try await Task.detached(priority: .userInitiated) {
+                let versions = try await Task.detached(priority: .userInitiated) {
                     try await StudioNoteWriter.save(text, content: snapshot, history: history)
                 }.value
-                isEditing = false; isSaving = false
-                // The edit gives the note a text of its own, next to the transcript it came from.
-                await load(initial: false, select: "body")
+                content = snapshot.saved(text, versions: versions)
+                savedDuringEdit = true
+                saveStatus = .saved
+                error = nil
                 onSave?(entry.fileURL)
-            } catch { self.error = error.localizedDescription }
-            isSaving = false
+                return .saved
+            } catch {
+                saveStatus = .idle
+                self.error = error.localizedDescription
+                return .failed
+            }
         }
+        saveChain = task
+        return await task.value
     }
 }
 

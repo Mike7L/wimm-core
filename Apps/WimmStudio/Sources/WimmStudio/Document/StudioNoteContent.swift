@@ -137,6 +137,15 @@ struct StudioNoteContent: Sendable {
 
     var bodyText: String { note.refinedText ?? note.text }
 
+    /// The snapshot after this editor saved `text`; the next autosave is checked against it.
+    func saved(_ text: String, versions: [NoteVersion]) -> StudioNoteContent {
+        var copy = self
+        copy.note.refinedText = text
+        copy.expectedRefinedText = text
+        copy.versions = versions
+        return copy
+    }
+
     static func load(file: URL, history: NoteVersionStore) async -> StudioNoteContent {
         let note = await NoteBuilder.build(file: file, index: 0, metaRepo: MetadataRepository(),
                                           transcriptRepo: TranscriptRepository(), includeSearchMetadata: false)
