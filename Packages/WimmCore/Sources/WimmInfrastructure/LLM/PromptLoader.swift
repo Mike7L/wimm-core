@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 
 /// Utility to load LLM prompts from the application bundle.
 /// Prompts are stored as `.txt` files in the `Prompts` directory.
@@ -41,7 +42,7 @@ public enum PromptLoader {
         
         guard let finalURL = url else {
             // Fallback or assertion failure if prompt is missing
-            print("WARNING: Prompt '\(name).txt' not found. Tried bundles: \(triedBundles)")
+            log("WARNING: Prompt '\(name).txt' not found. Tried bundles: \(triedBundles)")
             return "Error: Failed to load prompt '\(name)'."
         }
         
@@ -56,7 +57,7 @@ public enum PromptLoader {
             
             return text.trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
-            print("ERROR: Failed to load prompt '\(name)': \(error)")
+            log("ERROR: Failed to load prompt '\(name)': \(error)")
             return "Error: Failed to load prompt '\(name)'."
         }
     }

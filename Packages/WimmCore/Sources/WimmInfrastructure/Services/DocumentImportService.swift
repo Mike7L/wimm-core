@@ -454,7 +454,7 @@ public struct DocumentImporter: @unchecked Sendable {
                     blocks.append(text)
                 }
             } catch {
-                print("OCR failed for page \(index): \(error)")
+                log("OCR failed for page \(index): \(error)")
             }
         }
         return blocks.joined(separator: "\n\n")
