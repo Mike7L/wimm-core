@@ -74,9 +74,8 @@ struct StudioDocumentView: View {
 
     @AppStorage("WimmStudio.textScale") private var textScale = 1.0
     @AppStorage("WimmStudio.showsResolved") private var showsResolved = false
-    @AppStorage("WimmStudio.showsInbox") private var showsInbox = true
 
-    @State private var inbox = StudioInboxModel()
+    private var inbox: StudioInboxModel { panels.inbox }
     @State private var expandedChangeBlocks: Set<Int> = []
     @State private var expandedQuestionBlocks: Set<Int> = []
     @State private var changedHeadings: Set<Int> = []
@@ -96,29 +95,7 @@ struct StudioDocumentView: View {
     private var scale: CGFloat { CGFloat(PersonalDocumentZoom.clamped(textScale * Double(pinch))) }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if showsInbox, let document = model.document, model.hasSecretaryWorkspace {
-                StudioInboxView(inbox: inbox, document: document, threads: model.threads,
-                                onReveal: { showsReader = false; revealBlockID = $0 },
-                                onRevealChange: { change in
-                                    expandedChangeBlocks.insert(change.blockID)
-                                    showsReader = false
-                                    revealBlockID = change.blockID
-                                },
-                                onRevealQuestion: { number in
-                                    guard let block = inbox.questionBlocks[number] else { return }
-                                    expandedQuestionBlocks.insert(block)
-                                    showsReader = false
-                                    revealBlockID = block
-                                },
-                                onRevealThread: { reveal(thread: $0) },
-                                onOpenSource: { openSource($0, in: document) },
-                                onAnswered: { recentNotes.reload(changedFiles: [$0]) })
-                .frame(width: 310)
-                Divider()
-            }
-            mainColumn
-        }
+        mainColumn
         .onChange(of: panels.revealBlockID, initial: true) { _, id in
             guard let id else { return }
             panels.revealBlockID = nil
@@ -259,20 +236,8 @@ struct StudioDocumentView: View {
 
     private var toolbar: some View {
         HStack(spacing: 10) {
-            if model.hasSecretaryWorkspace {
-                Button {
-                    showsInbox.toggle()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "tray")
-                        if inbox.badgeCount > 0 {
-                            Text("\(inbox.badgeCount)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
-                        }
-                    }
-                }
-                .buttonStyle(.borderless)
-                .help("Что нового: правки секретаря, вопросы, ответы, проходы (⌘⇧I)")
-                .keyboardShortcut("i", modifiers: [.command, .shift])
+            if model.hasSecretaryWorkspace, let document = model.document {
+                changesMenu(document)
             }
 
             Text(model.fileURL?.lastPathComponent ?? "Personal Document")
@@ -392,6 +357,41 @@ struct StudioDocumentView: View {
         .fixedSize()
     }
 
+    /// What the 📝 markers compare against, and the mark that makes the
+    /// current text the read one (the Inbox column's header, kept here).
+    private func changesMenu(_ document: PersonalDocument) -> some View {
+        Menu {
+            Button("Всё прочитано") { inbox.markAllRead(document); inbox.markRepliesSeen() }
+                .disabled(inbox.changes.isEmpty && inbox.removals.isEmpty)
+            Divider()
+            Section("Сравнить с") {
+                ForEach(inbox.baselines) { baseline in
+                    Toggle(Self.label(baseline), isOn: Binding(get: { inbox.baseline == baseline },
+                                                               set: { if $0 { inbox.select(baseline, document: document) } }))
+                }
+            }
+            if let error = inbox.errorMessage {
+                Divider()
+                Text(error)
+            }
+        } label: {
+            HStack(spacing: 3) {
+                if inbox.isComputing { ProgressView().controlSize(.mini) } else { Image(systemName: "pencil.line") }
+                if !inbox.changes.isEmpty {
+                    Text("\(inbox.changes.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                }
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Правки с прошлого чтения: 📝 у абзацев. «Всё прочитано» запоминает текущий текст.")
+    }
+
+    private static func label(_ baseline: StudioInbox.Baseline) -> String {
+        let date = baseline.date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+        return baseline.kind == .seen ? "прочитано \(date)" : "до прохода \(date)"
+    }
+
     private func updateInbox() {
         guard let document = model.document, let url = model.fileURL, model.hasSecretaryWorkspace else { return }
         inbox.update(document: document, url: url)
@@ -411,40 +411,12 @@ struct StudioDocumentView: View {
 
     private func openSource(_ id: String, in document: PersonalDocument) {
         guard let documentURL = model.fileURL else { return }
-        let base = documentURL.deletingLastPathComponent()
         Task { @MainActor in
-            await recentNotes.waitUntilLoaded()
+            let note = await StudioQuestionSource.note(id, document: document, documentURL: documentURL,
+                                                       recentNotes: recentNotes)
             guard model.fileURL == documentURL else { return }
-            if let target = document.references[id],
-               let url = URL(string: target, relativeTo: base)?.absoluteURL,
-               let note = StudioNoteLink.resolve(url, in: recentNotes.notesByURLPath) {
-                openNote(note)
-                return
-            }
-
-            let target = await Task.detached(priority: .userInitiated) { () -> String? in
-                guard let data = try? SecretaryContext.registry(document: documentURL, references: [id], limit: 1),
-                      let result = try? JSONDecoder().decode(InboxSourceLookup.self, from: data) else { return nil }
-                return result.sources.first { $0.source_id == id }?.path
-            }.value
-            guard model.fileURL == documentURL else { return }
-            if let target, let url = URL(string: target, relativeTo: base)?.absoluteURL,
-               let note = StudioNoteLink.resolve(url, in: recentNotes.notesByURLPath)
-                    ?? recentNotes.notesByMetadataName[url.lastPathComponent] {
-                openNote(note)
-            } else {
-                inbox.errorMessage = "Запись \(id) не найдена в библиотеке."
-            }
+            if let note { openNote(note) } else { inbox.errorMessage = "Запись \(id) не найдена в библиотеке." }
         }
-    }
-
-    private struct InboxSourceLookup: Decodable {
-        struct Source: Decodable {
-            let source_id: String
-            let path: String
-        }
-
-        let sources: [Source]
     }
 
     private func headingSpacing(for block: PersonalDocument.Block) -> CGFloat {

@@ -30,7 +30,7 @@ final class WimmStudioTests: XCTestCase {
         let document = root.appendingPathComponent("docs/me.md")
         try "# Документ\n".write(to: document, atomically: true, encoding: .utf8)
         let model = DocumentModel(url: document)
-        let view = SecretaryWindowView(secretary: model.secretary, actions: SecretaryWindowActions(
+        let view = SecretaryWindowView(secretary: model.secretary, inbox: StudioInboxModel(), actions: SecretaryWindowActions(
             document: { document }, pendingThreads: { 0 }, canStart: { true }, answerComments: {}, runPass: {}))
         let size = CGSize(width: 1000, height: 740)
         let hosting = NSHostingView(rootView: view)

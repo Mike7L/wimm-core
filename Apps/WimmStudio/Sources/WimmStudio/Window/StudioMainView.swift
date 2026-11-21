@@ -46,16 +46,48 @@ struct StudioMainView: View {
             guard shows else { return }
             documentModel.secretary.showsPanel = false
             let model = documentModel
-            SecretaryWindow.show(model.secretary, actions: SecretaryWindowActions(
+            let panels = panels
+            let inbox = panels.inbox
+            let recentNotes = recentNotes
+            var actions = SecretaryWindowActions(
                 document: { model.fileURL },
                 pendingThreads: { model.threads.filter { $0.status == .open }.count },
                 canStart: { !model.isEditing },
                 answerComments: { model.runSecretary(.comments) },
-                runPass: { model.runSecretary(.pass) }))
+                runPass: { model.runSecretary(.pass) })
+            actions.refreshQuestions = {
+                // The document panel may be hidden: the window loads the document itself.
+                if model.document == nil, model.fileURL != nil { await model.load() }
+                guard let document = model.document, let url = model.fileURL, model.hasSecretaryWorkspace else { return }
+                inbox.update(document: document, url: url)
+            }
+            actions.loadedDocument = { model.document }
+            actions.openSource = { id in
+                guard let document = model.document, let url = model.fileURL else { return }
+                Task { @MainActor in
+                    let note = await StudioQuestionSource.note(id, document: document, documentURL: url,
+                                                               recentNotes: recentNotes)
+                    if let note { panels.open(note) } else { inbox.errorMessage = "Запись \(id) не найдена в библиотеке." }
+                }
+            }
+            actions.revealBlock = { block in
+                panels.setVisible(.document, true)
+                panels.revealBlockID = block
+            }
+            actions.answerSaved = { recentNotes.reload(changedFiles: [$0]) }
+            SecretaryWindow.show(model.secretary, inbox: inbox, actions: actions)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             panels.refreshPrivateMode()
         }
+    }
+
+    /// Questions without a paragraph are seen only in the secretary window, so its button counts them.
+    private var secretaryTitle: String {
+        if documentModel.secretary.isRunning { return "Секретарь работает" }
+        let inbox = panels.inbox
+        let unplaced = inbox.openQuestions.filter { inbox.questionBlocks[$0.number] == nil }.count
+        return unplaced > 0 ? "Секретарь · \(unplaced)" : "Секретарь"
     }
 
     @ViewBuilder
@@ -95,11 +127,10 @@ struct StudioMainView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             if documentModel.hasSecretaryWorkspace {
                 Button { documentModel.secretary.showsPanel = true } label: {
-                    Label(documentModel.secretary.isRunning ? "Секретарь работает" : "Секретарь",
-                          systemImage: "wand.and.sparkles")
+                    Label(secretaryTitle, systemImage: "wand.and.sparkles")
                         .labelStyle(.titleAndIcon)
                 }
-                .help("Окно секретаря: проход, ответы на комментарии, история")
+                .help("Окно секретаря: вопросы без привязки к абзацу (их число на кнопке), проход, ответы на комментарии, история")
             }
             Toggle(isOn: Binding(get: { panels.privateMode }, set: {
                 panels.setPrivateMode($0)

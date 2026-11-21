@@ -80,6 +80,9 @@ final class StudioWindowModel {
     var revealBlockID: Int?
     /// Mirror of `PrivateMode.isEnabled`, which is not observable itself.
     private(set) var privateMode: Bool
+    /// The secretary's questions and the unread paragraph changes, one model
+    /// for the window: the document panel and the secretary window both read it.
+    @ObservationIgnored let inbox = StudioInboxModel()
 
     @ObservationIgnored private let defaults: UserDefaults
 

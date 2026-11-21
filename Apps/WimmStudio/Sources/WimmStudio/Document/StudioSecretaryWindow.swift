@@ -13,6 +13,16 @@ struct SecretaryWindowActions {
     var canStart: @MainActor () -> Bool
     var answerComments: @MainActor () -> Void
     var runPass: @MainActor () -> Void
+    /// The window's questions: reread the queue and the journal, and the document if it changed.
+    var refreshQuestions: @MainActor () async -> Void = {}
+    /// The loaded document, for "show the changes since this pass".
+    var loadedDocument: @MainActor () -> PersonalDocument? = { nil }
+    /// A question's `S…` source, opened in the note panel.
+    var openSource: @MainActor (String) -> Void = { _ in }
+    /// Scrolls the document panel to a block (an answered question's paragraph).
+    var revealBlock: @MainActor (Int) -> Void = { _ in }
+    /// An answer note was saved.
+    var answerSaved: @MainActor (URL) -> Void = { _ in }
 
     init(document: @escaping @MainActor () -> URL?, pendingThreads: @escaping @MainActor () -> Int,
                 canStart: @escaping @MainActor () -> Bool, answerComments: @escaping @MainActor () -> Void,
@@ -22,21 +32,22 @@ struct SecretaryWindowActions {
     }
 }
 
-/// Studio's secretary window: settings on the left, the queue, the
-/// selected run and the run history on the right. It never blocks the document, and closing it
+/// Studio's secretary window: settings on the left; on the right the questions
+/// that have no place in the document and the answered ones, the queue, the
+/// selected run, the run history and the secretary's own journal. It never blocks the document, and closing it
 /// never stops a run.
 @MainActor
 enum SecretaryWindow {
     private static var windows: [ObjectIdentifier: NSWindow] = [:]
     private static var observers: [ObjectIdentifier: NSObjectProtocol] = [:]
 
-    static func show(_ secretary: PersonalDocumentSecretary, actions: SecretaryWindowActions) {
+    static func show(_ secretary: PersonalDocumentSecretary, inbox: StudioInboxModel, actions: SecretaryWindowActions) {
         let key = ObjectIdentifier(secretary)
         if let window = windows[key] {
             window.makeKeyAndOrderFront(nil)
             return
         }
-        let host = NSHostingController(rootView: SecretaryWindowView(secretary: secretary, actions: actions))
+        let host = NSHostingController(rootView: SecretaryWindowView(secretary: secretary, inbox: inbox, actions: actions))
         host.sizingOptions = [.minSize]
         let window = NSWindow(contentViewController: host)
         window.title = "Секретарь"
@@ -61,10 +72,11 @@ enum SecretaryWindow {
 
 struct SecretaryWindowView: View {
     let secretary: PersonalDocumentSecretary
+    let inbox: StudioInboxModel
     let actions: SecretaryWindowActions
 
-    init(secretary: PersonalDocumentSecretary, actions: SecretaryWindowActions) {
-        self.secretary = secretary; self.actions = actions
+    init(secretary: PersonalDocumentSecretary, inbox: StudioInboxModel, actions: SecretaryWindowActions) {
+        self.secretary = secretary; self.inbox = inbox; self.actions = actions
     }
 
     @State private var history: [SecretaryRunSummary] = []
@@ -73,6 +85,7 @@ struct SecretaryWindowView: View {
     @State private var formatAvailable = false
     @State private var settingsError: String?
     @State private var showsLog = true
+    @State private var expandedPasses: Set<String> = []
     @AppStorage("Secretary.budgetUSD") private var budget: Double = 2
 
     private var workspace: SecretaryWorkspace? { actions.document().flatMap(SecretaryWorkspace.init(document:)) }
@@ -90,10 +103,12 @@ struct SecretaryWindowView: View {
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        questionsCard
                         queueCard
                         runCard
                         logSection
                         historySection
+                        journalCard
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -103,6 +118,13 @@ struct SecretaryWindowView: View {
         .frame(minWidth: 860, minHeight: 560)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: reload)
+        .task {
+            // Same pace as the document panel's comment reload; the reads skip unchanged files.
+            while !Task.isCancelled {
+                await actions.refreshQuestions()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
         .onChange(of: secretary.phase) { _, phase in
             if phase == .running { showsLog = true }
             if phase == .finished { reload(); selectedRunID = history.first?.id }
@@ -209,6 +231,36 @@ struct SecretaryWindowView: View {
             note("Перед запуском документ копируется в docs/.backups. В приватном режиме запуск запрещён.")
         }
         .disabled(secretary.isRunning)
+    }
+
+    // MARK: Questions
+
+    /// Open questions with no `[Q…]` marker and no cited paragraph, and the
+    /// answers the secretary has not read yet. Questions with a place are
+    /// cards beside their paragraph in the document panel.
+    @ViewBuilder private var questionsCard: some View {
+        let unplaced = inbox.openQuestions.filter { inbox.questionBlocks[$0.number] == nil }
+        let answered = inbox.answeredQuestions
+        if !unplaced.isEmpty || !answered.isEmpty {
+            card("Вопросы") {
+                if !unplaced.isEmpty {
+                    note("Без привязки к абзацу. Ответ — обычная заметка «По Q… — …», её прочтёт следующий проход.")
+                    ForEach(unplaced) { question in
+                        StudioQuestionCard(inbox: inbox, question: question,
+                                           onOpenSource: actions.openSource, onAnswered: actions.answerSaved)
+                    }
+                }
+                if !answered.isEmpty {
+                    Text("Отвеченные — ждут секретаря").font(.subheadline.weight(.semibold))
+                        .padding(.top, unplaced.isEmpty ? 0 : 6)
+                    ForEach(answered) { question in
+                        StudioQuestionCard(inbox: inbox, question: question, answered: true,
+                                           onOpenSource: actions.openSource, onAnswered: actions.answerSaved,
+                                           onReveal: inbox.questionBlocks[question.number].map { block in { actions.revealBlock(block) } })
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Queue
@@ -393,6 +445,47 @@ struct SecretaryWindowView: View {
             .background(RoundedRectangle(cornerRadius: 5).fill(selected ? Color.accentColor.opacity(0.15) : .clear))
         }
         .buttonStyle(.plain)
+    }
+
+    /// `secretary/change_log.md`: what each pass did, in the secretary's words,
+    /// including passes run outside Studio. "История" above lists only
+    /// Studio's runs (`secretary/runs`), so both stay.
+    @ViewBuilder private var journalCard: some View {
+        if !inbox.passes.isEmpty {
+            card("Журнал секретаря") {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(inbox.passes.prefix(15)) { pass in
+                        journalRow(pass)
+                        if pass.id != inbox.passes.prefix(15).last?.id { Divider() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func journalRow(_ pass: StudioInbox.Pass) -> some View {
+        let expanded = expandedPasses.contains(pass.id)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(pass.date).monospacedDigit()
+                Text(pass.label).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+            }
+            .font(.callout)
+            Text(pass.summary).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(expanded ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .onTapGesture { if !expandedPasses.insert(pass.id).inserted { expandedPasses.remove(pass.id) } }
+            if let id = pass.runID, let backup = inbox.runBackups[id] {
+                Button(inbox.baseline == backup ? "Документ показывает правки с этого прохода" : "Показать в документе правки с этого прохода") {
+                    inbox.select(backup, document: actions.loadedDocument())
+                }
+                .buttonStyle(.link).font(.caption)
+                .disabled(inbox.baseline == backup)
+            }
+        }
+        .padding(.vertical, 6).padding(.horizontal, 6)
     }
 
     // MARK: Pieces
