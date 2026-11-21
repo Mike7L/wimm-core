@@ -92,7 +92,9 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   belong to the document workflow.
 - **One note = one media.** New code never writes sidecar `attachments`; each
   captured file is its own note. Grouping is time + `[[links]]` + the
-  document, never a group field. The split migration was applied to the Mac
+  document, never a group field. `FileRepository` folds only derived files
+  into a note (`_micro`/`_mini`, `_screenN`, a PDF's `{base}.heic`); a legacy
+  `{base}_paste_…_Text.txt` is its own note. The split migration was applied to the Mac
   library on 2026-11-21 and the `attachments` read paths were removed the
   same day (user's decision, before checking the iPhone's copies). Only the
   split migration reads the key: `notes split-attachments` and sync install,

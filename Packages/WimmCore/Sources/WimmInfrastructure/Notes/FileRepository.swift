@@ -165,10 +165,10 @@ public actor FileRepository: FileRepositoryProtocol {
     static func canonicalSessionID(for url: URL) -> String {
         var base = url.deletingPathExtension().lastPathComponent
 
-        if let range = base.range(of: "_paste_") {
-            // Clipboard text files should belong to the parent session, not become standalone notes.
-            base = String(base[..<range.lowerBound])
-        } else if let range = base.range(of: "_screen", options: .backwards) {
+        // Only derived files join a session. A legacy clipboard file
+        // ("{base}_paste_{id}_Text.txt") has its own sidecar and is its own
+        // note: grouped under its parent it hid either itself or the parent.
+        if let range = base.range(of: "_screen", options: .backwards) {
             let suffix = base[range.upperBound...]
             if !suffix.isEmpty, suffix.allSatisfy(\.isNumber) {
                 base = String(base[..<range.lowerBound])
