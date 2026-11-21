@@ -28,14 +28,22 @@ actor StudioSessionImport {
     private let home: URL
     private let recordings: URL
     private var imported: [UUID: URL]?
-    private var ignoredVersions: [URL: Date] = [:]
+    /// Log path → the version (modification date) that was read and gave nothing
+    /// to write. Kept in the app's defaults: without it every launch parsed all
+    /// such logs again (over 1 GB of JSON). A changed log has a new date and is read again.
+    private var ignoredVersions: [String: Date]
+    private let defaults: UserDefaults?
+    private static let ignoredKey = "WimmStudio.sessionImport.ignoredVersions"
 
     init(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
-        recordings: URL = FileStore.recordingsDirectory()
+        recordings: URL = FileStore.recordingsDirectory(),
+        defaults: UserDefaults? = StoragePaths.isTestProcess ? nil : .standard
     ) {
         self.home = home
         self.recordings = recordings
+        self.defaults = defaults
+        ignoredVersions = defaults?.dictionary(forKey: Self.ignoredKey) as? [String: Date] ?? [:]
     }
 
     func run(now: Date = Date()) -> [URL] {
@@ -44,29 +52,38 @@ actor StudioSessionImport {
 
         let cutoff = now.addingTimeInterval(-3600)
         var files: [URL] = []
-        for (source, file) in candidates() {
+        let candidates = candidates()
+        let ignoredBefore = ignoredVersions
+        defer {
+            // Logs that are gone drop out; the rest survives a restart.
+            let listed = Set(candidates.map(\.1.path))
+            ignoredVersions = ignoredVersions.filter { listed.contains($0.key) }
+            if ignoredVersions != ignoredBefore { defaults?.set(ignoredVersions, forKey: Self.ignoredKey) }
+        }
+        for (source, file) in candidates {
             guard !Task.isCancelled, !PrivateMode.isEnabled else { break }
             guard let id = source.id(for: file),
                   let modified = modificationDate(file), modified <= cutoff,
-                  ignoredVersions[file] != modified else { continue }
+                  ignoredVersions[file.path] != modified else { continue }
             // The note was written after its chat went idle; a newer log means the chat went on.
             let note = imported?[id]
             if let note {
                 guard let written = modificationDate(note), modified > written else { continue }
             }
             do {
-                let session = try read(file, source: source)
+                // The parsed JSON of one log is released before the next one is read.
+                let session = try autoreleasepool { try read(file, source: source) }
                 // A CLI can resume the chat while its log is being read.
                 guard modificationDate(file) == modified, !PrivateMode.isEnabled else { continue }
                 guard let session else {
-                    ignoredVersions[file] = modified
+                    ignoredVersions[file.path] = modified
                     continue
                 }
                 if let note {
                     if try update(note, with: session, source: source, id: id) {
                         files.append(note)
                     } else {
-                        ignoredVersions[file] = modified
+                        ignoredVersions[file.path] = modified
                     }
                     continue
                 }

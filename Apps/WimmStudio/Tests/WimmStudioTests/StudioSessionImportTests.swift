@@ -175,4 +175,36 @@ final class StudioSessionImportTests: XCTestCase {
         let body = try String(contentsOf: XCTUnwrap(files.first), encoding: .utf8)
         XCTAssertTrue(body.contains("мысль в скобках"))
     }
+
+    func testALogThatGaveNothingIsNotReadAgainAfterARestart() async throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "StudioSessionImportTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            try? fm.removeItem(at: home)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let claude = home.appendingPathComponent(".claude/projects/-tmp-work")
+        let recordings = home.appendingPathComponent("Recordings")
+        for directory in [claude, recordings] { try fm.createDirectory(at: directory, withIntermediateDirectories: true) }
+        // A log with no prompt gives no note.
+        let log = claude.appendingPathComponent("\(UUID()).jsonl")
+        try Data(#"{"type":"summary","summary":"Пусто"}"#.utf8).write(to: log)
+        let old = Date().addingTimeInterval(-7200)
+        try fm.setAttributes([.modificationDate: old], ofItemAtPath: log.path)
+        let first = await StudioSessionImport(home: home, recordings: recordings, defaults: defaults).run()
+        XCTAssertTrue(first.isEmpty)
+
+        // The same version (same date) is not opened again, whatever the file holds now.
+        try Data(#"{"type":"user","timestamp":"2026-11-19T18:00:00Z","message":{"role":"user","content":"Вопрос"}}"#.utf8).write(to: log)
+        try fm.setAttributes([.modificationDate: old], ofItemAtPath: log.path)
+        let afterRestart = await StudioSessionImport(home: home, recordings: recordings, defaults: defaults).run()
+        XCTAssertTrue(afterRestart.isEmpty)
+
+        // A new version is read.
+        try fm.setAttributes([.modificationDate: old.addingTimeInterval(60)], ofItemAtPath: log.path)
+        let changed = await StudioSessionImport(home: home, recordings: recordings, defaults: defaults).run()
+        XCTAssertEqual(changed.count, 1)
+    }
 }
