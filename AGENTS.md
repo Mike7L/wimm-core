@@ -229,8 +229,8 @@ bookkeeping.
   host's (newest cited source, not the pass date). «Редакция» and «Последняя
   известная картина» are not edited in a pass.
 - Questions to the user live only in `secretary/review_queue.md` (Q numbers).
-  A `**[Q58]**` marker in the document places the question in the inbox/feed
-  and is not a text change (`StudioInbox.comparable`, web `comparable`); keep
+  A `**[Q58]**` marker in the document places the question beside its
+  paragraph (Studio) and in the web feed, and is not a text change (`StudioInbox.comparable`, web `comparable`); keep
   both in step. A question may carry answer options as a sub-list; the format
   is read only by `SecretaryReviewQueue` and its web port `parseQuestions`
   (keep both in step). A tapped option is the same «По Q… — …» answer note,
