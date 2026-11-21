@@ -20,6 +20,12 @@ struct RecordingDetailView: View {
     @State private var isEditing = false
     @State private var bodyDraft = ""
     @State private var saveError: String?
+    @State private var autosave: Task<Void, Never>?
+    /// The body was written since the last sync: leaving the editor or the
+    /// screen, or the app going to the background, hands it to iCloud once.
+    @State private var hasUnsyncedEdit = false
+    @State private var showsSaved = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var reprocessError: String?
     @State private var transcriptVariants: [NoteTranscriptVariant] = []
     @FocusState private var editorFocused: Bool
@@ -221,6 +227,12 @@ struct RecordingDetailView: View {
         }
         .onDisappear {
             player.stop()
+            // Leaving mid-edit keeps what was typed.
+            flushEdit()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // iOS may end a backgrounded app without another callback.
+            if phase != .active { flushEdit() }
         }
     }
 
@@ -277,8 +289,9 @@ struct RecordingDetailView: View {
     /// "Use as text" on a transcription: an ordinary body edit, so it is
     /// marked edited and syncs like one.
     private func useAsText(_ text: String) async {
-        bodyDraft = text
-        await saveBodyEdit()
+        writeBody(text)
+        isEditing = false
+        await publishEdit()
     }
 
     // MARK: - Note Body (editable refined text)
@@ -292,17 +305,18 @@ struct RecordingDetailView: View {
                         .font(.body)
                         .frame(minHeight: 180)
                         .scrollContentBackground(.hidden)
+                        .onChange(of: bodyDraft) { _, _ in scheduleAutosave() }
 
                     HStack {
-                        Button(L10n.iOS.Recording.cancel, role: .cancel) {
-                            isEditing = false
+                        if showsSaved {
+                            Text(L10n.Reader.NoteView.saved)
+                                .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(L10n.iOS.Recording.save) {
-                            Task { await saveBodyEdit() }
+                        Button(L10n.Common.done) {
+                            Task { await finishEditing() }
                         }
                         .fontWeight(.semibold)
-                        .disabled(bodyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     .font(.subheadline)
                 } else {
@@ -323,18 +337,54 @@ struct RecordingDetailView: View {
     private func startEditing() {
         let current = bodyText
         bodyDraft = isPlaceholder(current) ? "" : current
+        showsSaved = false
         isEditing = true
         editorFocused = true
     }
 
-    private func saveBodyEdit() async {
-        let text = bodyDraft
+    /// A pause in typing this long writes the draft.
+    private static let autosaveDelay: Duration = .milliseconds(800)
+
+    private func scheduleAutosave() {
+        guard isEditing else { return }
+        autosave?.cancel()
+        autosave = Task {
+            try? await Task.sleep(for: Self.autosaveDelay)
+            guard !Task.isCancelled, isEditing else { return }
+            if writeBody(bodyDraft) { showsSaved = true }
+        }
+    }
+
+    /// «Done»: write what is left, leave the editor, then sync once.
+    private func finishEditing() async {
+        autosave?.cancel()
+        writeBody(bodyDraft)
+        isEditing = false
+        await publishEdit()
+    }
+
+    private func flushEdit() {
+        autosave?.cancel()
+        if isEditing { writeBody(bodyDraft) }
+        guard hasUnsyncedEdit else { return }
+        hasUnsyncedEdit = false
+        // Captured now: the screen may already be gone when the task runs.
+        let appState = appState
+        let url = recording.fileURL
+        Task {
+            await appState.enqueueSync(for: url)
+            await appState.loadRecordings()
+        }
+    }
+
+    /// Writes the body locally; a cleared editor never replaces the text.
+    /// Returns whether anything was written.
+    @discardableResult
+    private func writeBody(_ text: String) -> Bool {
         // Nothing changed — don't promote an untouched transcription into
         // refined_text and don't lock it against reprocessing.
-        guard text != bodyText else {
-            isEditing = false
-            return
-        }
+        guard text != bodyText,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
 
         if kind == .text {
             do {
@@ -345,7 +395,7 @@ struct RecordingDetailView: View {
                 transcription = text
             } catch {
                 saveError = error.localizedDescription
-                return
+                return false
             }
         }
 
@@ -371,8 +421,15 @@ struct RecordingDetailView: View {
 
         NoteMeta.upsertNoteCard(for: recording.fileURL, card: newCard, lang: newCard.lang)
         card = newCard
-        isEditing = false
+        hasUnsyncedEdit = true
+        return true
+    }
 
+    /// Autosave writes on every pause; iCloud and the note list get the edit
+    /// once, when editing ends.
+    private func publishEdit() async {
+        guard hasUnsyncedEdit else { return }
+        hasUnsyncedEdit = false
         await appState.enqueueSync(for: recording.fileURL)
         await appState.loadRecordings()
     }
