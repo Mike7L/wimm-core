@@ -348,13 +348,11 @@ struct SecretaryPacket {
                               excluding: [], sourceTerms: ownTerms).sorted { $0.start < $1.start }
         let queueURL = root.appendingPathComponent("secretary/review_queue.md")
         let queue = (try? Data(contentsOf: queueURL)) ?? Data()
-        let openQueue = Self.openQuestions(String(decoding: queue, as: UTF8.self))
-        guard openQueue.utf8.count <= 24_000 else { throw Failure("Open questions exceed packet limit; use regular workflow.") }
         let outlineEntries: [[String: String]] = blocks.compactMap { b in heading(b.text).map { ["id": b.id, "title": String($0.line.prefix(160))] } }
         var payload: [String: Any] = ["run": task.id, "as_of": SecretaryClock.stamp(task.createdAt), "document": task.workspace.doc,
             "sources": noteObjects, "selected_count": selected.count, "remaining": SecretaryPassPlanner.remaining(of: waitingNotes, afterPortion: selectedFiles),
             "document_blocks": objects(supplied), "outline": outlineEntries, "outline_truncated": false,
-            "review_queue": openQueue, "source_text_truncated": !projectedSourceIDs.isEmpty, "solo_large_source": bytes > sourceByteLimit,
+            "source_text_truncated": !projectedSourceIDs.isEmpty, "solo_large_source": bytes > sourceByteLimit,
             "response_format": 2, "blocked_sources": blockedSources, "held_sources": heldSources, "no_text_sources": noTextSources,
             "viewing_sources": viewingSources, "skipped_sources": skippedSources, "unfinished_sources": unfinishedSources,
             "oversize_previews": previews, "session_journals_waiting": journalsWaiting]
@@ -369,6 +367,10 @@ struct SecretaryPacket {
             payload["outline"] = blocks.compactMap { b in heading(b.text).map { ["id": b.id, "title": $0.line] } }
             payload["outline_truncated"] = false
         }
+        let suppliedIDs = Set((payload["document_blocks"] as? [[String: String]] ?? []).compactMap { $0["id"] })
+        let openQueue = Self.packetQuestions(String(decoding: queue, as: UTF8.self), blocks: blocks, supplied: suppliedIDs,
+                                             sources: selected.compactMap { fullSourcesByID[$0] })
+        payload["review_queue"] = openQueue
         return SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queue,
             blocks: blocks, selected: selected, receipts: receipts, projectedSourceIDs: projectedSourceIDs, newSources: newSources, fullSourcesByID: fullSourcesByID, payload: payload,
             system: editsContract + "\n" + policy, previewReceipts: previewReceipts, waiting: waitingNotes)
@@ -424,6 +426,11 @@ struct SecretaryPacket {
     // Compiled once: a 700 KB document has ~8k blocks, and each call compiled its pattern again.
     private static let blockRegex = try! NSRegularExpression(pattern: #"(?s).+?(?:\n[ \t]*\n|\z)"#)
     private static let openQuestionsRegex = try! NSRegularExpression(pattern: #"^## Открытые вопросы[^\n]*\n.*?(?=^## |\z)"#, options: [.anchorsMatchLines, .dotMatchesLineSeparators])
+    private static let questionMarkerRegex = try! NSRegularExpression(pattern: #"\[Q(\d+)\]"#)
+    private static let questionItemRegex = try! NSRegularExpression(pattern: #"^[ \t]*-[ \t]+(?:\*\*)?Q(\d+)\."#)
+    /// A question number as a note names it: «Q58», «по ку 58», «вопрос номер 58».
+    private static let namedQuestionRegex = try! NSRegularExpression(
+        pattern: #"(?:\bQ|\bку|\bкью|\bвопрос\p{L}*\s+(?:номер\s+|№\s*)?)\s?(\d+)\b"#, options: [.caseInsensitive])
     private static let evidenceHeaderRegex = try! NSRegularExpression(pattern: #"^(--- .* ---.*|[a-z_]+(\[[^\]]*\])?: .*|\(no text\))$"#)
     private static let headingRegex = try! NSRegularExpression(pattern: #"\A(?:[ \t]*<a\b[^\n]*</a>[ \t]*\n)*[ \t]*(#{1,6})[ \t]+([^\n]+)"#)
     private static let definitionRegex = try! NSRegularExpression(pattern: #"(?m)^\[[SUW][0-9]+\]:"#)
@@ -476,6 +483,70 @@ struct SecretaryPacket {
         let regex = openQuestionsRegex
         let ns = queue as NSString
         return regex.firstMatch(in: queue, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range) } ?? queue
+    }
+    /// The open questions one packet carries. A question whose `[Q58]` marker stands in the
+    /// document belongs to that paragraph and travels with it: it is supplied when its block is
+    /// among `supplied`, or when a source names its number («по Q58 — …»). A question without a
+    /// marker has no place yet and comes too. The secretary asks about paragraphs it sees, so
+    /// the questions already asked there are beside them; the rest of the queue is only counted.
+    ///
+    /// Questions are context, not evidence, so a long queue never stops the pass: over `limit`
+    /// the ones that fit come in this order — paragraph in the packet, number named by a source,
+    /// no marker — each group top down as the queue lists them, and the rest are counted.
+    static func packetQuestions(_ queue: String, blocks: [Block], supplied: Set<String>, sources: [String],
+                                limit: Int = 24_000) -> String {
+        let open = openQuestions(queue)
+        func numbers(_ regex: NSRegularExpression, in text: String) -> Set<Int> {
+            let ns = text as NSString
+            return Set(regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap {
+                Int(ns.substring(with: $0.range(at: 1)))
+            })
+        }
+        var placed: Set<Int> = [], present: Set<Int> = [], named: Set<Int> = []
+        for block in blocks where block.text.contains("[Q") {
+            let found = numbers(questionMarkerRegex, in: block.text)
+            placed.formUnion(found)
+            if supplied.contains(block.id) { present.formUnion(found) }
+        }
+        for source in sources { named.formUnion(numbers(namedQuestionRegex, in: source)) }
+
+        // Queue lines: a question with its deeper lines (continuation, answer options), or one other line.
+        var items: [(number: Int?, lines: [Substring])] = []
+        var owner: (index: Int, indent: Int)?
+        for line in open.split(separator: "\n", omittingEmptySubsequences: false) {
+            let indent = line.prefix { $0 == " " || $0 == "\t" }.count
+            let blank = line.count == indent
+            if !blank, let current = owner {
+                if indent > current.indent { items[current.index].lines.append(line); continue }
+                owner = nil
+            }
+            let number = numbers(questionItemRegex, in: String(line)).first
+            items.append((number, [blank ? "" : line]))
+            if number != nil { owner = (items.count - 1, indent) }
+        }
+        func size(_ index: Int) -> Int { items[index].lines.reduce(0) { $0 + $1.utf8.count + 1 } }
+        /// 0 its paragraph is here, 1 a source names it, 2 not placed anywhere; nil waits for its paragraph.
+        func rank(_ number: Int) -> Int? {
+            present.contains(number) ? 0 : named.contains(number) ? 1 : placed.contains(number) ? nil : 2
+        }
+        var used = items.indices.filter { items[$0].number == nil }.reduce(0) { $0 + size($1) }
+        var shown: Set<Int> = [], waiting = 0, unfit = 0
+        let ranked = items.indices.compactMap { index in items[index].number.map { (index, rank($0)) } }
+        waiting = ranked.filter { $0.1 == nil }.count
+        for (index, _) in ranked.filter({ $0.1 != nil }).sorted(by: { ($0.1!, $0.0) < ($1.1!, $1.0) }) {
+            if used + size(index) <= limit { used += size(index); shown.insert(index) } else { unfit += 1 }
+        }
+        guard waiting + unfit > 0 else { return open }
+        var kept: [Substring] = []
+        for index in items.indices where items[index].number == nil || shown.contains(index) {
+            for line in items[index].lines where !(line.isEmpty && kept.last?.isEmpty == true) { kept.append(line) }
+        }
+        var note: [String] = []
+        if waiting > 0 {
+            note.append("Не показано вопросов: \(waiting). Каждый стоит пометкой `**[Q…]**` у абзаца, которого нет в этом пакете, и придёт вместе с ним.")
+        }
+        if unfit > 0 { note.append("Не поместилось в пакет вопросов: \(unfit).") }
+        return kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + note.joined(separator: " ") + "\n"
     }
     static func terms(_ text: String) -> Set<String> {
         if let terms = simpleTerms(text) { return terms }

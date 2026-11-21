@@ -638,6 +638,11 @@ extension SecretaryPacket {
         }
         current += Self.objects(added)
         input["document_blocks"] = current
+        // Questions travel with their paragraphs: a newly supplied block brings its own.
+        if input["review_queue"] != nil {
+            input["review_queue"] = Self.packetQuestions(String(decoding: queueData, as: UTF8.self), blocks: blocks,
+                supplied: Set(current.compactMap { $0["id"] }), sources: selected.compactMap { fullSourcesByID[$0] })
+        }
         input["read_sections_supplied"] = supplied
         if !partial.isEmpty { input["read_sections_partial"] = partial }
         if !skipped.isEmpty { input["read_sections_not_supplied"] = skipped }

@@ -234,7 +234,10 @@ bookkeeping.
 - Questions to the user live only in `secretary/review_queue.md` (Q numbers).
   A `**[Q58]**` marker in the document places the question beside its
   paragraph (Studio) and in the web feed, and is not a text change (`StudioInbox.comparable`, web `comparable`); keep
-  both in step. A question may carry answer options as a sub-list; the format
+  both in step. A packet carries a marked question only with its paragraph
+  (its block is supplied, or a source names the number), an unmarked one
+  always; a queue over the size limit is cut by that order and counted, never
+  a failed pass (`SecretaryPacket.packetQuestions`). A question may carry answer options as a sub-list; the format
   is read only by `SecretaryReviewQueue` and its web port `parseQuestions`
   (keep both in step). A tapped option is the same «По Q… — …» answer note,
   never a queue edit or a model call.

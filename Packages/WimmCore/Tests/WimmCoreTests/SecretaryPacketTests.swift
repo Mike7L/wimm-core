@@ -421,6 +421,48 @@ final class SecretaryPacketTests: XCTestCase {
         let supplied = packet.payload["review_queue"] as! String
         XCTAssertTrue(supplied.contains("Q1.")); XCTAssertFalse(supplied.contains("Старый вопрос"))
     }
+    func testPlacedQuestionTravelsWithItsParagraph() throws {
+        let blocks = SecretaryPacket.blocks("# Документ\n\nКлуб: взнос 150 € **[Q2]**.\n\nМашина снята с учёта **[Q3]**.\n\nДолг Кармен **[Q4]**.\n")
+        let club = Set(blocks.filter { $0.text.contains("Клуб") }.map(\.id))
+        let queue = """
+        ## Открытые вопросы
+
+        ### 1. Текущие дела
+
+        Проходить по одному.
+
+        - **Q1. Деньги.** Страховка ещё действует?
+        - **Q2. Клуб.** Взнос приняли?
+        - **Q3. Машина.** Куда она делась?
+          - a) Продал
+          - b) Сдал
+          - Рекомендую: a — так в письме.
+        - **Q4. Друзья.** Долг вернул?
+
+        ## Разрешено
+
+        - **Q5.** Старый ответ.
+        """
+        let supplied = SecretaryPacket.packetQuestions(queue, blocks: blocks, supplied: club, sources: ["По Q4 — вернул в мае."])
+        XCTAssertTrue(supplied.contains("Q1. Деньги"), "a question without a marker always comes")
+        XCTAssertTrue(supplied.contains("Q2. Клуб"), "its paragraph is in the packet")
+        XCTAssertTrue(supplied.contains("Q4. Друзья"), "a source names its number")
+        XCTAssertFalse(supplied.contains("Q3."), "its paragraph is not in the packet")
+        XCTAssertFalse(supplied.contains("Продал")); XCTAssertFalse(supplied.contains("Рекомендую"))
+        XCTAssertTrue(supplied.contains("### 1. Текущие дела")); XCTAssertTrue(supplied.contains("Проходить по одному."))
+        XCTAssertTrue(supplied.contains("Не показано вопросов: 1."))
+        XCTAssertFalse(supplied.contains("Старый ответ"))
+        let all = SecretaryPacket.packetQuestions(queue, blocks: blocks, supplied: Set(blocks.map(\.id)), sources: [])
+        XCTAssertEqual(all, SecretaryPacket.openQuestions(queue), "nothing left out, nothing rewritten")
+        let spoken = SecretaryPacket.packetQuestions(queue, blocks: blocks, supplied: [], sources: ["по вопросу номер 3 — продал", "по ку 2 да"])
+        XCTAssertTrue(spoken.contains("Q3. Машина")); XCTAssertTrue(spoken.contains("Q2. Клуб")); XCTAssertFalse(spoken.contains("Q4."))
+        XCTAssertEqual(SecretaryPacket.packetQuestions(queue, blocks: SecretaryPacket.blocks("# Документ\n\nБез пометок.\n"), supplied: [], sources: []),
+                       SecretaryPacket.openQuestions(queue), "no markers in the document: the whole open queue, as before")
+        // A queue that does not fit never stops the pass: the paragraph's question first, then the named one.
+        let tight = SecretaryPacket.packetQuestions(queue, blocks: blocks, supplied: club, sources: ["По Q4 — вернул в мае."], limit: 215)
+        XCTAssertTrue(tight.contains("Q2. Клуб")); XCTAssertTrue(tight.contains("Q4. Друзья")); XCTAssertFalse(tight.contains("Q1."))
+        XCTAssertTrue(tight.contains("Не показано вопросов: 1.")); XCTAssertTrue(tight.contains("Не поместилось в пакет вопросов: 1."))
+    }
     func testPacketBypassesMCPTruncationAndKeepsPunctuationVariants() throws {
         let body = String(repeating: "x", count: 25_000) + "FULL TAIL"
         try body.write(to: media, atomically: true, encoding: .utf8)
