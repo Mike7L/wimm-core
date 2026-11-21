@@ -42,7 +42,7 @@ public enum AudioSpeechClassification {
     }
 
     public static func setOverride(_ label: AudioSpeechLabel?, for file: URL) throws {
-        guard FileStore.isAudioFile(file), !FileStore.isAttachmentFile(file), !FileStore.isDerivedAudioFile(file) else { return }
+        guard FileStore.isAudioFile(file), !FileStore.isDerivedAudioFile(file) else { return }
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
             guard FileManager.default.fileExists(atPath: file.path) else { return false }
             if let label {
@@ -76,7 +76,7 @@ public enum AudioSpeechClassification {
     /// On-demand catch-up for an opened recording, including short/cloud notes
     /// that never went through the Parakeet speaker backfill.
     public static func detectIfNeeded(for file: URL) async throws {
-        guard FileStore.isAudioFile(file), !FileStore.isAttachmentFile(file), !FileStore.isDerivedAudioFile(file) else { return }
+        guard FileStore.isAudioFile(file), !FileStore.isDerivedAudioFile(file) else { return }
         let sidecar = FileStore.metadataURL(forRecordingURL: file)
         guard let data = try? Data(contentsOf: sidecar),
               let metadata = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }

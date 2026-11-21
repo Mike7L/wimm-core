@@ -46,7 +46,7 @@ final class StudioImageTextCatchUp {
     /// An image note with no recognition result and no text of its own yet.
     nonisolated static func needsText(file: URL, meta: [String: Any]) -> Bool {
         guard DocumentImporter.imageExtensions.contains(file.pathExtension.lowercased()),
-              !FileStore.isAttachmentFile(file), meta["ocr"] == nil else { return false }
+              meta["ocr"] == nil else { return false }
         let texts = [
             meta[MetadataKey.transcription.rawValue] as? String,
             (meta[MetadataKey.transcription.rawValue] as? [String: Any])?["transcript"] as? String,

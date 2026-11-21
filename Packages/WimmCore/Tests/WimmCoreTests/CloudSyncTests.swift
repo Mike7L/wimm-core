@@ -38,7 +38,7 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(ordered.map(\.syncId.rawValue), ["r300", "r200", "r100"])
     }
 
-    func testRecordingBundleBuilderCollectsPrimaryMetadataAndAttachments() throws {
+    func testRecordingBundleBuilderCollectsPrimaryMetadataNeverAttachments() throws {
         let base = try makeEnvIsolatedBase()
         defer { tearDownBase(base) }
 
@@ -61,8 +61,9 @@ final class CloudSyncTests: XCTestCase {
             .build(for: recording, assignSyncID: true)
 
         XCTAssertEqual(bundle.manifest.originDeviceId, "test-device")
-        XCTAssertEqual(Set(bundle.files.map { $0.descriptor.role }), [.primary, .metadata, .attachment])
-        XCTAssertEqual(bundle.manifest.files.count, 3)
+        // One note = one media: neither the sidecar entry nor the old-form file travels.
+        XCTAssertEqual(Set(bundle.files.map { $0.descriptor.role }), [.primary, .metadata])
+        XCTAssertEqual(bundle.manifest.files.count, 2)
         XCTAssertNotNil(RecordingSyncMetadata.readSyncID(for: recording))
     }
 
@@ -656,7 +657,17 @@ final class CloudSyncTests: XCTestCase {
             .appendingPathComponent("\(renamedBase)_Attach_photo.heic")
         XCTAssertTrue(FileManager.default.fileExists(atPath: remotePrimary.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: remoteMetadata.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: remoteAttachment.path))
+        // An old device's attachment file becomes a note of its own at once.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: remoteAttachment.path))
+        let photos = try FileManager.default.contentsOfDirectory(atPath: FileStore.recordingsDirectory().path)
+            .filter { $0.hasSuffix(".heic") }
+        XCTAssertEqual(photos.count, 1, "\(photos)")
+        let photoSidecar = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: FileStore.metadataURL(
+            forRecordingURL: FileStore.recordingsDirectory().appendingPathComponent(photos[0])))) as? [String: Any])
+        let splitFrom = try XCTUnwrap(photoSidecar[AttachmentSplitMigration.splitFromKey] as? [String: Any])
+        XCTAssertEqual(splitFrom["parentSidecar"] as? String, "\(renamedBase).meta.json")
+        XCTAssertEqual(try Data(contentsOf: FileStore.recordingsDirectory().appendingPathComponent(photos[0])),
+                       Data("image".utf8))
 
         let installedData = try Data(contentsOf: remoteMetadata)
         let installed = try XCTUnwrap(

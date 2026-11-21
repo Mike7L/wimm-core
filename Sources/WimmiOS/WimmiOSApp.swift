@@ -187,6 +187,9 @@ class AppState: ObservableObject, ProcessingPerformer {
         QuickRecord.register { [weak self] in await self?.startRecordingFromShortcut() }
         
         Task {
+            // One note = one media: `{base}_Attach_*` files an older build
+            // kept become notes of their own before the list or sync sees them.
+            await Self.splitOldAttachFiles()
             // Local notes must be visible even while CloudKit is offline or
             // reconciling thousands of remote records after an update.
             await loadRecordings()
@@ -202,6 +205,23 @@ class AppState: ObservableObject, ProcessingPerformer {
         }
     }
     
+    /// One directory listing when there is nothing to do; otherwise the same
+    /// split as `wimm-cli notes split-attachments`, with its backup folder.
+    private static func splitOldAttachFiles() async {
+        await Task.detached(priority: .utility) {
+            let library = StoragePaths.baseDirectory()
+            guard AttachFileSplit.hasFiles(library: library) else { return }
+            let stamp = ISO8601.string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            let backup = library.appendingPathComponent("repair-backups/split-attach-files-\(stamp)", isDirectory: true)
+            do {
+                let report = try AttachFileSplit.run(apply: true, backupDirectory: backup, library: library)
+                log("[AttachFileSplit] \(report.byAction), failed: \(report.failed)")
+            } catch {
+                log("[AttachFileSplit] failed: \(error.localizedDescription)")
+            }
+        }.value
+    }
+
     private func setupRemoteCommands() {
         let cc = MPRemoteCommandCenter.shared()
         cc.togglePlayPauseCommand.isEnabled = true

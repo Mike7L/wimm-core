@@ -575,6 +575,7 @@ public actor CloudRecordingSyncService {
         }
 
         var primaryURL: URL? = nameMap[primary.fileName].map { directory.appendingPathComponent($0) }
+        var attachments: [URL] = []
         for file in remote.files {
             guard let localName = nameMap[file.descriptor.fileName] else { continue }
             let destination = directory.appendingPathComponent(localName)
@@ -612,6 +613,8 @@ public actor CloudRecordingSyncService {
             )
             if file.descriptor.role == .primary {
                 primaryURL = destination
+            } else if file.descriptor.role == .attachment {
+                attachments.append(destination)
             }
         }
 
@@ -630,6 +633,11 @@ public actor CloudRecordingSyncService {
             sidecar: FileStore.metadataURL(forRecordingURL: primaryURL),
             library: directory.deletingLastPathComponent()
         )
+        // The other old form: files the other device bundled as the note's
+        // attachments. Each becomes a note of its own here (or goes, as a
+        // byte-identical copy of a file the note keeps).
+        AttachFileSplit.splitInstalled(attachments, primary: primaryURL,
+                                       library: directory.deletingLastPathComponent())
         return primaryURL
     }
 
@@ -733,7 +741,8 @@ public actor CloudRecordingSyncService {
         case .metadata:
             return "\(localBase).meta.json"
         case .attachment:
-            return "\(localBase)_Attach_\(name)"
+            // Installed under the old name for a moment: `install` splits it at once.
+            return "\(localBase)\(AttachFileSplit.marker)\(name)"
         case .screenshot:
             return "\(localBase)_screen_\(name)"
         case .mini, .other:

@@ -64,11 +64,16 @@ final class SecretaryContextTests: XCTestCase {
         XCTAssertEqual((next["sources"] as? [[String: Any]])?.count, 15)
         XCTAssertNil(next["next_offset"])
     }
-    func testAttachmentNamesResolveThroughTheExistingSidecarNamingRule() throws {
-        var row = source(1); row["path"] = "../recordings/note.meta.json"
+    /// One note = one media: an old `{base}_Attach_*` name finds its row only
+    /// where the registry recorded it (`note_file`), never by folding the name
+    /// into the note beside it.
+    func testOldFormNamesResolveOnlyWhereTheRegistryNamesThem() throws {
+        var row = source(1); row["path"] = "../recordings/note.meta.json"; row["note_file"] = "note_Attach_0.heic"
         try write([row])
-        let result = try decode(SecretaryContext.registry(document: document, references: ["note_Attach_0.heic"]))
-        XCTAssertEqual(result["matched"] as? Int, 1)
+        let named = try decode(SecretaryContext.registry(document: document, references: ["note_Attach_0.heic"]))
+        XCTAssertEqual(named["matched"] as? Int, 1)
+        let other = try decode(SecretaryContext.registry(document: document, references: ["note_Attach_1.heic"]))
+        XCTAssertEqual(other["matched"] as? Int, 0)
     }
     func testDocumentOutlineHasABoundedSizeAndReportsOmissions() throws {
         try write([source(1)])

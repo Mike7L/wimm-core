@@ -24,7 +24,7 @@ public enum LostMediaToText {
     /// A sidecar without its media that is not converted, and why.
     public struct Skipped: Sendable, Equatable {
         public enum Reason: String, Sendable, CaseIterable {
-            /// `{base}_Attach_*` files exist: the one-note-one-media split owns it.
+            /// Old-form attachment files exist (`AttachFileSplit`): the split owns it.
             case attachSession = "attach-session"
             /// Only `{base}_micro`/`_mini` audio survives: its audio exists.
             case derivedAudioOnly = "derived-audio-only"
@@ -93,7 +93,7 @@ public enum LostMediaToText {
             let body = text(of: url, sidecar: sidecar)
             let words = body.map(wordCount) ?? 0
             func skip(_ reason: Skipped.Reason) { report.skipped.append(Skipped(base: base, reason: reason, words: words)) }
-            if session.contains(where: { $0.hasPrefix(base + "_Attach_") }) { skip(.attachSession); continue }
+            if session.contains(where: { AttachFileSplit.belongs($0, to: base) }) { skip(.attachSession); continue }
             if session.contains(where: { FileStore.isDerivedAudioFile(recordings.appendingPathComponent($0)) }) {
                 skip(.derivedAudioOnly); continue
             }

@@ -762,7 +762,7 @@ public enum AttachmentSplitMigration {
         return RecordingIdentity(id: id, createdAt: date)
     }
 
-    private static func childURL(parentSidecar: String, attachmentID: String, date: Date,
+    static func childURL(parentSidecar: String, attachmentID: String, date: Date,
                                  extension ext: String, in directory: URL) -> URL {
         let probe = directory.appendingPathComponent("Wimm_probe")
         let identity = RecordingIdentity(id: childIdentity(parentSidecar: parentSidecar, attachmentID: attachmentID,
@@ -787,7 +787,7 @@ public enum AttachmentSplitMigration {
         return directory.appendingPathComponent(identity.fileName(extension: ext.lowercased(), idLength: 32))
     }
 
-    private static func backUpFiles(_ files: [URL], to directory: URL) throws {
+    static func backUpFiles(_ files: [URL], to directory: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         for file in files where fm.fileExists(atPath: file.path) {

@@ -12,7 +12,7 @@ public enum NoteOCRStore {
         await saveOCR(for: file, text: text, provider: provider, model: model, startedAt: startedAt,
                       metadataRepository: metadataRepository)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !FileStore.isAudioFile(file), !FileStore.isAttachmentFile(file) else { return }
+        guard !trimmed.isEmpty, !FileStore.isAudioFile(file) else { return }
         let words = trimmed.split(whereSeparator: \.isWhitespace).count
         recordRunSuccess(
             file: file, provider: provider, model: model,

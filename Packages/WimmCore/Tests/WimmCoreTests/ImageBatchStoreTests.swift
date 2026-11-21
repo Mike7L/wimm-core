@@ -14,8 +14,8 @@ final class ImageBatchStoreTests: XCTestCase {
             $0["ocr"] = ["text":"Earlier screenshot OCR"]
             $0["syncId"] = "KEEP"; $0["noteCard"] = ["title":"KEEP"]; return true
         }
-        let ta = LibraryImageInventory.Target(note: note.path, image: a.path, kind: .screenshot, attachmentID: nil)
-        let tb = LibraryImageInventory.Target(note: note.path, image: b.path, kind: .screenshot, attachmentID: nil)
+        let ta = LibraryImageInventory.Target(note: note.path, image: a.path, kind: .screenshot)
+        let tb = LibraryImageInventory.Target(note: note.path, image: b.path, kind: .screenshot)
         XCTAssertEqual(try ImageBatchStore.apply([(ta,record(a,"First screen")),(tb,record(b,"Third screen"))], to: note),2)
         var meta = try read(note), ocr = try XCTUnwrap(meta["ocr"] as? [String:Any])
         XCTAssertEqual((meta["transcription"] as? [String:Any])?["transcript"] as? String,"Original voice")
@@ -29,22 +29,6 @@ final class ImageBatchStoreTests: XCTestCase {
         meta = try read(note); ocr = try XCTUnwrap(meta["ocr"] as? [String:Any])
         XCTAssertTrue((ocr["text"] as? String ?? "").contains("Third screen"))
     }
-    /// One note = one media: an `_Attach_` image's text never goes into its
-    /// parent's sidecar; it waits for `notes split-attachments`.
-    func testAttachmentImageIsSkippedAndParentSidecarUntouched() throws {
-        let folder = try fixture(), note = folder.appendingPathComponent("note.txt")
-        let image = folder.appendingPathComponent("note_Attach_photo.png")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try Data("User text".utf8).write(to: note)
-        try Data().write(to: image)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) { $0["custom"] = 42; return true }
-        let before = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: note))
-        let target = LibraryImageInventory.Target(note: note.path, image: image.path, kind: .attachment, attachmentID: UUID())
-        XCTAssertEqual(try ImageBatchStore.apply([(target, record(image, "New OCR"))], to: note), 0)
-        XCTAssertEqual(try Data(contentsOf: FileStore.metadataURL(forRecordingURL: note)), before)
-        XCTAssertNil(try read(note)["attachments"])
-        XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), "User text")
-    }
     func testStandaloneArchivesOldRunAndDoesNotBorrowConfidence() throws {
         let folder = try fixture(), note = folder.appendingPathComponent("photo.png")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -53,7 +37,7 @@ final class ImageBatchStoreTests: XCTestCase {
             $0["transcription"] = ["transcript":"Old image OCR","confidence":0.9,"quality":["old":true],"provider":"gemini","custom":"KEEP"]
             $0["ocr"] = ["text":"Old image OCR"]; $0["refinedText"] = "User refinement"; return true
         }
-        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone,attachmentID:nil)
+        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone)
         _ = try ImageBatchStore.apply([(target,record(note,"New image OCR"))],to:note)
         let meta = try read(note), transcription = try XCTUnwrap(meta["transcription"] as? [String:Any])
         XCTAssertEqual(transcription["transcript"] as? String,"New image OCR")
@@ -62,7 +46,7 @@ final class ImageBatchStoreTests: XCTestCase {
         XCTAssertEqual(meta["refinedText"] as? String,"User refinement")
         XCTAssertTrue(((transcription["previousRuns"] as? [[String:Any]]) ?? []).contains { $0["transcript"] as? String == "Old image OCR" })
     }
-    func testInventoryIncludesScreenGapsAndLegacyAttachments() async throws {
+    func testInventoryIncludesScreenGapsAndNoOldFormAttachments() async throws {
         let dir = FileStore.recordingsDirectory(), token = "TEST-"+UUID().uuidString
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
         let names = [token+".m4a",token+"_screen1.png",token+"_screen3.heic",token+"_Attach_photo.jpg"]
@@ -70,16 +54,18 @@ final class ImageBatchStoreTests: XCTestCase {
         defer { for file in files { try? FileManager.default.removeItem(at:file) } }
         for file in files { try Data().write(to:file) }
         let inventory = await LibraryImageInventory.scan(), own = inventory.targets.filter { $0.note.map { URL(fileURLWithPath:$0).lastPathComponent == files[0].lastPathComponent } ?? false }
-        XCTAssertEqual(Set(own.map(\.image)),Set(files.dropFirst().map { $0.resolvingSymlinksInPath().path }), "Actual owned fixture targets: \(inventory.targets.filter { $0.image.contains(token) })")
+        XCTAssertEqual(Set(own.map(\.image)),Set(files.dropFirst().dropLast().map { $0.resolvingSymlinksInPath().path }), "Actual owned fixture targets: \(inventory.targets.filter { $0.image.contains(token) })")
         XCTAssertEqual(own.filter { $0.kind == .screenshot }.count,2)
-        XCTAssertEqual(own.filter { $0.kind == .attachment }.count,1)
+        // One note = one media: the old-form file belongs to no note beside it.
+        let attach = files[3].resolvingSymlinksInPath().path
+        XCTAssertFalse(own.contains { $0.image == attach })
     }
     func testStandaloneCannotOverwriteAudio() throws {
         let folder = try fixture(), note = folder.appendingPathComponent("voice.m4a")
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data().write(to: note)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) { $0["transcription"] = ["transcript":"Voice stays"]; return true }
-        let target = LibraryImageInventory.Target(note: note.path, image: note.path, kind: .standalone, attachmentID: nil)
+        let target = LibraryImageInventory.Target(note: note.path, image: note.path, kind: .standalone)
         XCTAssertThrowsError(try ImageBatchStore.apply([(target,record(note,"Wrong image text"))],to:note))
         XCTAssertEqual((try read(note)["transcription"] as? [String:Any])?["transcript"] as? String,"Voice stays")
     }
@@ -95,7 +81,7 @@ final class ImageBatchStoreTests: XCTestCase {
         try Data("image fixture".utf8).write(to:note)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL:note)) { $0["custom"] = "KEEP"; $0["ocr"] = ["text":"Old OCR"]; return true }
         let original = try Data(contentsOf:FileStore.metadataURL(forRecordingURL:note))
-        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone,attachmentID:nil)
+        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone)
         let inventory = LibraryImageInventory.Inventory(targets:[target],notes:1,excludedPreviews:0,missingAttachments:0)
         try JSONEncoder().encode(inventory).write(to:run.appendingPathComponent("manifest.json"))
         var result = ImageBatchRecord(source:note.path,sourceSHA256:try ImageBatchRecord.hash(note),engine:"vision")
@@ -124,7 +110,7 @@ final class ImageBatchStoreTests: XCTestCase {
             $0["transcription"] = ["transcript":"Only surviving voice transcript","provider":"gemini"]
             $0["ocr"] = ["source":"screenshot","text":"Previous screen text"]; return true
         }
-        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone,attachmentID:nil)
+        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone)
         _ = try ImageBatchStore.apply([(target,record(note,"New screen OCR"))],to:note)
         let meta = try read(note)
         XCTAssertEqual((meta["transcription"] as? [String:Any])?["transcript"] as? String,"Only surviving voice transcript")
@@ -135,7 +121,7 @@ final class ImageBatchStoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at:folder) }
         try Data().write(to:note)
         try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:note)) { $0["transcription"] = ["transcript":"User edited body"]; return true }
-        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone,attachmentID:nil)
+        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone)
         _ = try ImageBatchStore.apply([(target,record(note,"New OCR"))],to:note)
         XCTAssertEqual((try read(note)["transcription"] as? [String:Any])?["transcript"] as? String,"User edited body")
     }

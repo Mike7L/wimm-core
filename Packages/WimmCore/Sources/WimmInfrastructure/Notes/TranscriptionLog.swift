@@ -37,13 +37,6 @@ public func recordRunSuccess(
     confidence: Float? = nil,
     timedWords: [SpeakerTurns.Word] = []
 ) {
-    // An `_Attach_` file has no sidecar of its own: `FileStore.metadataURL`
-    // strips the suffix and resolves to the *parent* note's sidecar, so writing
-    // here would replace the note's main transcript with the attachment's text.
-    // An attachment's transcript belongs on its `NoteAttachment.extractedText`,
-    // which TranscriptionModelHandler writes.
-    guard !FileStore.isAttachmentFile(file) else { return }
-
     let normalizedTranscript: String
     switch speechStatus {
     case .speech:

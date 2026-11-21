@@ -186,7 +186,7 @@ final class EveningPhotos {
         let directory = FileStore.recordingsDirectory()
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         return names.compactMap { name -> [String: Any]? in
-            guard name.hasPrefix("Wimm_"), !name.contains("_Attach_"), !name.hasSuffix(".json") else { return nil }
+            guard name.hasPrefix("Wimm_"), !name.hasSuffix(".json") else { return nil }
             let url = directory.appendingPathComponent(name)
             guard AttachmentType(fromExtension: url.pathExtension) == .image,
                   let date = FileStore.recordingDateFromFileName(url), interval.contains(date),

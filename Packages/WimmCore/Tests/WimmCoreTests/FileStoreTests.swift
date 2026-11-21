@@ -167,33 +167,21 @@ final class FileStoreTests: XCTestCase {
         XCTAssertEqual(urls[2].lastPathComponent, "Wimm_2026-02-10_23-43-41_screen3.heic")
     }
     
-    func testAllScreenshotURLs_findsAttachmentScreenshots() throws {
+    /// One note = one media: an old-form `{base}_Attach_*` file is neither the
+    /// note's screenshot nor a reader of the note's sidecar.
+    func testOldFormAttachFileIsNotPartOfTheNote() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
-        
+
         let recording = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.m4a")
-        let attach = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41_Attach_screenshot_FAF732E5-A318-4812-8BC1-0C483102C170.heic")
-        FileManager.default.createFile(atPath: attach.path, contents: Data("fake".utf8))
-        
-        let urls = FileStore.allScreenshotURLs(forRecordingURL: recording)
-        XCTAssertEqual(urls.count, 1)
-        XCTAssertTrue(urls.first!.lastPathComponent.contains("_Attach_screenshot_"))
-    }
-    
-    func testAllScreenshotURLs_prefersLegacyOverAttachment() throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        
-        let recording = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.m4a")
-        // Both legacy and attachment exist
-        let heic = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.heic")
         let attach = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41_Attach_screenshot_AAA.heic")
-        FileManager.default.createFile(atPath: heic.path, contents: Data("fake".utf8))
         FileManager.default.createFile(atPath: attach.path, contents: Data("fake".utf8))
-        
-        let urls = FileStore.allScreenshotURLs(forRecordingURL: recording)
-        XCTAssertEqual(urls.count, 1, "Should only return legacy, not attachment")
-        XCTAssertEqual(urls.first?.lastPathComponent, "Wimm_2026-02-10_23-43-41.heic")
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.meta.json").path,
+                                       contents: Data("{}".utf8))
+
+        XCTAssertTrue(FileStore.allScreenshotURLs(forRecordingURL: recording).isEmpty)
+        XCTAssertEqual(FileStore.metadataURL(forRecordingURL: attach).lastPathComponent,
+                       "Wimm_2026-02-10_23-43-41_Attach_screenshot_AAA.meta.json")
     }
     
     func testAllScreenshotURLs_returnsEmptyWhenNoScreenshots() throws {

@@ -4,13 +4,15 @@ import WimmDomain
 import WimmInfrastructure
 
 /// `wimm-cli notes split-attachments`: one note = one media (2026-11-09),
-/// stage 2 of `docs/One_Note_One_Media_Decision_2026-11-09.md`. Dry-run by
-/// default; the dry run reads the library and writes only the JSON report
+/// stage 2 of `docs/One_Note_One_Media_Decision_2026-11-09.md`. Splits both
+/// old forms: sidecar `attachments` (`AttachmentSplitMigration`), then
+/// `{base}_Attach_*` files no sidecar names (`AttachFileSplit`). Dry-run by
+/// default; the dry run reads the library and writes only the JSON reports
 /// (outside the library unless `--report` says otherwise).
 struct NotesSplitAttachments: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "split-attachments",
-        abstract: "Turn every sidecar attachment into a note of its own (dry-run unless --apply)"
+        abstract: "Turn every attachment (sidecar entry or _Attach_ file) into a note of its own (dry-run unless --apply)"
     )
 
     @Flag(name: .long, help: "Move files and write sidecars. Without it nothing in the library changes.")
@@ -45,6 +47,10 @@ struct NotesSplitAttachments: AsyncParsableCommand {
             limit: limit
         )
         let result = try AttachmentSplitMigration.run(options)
+        // `--only`/`--limit` narrow the sidecar entries; the file form is small and runs whole.
+        let files = only.isEmpty && limit == nil
+            ? try AttachFileSplit.run(apply: apply, backupDirectory: backup, library: library)
+            : nil
 
         let reportURL: URL
         if let report {
@@ -59,6 +65,8 @@ struct NotesSplitAttachments: AsyncParsableCommand {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(result).write(to: reportURL, options: .atomic)
+        let filesReportURL = reportURL.deletingPathExtension().appendingPathExtension("files.json")
+        if let files { try encoder.encode(files).write(to: filesReportURL, options: .atomic) }
 
         let t = result.totals
         print(apply ? "APPLIED to \(library.path)" : "DRY RUN (nothing changed) on \(library.path)")
@@ -73,9 +81,17 @@ struct NotesSplitAttachments: AsyncParsableCommand {
             print("\(title): \(line.isEmpty ? "-" : line)")
         }
         print("_micro moved: \(t.microMoved)")
+        if let files {
+            let line = files.byAction.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+            print("_Attach_ files: \(files.items.count) (\(line.isEmpty ? "-" : line)); failed: \(files.failed)")
+            for item in files.items where item.error != nil || item.action == "left" {
+                print("  \(item.action) \(item.file): \(item.error ?? item.reason ?? "")")
+            }
+        }
         print("Report: \(reportURL.path)")
+        if files != nil { print("Files report: \(filesReportURL.path)") }
         if let backup { print("Backups: \(backup.path)") }
-        if t.parentsFailed > 0 { throw ExitCode.failure }
+        if t.parentsFailed > 0 || (files?.failed ?? 0) > 0 { throw ExitCode.failure }
     }
 
     private static func stamp() -> String {

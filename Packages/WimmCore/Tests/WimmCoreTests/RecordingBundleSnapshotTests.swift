@@ -53,12 +53,6 @@ final class RecordingBundleSnapshotTests: XCTestCase {
             listings += 1
         }
         for url in FileStore.allScreenshotURLs(forRecordingURL: recording) { append(url, .screenshot) }
-        listings += 1
-        let prefix = recording.deletingPathExtension().lastPathComponent + "_Attach_"
-        for url in try FileManager.default.contentsOfDirectory(at: recording.deletingLastPathComponent(), includingPropertiesForKeys: nil)
-            where url.lastPathComponent.hasPrefix(prefix) {
-            append(url, .attachment)
-        }
         return try members.map { url, role in
             let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
             return RecordingBundleFile(role: role, relativePath: FileStore.relativePath(for: url), fileName: url.lastPathComponent,
@@ -103,21 +97,12 @@ final class RecordingBundleSnapshotTests: XCTestCase {
             XCTAssertNil(inspected.error)
             XCTAssertEqual(inspected.fileCount, expected.count)
             XCTAssertEqual(inspected.totalBytes, expected.reduce(UInt64(0)) { $0 + $1.byteSize })
+            // One note = one media: old-form `_Attach_` files are never bundled.
+            XCTAssertFalse(bundle.manifest.files.contains { $0.role == .attachment || $0.fileName.contains("_Attach_") },
+                           primary.lastPathComponent)
         }
         XCTAssertEqual(snapshot.directoryEnumerationCount, 1)
         XCTAssertThrowsError(try builder.build(for: recordings.appendingPathComponent("orphan_micro.m4a"), assignSyncID: true))
-    }
-
-    func testBrokenMainScreenshotSymlinkStillUsesAttachFallback() throws {
-        let primary = try touch("broken.txt")
-        try identify(primary)
-        try FileManager.default.createSymbolicLink(atPath: recordings.appendingPathComponent("broken.heic").path,
-                                                  withDestinationPath: recordings.appendingPathComponent("missing.heic").path)
-        let attachment = try touch("broken_Attach_screenshot_A.heic")
-        let bundle = try builder.build(for: primary, assignSyncID: false)
-        XCTAssertTrue(bundle.files.contains { $0.url == attachment && $0.descriptor.role == .screenshot })
-        var count = 0
-        XCTAssertEqual(Set(bundle.manifest.files), Set(try legacyFiles(for: primary, listings: &count)))
     }
 
     func testRefreshesAfterAddRemoveRenameAndSidecarChanges() throws {
@@ -130,18 +115,18 @@ final class RecordingBundleSnapshotTests: XCTestCase {
         _ = try builder.build(for: primary, assignSyncID: true, directorySnapshot: snapshot)
         XCTAssertEqual(try Data(contentsOf: sidecar), sidecarData) // no sync timestamp rewrite
         XCTAssertEqual(snapshot.directoryEnumerationCount, 1)
-        let newAttachment = try touch("live_Attach_new.txt")
+        let newMain = try touch("live.heic")
         let newScreen = try touch("live_screen1.heic")
         let added = try builder.build(for: primary, assignSyncID: true, directorySnapshot: snapshot)
         XCTAssertEqual(added.files.count, initial.files.count + 2)
-        XCTAssertTrue(added.files.contains { $0.url == newAttachment })
+        XCTAssertTrue(added.files.contains { $0.url == newMain && $0.descriptor.role == .screenshot })
         XCTAssertTrue(added.files.contains { $0.url == newScreen && $0.descriptor.role == .screenshot })
-        try FileManager.default.removeItem(at: newAttachment)
-        let renamed = recordings.appendingPathComponent("live_Attach_renamed.heic")
+        try FileManager.default.removeItem(at: newMain)
+        let renamed = recordings.appendingPathComponent("live.heic")
         try FileManager.default.moveItem(at: newScreen, to: renamed)
         let changed = try builder.build(for: primary, assignSyncID: false, directorySnapshot: snapshot)
-        XCTAssertFalse(changed.files.contains { $0.url == newAttachment || $0.url == newScreen })
-        XCTAssertTrue(changed.files.contains { $0.url == renamed && $0.descriptor.role == .attachment })
+        XCTAssertFalse(changed.files.contains { $0.url == newScreen })
+        XCTAssertTrue(changed.files.contains { $0.url == renamed && $0.descriptor.role == .screenshot })
         // Sidecar `attachments` is split on sync install, never bundled from.
         let external = base.appendingPathComponent("external.txt")
         try Data("new external attachment".utf8).write(to: external)
@@ -156,11 +141,11 @@ final class RecordingBundleSnapshotTests: XCTestCase {
         var attempts = 0
         let names: Set<String> = try snapshot.withCurrentIndex(in: recordings) { index in
             attempts += 1
-            if attempts == 1 { try touch("arrived_Attach_file.txt") }
+            if attempts == 1 { try touch("arrived_file.txt") }
             return Set((index.fileURLs(in: recordings) ?? []).map(\.lastPathComponent))
         }
         XCTAssertEqual(attempts, 2)
-        XCTAssertTrue(names.contains("arrived_Attach_file.txt"))
+        XCTAssertTrue(names.contains("arrived_file.txt"))
         XCTAssertEqual(snapshot.directoryEnumerationCount, 2)
         XCTAssertThrowsError(try snapshot.withCurrentIndex(in: recordings) { _ in
             try touch("churn-\(UUID().uuidString).txt")
@@ -168,7 +153,7 @@ final class RecordingBundleSnapshotTests: XCTestCase {
     }
 
     func testBackfillKeepsPrimaryAnchorsAndQueuesPreparedBatch() async throws {
-        for name in ["document.pdf", "document.heic", "standalone.heic", "audio.m4a", "audio_micro.m4a", "orphan_mini.m4a", "audio_Attach_clip.txt"] { try touch(name) }
+        for name in ["document.pdf", "document.heic", "standalone.heic", "audio.m4a", "audio_micro.m4a", "orphan_mini.m4a"] { try touch(name) }
         let state = SyncStateStore(stateURL: base.appendingPathComponent("ledger.json"))
         let service = RecordingSyncBackfillService(builder: builder, stateStore: state)
         let snapshot = RecordingBundleDirectorySnapshot()
@@ -205,7 +190,7 @@ final class RecordingBundleSnapshotTests: XCTestCase {
         var primaries: [URL] = []
         for i in 0..<200 {
             let primary = try touch(String(format: "Wimm_2026-05-31_10-00-00_%03d.txt", i))
-            try touch(primary.deletingPathExtension().lastPathComponent + "_Attach_clip.txt")
+            try touch(primary.deletingPathExtension().lastPathComponent + "_screen1.heic")
             try identify(primary)
             primaries.append(primary)
         }

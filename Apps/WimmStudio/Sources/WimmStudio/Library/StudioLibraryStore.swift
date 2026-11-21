@@ -69,8 +69,7 @@ actor StudioLibraryStore {
             }
         }
         func metadata(_ file: URL) -> URL {
-            var base = file.deletingPathExtension().lastPathComponent
-            if let range = base.range(of: "_Attach_") { base = String(base[..<range.lowerBound]) }
+            let base = file.deletingPathExtension().lastPathComponent
             let primary = file.deletingLastPathComponent().appendingPathComponent(base + ".meta.json")
             let legacy = file.deletingLastPathComponent().appendingPathComponent(base + ".metadata.json")
             return stamps[primary.path] != nil || stamps[legacy.path] == nil ? primary : legacy

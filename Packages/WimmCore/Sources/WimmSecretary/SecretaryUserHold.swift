@@ -78,7 +78,7 @@ public enum SecretaryUserHold {
         for file in files {
             let name = (file as NSString).lastPathComponent
             let stem = (name as NSString).deletingPathExtension
-            guard name == file, !stem.isEmpty, !stem.contains("_Attach_") else { report.ambiguous.append(file); continue }
+            guard name == file, !stem.isEmpty else { report.ambiguous.append(file); continue }
             let rows = rowsBySidecar[stem] ?? []
             guard !rows.isEmpty else { report.notInRegistry.append(name); continue }
             guard rows.count == 1, let row = rows.first, let source = row["source_id"] as? String,

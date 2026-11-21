@@ -295,12 +295,10 @@ final class TranscriptionLogTests: XCTestCase {
         XCTAssertEqual(storedTranscript(for: file), "second, better pass")
     }
 
-    /// An `_Attach_` file resolves to its parent's sidecar, so transcribing an
-    /// audio attachment used to overwrite the note's main transcript with the
-    /// attachment's text (and a failed attachment marked the note failed).
-    /// Found 2026-10-05 via RealNotesPipelineRegressionTests, which had been
-    /// red since it was written.
-    func testAttachmentTranscriptionDoesNotTouchParentTranscript() throws {
+    /// One note = one media: an old-form `{base}_Attach_*` file has its own
+    /// sidecar, so its run or failure never lands on the note beside it
+    /// (2026-10-05: it used to overwrite that note's transcript).
+    func testOldFormAttachFileNeverTouchesTheNoteBesideIt() throws {
         let note = tempDir.appendingPathComponent("Wimm_2026-02-09_15-51-51.m4a")
         let attachment = tempDir.appendingPathComponent("Wimm_2026-02-09_15-51-51_Attach_voice.opus")
         try Data().write(to: note)
@@ -320,6 +318,7 @@ final class TranscriptionLogTests: XCTestCase {
 
         XCTAssertEqual(storedTranscript(for: note), "main note text")
         XCTAssertNil(storedMetadata(for: note)["transcriptionFailure"])
+        XCTAssertEqual(storedTranscript(for: attachment), "attachment text")
     }
 
     func testRunSuccessPersistsAndArchivesConfidenceAndQuality() throws {

@@ -8,11 +8,6 @@ import WimmDomain
 public struct RecordingsDirectoryIndex: Sendable {
     private struct DirectoryEntry: Sendable {
         let filenames: Set<String>
-        /// Session base name → first (lexicographically) HUD attach-screenshot
-        /// filename ("{base}_Attach_screenshot_{UUID}.heic").
-        let firstAttachScreenshotByBase: [String: String]
-        let attachmentsByBase: [String: [String]]
-        let screenshotAttachmentsByBase: [String: [String]]
     }
 
     private let entries: [String: DirectoryEntry]
@@ -34,33 +29,7 @@ public struct RecordingsDirectoryIndex: Sendable {
         for (dir, names) in directoryFilenames {
             let standardizedPath = dir.standardizedFileURL.path
             guard entries[standardizedPath] == nil else { continue }
-            var attachmentsByBase: [String: [String]] = [:]
-            var screenshotsByBase: [String: [String]] = [:]
-            for name in names {
-                guard let range = name.range(of: "_Attach_") else { continue }
-                let base = String(name[..<range.lowerBound])
-                attachmentsByBase[base, default: []].append(name)
-                if name.hasPrefix(base + "_Attach_screenshot_"), name.lowercased().hasSuffix(".heic") {
-                    screenshotsByBase[base, default: []].append(name)
-                }
-            }
-
-            var attachByBase: [String: String] = [:]
-            for name in names where name.lowercased().hasSuffix(".heic") {
-                guard let range = name.range(of: "_Attach_screenshot_") else { continue }
-                let base = String(name[..<range.lowerBound])
-                if let existing = attachByBase[base] {
-                    if name < existing { attachByBase[base] = name }
-                } else {
-                    attachByBase[base] = name
-                }
-            }
-            entries[standardizedPath] = DirectoryEntry(
-                filenames: Set(names),
-                firstAttachScreenshotByBase: attachByBase,
-                attachmentsByBase: attachmentsByBase,
-                screenshotAttachmentsByBase: screenshotsByBase
-            )
+            entries[standardizedPath] = DirectoryEntry(filenames: Set(names))
         }
         self.entries = entries
     }
@@ -69,21 +38,12 @@ public struct RecordingsDirectoryIndex: Sendable {
         entries[directory.standardizedFileURL.path]?.filenames.map { directory.appendingPathComponent($0) }
     }
 
-    public func attachmentURLs(forRecordingURL recording: URL) -> [URL] {
-        let dir = recording.deletingLastPathComponent()
-        let base = recording.deletingPathExtension().lastPathComponent
-        return (entries[dir.standardizedFileURL.path]?.attachmentsByBase[base] ?? [])
-            .map { dir.appendingPathComponent($0) }
-    }
-
+    /// `FileStore.allScreenshotURLs` for a directory this index covers (it
+    /// still asks the disk: case-insensitive names and broken symlinks behave
+    /// as there).
     public func allScreenshotURLs(forRecordingURL recording: URL) -> [URL] {
-        let dir = recording.deletingLastPathComponent()
-        guard let entry = entries[dir.standardizedFileURL.path] else { return [] }
-        let base = recording.deletingPathExtension().lastPathComponent
-        return FileStore.allScreenshotURLs(
-            forRecordingURL: recording,
-            attachmentScreenshotFilenames: entry.screenshotAttachmentsByBase[base] ?? []
-        )
+        guard covers(directoryOf: recording) else { return [] }
+        return FileStore.allScreenshotURLs(forRecordingURL: recording)
     }
 
     /// Whether the index covers the directory containing `url`.
@@ -97,8 +57,7 @@ public struct RecordingsDirectoryIndex: Sendable {
     }
 
     /// Mirrors `FileStore.allScreenshotURLs(forRecordingURL:).first` semantics:
-    /// main "{base}.heic", else "{base}_screen1.heic", else the first sorted
-    /// HUD attach screenshot — without touching the filesystem.
+    /// main "{base}.heic", else "{base}_screen1.heic" — without touching the filesystem.
     public func firstScreenshotURL(forRecordingURL recording: URL) -> URL? {
         let dir = recording.deletingLastPathComponent()
         guard let entry = entries[dir.standardizedFileURL.path] else { return nil }
@@ -109,10 +68,6 @@ public struct RecordingsDirectoryIndex: Sendable {
 
         let firstScreen = "\(base)_screen1.heic"
         if entry.filenames.contains(firstScreen) { return dir.appendingPathComponent(firstScreen) }
-
-        if let attach = entry.firstAttachScreenshotByBase[base] {
-            return dir.appendingPathComponent(attach)
-        }
         return nil
     }
 }

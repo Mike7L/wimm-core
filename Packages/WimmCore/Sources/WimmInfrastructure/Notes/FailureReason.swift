@@ -5,9 +5,6 @@ import WimmDomain
 public enum CoreTranscriptionFailureReason: Sendable { case network, decoding, empty, cancelled, tooLarge, rateLimited, badStatus, permissionDenied, notSupported, temporaryUnavailable, privateMode, unknown }
 
 public func persistTranscriptionFailure(file: URL, reason: CoreTranscriptionFailureReason, underlying: Error?) {
-    // Same trap as recordRunSuccess: an `_Attach_` file resolves to its parent's
-    // sidecar, so a failed attachment would mark the whole note as failed.
-    guard !FileStore.isAttachmentFile(file) else { return }
     var meta: [String: Any] = [
         "transcriptionFailure": [
             "reason": String(describing: reason),

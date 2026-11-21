@@ -551,7 +551,7 @@ export function getActiveRecording(): ActiveRecordingInfo | null {
     if (!fs.existsSync(RECORDINGS_DIR)) return null;
     const entries = fs
       .readdirSync(RECORDINGS_DIR)
-      .filter((f) => f.endsWith('.meta.json') && !f.includes('_Attach_'))
+      .filter((f) => f.endsWith('.meta.json'))
       .map((f) => ({ f, key: fileStampKey(f) }))
       .filter((x) => x.key.length > 0)
       .sort((a, b) => b.key.localeCompare(a.key));
@@ -800,7 +800,7 @@ export function getLatestVoiceNote(): LatestVoiceNote | null {
     if (!fs.existsSync(RECORDINGS_DIR)) return null;
     const entries = fs
       .readdirSync(RECORDINGS_DIR)
-      .filter((f) => f.endsWith('.meta.json') && !f.includes('_Attach_'))
+      .filter((f) => f.endsWith('.meta.json'))
       .map((f) => ({ f, key: fileStampKey(f) }))
       .filter((x) => x.key.length > 0)
       .sort((a, b) => b.key.localeCompare(a.key));

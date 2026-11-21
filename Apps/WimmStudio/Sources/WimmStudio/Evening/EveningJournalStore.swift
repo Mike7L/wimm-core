@@ -26,7 +26,7 @@ enum EveningJournalStore {
         let interval = EveningJournal.interval(for: day)
         let key = EveningJournal.dateKey(day)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        let candidates = names.filter { $0.hasSuffix(".md") && $0.hasPrefix("Wimm_") && !$0.contains("_Attach_") }
+        let candidates = names.filter { $0.hasSuffix(".md") && $0.hasPrefix("Wimm_") }
             .map { directory.appendingPathComponent($0) }
             .filter { url in
                 guard let date = FileStore.recordingDateFromFileName(url) else { return false }

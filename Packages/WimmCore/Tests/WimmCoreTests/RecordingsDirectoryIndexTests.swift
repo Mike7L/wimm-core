@@ -51,24 +51,13 @@ final class RecordingsDirectoryIndexTests: XCTestCase {
         assertMatchesFileStore(recording("Wimm_2026-01-01_10-00-00.m4a"))
     }
 
-    func testAttachScreenshotFallbackPicksFirstSorted() throws {
+    /// One note = one media: an old-form `{base}_Attach_*` image is no
+    /// screenshot of the note beside it.
+    func testOldFormAttachFileIsNoScreenshot() throws {
         try touch("Wimm_2026-01-01_10-00-00.m4a")
-        try touch("Wimm_2026-01-01_10-00-00_Attach_screenshot_BBBB.heic")
         try touch("Wimm_2026-01-01_10-00-00_Attach_screenshot_AAAA.heic")
         assertMatchesFileStore(recording("Wimm_2026-01-01_10-00-00.m4a"))
-    }
-
-    func testAttachIgnoredWhenScreenExists() throws {
-        try touch("Wimm_2026-01-01_10-00-00.m4a")
-        try touch("Wimm_2026-01-01_10-00-00_screen1.heic")
-        try touch("Wimm_2026-01-01_10-00-00_Attach_screenshot_AAAA.heic")
-        assertMatchesFileStore(recording("Wimm_2026-01-01_10-00-00.m4a"))
-    }
-
-    func testAttachOfOtherSessionNotPickedUp() throws {
-        try touch("Wimm_2026-01-01_10-00-00.m4a")
-        try touch("Wimm_2026-01-01_11-11-11_Attach_screenshot_AAAA.heic")
-        assertMatchesFileStore(recording("Wimm_2026-01-01_10-00-00.m4a"))
+        XCTAssertTrue(FileStore.allScreenshotURLs(forRecordingURL: recording("Wimm_2026-01-01_10-00-00.m4a")).isEmpty)
     }
 
     func testTxtNoteWithoutSidecars() throws {

@@ -156,7 +156,6 @@ public actor RecordingSyncBackfillService {
         let supported = contents
             .filter { FileStore.isSupportedRecordingFile($0) }
             .filter { !FileStore.isDerivedAudioFile($0) }
-            .filter { !FileStore.isAttachmentFile($0) }
             .filter { (try? $0.resourceValues(forKeys: [.isHiddenKey]).isHidden) != true }
 
         // A PDF's rendered first page ("{base}.heic") and HUD screen grabs already travel

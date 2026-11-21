@@ -13,7 +13,6 @@ public protocol FileStoreProtocol {
     func resolveRelativePath(_ path: String) -> URL
     func ensureDirectoryExists() throws
     func isAudioFile(_ url: URL) -> Bool
-    func isAttachmentFile(_ url: URL) -> Bool
     func isSupportedRecordingFile(_ url: URL) -> Bool
 }
 
@@ -89,11 +88,6 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
         supportedAudioExtensions.contains(url.pathExtension.lowercased())
     }
     
-    public func isAttachmentFile(_ url: URL) -> Bool {
-        let base = url.deletingPathExtension().lastPathComponent
-        return base.contains("_Attach_")
-    }
-
     /// `_mini`/`_micro` are generated derived-audio tiers (see `miniURL`/`microURL`), never
     /// primary content. Every recordings/trash/sync listing must exclude them so they don't
     /// surface as phantom notes — use this instead of ad-hoc suffix checks.
@@ -141,12 +135,6 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
         }
     }
     
-    public func parentSessionID(forAttachment url: URL) -> String? {
-        let base = url.deletingPathExtension().lastPathComponent
-        guard let range = base.range(of: "_Attach_") else { return nil }
-        return String(base[..<range.lowerBound])
-    }
-
     public func isDocumentFile(_ url: URL) -> Bool {
         supportedDocumentExtensions.contains(url.pathExtension.lowercased())
     }
@@ -216,28 +204,9 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
         return recording.deletingLastPathComponent().appendingPathComponent("\(base).heic")
     }
     
+    /// `{base}.heic`, then `{base}_screen1…10.heic`.
     public func allScreenshotURLs(forRecordingURL recording: URL) -> [URL] {
-        screenshotURLs(for: recording, exists: { FileManager.default.fileExists(atPath: $0.path) }) {
-            let dir = recording.deletingLastPathComponent()
-            let prefix = recording.deletingPathExtension().lastPathComponent + "_Attach_screenshot_"
-            return ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
-                .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension.lowercased() == "heic" }
-        }
-    }
-
-    /// Reuse attachment screenshot names grouped by a batch directory listing.
-    /// Named main/screens still use fileExists, preserving case-insensitive
-    /// filesystems and broken-symlink behavior without enumerating the directory.
-    public func allScreenshotURLs(
-        forRecordingURL recording: URL,
-        attachmentScreenshotFilenames: [String]
-    ) -> [URL] {
-        screenshotURLs(for: recording, exists: { FileManager.default.fileExists(atPath: $0.path) }) {
-            attachmentScreenshotFilenames.map { recording.deletingLastPathComponent().appendingPathComponent($0) }
-        }
-    }
-
-    private func screenshotURLs(for recording: URL, exists: (URL) -> Bool, attachments: () -> [URL]) -> [URL] {
+        let exists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
         let base = recording.deletingPathExtension().lastPathComponent
         let dir = recording.deletingLastPathComponent()
         var urls: [URL] = []
@@ -248,9 +217,6 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
             guard exists(screenURL) else { break }
             urls.append(screenURL)
         }
-        if urls.isEmpty {
-            urls = attachments().sorted { $0.lastPathComponent < $1.lastPathComponent }
-        }
         return urls
     }
 
@@ -260,10 +226,7 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
     }
     
     public func metadataURL(forRecordingURL recording: URL) -> URL {
-        var base = recording.deletingPathExtension().lastPathComponent
-        if let range = base.range(of: "_Attach_") {
-            base = String(base[..<range.lowerBound])
-        }
+        let base = recording.deletingPathExtension().lastPathComponent
         let dir = recording.deletingLastPathComponent()
         let newURL = dir.appendingPathComponent("\(base).meta.json")
         let legacyURL = dir.appendingPathComponent("\(base).metadata.json")
@@ -323,28 +286,11 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
             return false
         }
     }
-
-    public func attachmentFileNameForClipboardText(
-        sessionID: String,
-        strategy: FileStore.AttachmentNamingStrategy,
-        uniqueSuffix: String
-    ) -> String {
-        let suffix = strategy == .timestamp
-            ? "Attach_\(uniqueSuffix)"
-            : "Attach_\(UUID().uuidString)"
-        return "\(sessionID)_\(suffix)_Text.txt"
-    }
-
 }
 
 // MARK: - Legacy Compatibility
 
 public enum FileStore {
-    public enum AttachmentNamingStrategy {
-        case timestamp
-        case uniqueUUID
-    }
-    
     public static func baseDirectory() -> URL { DefaultFileStore.shared.baseDirectory() }
     public static func recordingsDirectory() -> URL { DefaultFileStore.shared.recordingsDirectory() }
     public static func audioDirectory() -> URL { DefaultFileStore.shared.audioDirectory() }
@@ -360,8 +306,6 @@ public enum FileStore {
     public static var supportedAudioExtensions: Set<String> { DefaultFileStore.shared.supportedAudioExtensions }
 
     public static func isAudioFile(_ url: URL) -> Bool { DefaultFileStore.shared.isAudioFile(url) }
-    public static func isAttachmentFile(_ url: URL) -> Bool { DefaultFileStore.shared.isAttachmentFile(url) }
-    public static func parentSessionID(forAttachment url: URL) -> String? { DefaultFileStore.shared.parentSessionID(forAttachment: url) }
     public static func isDocumentFile(_ url: URL) -> Bool { DefaultFileStore.shared.isDocumentFile(url) }
     public static func isSupportedRecordingFile(_ url: URL) -> Bool { DefaultFileStore.shared.isSupportedRecordingFile(url) }
     public static func isDerivedAudioFile(_ url: URL) -> Bool { DefaultFileStore.shared.isDerivedAudioFile(url) }
@@ -400,9 +344,6 @@ public enum FileStore {
 
     public static func screenshotURL(forRecordingURL recording: URL) -> URL { DefaultFileStore.shared.screenshotURL(forRecordingURL: recording) }
     public static func allScreenshotURLs(forRecordingURL recording: URL) -> [URL] { DefaultFileStore.shared.allScreenshotURLs(forRecordingURL: recording) }
-    public static func allScreenshotURLs(forRecordingURL recording: URL, attachmentScreenshotFilenames: [String]) -> [URL] {
-        DefaultFileStore.shared.allScreenshotURLs(forRecordingURL: recording, attachmentScreenshotFilenames: attachmentScreenshotFilenames)
-    }
     public static func legacyPNGScreenshotURL(forRecordingURL recording: URL) -> URL { DefaultFileStore.shared.legacyPNGScreenshotURL(forRecordingURL: recording) }
     public static func metadataURL(forRecordingURL recording: URL) -> URL { DefaultFileStore.shared.metadataURL(forRecordingURL: recording) }
     public static func miniURL(forRecordingURL recording: URL) -> URL { DefaultFileStore.shared.miniURL(forRecordingURL: recording) }
@@ -431,13 +372,6 @@ public enum FileStore {
         DefaultFileStore.shared.trySetFileDates(url, created: created, modified: modified)
     }
 
-    public static func attachmentFileNameForClipboardText(
-        sessionID: String,
-        strategy: AttachmentNamingStrategy,
-        uniqueSuffix: String
-    ) -> String {
-        DefaultFileStore.shared.attachmentFileNameForClipboardText(sessionID: sessionID, strategy: strategy, uniqueSuffix: uniqueSuffix)
-    }
 
 }
 

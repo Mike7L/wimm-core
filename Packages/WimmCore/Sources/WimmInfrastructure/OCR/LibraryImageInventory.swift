@@ -5,13 +5,12 @@ import WimmDomain
 /// date, count, or minimum-size filter. Only active original image assets are used.
 public enum LibraryImageInventory {
     public struct Target: Codable, Sendable, Hashable {
-        public enum Kind: String, Codable, Sendable { case standalone, screenshot, attachment, orphan }
+        public enum Kind: String, Codable, Sendable { case standalone, screenshot, orphan }
         public let note: String?
         public let image: String
         public let kind: Kind
-        public let attachmentID: UUID?
-        public init(note: String?, image: String, kind: Kind, attachmentID: UUID? = nil) {
-            self.note = note; self.image = image; self.kind = kind; self.attachmentID = attachmentID
+        public init(note: String?, image: String, kind: Kind) {
+            self.note = note; self.image = image; self.kind = kind
         }
     }
 
@@ -19,12 +18,12 @@ public enum LibraryImageInventory {
     public static func targets(for note: URL) -> [Target] {
         guard FileManager.default.fileExists(atPath:note.path) else { return [] }
         var result: [Target] = [], seen = Set<String>()
-        func add(_ url: URL, _ kind: Target.Kind, _ id: UUID? = nil) {
+        func add(_ url: URL, _ kind: Target.Kind) {
             let source = url.standardizedFileURL.resolvingSymlinksInPath().path
             guard isImage(url), FileManager.default.fileExists(atPath: source), seen.insert(source).inserted else { return }
-            result.append(Target(note:note.path,image:source,kind:kind,attachmentID:id))
+            result.append(Target(note:note.path,image:source,kind:kind))
         }
-        if isImage(note) { add(note, FileStore.isAttachmentFile(note) ? .attachment : .standalone, FileStore.isAttachmentFile(note) ? note.stableUUID : nil) }
+        if isImage(note) { add(note, .standalone) }
         // The directory holds the whole library (~17k files) and this runs once
         // per note: a session base is always a name prefix, so reject by name
         // before building URLs or sorting.
@@ -32,8 +31,7 @@ public enum LibraryImageInventory {
         let names = DirectoryNames.list(directory)
         let siblings = names.filter { $0.hasPrefix(base) }.map { directory.appendingPathComponent($0) }
         for image in siblings.sorted(by: { $0.path < $1.path }) where sessionBase(image) == base {
-            if FileStore.isAttachmentFile(image) { add(image,.attachment,image.stableUUID) }
-            else if FileStore.isAudioFile(note) { add(image,.screenshot) }
+            if FileStore.isAudioFile(note) { add(image,.screenshot) }
         }
         return result
     }
@@ -89,22 +87,19 @@ public enum LibraryImageInventory {
             let related = groups[note.deletingLastPathComponent().standardizedFileURL.path]?[sessionBase(note)] ?? []
             activeNotes += 1
             var local = Set<URL>()
-            func add(_ image: URL, kind: Target.Kind, id: UUID? = nil) {
+            func add(_ image: URL, kind: Target.Kind) {
                 let image = image.standardizedFileURL.resolvingSymlinksInPath()
                 guard FileManager.default.fileExists(atPath: image.path) else {
-                    missing += 1; missingTargets.append(Target(note:note.path,image:image.path,kind:kind,attachmentID:id)); return
+                    missing += 1; missingTargets.append(Target(note:note.path,image:image.path,kind:kind)); return
                 }
                 guard local.insert(image).inserted else { return }
                 referenced.insert(image)
-                targets.insert(Target(note: note.path, image: image.path, kind: kind, attachmentID: id))
+                targets.insert(Target(note: note.path, image: image.path, kind: kind))
             }
-            if isImage(note) && !FileStore.isAttachmentFile(note) { add(note, kind: .standalone) }
-            if isImage(note) && FileStore.isAttachmentFile(note) { add(note, kind: .attachment, id: note.stableUUID) }
+            if isImage(note) { add(note, kind: .standalone) }
             for image in related {
                 if local.contains(image) { continue }
-                if image.lastPathComponent.contains("_Attach_") {
-                    add(image, kind: .attachment, id: image.stableUUID)
-                } else if FileStore.isAudioFile(note) {
+                if FileStore.isAudioFile(note) {
                     add(image, kind: .screenshot)
                 } else if image != note {
                     // The image next to a PDF/office note is its generated page preview.
@@ -117,7 +112,7 @@ public enum LibraryImageInventory {
         for image in physical.subtracting(referenced).subtracting(excluded) {
             // Keep an otherwise unowned image in the report, but never invent a note
             // or a parent sidecar for it when results are applied.
-            targets.insert(Target(note: nil, image: image.path, kind: .orphan, attachmentID: nil))
+            targets.insert(Target(note: nil, image: image.path, kind: .orphan))
         }
         return Inventory(targets: targets.sorted { ($0.note ?? "", $0.image) > ($1.note ?? "", $1.image) },
                          notes: activeNotes, excludedPreviews: previews, missingAttachments: missing, missingTargets: missingTargets)
@@ -131,7 +126,6 @@ public enum LibraryImageInventory {
     }
     static func sessionBase(_ url: URL) -> String {
         let stem = url.deletingPathExtension().lastPathComponent
-        if let range = stem.range(of: "_Attach_") { return String(stem[..<range.lowerBound]) }
         if let range = stem.range(of: "_screen", options: .backwards), !stem[range.upperBound...].isEmpty,
            stem[range.upperBound...].allSatisfy(\.isNumber) { return String(stem[..<range.lowerBound]) }
         return FileStore.strippingDerivedAudioSuffix(stem)

@@ -252,17 +252,6 @@ export function parsePersonalDocument(text: string): ParsedDocument {
       const allRecList = fs.readdirSync(WIMM_RECORDINGS_DIR);
       const recFiles = new Set(allRecList);
       const imgExts = ['.jpeg', '.jpg', '.png', '.webp', '.gif', '.heic'];
-      const attachImagesByStem = new Map<string, string[]>();
-      for (const fname of allRecList) {
-        const attachIdx = fname.indexOf('_Attach_');
-        if (attachIdx === -1) continue;
-        const ext = path.extname(fname).toLowerCase();
-        if (!imgExts.includes(ext)) continue;
-        const stem = fname.slice(0, attachIdx);
-        const list = attachImagesByStem.get(stem) || [];
-        list.push(fname);
-        attachImagesByStem.set(stem, list);
-      }
 
       for (const block of blocks) {
         if (block.kind.type !== 'body' || block.sources.length === 0) continue;
@@ -272,8 +261,6 @@ export function parsePersonalDocument(text: string): ParsedDocument {
           if (!refTarget) continue;
           let base = path.basename(decodeURIComponent(refTarget.split('#')[0]), '.meta.json');
           base = base.replace(/\.(m4a|mp3|wav|aac|txt|pdf|heic|png|jpe?g|webp|gif)$/i, '');
-          const attachPos = base.indexOf('_Attach_');
-          if (attachPos !== -1) base = base.slice(0, attachPos);
           if (!base) continue;
 
           for (const ext of imgExts) {
@@ -285,12 +272,6 @@ export function parsePersonalDocument(text: string): ParsedDocument {
                 path: path.join(WIMM_RECORDINGS_DIR, candidateName),
               });
             }
-          }
-          for (const attName of attachImagesByStem.get(base) || []) {
-            citedImages.push({
-              sourceId: sid,
-              path: path.join(WIMM_RECORDINGS_DIR, attName),
-            });
           }
         }
         if (citedImages.length > 0) {
@@ -662,10 +643,8 @@ function resolveSourceDetail(
         ? rawTranscript
         : fallbackText || rawTranscript;
 
-      // Find associated audio, images, and companion _Attach_ files
-      let stem = path.basename(metaPath, '.meta.json');
-      const attachSplit = stem.indexOf('_Attach_');
-      if (attachSplit !== -1) stem = stem.slice(0, attachSplit);
+      // Find the note's own audio and images (one note = one media)
+      const stem = path.basename(metaPath, '.meta.json');
 
       const dir = path.dirname(metaPath);
       const audioExts = ['.m4a', '.mp3', '.wav', '.aac'];
@@ -685,7 +664,7 @@ function resolveSourceDetail(
         }
       }
 
-      // 2. Direct images & companion _Attach_ images in dir
+      // 2. Direct images in dir
       const imagePaths: string[] = [];
       const hasPdf = fs.existsSync(path.join(dir, `${stem}.pdf`));
       for (const ext of imgExts) {
@@ -696,19 +675,6 @@ function resolveSourceDetail(
         }
       }
 
-      try {
-        const dirEntries = fs.readdirSync(dir);
-        for (const entry of dirEntries) {
-          if (!entry.startsWith(`${stem}_Attach_`)) continue;
-          const ext = path.extname(entry).toLowerCase();
-          const fullPath = path.join(dir, entry);
-          if (imgExts.includes(ext) && !imagePaths.includes(fullPath)) {
-            imagePaths.push(fullPath);
-          }
-        }
-      } catch {
-        // ignore
-      }
 
       // 3. Sidecar screenshotURL
       if (typeof meta.screenshotURL === 'string') {
@@ -820,9 +786,7 @@ function resolveSourceSummary(
   } catch {
     // date unknown
   }
-  let stem = path.basename(metaPath, '.meta.json');
-  const attach = stem.indexOf('_Attach_');
-  if (attach !== -1) stem = stem.slice(0, attach);
+  const stem = path.basename(metaPath, '.meta.json');
   const dir = path.dirname(metaPath);
   const has = (ext: string) => fs.existsSync(path.join(dir, `${stem}${ext}`));
   if (['.m4a', '.mp3', '.wav', '.aac'].some(has)) detail.mediaKind = 'audio';

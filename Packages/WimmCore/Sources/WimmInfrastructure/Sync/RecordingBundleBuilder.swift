@@ -87,7 +87,7 @@ public struct RecordingBundleBuilder: Sendable {
 
     private func isPrimaryRecording(_ url: URL) -> Bool {
         guard FileStore.isSupportedRecordingFile(url) else { return false }
-        return !FileStore.isDerivedAudioFile(url) && !FileStore.isAttachmentFile(url)
+        return !FileStore.isDerivedAudioFile(url)
     }
 
     private func collectBundleURLs(for recordingURL: URL, directoryIndex: RecordingsDirectoryIndex) -> [(url: URL, role: RecordingBundleFileRole)] {
@@ -110,17 +110,10 @@ public struct RecordingBundleBuilder: Sendable {
         for screenshot in directoryIndex.allScreenshotURLs(forRecordingURL: recordingURL) {
             append(screenshot, role: .screenshot)
         }
-        for attachment in attachmentURLs(for: recordingURL, directoryIndex: directoryIndex) {
-            append(attachment, role: .attachment)
-        }
+        // No `.attachment` files: one note = one media. The role stays in the
+        // enum because older devices still send it; `install` splits those.
 
         return result
-    }
-
-    private func attachmentURLs(for recordingURL: URL, directoryIndex: RecordingsDirectoryIndex) -> [URL] {
-        // Only `{base}_Attach_*` files by name: sidecar `attachments` is split
-        // into notes of their own when sync installs it.
-        directoryIndex.attachmentURLs(forRecordingURL: recordingURL)
     }
 
     private func makeFile(url: URL, role: RecordingBundleFileRole) throws -> LocalRecordingBundleFile {

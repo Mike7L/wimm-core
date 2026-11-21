@@ -15,7 +15,7 @@ struct PhotoLibrary: AsyncParsableCommand {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         }
         print("Active notes: \(inventory.notes); image references: \(inventory.targets.count); distinct files: \(Set(inventory.targets.map(\.image)).count)")
-        for kind in [LibraryImageInventory.Target.Kind.standalone, .screenshot, .attachment, .orphan] {
+        for kind in [LibraryImageInventory.Target.Kind.standalone, .screenshot, .orphan] {
             print("\(kind.rawValue): \(inventory.targets.filter { $0.kind == kind }.count)")
         }
         print("Generated previews excluded: \(inventory.excludedPreviews); missing image attachments: \(inventory.missingAttachments)")

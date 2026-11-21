@@ -92,7 +92,6 @@ public actor FileRepository: FileRepositoryProtocol {
         // 1. Identify the Session ID from the filename.
         //    Rules:
         //    - Standard: "Wimm_2024-01-21_12-00-00.m4a" -> "Wimm_2024-01-21_12-00-00"
-        //    - Attachment: "Wimm_2024-01-21_12-00-00_Attach_0.png" -> "Wimm_2024-01-21_12-00-00"
         //    - Screenshot: "Wimm_2024-01-21_12-00-00_screen1.heic" -> "Wimm_2024-01-21_12-00-00"
         //    - Legacy: "Wimm_2024-01-21_12-00-00_mini.m4a" -> "Wimm_2024-01-21_12-00-00"
         //    - Derived: "Wimm_2024-01-21_12-00-00_micro.m4a" -> "Wimm_2024-01-21_12-00-00"
@@ -159,16 +158,14 @@ public actor FileRepository: FileRepositoryProtocol {
             return primary
         }
         // Fallback anchor: the session really is just an image
-        // (standalone .heic/.png import) or only attachments.
+        // (standalone .heic/.png import).
         return group.first
     }
 
     static func canonicalSessionID(for url: URL) -> String {
         var base = url.deletingPathExtension().lastPathComponent
 
-        if let range = base.range(of: "_Attach_") {
-            base = String(base[..<range.lowerBound])
-        } else if let range = base.range(of: "_paste_") {
+        if let range = base.range(of: "_paste_") {
             // Clipboard text files should belong to the parent session, not become standalone notes.
             base = String(base[..<range.lowerBound])
         } else if let range = base.range(of: "_screen", options: .backwards) {

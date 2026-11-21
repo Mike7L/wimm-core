@@ -950,8 +950,7 @@ public actor LibraryRecallSource {
     /// already in hand instead of one or two `fileExists` per note.
     static func sidecarPath(forRecordingPath path: String, listing: [String: Date]) -> String {
         let ns = path as NSString
-        var base = (ns.lastPathComponent as NSString).deletingPathExtension
-        if let range = base.range(of: "_Attach_") { base = String(base[..<range.lowerBound]) }
+        let base = (ns.lastPathComponent as NSString).deletingPathExtension
         let directory = ns.deletingLastPathComponent
         let current = directory + "/" + base + ".meta.json"
         if listing[current] != nil { return current }
@@ -1082,7 +1081,7 @@ public actor LibraryRecallSource {
     /// rebuild, and each of the installed copies, threw away a 20-second build
     /// of identical notes. `SecretaryRecallCacheTests` pins the built form of a
     /// fixture library to this number.
-    static let cacheBuilderVersion = 2
+    static let cacheBuilderVersion = 3
     private let builderVersion: Int
 
     private func restoreCache() {

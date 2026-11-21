@@ -100,6 +100,13 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   another device still sends with `attachments`
   (`AttachmentSplitMigration.splitSyncedParent`). No other code reads or
   writes it, so a sidecar with the key is always split, never worked around.
+  The other old form, `{base}_Attach_*` files no sidecar names, is read only
+  by `AttachFileSplit`: the same command, sync install (files another device
+  still bundles as `.attachment`) and the iPhone app once at launch. An exact
+  copy goes (into the backup), a note without media takes the file, anything
+  else becomes its own note; the secretary mark follows the shown file.
+  Bundles never carry `.attachment` files, and no listing, sidecar lookup
+  (`FileStore.metadataURL`) or reader groups a file with a note by `_Attach_`.
 - **A note's kind and body text come from `NoteContent`** (`WimmDomain`): a
   text note (`txt/md/markdown`) is its file, never a sidecar copy; never add a
   per-reader extension check. Notes with lost media are plain `.txt` notes with

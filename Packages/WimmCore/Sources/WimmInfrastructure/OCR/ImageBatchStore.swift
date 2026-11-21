@@ -24,13 +24,8 @@ public enum ImageBatchStore {
                 let text = record.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 switch target.kind {
                 case .orphan: continue
-                case .attachment:
-                    // One note = one media: an `{base}_Attach_*` file is not
-                    // part of its parent's sidecar. It gets text once
-                    // `notes split-attachments` makes it a note of its own.
-                    continue
                 case .standalone:
-                    guard LibraryImageInventory.isImage(note), !FileStore.isAttachmentFile(note) else {
+                    guard LibraryImageInventory.isImage(note) else {
                         throw NSError(domain: "ImageBatchStore", code: 1, userInfo: [NSLocalizedDescriptionKey:"Refusing to replace a non-image or parent transcript"])
                     }
                     rootRecord = record; changed += 1
