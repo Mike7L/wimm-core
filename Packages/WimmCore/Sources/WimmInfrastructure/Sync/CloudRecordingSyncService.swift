@@ -363,6 +363,14 @@ public actor CloudRecordingSyncService {
                 try await stateStore.validatePersistence()
                 failures += 1
                 log("[CloudSync] download \(summary.syncId) failed: \(error)")
+                // Throttled or offline, every next request fails the same way and
+                // only prolongs the throttle (2026-11-21: ~13 000 refused requests
+                // in 20 minutes after a 4 500-note migration). Stop; the window
+                // still covers the rest, so the next sync picks them up.
+                if Self.stopsDownloadPass(error) {
+                    log("[CloudSync] download pass stopped: CloudKit throttled or network lost; the rest waits for the next sync")
+                    break
+                }
             }
         }
         // A failed item is retried next time only if the window still covers it.
@@ -370,6 +378,13 @@ public actor CloudRecordingSyncService {
             try await stateStore.updateLastSyncAt(scanStartedAt)
         }
         return didApplyRemoteChanges
+    }
+
+    /// CloudKit refuses or cannot be reached: the next request would fail too.
+    static func stopsDownloadPass(_ error: Error) -> Bool {
+        guard let error = error as? CKError else { return false }
+        return [.requestRateLimited, .serviceUnavailable, .zoneBusy,
+                .networkFailure, .networkUnavailable].contains(error.code)
     }
 
     /// The ledger and the manifest store whole-second ISO dates, CloudKit keeps

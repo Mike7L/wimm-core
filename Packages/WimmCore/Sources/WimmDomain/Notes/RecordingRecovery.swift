@@ -11,7 +11,12 @@ public enum RecordingRecovery {
             .filter { FileStore.isAudioFile($0) && !FileStore.isDerivedAudioFile($0) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         return audio.filter { url in
-            guard fileManager.fileExists(atPath: RecordingMetadata.metadataURL(for: url).path) else { return false }
+            // Only a recording this device's recorder started carries
+            // `isComplete`; notes from the Mac or imports never do, so they are
+            // not candidates and not an error (2026-11-21: ~5 600 log lines a day).
+            guard let data = try? Data(contentsOf: RecordingMetadata.metadataURL(for: url)),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  json["isComplete"] as? Bool == false else { return false }
             do {
                 return !(try RecordingMetadata.load(for: url).isComplete)
             } catch {

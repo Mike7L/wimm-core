@@ -1,4 +1,5 @@
 import XCTest
+import CloudKit
 import WimmDomain
 @testable import WimmInfrastructure
 
@@ -203,6 +204,37 @@ final class SyncStateStoreTests: XCTestCase {
             throw Failure.offline
         }
         func markDeleted(syncId: SyncRecordingID, updatedAt: Date) async throws { throw Failure.offline }
+    }
+
+    private final class ThrottledTransport: CloudRecordingSyncTransport, @unchecked Sendable {
+        let ids = (0..<50).map { _ in SyncRecordingID() }
+        private let lock = NSLock()
+        private var fetches = 0
+        var fetchCount: Int { lock.withLock { fetches } }
+        func upload(bundle: LocalRecordingBundle) async throws -> String? { nil }
+        func fetchChangeSummaries(since: Date?) async throws -> [RemoteRecordingSummary] {
+            ids.map { RemoteRecordingSummary(syncId: $0, updatedAt: Date(), isDeleted: false) }
+        }
+        func fetchBundle(syncId: SyncRecordingID, skipping: @Sendable (RecordingBundleManifest, RecordingBundleFile) -> Bool) async throws -> RemoteRecordingBundle {
+            lock.withLock { fetches += 1 }
+            throw CKError(.requestRateLimited)
+        }
+        func markDeleted(syncId: SyncRecordingID, updatedAt: Date) async throws {}
+    }
+
+    /// A throttled CloudKit refuses every next request too: one refusal ends
+    /// the pass instead of fifty, and the sync boundary does not move.
+    func testThrottledDownloadStopsThePassAndKeepsTheBoundary() async throws {
+        let url = try temporaryState()
+        let store = SyncStateStore(stateURL: url)
+        let transport = ThrottledTransport()
+        let service = CloudRecordingSyncService(stateStore: store, transport: transport)
+        _ = try await service.downloadRemoteChanges(fullScan: true)
+        XCTAssertEqual(transport.fetchCount, 1)
+        let lastSync = await store.snapshot().lastSyncAt
+        XCTAssertNil(lastSync)
+        XCTAssertTrue(CloudRecordingSyncService.stopsDownloadPass(CKError(.networkFailure)))
+        XCTAssertFalse(CloudRecordingSyncService.stopsDownloadPass(CKError(.unknownItem)))
     }
 
     func testLocalChangeScanCommitsTwoHundredUploadsAndLegacyBaselineOnce() async throws {
