@@ -50,6 +50,44 @@ final class CaptureMicrophoneRetryTests: XCTestCase {
         XCTAssertTrue(capture.errorMessage?.contains("не принял формат") == true, capture.errorMessage ?? "nil")
     }
 
+    /// A start stuck in CoreAudio (a headset switching profile) used to block
+    /// the main actor and freeze the HUD. Now it is given up, reported, and the
+    /// stuck engine is stopped once it returns.
+    func testStuckStartDoesNotBlockTheMainActor() async throws {
+        let stuck = StuckMicrophone()
+        let capture = CaptureSession(sourceFactory: { stuck },
+                                     liveFactory: { RetryTestASR() })
+        capture.allowsNoteCardAnalysis = false
+        capture.microphoneStartTimeout = .milliseconds(200)
+        capture.microphoneRetryWindow = .milliseconds(100)
+        defer { capture.finishForTermination() }
+
+        let ticks = MainTicks()
+        let ticker = Task { @MainActor in
+            while !Task.isCancelled { ticks.count += 1; try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        await capture.start()
+        ticker.cancel()
+
+        XCTAssertEqual(capture.phase, .idle)
+        XCTAssertTrue(capture.errorMessage?.contains("не отвечает") == true, capture.errorMessage ?? "nil")
+        XCTAssertGreaterThan(ticks.count, 3, "the main actor was blocked while the microphone started")
+        XCTAssertTrue(CaptureAudioInput.isEngineBusy)
+        XCTAssertEqual(stuck.stops, 0)
+
+        // A second start does not queue behind the stuck one.
+        await capture.start()
+        XCTAssertEqual(capture.phase, .idle)
+        XCTAssertEqual(stuck.starts, 1)
+
+        stuck.release()
+        for _ in 0..<100 where stuck.stops == 0 || CaptureAudioInput.isEngineBusy {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(stuck.stops, 1, "the abandoned start must be stopped when it returns")
+        XCTAssertFalse(CaptureAudioInput.isEngineBusy)
+    }
+
     /// A headset mic at 8/16/24 kHz used to leave a 0-byte .aac: the encoder
     /// refuses 96 kbps there. The file is written at 48 kHz instead.
     func testHeadsetSampleRatesStillWriteAudio() throws {
@@ -106,6 +144,25 @@ private struct RetryTestMicrophone: LiveAudioSource {
         return AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
     }
     func stop() {}
+}
+
+@MainActor private final class MainTicks { var count = 0 }
+
+private final class StuckMicrophone: LiveAudioSource, @unchecked Sendable {
+    private let gate = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var _starts = 0, _stops = 0
+    var starts: Int { lock.withLock { _starts } }
+    var stops: Int { lock.withLock { _stops } }
+    func release() { gate.signal() }
+    func requestAccess() async throws {}
+    func start(bufferHandler: @escaping LiveAudioBufferHandler,
+               completionHandler: @escaping LiveAudioCompletionHandler) throws -> AVAudioFormat {
+        lock.withLock { _starts += 1 }
+        gate.wait()
+        return AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    }
+    func stop() { lock.withLock { _stops += 1 } }
 }
 
 private actor RetryTestASR: CaptureLiveTranscribing {

@@ -24,13 +24,15 @@ public final class MicrophoneAudioSource: @unchecked Sendable {
     private let audioEngine: AVAudioEngine
     public let preferredDeviceUID: String?
     public var isRunning: Bool { audioEngine.isRunning }
-    /// The device the running engine is bound to (nil before `start`).
+    /// The device the engine was bound to by the last successful `start` (nil
+    /// before). Read once there: `audioEngine.inputNode` queries CoreAudio on
+    /// every access and can block for minutes while a headset switches profile.
     public var inputDevice: RecordingInputDevice? {
-        RecordingInputDeviceInspector.current(inputNode: audioEngine.inputNode)
+        inputOption.map { RecordingInputDevice(name: $0.name, transport: $0.transport) }
     }
-    public var inputOption: AudioInputOption? {
-        RecordingInputDeviceInspector.currentOption(inputNode: audioEngine.inputNode)
-    }
+    public var inputOption: AudioInputOption? { boundLock.withLock { boundOption } }
+    private let boundLock = NSLock()
+    private var boundOption: AudioInputOption?
 
     private let permissionRequester: @Sendable () async -> Bool
 
@@ -90,6 +92,8 @@ extension MicrophoneAudioSource: LiveAudioSource {
 
         audioEngine.prepare()
         try audioEngine.start()
+        let option = RecordingInputDeviceInspector.currentOption(inputNode: inputNode)
+        boundLock.withLock { boundOption = option }
         return format
     }
 

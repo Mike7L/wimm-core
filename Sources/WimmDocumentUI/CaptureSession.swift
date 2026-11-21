@@ -219,7 +219,7 @@ public final class CaptureSession {
     @ObservationIgnored public var allowsNoteCardAnalysis = true
     @ObservationIgnored public var onNoteTranscribed: (@MainActor (URL, String) -> Void)?
 
-    @ObservationIgnored private var source: (any LiveAudioSource)?
+    @ObservationIgnored private var input: CaptureAudioInput?
     @ObservationIgnored private var gate: SilenceGate?
     @ObservationIgnored private var gateLoop: Task<Void, Never>?
     @ObservationIgnored private var format: AVAudioFormat?
@@ -279,17 +279,17 @@ public final class CaptureSession {
             let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
             pendingURL = url
             identity.persist(for: url)
-            let source = makeSource()
-            try await source.requestAccess()
+            let first = makeSource()
+            try await first.source.requestAccess()
             guard actionRevision == revision else {
                 phase = .idle
                 return
             }
-            self.source = source
             speech = speechFactory()
             let gate = SilenceGate(policy: SilenceSplitPolicy.stored(), store: store, speech: speech)
             self.gate = gate
-            let format = try await startAudioRetrying(source, revision: revision)
+            let (opened, format) = try await startAudioRetrying(first, revision: revision)
+            input = opened
             gate.start(with: try AudioFileSink(url: url, format: format))
             self.format = format
             recordingURL = url
@@ -310,8 +310,8 @@ public final class CaptureSession {
                !FileManager.default.fileExists(atPath: pendingURL.path) {
                 try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: pendingURL))
             }
-            source?.stop()
-            source = nil
+            input?.close()
+            input = nil
             activeInputDevice = nil
             activeInputOption = nil
             inputChanges = []
@@ -332,29 +332,36 @@ public final class CaptureSession {
     /// is retried this long before it is reported.
     @ObservationIgnored var microphoneRetryWindow: Duration = .seconds(3)
     static let microphoneRetryInterval: Duration = .milliseconds(250)
+    /// One microphone start may take this long; a longer one is stuck in
+    /// CoreAudio and is given up (it is stopped when it returns).
+    @ObservationIgnored var microphoneStartTimeout: Duration = .seconds(5)
 
     /// Starts `first`, or a fresh source after each failure, until one runs or
     /// the retry window ends. Stops early when another capture command came in.
-    private func startAudioRetrying(_ first: any LiveAudioSource, revision: UInt64) async throws -> AVAudioFormat {
+    /// The caller owns the returned input.
+    private func startAudioRetrying(_ first: CaptureAudioInput, revision: UInt64) async throws -> (CaptureAudioInput, AVAudioFormat) {
         let clock = ContinuousClock()
         let deadline = clock.now + microphoneRetryWindow
-        var source = first
+        var candidate = first
         var attempt = 1
         while true {
             do {
-                let format = try startAudio(source)
-                self.source = source
-                if attempt > 1 { log("[Capture] \(inputDeviceName ?? "input") started on attempt \(attempt)") }
-                return format
+                let format = try await startAudio(candidate)
+                guard actionRevision == revision else {
+                    candidate.close()
+                    throw CaptureSessionError.superseded
+                }
+                if attempt > 1 { log("[Capture] \(candidate.microphone?.inputDevice?.name ?? inputDeviceName ?? "input") started on attempt \(attempt)") }
+                return (candidate, format)
+            } catch CaptureSessionError.superseded {
+                throw CaptureSessionError.superseded
             } catch {
-                source.stop()
-                let device = (source as? MicrophoneAudioSource)?.inputDevice?.name ?? "unknown input"
-                log("[Capture] \(device) failed to start (attempt \(attempt)): \(Self.describe(error))")
+                candidate.close()
+                log("[Capture] \(displayedInputDevice?.name ?? "unknown input") failed to start (attempt \(attempt)): \(Self.describe(error))")
                 guard clock.now < deadline else { throw error }
                 try? await Task.sleep(for: Self.microphoneRetryInterval)
                 guard actionRevision == revision else { throw CaptureSessionError.superseded }
-                source = makeSource()
-                self.source = source
+                candidate = makeSource()
                 attempt += 1
             }
         }
@@ -380,8 +387,12 @@ public final class CaptureSession {
     }
 
     static func microphoneMessage(for error: Error, device: String?) -> String {
-        guard isFormatRefusal(error) else { return error.localizedDescription }
         let name = device.map { "«\($0)»" } ?? ""
+        if error is CaptureAudioInput.Failure {
+            return "Микрофон \(name) не отвечает — система звука занята (наушники, вероятно, переключают режим). Попробуйте ещё раз или выберите другой вход."
+                .replacingOccurrences(of: "  ", with: " ")
+        }
+        guard isFormatRefusal(error) else { return error.localizedDescription }
         return "Микрофон \(name) не принял формат записи — наушники, вероятно, переключали режим. Нажмите запись ещё раз или выберите другой вход."
             .replacingOccurrences(of: "  ", with: " ")
     }
@@ -420,8 +431,8 @@ public final class CaptureSession {
         guard phase == .recording else { return }
         let revision = actionRevision
         phase = .finishing
-        source?.stop()
-        source = nil
+        input?.close()
+        input = nil
         activeInputDevice = nil
         activeInputOption = nil
         inputChanges = []
@@ -476,18 +487,19 @@ public final class CaptureSession {
         levelLoop?.cancel()
     }
 
-    private func startAudio(_ source: any LiveAudioSource) throws -> AVAudioFormat {
+    /// Never blocks the main actor: the engine starts on the input's own queue.
+    private func startAudio(_ input: CaptureAudioInput) async throws -> AVAudioFormat {
         guard let gate else { throw CaptureSessionError.missingGate }
         let meter = levelMeter
-        return try source.start(bufferHandler: { buffer in
+        return try await input.open(timeout: microphoneStartTimeout) { buffer in
             meter.update(buffer)
             gate.process(buffer)
-        }, completionHandler: { _ in })
+        }
     }
 
     private func closeAudio() {
-        source?.stop()
-        source = nil
+        input?.close()
+        input = nil
         gate?.finish()?.finish()
         gate = nil
         gateLoop?.cancel()
@@ -726,7 +738,7 @@ public final class CaptureSession {
                 guard !Task.isCancelled, let self else { return }
                 self.refreshMicrophoneModes()
                 if self.isSwitchingInput { continue }
-                let microphone = self.source as? MicrophoneAudioSource
+                let microphone = self.microphone
                 let stopped = microphone.map { !$0.isRunning } ?? false
                 let limit = Self.silenceLimit(afterSilentRestarts: silentRestarts)
                 let silence = self.levelMeter.digitalSilenceSeconds
@@ -747,12 +759,25 @@ public final class CaptureSession {
                         log(String(format: "[Capture] %@ delivered no audio for %.1f s, restarting microphone (attempt %d)",
                                    device, starvedFor, silentRestarts + 1))
                     }
-                    self.source?.stop()
+                    self.input?.close()
                     self.levelMeter.resetSilence()
-                    let replacement = self.makeSource()
+                    var replacement: CaptureAudioInput?
                     do {
-                        let restartedFormat = try self.startAudio(replacement)
-                        self.source = replacement
+                        // A start still stuck in CoreAudio: don't queue another behind it.
+                        guard !CaptureAudioInput.isEngineBusy else { throw CaptureAudioInput.Failure.engineBusy }
+                        let opening = self.makeSource()
+                        replacement = opening
+                        let restartedFormat = try await self.startAudio(opening)
+                        // Stop or an input switch may have come in while it started.
+                        guard !Task.isCancelled, self.phase == .recording else {
+                            opening.close()
+                            return
+                        }
+                        if self.isSwitchingInput {
+                            opening.close()
+                            continue
+                        }
+                        self.input = opening
                         self.format = restartedFormat
                         self.recordInputChangeIfNeeded(reason: "deviceChanged")
                         if failingSince != nil {
@@ -768,7 +793,8 @@ public final class CaptureSession {
                             }
                         }
                     } catch {
-                        replacement.stop()
+                        replacement?.close()
+                        guard !Task.isCancelled, self.phase == .recording else { return }
                         let now = ContinuousClock.now
                         if failingSince == nil {
                             failingSince = now
@@ -837,14 +863,16 @@ public final class CaptureSession {
         #endif
     }
 
-    private func makeSource() -> any LiveAudioSource {
+    private func makeSource() -> CaptureAudioInput {
         let uid = AudioInputRouting.boundDeviceUID(
             preference: inputPreference,
             available: availableInputDevices,
             systemDefaultUID: systemDefaultInputUID
         )
-        return deviceSourceFactory(uid)
+        return CaptureAudioInput(deviceSourceFactory(uid))
     }
+
+    private var microphone: MicrophoneAudioSource? { input?.microphone }
 
     private func switchActiveInput() async {
         guard phase == .recording, !isSwitchingInput else { return }
@@ -852,18 +880,18 @@ public final class CaptureSession {
         isSwitchingInput = true
         defer { isSwitchingInput = false }
 
-        source?.stop()
-        source = nil
+        input?.close()
+        input = nil
         levelMeter.resetSilence()
 
         let replacement = makeSource()
         do {
-            let newFormat = try await startAudioRetrying(replacement, revision: revision)
+            let (opened, newFormat) = try await startAudioRetrying(replacement, revision: revision)
             guard phase == .recording, actionRevision == revision else {
-                source?.stop()
-                source = nil
+                opened.close()
                 return
             }
+            input = opened
             format = newFormat
             errorMessage = nil
             recordInputChangeIfNeeded(reason: "userSwitch")
@@ -872,28 +900,33 @@ public final class CaptureSession {
             if case CaptureSessionError.superseded? = error as? CaptureSessionError { return }
             guard phase == .recording, actionRevision == revision else { return }
             errorMessage = Self.microphoneMessage(for: error, device: displayedInputDevice?.name)
-            let fallback = deviceSourceFactory(nil)
+            let fallback = CaptureAudioInput(deviceSourceFactory(nil))
             do {
-                let fallbackFormat = try startAudio(fallback)
-                source = fallback
+                let fallbackFormat = try await startAudio(fallback)
+                guard phase == .recording, actionRevision == revision else {
+                    fallback.close()
+                    return
+                }
+                input = fallback
                 format = fallbackFormat
                 recordInputChangeIfNeeded(reason: "fallback")
                 refreshMicrophoneModes()
             } catch {
-                fallback.stop()
+                fallback.close()
+                guard phase == .recording, actionRevision == revision else { return }
                 await stopRecording()
             }
         }
     }
 
     private func updateActiveInputFromSource() {
-        let mic = source as? MicrophoneAudioSource
+        let mic = microphone
         activeInputDevice = mic?.inputDevice
         activeInputOption = mic?.inputOption
     }
 
     private func recordInputChangeIfNeeded(reason: String) {
-        let mic = source as? MicrophoneAudioSource
+        let mic = microphone
         let nextDevice = mic?.inputDevice
         let nextOption = mic?.inputOption
         activeInputOption = nextOption
@@ -921,13 +954,13 @@ public final class CaptureSession {
     }
 
     private var inputDeviceName: String? {
-        (source as? MicrophoneAudioSource)?.inputDevice?.name ?? displayedInputDevice?.name
+        microphone?.inputDevice?.name ?? displayedInputDevice?.name
     }
 
     /// Studio notes record which microphone they came from, as Wimm's recorder does.
     private func stampInputDevice() {
         guard let url = recordingURL,
-              let device = activeInputDevice ?? (source as? MicrophoneAudioSource)?.inputDevice else { return }
+              let device = activeInputDevice ?? microphone?.inputDevice else { return }
         device.stamp(url)
     }
 
