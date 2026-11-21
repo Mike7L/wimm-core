@@ -19,9 +19,10 @@ struct StudioTimelineView: View {
     @State private var timeline: StudioTimeline?
     @State private var openGroupID: String?
     @State private var hoveredKey: String?
+    /// Parsed once per document text, not on every redraw.
+    @State private var citedNames: Set<String> = []
 
     private var zoom: StudioTimeline.Zoom { .init(rawValue: zoomRaw) ?? .day }
-    private var citedNames: Set<String> { document.map(StudioTimeline.citedMetadataNames) ?? [] }
 
     private struct TaskKey: Equatable {
         let revision: UInt64
@@ -47,6 +48,9 @@ struct StudioTimelineView: View {
             legend
         }
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.6))
+        .task(id: document?.text) {
+            citedNames = document.map(StudioTimeline.citedMetadataNames) ?? []
+        }
         .task(id: TaskKey(revision: revision, count: notes.count, newest: notes.last?.id, zoom: zoom, cited: citedNames, citedOnly: citedOnly)) {
             let notes = notes, zoom = zoom, cited = citedNames, citedOnly = citedOnly
             timeline = await Task.detached(priority: .userInitiated) {

@@ -74,6 +74,20 @@ final class StudioNoteListTests: XCTestCase {
         XCTAssertNil(StudioNoteList(notes: [], filter: .all).day(nearest: Date()))
     }
 
+    func testShownDaysAreWholeDaysHoldingTheNoteBudget() {
+        // Newest first: day 20 has 2 notes, day 15 has 1, day 10 has 2.
+        let notes = [entry("a.m4a", at: date(10, 9)), entry("b.m4a", at: date(10, 10)),
+                     entry("c.m4a", at: date(15, 9)),
+                     entry("d.m4a", at: date(20, 9)), entry("e.m4a", at: date(20, 10))]
+        let list = StudioNoteList(notes: notes, filter: .all, calendar: calendar)
+        XCTAssertEqual(list.dayCount(holding: 1), 1, "at least one whole day")
+        XCTAssertEqual(list.dayCount(holding: 3), 2)
+        XCTAssertEqual(list.dayCount(holding: 100), 3, "never more than listed")
+        XCTAssertEqual(list.noteCount(inFirst: 2), 3)
+        XCTAssertEqual(list.dayIndex(of: notes[0].id), 2)
+        XCTAssertEqual(StudioNoteList(notes: [], filter: .all).dayCount(holding: 300), 0)
+    }
+
     func testShowDayShowsTheListAndRepeatsScroll() {
         let name = "StudioNoteListTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!

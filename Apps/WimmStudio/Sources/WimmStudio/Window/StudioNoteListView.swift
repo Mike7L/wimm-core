@@ -74,6 +74,28 @@ struct StudioNoteList: Sendable, Equatable {
         return days.first { $0.start <= target } ?? days.last
     }
 
+    /// How many leading (newest) days hold at least `notes` notes: whole days
+    /// only, at least one, at most all of them. The list shows only these, so a
+    /// redraw never walks the whole library.
+    func dayCount(holding notes: Int) -> Int {
+        var total = 0
+        for (index, day) in days.enumerated() {
+            total += day.notes.count
+            if total >= notes { return index + 1 }
+        }
+        return days.count
+    }
+
+    /// The number of notes in the first `dayCount` days.
+    func noteCount(inFirst dayCount: Int) -> Int {
+        days.prefix(dayCount).reduce(0) { $0 + $1.notes.count }
+    }
+
+    /// The index of the day that holds note `id`, if listed.
+    func dayIndex(of id: UUID) -> Int? {
+        days.firstIndex { $0.notes.contains { $0.id == id } }
+    }
+
     /// «Сегодня», «Вчера», else the weekday and date (with the year outside this one).
     static func dayTitle(_ start: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if calendar.isDate(start, inSameDayAs: now) { return "Сегодня" }
@@ -98,6 +120,12 @@ struct StudioNoteListView: View {
     @AppStorage("WimmStudio.notes.filter") private var filterRaw = StudioNoteList.Filter.all.rawValue
     @State private var list: StudioNoteList?
     @State private var citedNames: Set<String> = []
+    /// The list shows the newest days holding about this many notes; «Показать
+    /// ещё» and day/note requests grow it. The whole library (~10k rows) in one
+    /// `List` made every redraw compare all of it on the main thread.
+    @State private var shownNotes = Self.page
+
+    static let page = 300
 
     private var filter: StudioNoteList.Filter { .init(rawValue: filterRaw) ?? .all }
 
@@ -158,12 +186,13 @@ struct StudioNoteListView: View {
     @ViewBuilder
     private var content: some View {
         if let list, !list.days.isEmpty {
+            let shown = list.dayCount(holding: shownNotes)
             ScrollViewReader { proxy in
                 List(selection: Binding(get: { panels.selectedNoteID }, set: { id in
                     guard let id, let note = list.days.lazy.flatMap(\.notes).first(where: { $0.id == id }) else { return }
                     panels.open(note)
                 })) {
-                    ForEach(list.days) { day in
+                    ForEach(list.days.prefix(shown)) { day in
                         Section {
                             ForEach(day.notes) { note in
                                 StudioNoteListRow(note: note, isCited: isCited(note))
@@ -173,16 +202,23 @@ struct StudioNoteListView: View {
                             dayHeader(day)
                         }
                     }
+                    if shown < list.days.count {
+                        Button("Показать ещё") { shownNotes = list.noteCount(inFirst: shown) + Self.page }
+                            .buttonStyle(.link)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                    }
                 }
                 .listStyle(.sidebar)
                 .onChange(of: panels.revealDay) { _, request in
                     guard let request, let day = list.day(nearest: request.day),
-                          let first = day.notes.first else { return }
-                    withAnimation { proxy.scrollTo(first.id, anchor: .top) }
+                          let first = day.notes.first,
+                          let index = list.days.firstIndex(where: { $0.start == day.start }) else { return }
+                    reveal(dayIndex: index, in: list) { withAnimation { proxy.scrollTo(first.id, anchor: .top) } }
                 }
                 .onChange(of: panels.revealNoteID) { _, id in
-                    guard let id else { return }
-                    proxy.scrollTo(id)
+                    guard let id, let index = list.dayIndex(of: id) else { return }
+                    reveal(dayIndex: index, in: list) { proxy.scrollTo(id) }
                 }
             }
         } else if list == nil || (isLoading && notes.isEmpty) {
@@ -196,6 +232,13 @@ struct StudioNoteListView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// Grows the shown days to include `dayIndex`, then scrolls once the rows exist.
+    private func reveal(dayIndex: Int, in list: StudioNoteList, scroll: @escaping @MainActor () -> Void) {
+        guard dayIndex >= list.dayCount(holding: shownNotes) else { scroll(); return }
+        shownNotes = list.noteCount(inFirst: dayIndex + 1)
+        DispatchQueue.main.async { scroll() }
     }
 
     private func dayHeader(_ day: StudioNoteList.Day) -> some View {
