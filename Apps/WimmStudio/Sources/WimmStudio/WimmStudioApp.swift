@@ -447,6 +447,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        StudioKeyWindowRepair.install()
         HUDSound.preload()
         capture.onRecordingStarting = { [weak self] in
             guard let self else { return }
