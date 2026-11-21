@@ -379,8 +379,8 @@ final class SecretaryDispatcherTests: XCTestCase {
         XCTAssertNil(SecretaryProcessRunner.managedEnvironment([:], request: comments)[SecretaryProcessRunner.managedEnvironmentKey])
     }
 
-    func testChildDropsTheHostSessionOnlyWhenNested() {
-        let nested = ClaudeCodeExecutor.environment(["CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s", "ANTHROPIC_BASE_URL": "http://proxy",
+    func testChildDropsTheHostSessionOnlyWhenNested() throws {
+        let nested = try ClaudeCodeExecutor.environment(["CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s", "ANTHROPIC_BASE_URL": "http://proxy",
                                                      "HOME": "/h", "PATH": "/usr/bin"])
         XCTAssertNil(nested["CLAUDECODE"]); XCTAssertNil(nested["CLAUDE_CODE_SESSION_ID"]); XCTAssertNil(nested["ANTHROPIC_BASE_URL"])
         XCTAssertEqual(nested["HOME"], "/h")
@@ -389,7 +389,31 @@ final class SecretaryDispatcherTests: XCTestCase {
         XCTAssertEqual(nested["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1")
         XCTAssertTrue(nested["PATH"]!.hasPrefix("/usr/bin:/opt/homebrew/bin"))
         // A user's own proxy setting outside a host session stays.
-        XCTAssertEqual(ClaudeCodeExecutor.environment(["ANTHROPIC_BASE_URL": "http://mine"])["ANTHROPIC_BASE_URL"], "http://mine")
+        XCTAssertEqual(try ClaudeCodeExecutor.environment(["ANTHROPIC_BASE_URL": "http://mine"])["ANTHROPIC_BASE_URL"], "http://mine")
+    }
+
+    func testClaudeAuthChoosesWhatPays() throws {
+        let inherited = ["ANTHROPIC_API_KEY": "sk-ant-api03-inherited", "CLAUDE_KEY": "sk-ant-api03-fixture", "HOME": "/h"]
+        // Subscription: an inherited key must not pay instead of the CLI login.
+        let subscription = try ClaudeCodeExecutor.environment(inherited, auth: .subscription)
+        XCTAssertNil(subscription["ANTHROPIC_API_KEY"]); XCTAssertNil(subscription["CLAUDE_KEY"])
+        // Under tests the default is always the subscription, whatever defaults say.
+        XCTAssertNil(try ClaudeCodeExecutor.environment(inherited)["ANTHROPIC_API_KEY"])
+
+        let api = try ClaudeCodeExecutor.environment(inherited, auth: .apiKey, key: "sk-ant-api03-saved")
+        XCTAssertEqual(api["ANTHROPIC_API_KEY"], "sk-ant-api03-saved"); XCTAssertNil(api["CLAUDE_CODE_OAUTH_TOKEN"])
+        XCTAssertNil(api["CLAUDE_KEY"], "the child gets the key only under the variable Claude Code reads")
+
+        let token = try ClaudeCodeExecutor.environment(inherited, auth: .apiKey, key: "sk-ant-oat01-saved")
+        XCTAssertEqual(token["CLAUDE_CODE_OAUTH_TOKEN"], "sk-ant-oat01-saved"); XCTAssertNil(token["ANTHROPIC_API_KEY"])
+
+        // Nested in a Claude Code session the key survives the CLAUDE* cleanup.
+        let nested = try ClaudeCodeExecutor.environment(["CLAUDECODE": "1"], auth: .apiKey, key: "sk-ant-api03-x")
+        XCTAssertEqual(nested["ANTHROPIC_API_KEY"], "sk-ant-api03-x")
+        // Key mode without a key fails instead of quietly using the subscription.
+        XCTAssertThrowsError(try ClaudeCodeExecutor.environment(["HOME": "/h"], auth: .apiKey)) {
+            XCTAssertEqual($0 as? ClaudeAuthError, .missingKey)
+        }
     }
 
     func testCodexEventParsing() {

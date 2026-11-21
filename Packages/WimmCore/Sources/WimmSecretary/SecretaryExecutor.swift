@@ -230,10 +230,13 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
             try Self.mcpConfig(wimmCLI: request.wimmCLI, environment: request.mcpEnvironment).write(to: mcpConfig, options: .atomic)
         }
         var execution = SecretaryExecution(exitStatus: -1)
+        let auth = ClaudeAuth.current()
+        let environment = try Self.environment(auth: auth)
+        onEvent(.init(.info, "auth \(auth == .apiKey ? "api key" : "subscription")"))
         // The prompt goes through stdin: `-p` would otherwise take the next
         // argument, and the variadic allow list would take a trailing prompt.
         let outcome = try await SecretaryProcessRunner.run(
-            binary: binary, arguments: arguments(for: request, mcpConfig: mcpConfig), environment: SecretaryProcessRunner.managedEnvironment(Self.environment(), request: request),
+            binary: binary, arguments: arguments(for: request, mcpConfig: mcpConfig), environment: SecretaryProcessRunner.managedEnvironment(environment, request: request),
             request: request, stdin: request.prompt, onEvent: onEvent) { line in
             Self.parse(line: line, into: &execution, onEvent: onEvent)
         }
@@ -241,8 +244,14 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
         return execution
     }
 
-    static func environment(_ inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+    /// `auth` and `key` default to Studio's choice and the saved key (`ClaudeAuth`).
+    static func environment(_ inherited: [String: String] = ProcessInfo.processInfo.environment,
+                            auth: ClaudeAuth? = nil, key: String? = nil) throws -> [String: String] {
+        let auth = auth ?? ClaudeAuth.current(environment: inherited)
+        // Read before the host's CLAUDE* variables go: `CLAUDE_KEY` is one of them.
+        let key = auth == .apiKey ? (key ?? ClaudeAuth.storedKey(environment: inherited)) : nil
         var environment = inherited
+        environment.removeValue(forKey: ClaudeAuth.environmentKey)
         // Started from inside a Claude Code session (a terminal in the Claude
         // app, a `wimm-cli` run by an agent), the host's session variables and
         // its API proxy would leak into the child, which then is not the
@@ -257,6 +266,7 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
         environment["FORCE_PROMPT_CACHING_5M"] = "1"
         // The owner's auto-memory index is not the secretary's business.
         environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+        try ClaudeAuth.apply(auth, key: key, to: &environment)
         return SecretaryProcessRunner.cleanEnvironment(environment)
     }
 

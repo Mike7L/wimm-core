@@ -702,7 +702,7 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertEqual(estimate?.inputTokens, 100_000)
         // 100k input at 1.25 × $0.5 (the 5-minute cache write Wimm forces) + 64k output at $2.5.
         XCTAssertEqual(estimate?.usd ?? 0, 0.0625 + 0.16, accuracy: 1e-9)
-        XCTAssertEqual(ClaudeCodeExecutor.environment([:])["FORCE_PROMPT_CACHING_5M"], "1", "the estimate assumes the 5-minute write")
+        XCTAssertEqual(try ClaudeCodeExecutor.environment([:])["FORCE_PROMPT_CACHING_5M"], "1", "the estimate assumes the 5-minute write")
         let dearer = PriceTable(version: "t", models: ["claude-haiku-9-9": ModelPrice(input: 0.5, output: 2.5),
                                                        "claude-haiku-8": ModelPrice(input: 1, output: 5)])
         XCTAssertEqual(SecretaryPacketCostEstimate.estimate(inputBytes: 0, model: "haiku", executor: "claude-code", table: dearer)?.usd ?? 0,

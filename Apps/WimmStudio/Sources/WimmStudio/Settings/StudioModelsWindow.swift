@@ -93,6 +93,9 @@ struct ModelsWindowView: View {
                             ForEach(options) { Text($0.displayName).tag($0.id) }
                         }
                     }
+                    if secretary.agent == .claude {
+                        ClaudeAuthField()
+                    }
                 }
                 .disabled(secretary.isRunning)
 
@@ -187,5 +190,42 @@ private struct ModelField: View {
         guard accepts(id) else { return }
         commit(id)
         draft = ""
+    }
+}
+
+/// What pays for the Claude secretary: the CLI's claude.ai login or the
+/// owner's key (Keychain, else `CLAUDE_KEY`). The key is saved only on
+/// «Сохранить» and never shown back.
+private struct ClaudeAuthField: View {
+    @AppStorage(ClaudeAuth.defaultsKey) private var auth = ClaudeAuth.subscription
+    @State private var draft = ""
+    @State private var source = ClaudeAuth.keySource
+
+    var body: some View {
+        Picker("Оплата", selection: $auth) {
+            ForEach(ClaudeAuth.allCases) { Text($0.displayName).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        if auth == .apiKey {
+            HStack {
+                SecureField(source == nil ? "Ключ Anthropic" : "Новый ключ", text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(save)
+                Button("Сохранить", action: save)
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Text(source.map { "Оплата по токенам с баланса Anthropic Console, \($0)." }
+                 ?? "Ключа нет: проход секретаря не запустится.")
+                .font(.footnote)
+                .foregroundStyle(source == nil ? .red : .secondary)
+        }
+    }
+
+    private func save() {
+        let key = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        APIKeySecureStore.write(key, for: ClaudeAuth.keychainKey)
+        draft = ""
+        source = ClaudeAuth.keySource
     }
 }
