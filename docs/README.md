@@ -16,4 +16,4 @@ Mac app, Reader, removed features); treat those parts as history.
 | Secretary | `Secretary_Dispatcher.md`, `Secretary_Packet_Mode.md`, `Secretary_File_Workflow.md`, `Secretary_Diff_Apply.md` (removed mode), `Agent_Memory_Components_Article_2026-11-09.md` |
 | Agents and MCP | `Agent_Connection_MCP.md`, `Agent_Inbox_Hook.md`, `Agent_Source_Import_Design_2026-11-21.md` (proposal: external material → source note), `Agent_Notes_Archive_2026-11-02.md` (history of the rules) |
 | iOS | `iOS_New_UI_Plan_2026-11-21.md`, `iOS_Known_Issues.md`, `iOS_AirPods_Microphone_Check_2026-11-12.md`, `iOS_Battery_Measurement_Plan_2026-11-12.md` |
-| Build, tests, cost | `Local_Build_Budget.md`, `Test_Runs.md`, `Architecture_Simplification_Plan.md`, `Optional_Analysis_And_Cost_Tracking.md` |
+| Build, tests, cost | `Local_Build_Budget.md`, `Test_Runs.md`, `Architecture_Simplification_Plan.md`, `Architecture_Audit_Followup_2026-11-21.md` (what was taken from the audit, what was rejected, what changed), `Optional_Analysis_And_Cost_Tracking.md` |
