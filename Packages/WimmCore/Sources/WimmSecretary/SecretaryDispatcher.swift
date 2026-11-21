@@ -566,7 +566,7 @@ public struct SecretaryDispatcher: Sendable {
         try data.write(to: url, options: .atomic)
     }
 
-    /// Local deterministic maintenance: no editor, no review/mark inference, no boundary advance.
+    /// Local deterministic maintenance: no secretary, no review/mark inference, no boundary advance.
     public static func reconcile(document: URL, apply: Bool = false) async throws -> SecretaryBookkeepingReport {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
         guard let workspace = SecretaryWorkspace(document: document) else { throw SecretaryError.notAWorkspace(document.path) }

@@ -491,7 +491,7 @@ extension SecretaryPacket {
                 }
                 if let entry = unfinished[id] { return ("unfinished", entry.obstacle.map { String($0.prefix(300)) }) }
                 if named.contains(id) {
-                    decisions.append(.init(source: id, status: "applied", reason: "Внесён правкой; редактор заявил полную обработку."))
+                    decisions.append(.init(source: id, status: "applied", reason: "Внесён правкой; секретарь заявил полную обработку."))
                     return ("used", nil)
                 }
                 if let entry = done[id] {
@@ -731,13 +731,13 @@ extension SecretaryPacket {
     }
 
     /// An image note whose supplied evidence has almost no words of its own: nothing a text-only
-    /// editor can claim. It waits for viewing instead of entering the packet; never noise.
+    /// secretary can claim. It waits for viewing instead of entering the packet; never noise.
     /// Set by `wimm-cli secretary prepare --admit-images` (environment, so a child packet builder inherits it).
     static var admitImagesForViewing: Bool {
         ProcessInfo.processInfo.environment["WIMM_SECRETARY_ADMIT_IMAGES"] == "1"
     }
 
-    /// An audio note whose current transcript is an empty `no_speech` verdict is admitted so the editor
+    /// An audio note whose current transcript is an empty `no_speech` verdict is admitted so the secretary
     /// can close it as silence, instead of waiting for text forever. Local (Parakeet) verdicts count
     /// too (2026-11-18, user decision; was cloud-only behind `--admit-silent` since 2026-11-14): the user
     /// restores or trashes a misjudged note. A failed or pending transcription still waits.
@@ -851,7 +851,7 @@ extension SecretaryPacket {
     func resolveStatusUpdates(_ updates: [StatusUpdate], survivors: [(op: EditOperation, edit: Edit, named: Set<String>)],
                               edits: [Edit], rows: [[String: Any]], original: String) -> StatusResolution {
         var result = StatusResolution()
-        // Topics the accepted edits touched; an edit of the status line itself is the editor's own update.
+        // Topics the accepted edits touched; an edit of the status line itself is the secretary's own update.
         var targets: [String: Block] = [:], order: [String] = []
         for item in survivors {
             guard let target = item.op.operation == "insert_under_heading" ? item.op.section : item.op.block,

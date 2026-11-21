@@ -681,7 +681,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
             .contains("**Состояние на \(november10):** Экспорт остаётся планом [S2] [W1].\n\nСразу после строки [S2] [W1].\n\nСтарый факт"))
     }
 
-    func testEditorsOwnPatchOfTheStatusLineNeedsNoRefresh() throws {
+    func testSecretarysOwnPatchOfTheStatusLineNeedsNoRefresh() throws {
         try addStatusLine()
         let packet = try prepare(), prompt = try packet.prompt()
         let status = try block(packet, "**Состояние на")

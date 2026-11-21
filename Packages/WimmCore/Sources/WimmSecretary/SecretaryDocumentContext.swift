@@ -5,8 +5,8 @@ extension SecretaryPacket {
     /// This only selects document context; no source evidence is removed.
     /// Words are compared by `stem`, as in `select`: a voice note says «без дрожжей» where the
     /// document's recipe says «на дрожжах» (2026-11-15 audit: a later note contradicted a recipe
-    /// entry the packet never showed the editor).
-    static func editorContext(blocks: [Block], sourceIDs: [String], primaryText: String,
+    /// entry the packet never showed the secretary).
+    static func documentContext(blocks: [Block], sourceIDs: [String], primaryText: String,
                               limit: Int, requested: [String] = []) -> (blocks: [Block], report: [String: Any]) {
         func stems(_ text: String) -> Set<String> { Set(terms(text).map(stem)).subtracting(functionStems) }
         let query = stems(primaryText)

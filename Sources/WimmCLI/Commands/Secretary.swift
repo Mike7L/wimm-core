@@ -13,13 +13,13 @@ struct Secretary: AsyncParsableCommand {
     )
 
     struct BriefFiles: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(commandName: "brief", abstract: "Return a complete lossless editor bundle for one read → one apply")
+        static let configuration = CommandConfiguration(commandName: "brief", abstract: "Return a complete lossless secretary bundle for one read → one apply")
         @Argument var document: String
         @Option(name: .long, help: "Full source budget; 512 KB default (prepare defaults to 64 for conversation)") var packetKB = 512
         func run() async throws {
             guard let cli = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            let result = try await SecretaryPacketFiles.prepare(document: url, cli: cli, sourceKB: packetKB, editorBundle: true)
+            let result = try await SecretaryPacketFiles.prepare(document: url, cli: cli, sourceKB: packetKB, secretaryBundle: true)
             print(String(decoding: result, as: UTF8.self))
         }
     }
@@ -33,7 +33,7 @@ struct Secretary: AsyncParsableCommand {
     }
 
     struct PrepareFiles: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(commandName: "prepare", abstract: "Export a versioned source packet for the current editor; no model or agent is started")
+        static let configuration = CommandConfiguration(commandName: "prepare", abstract: "Export a versioned source packet for the current secretary; no model or agent is started")
         @Argument(help: "Workspace Markdown document") var document: String
         @Option(name: .long, help: "Source budget, 64–1024 KB; KB = 1000 bytes. 64 is one conversational portion; the rest stays in remaining") var packetKB = 64
         @Flag(name: .long, help: "Prepare a packet without processing comments; apply is limited to --dry-run") var packetOnly = false
@@ -43,7 +43,7 @@ struct Secretary: AsyncParsableCommand {
         @Flag(name: .long, help: "With --unread-pending: re-offer unchanged unfinished or skipped sources; no marks are changed") var retryUnfinished = false
         @Option(name: .customLong("exclude-source-id"), help: "With --unread-pending: leave this exact source queued during this sweep; repeatable, no marks are changed") var excludedSourceIDs: [String] = []
         @Option(name: .customLong("source-id"), help: "With --packet-only: include this registry source in the dry sample. Repeat for each source.") var sourceIDs: [String] = []
-        @Flag(name: .long, help: "Admit low-text images instead of parking them as waiting for viewing; only for an editor that views the image itself") var admitImages = false
+        @Flag(name: .long, help: "Admit low-text images instead of parking them as waiting for viewing; only for a secretary that views the image itself") var admitImages = false
         @Flag(name: .long, help: .hidden) var admitSilent = false // No-op: no-speech notes are admitted by default (2026-11-18).
         func run() async throws {
             guard let cli = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
@@ -101,7 +101,7 @@ struct Secretary: AsyncParsableCommand {
     struct ApplyFiles: AsyncParsableCommand {
         static let configuration = CommandConfiguration(commandName: "apply", abstract: "Validate and commit a prepared packet response; --dry-run validates without edits or marks")
         @Argument var runID: String
-        @Option(name: .long, help: "Editor JSON response; use - to read stdin") var response: String
+        @Option(name: .long, help: "Secretary JSON response; use - to read stdin") var response: String
         @Flag(name: .long) var dryRun = false
         func run() async throws {
             let body = try response == "-" ? FileHandle.standardInput.readToEnd() ?? Data() : Data(contentsOf: URL(fileURLWithPath: (response as NSString).expandingTildeInPath))
@@ -468,7 +468,7 @@ struct Secretary: AsyncParsableCommand {
         var force = false
         @Option(name: .long, help: "Source packet size in KB: 64–1024, step 64 (default: saved choice or 512)")
         var packetKB: Int?
-        @Option(name: .long, help: "Workflow: auto (workspace choice), packet (tool-free Claude, ChatGPT, or Gemini), agent (regular editor)")
+        @Option(name: .long, help: "Workflow: auto (workspace choice), packet (tool-free Claude, ChatGPT, or Gemini), agent (secretary with tools)")
         var workflow = "auto"
 
         func run() async throws {
@@ -507,7 +507,7 @@ struct Secretary: AsyncParsableCommand {
         guard apply else {
             if task.packetMode {
                 print(try await dispatcher.packetPreview(task))
-                print("Packet workflow: Claude or ChatGPT without tools, at most two requests. Pass --apply to run, or --workflow agent for the regular editor.")
+                print("Packet workflow: Claude or ChatGPT without tools, at most two requests. Pass --apply to run, or --workflow agent for the secretary with tools.")
                 return
             }
             if kind == .pass, let scan = await SecretaryPassPlanner.scan() {

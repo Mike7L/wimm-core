@@ -1,7 +1,7 @@
 import Foundation
 import WimmInfrastructure
 
-/// Tool-free secretary editor. The host verifies and applies its unchanged JSON reply.
+/// Tool-free secretary. The host verifies and applies its unchanged JSON reply.
 public struct GeminiPacketExecutor: SecretaryExecutor {
     public let name = "gemini"
     private let temperature: Double?

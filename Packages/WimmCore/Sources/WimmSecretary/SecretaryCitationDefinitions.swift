@@ -1,7 +1,7 @@
 import Foundation
 import WimmInfrastructure
 
-/// Adds targets for S citations the editor already used. Never adds prose/citations
+/// Adds targets for S citations the secretary already used. Never adds prose/citations
 /// or rewrites an existing definition; an incorrect existing target stays a finding.
 enum SecretaryCitationDefinitions {
     static func repair(document: Data, sources: [[String: Any]]) throws -> (data: Data, ids: [String]) {

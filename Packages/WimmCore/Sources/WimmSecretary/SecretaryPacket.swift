@@ -2,7 +2,7 @@ import Foundation
 import WimmDomain
 import WimmInfrastructure
 
-/// Ephemeral input/output for a tool-free editor. No semantic index or note writes.
+/// Ephemeral input/output for a tool-free secretary. No semantic index or note writes.
 struct SecretaryPacket {
     struct Block: Codable {
         let id: String
@@ -71,7 +71,7 @@ struct SecretaryPacket {
     static func prepare(task: SecretaryTask, library: RecallLibrary, marks: AgentMarkStore = AgentMarkStore(),
                         sourceByteLimit: Int = SecretaryPacketSettings.defaultKB * 1000, documentByteLimit: Int = SecretaryPacket.documentBudget,
                         optimizationLevel: SecretaryOptimizationLevel = .l0,
-                        editorBundle: Bool = false, sampleSourceIDs: Set<String> = [], requireAllSamples: Bool = true, retryUnfinished: Bool = false, maxSources: Int? = nil, soloPath: String? = nil) throws -> SecretaryPacket {
+                        secretaryBundle: Bool = false, sampleSourceIDs: Set<String> = [], requireAllSamples: Bool = true, retryUnfinished: Bool = false, maxSources: Int? = nil, soloPath: String? = nil) throws -> SecretaryPacket {
         guard maxSources == nil || maxSources! > 0 else { throw Failure("Source count limit must be positive.") }
         guard sourceByteLimit > 0 else { throw Failure("Packet source budget must be positive.") }
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
@@ -177,12 +177,12 @@ struct SecretaryPacket {
             var evidenceHeader = "", evidenceBlocks: [MCPRecallServer.EvidenceBlock] = []
             let readFormat: MCPRecallServer.NoteReadFormat = optimizationLevel == .l0 ? .secretaryPacket : .secretaryPacketWithMetadata
             let read = server.readNote(note, full: true, format: readFormat,
-                evidence: editorBundle ? { header, blocks in evidenceHeader = header; evidenceBlocks = blocks } : nil)
+                evidence: secretaryBundle ? { header, blocks in evidenceHeader = header; evidenceBlocks = blocks } : nil)
             guard let receipt = read.receipt else { continue } // Cannot attest cached fallback or missing typed text.
             let sidecar = URL(fileURLWithPath: receipt.sidecar).resolvingSymlinksInPath()
-            // A note with no text at all (failed or pending transcription) gives the editor nothing to
+            // A note with no text at all (failed or pending transcription) gives the secretary nothing to
             // read; admitting it only made every packet defer it again (2026-10-31: eight passes in a row).
-            // `prepare --admit-images` (2026-11-14, user decision): an editor that can look at the image
+            // `prepare --admit-images` (2026-11-14, user decision): a secretary that can look at the image
             // itself gets low-text images admitted unchanged instead of parking them as "waits for viewing".
             if (receipt.suppliedText?.isEmpty == true && !Self.admitsVerifiedSilence(sidecar: receipt.sidecar))
                 || (!Self.admitImagesForViewing && waitsForViewing(kind: note.kind, text: read.text)) {
@@ -258,7 +258,7 @@ struct SecretaryPacket {
                     // still mostly empty, it takes this packet; the few newer notes stay queued.
                     if soloPath == nil, sampleSourceIDs.isEmpty, read.text.utf8.count > sourceByteLimit, bytes < sourceByteLimit / 2 {
                         return try prepare(task: task, library: library, marks: marks, sourceByteLimit: sourceByteLimit,
-                                           documentByteLimit: documentByteLimit, optimizationLevel: optimizationLevel, editorBundle: editorBundle,
+                                           documentByteLimit: documentByteLimit, optimizationLevel: optimizationLevel, secretaryBundle: secretaryBundle,
                                            retryUnfinished: retryUnfinished, maxSources: maxSources, soloPath: note.filePath)
                     }
                     continue
@@ -296,8 +296,8 @@ struct SecretaryPacket {
             }
             let suppliedText = SecretaryOptimization.filter(read.text, level: optimizationLevel)
             var renderedReceipt = receipt
-            if editorBundle {
-                guard optimizationLevel == .l0 else { throw Failure("Editor bundles require full L0 evidence.") }
+            if secretaryBundle {
+                guard optimizationLevel == .l0 else { throw Failure("Secretary bundles require full L0 evidence.") }
                 renderedReceipt = try pool.append(source: id, header: evidenceHeader, blocks: evidenceBlocks, receipt: receipt)
                 let speech = evidenceBlocks.filter(\.isTranscript).map(\.text).joined(separator: "\n")
                 let placementContext = evidenceBlocks
@@ -342,8 +342,8 @@ struct SecretaryPacket {
         }
         let documentData = try Data(contentsOf: task.workspace.document)
         let blocks = Self.blocks(String(decoding: documentData, as: UTF8.self))
-        let text = editorBundle ? routing.joined(separator: "\n") : noteObjects.map { $0["full_text"] as! String }.joined(separator: "\n")
-        let ownTerms = editorBundle ? [] : noteObjects.map { evidenceTerms($0["full_text"] as! String) }
+        let text = secretaryBundle ? routing.joined(separator: "\n") : noteObjects.map { $0["full_text"] as! String }.joined(separator: "\n")
+        let ownTerms = secretaryBundle ? [] : noteObjects.map { evidenceTerms($0["full_text"] as! String) }
         let supplied = select(blocks: blocks, sourceIDs: selected, terms: terms(text), limit: documentByteLimit,
                               excluding: [], sourceTerms: ownTerms).sorted { $0.start < $1.start }
         let queueURL = root.appendingPathComponent("secretary/review_queue.md")
@@ -360,9 +360,9 @@ struct SecretaryPacket {
             "oversize_previews": previews, "session_journals_waiting": journalsWaiting]
         let voiceCards = Self.voiceCards(in: selected.compactMap { fullSourcesByID[$0] }, document: task.workspace.document)
         if !voiceCards.isEmpty { payload["voice_cards"] = voiceCards }
-        if editorBundle {
+        if secretaryBundle {
             payload["editor_evidence"] = pool.object
-            let context = editorContext(blocks: blocks, sourceIDs: selected, primaryText: text,
+            let context = documentContext(blocks: blocks, sourceIDs: selected, primaryText: text,
                                         limit: documentByteLimit, requested: [])
             payload["document_blocks"] = objects(context.blocks)
             payload["context_coverage"] = context.report

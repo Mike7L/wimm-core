@@ -125,7 +125,7 @@ public struct SecretaryTask: Sendable {
             Модель получает packet-1/input.json на stdin без файловых инструментов и MCP, возвращает решения и замены блоков.
             Допускается один запрос дополнительного контекста в packet-2/. До полного результата правки и отметки не применяются.
             Wimm проверяет версии, сохраняет резервные копии и result.json, применяет правки и ведёт реестр/отметки/границу.
-            Для обычного редакторского прохода: --workflow agent.
+            Для обычного прохода с инструментами: --workflow agent.
             """
         }
         let document = workspace.document.path
@@ -353,7 +353,7 @@ public struct SecretaryRunRecord: Codable, Sendable, Equatable {
     /// Sources the packet kept out: waiting for text, waiting for viewing, skipped.
     public var hostQueues: SecretaryHostQueues? = nil
     /// Wall time per stage of the run in milliseconds (monotonic clock), `total` included.
-    /// `model_*` stages are time spent waiting for the editor; the rest is Wimm's own work.
+    /// `model_*` stages are time spent waiting for the secretary; the rest is Wimm's own work.
     public var timingsMS: [String: Double]? = nil
     public var error: String?
 

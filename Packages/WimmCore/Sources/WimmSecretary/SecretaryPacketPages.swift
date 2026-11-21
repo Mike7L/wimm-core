@@ -1,6 +1,6 @@
 import Foundation
 
-/// The whole packet as plain Markdown pages, so a conversational editor reads files in order
+/// The whole packet as plain Markdown pages, so a conversational secretary reads files in order
 /// instead of parsing input.json with its own scripts. Source evidence is copied whole.
 /// Attention notes are taken only from Wimm's own header lines, never from user text.
 extension SecretaryPacketFiles {

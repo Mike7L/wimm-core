@@ -2,7 +2,7 @@ import Foundation
 import WimmDomain
 import WimmInfrastructure
 
-/// A packet handed to an already-running editor. No executor, provider session or model call.
+/// A packet handed to an already-running secretary. No executor, provider session or model call.
 /// Authoritative snapshots stay in AgentState; workspace exports are never trusted as input.
 public enum SecretaryPacketFiles {
     static let packetOnlyDocumentBudget = 30_000
@@ -138,7 +138,7 @@ public enum SecretaryPacketFiles {
     }
 
     public static func prepare(document: URL, cli: URL, sourceKB: Int = 512,
-                               editorBundle: Bool = false,
+                               secretaryBundle: Bool = false,
                                packetOnly: Bool = false, sampleSourceIDs: Set<String> = [], unreadPending: Bool = false, retryUnfinished: Bool = false, maxSources: Int? = nil, excludedSourceIDs: Set<String> = [], contextKB: Int = 96) async throws -> Data {
         let timing = SecretaryFileTiming("prepare")
         let startedAt = Date()
@@ -155,8 +155,8 @@ public enum SecretaryPacketFiles {
         timing.count("library_cache_restored", await loader.restoredFromDisk ? 1 : 0)
         timing.count("library_note_count", library.count); timing.checkpoint("library_load")
         let result = try await prepare(document: document, cli: cli, sourceKB: sourceKB, library: library, marks: marks,
-                                       timing: timing, editorBundle: editorBundle, packetOnly: packetOnly, sampleSourceIDs: sampleSourceIDs, startedAt: startedAt, unreadPending: unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources, excludedSourceIDs: excludedSourceIDs, contextKB: contextKB)
-        return editorBundle ? result : try compactPrepareOutput(result)
+                                       timing: timing, secretaryBundle: secretaryBundle, packetOnly: packetOnly, sampleSourceIDs: sampleSourceIDs, startedAt: startedAt, unreadPending: unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources, excludedSourceIDs: excludedSourceIDs, contextKB: contextKB)
+        return secretaryBundle ? result : try compactPrepareOutput(result)
     }
 
     static func compactPrepareOutput(_ data: Data) throws -> Data {
@@ -169,7 +169,7 @@ public enum SecretaryPacketFiles {
 
     static func prepare(document: URL, cli: URL, sourceKB: Int, library: RecallLibrary,
                         marks: AgentMarkStore, now: Date = Date(), timing suppliedTiming: SecretaryFileTiming? = nil,
-                        editorBundle: Bool = false,
+                        secretaryBundle: Bool = false,
                         packetOnly: Bool = false, sampleSourceIDs: Set<String> = [], startedAt: Date? = nil, unreadPending: Bool = false, retryUnfinished: Bool = false, maxSources: Int? = nil, excludedSourceIDs: Set<String> = [], contextKB: Int = 96) async throws -> Data {
         let timing = suppliedTiming ?? SecretaryFileTiming("prepare")
         try requirePublicAccess()
@@ -218,15 +218,15 @@ public enum SecretaryPacketFiles {
         let documentBudget = packetOnly ? Self.packetOnlyDocumentBudget : SecretaryPacket.documentBudget
         let packet = try SecretaryPacket.prepare(task: task, library: packetLibrary, marks: marks,
                                                sourceByteLimit: sourceKB * 1000,
-                                               documentByteLimit: editorBundle ? 64_000 : documentBudget,
-                                               optimizationLevel: .l0, editorBundle: editorBundle, sampleSourceIDs: selectedIDs, requireAllSamples: !unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources)
+                                               documentByteLimit: secretaryBundle ? 64_000 : documentBudget,
+                                               optimizationLevel: .l0, secretaryBundle: secretaryBundle, sampleSourceIDs: selectedIDs, requireAllSamples: !unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources)
         try packet.requireValidatedProjection()
         timing.checkpoint("packet_build")
         let workspacePolicy = try policyData(workspace, format: packet.responseFormat)
         let policyText = String(decoding: workspacePolicy, as: UTF8.self)
         let instruction: String
-        if editorBundle {
-            instruction = Self.editorContract + "\n" + policyText
+        if secretaryBundle {
+            instruction = Self.secretaryContract + "\n" + policyText
         } else {
             instruction = SecretaryPacket.editsResponseContract + editsFileContract
                 + "\n\nWorkspace semantic policy:\n" + policyText
@@ -252,7 +252,7 @@ public enum SecretaryPacketFiles {
         do {
             let result = try export(&state, marks: marks, timing: timing, stored: true)
             timing.checkpoint("export")
-            return try timing.finish(editorBundle ? bundle(state, manifest: result) : result)
+            return try timing.finish(secretaryBundle ? bundle(state, manifest: result) : result)
         }
         catch { state.phase = "failed"; try? save(state, marks: marks); throw error }
     }
@@ -428,7 +428,7 @@ public enum SecretaryPacketFiles {
         }
         return marks.directory.appendingPathComponent("SecretaryFileSessions/\(id).json")
     }
-    /// Read-only, self-contained export for audits. Never requires the editor's
+    /// Read-only, self-contained export for audits. Never requires the secretary's
     /// workspace to remain current, and never invokes a model or writes marks.
     public static func sessionSnapshot(runID: String, marks: AgentMarkStore = AgentMarkStore()) throws -> Data {
         try requirePublicAccess()
@@ -575,7 +575,7 @@ public enum SecretaryPacketFiles {
 
     static let editsFileContract = """
 
-    File transport: you are an already-running editor. No provider session or adapter is needed.
+    File transport: you are an already-running secretary. No provider session or adapter is needed.
     Read the Markdown file in read_order for the policy, document context and complete source evidence.
     If a separate oversize-previews.md is linked, consult it only to triage oversized sources as not_a_note.
     If the tool clips the file, read successive line ranges through the end before submitting decisions.
@@ -725,7 +725,7 @@ extension SecretaryPacketFiles {
                 "usage": ["tokens_in": codexExecution?.tokensIn.map { $0 as Any } ?? NSNull(),
                           "tokens_out": codexExecution?.tokensOut.map { $0 as Any } ?? NSNull(),
                           "cost_usd": codexExecution?.costUSD.map { $0 as Any } ?? NSNull(),
-                          "status": codexExecution == nil ? "external editor usage not measured" : codexExecution?.costUSD != nil ? "provider reported cost" : "provider cost unknown; see execution and raw usage"]] as [String: Any])
+                          "status": codexExecution == nil ? "external secretary usage not measured" : codexExecution?.costUSD != nil ? "provider reported cost" : "provider cost unknown; see execution and raw usage"]] as [String: Any])
         }
         let base = String(decoding: state.documentData, as: UTF8.self), name = task.workspace.document.lastPathComponent
         if dryRun {
@@ -1017,10 +1017,10 @@ extension SecretaryPacketFiles {
         let state = try load(runID, marks: marks)
         let packet = try state.packet()
         guard state.phase == "prepared", packet.responseFormat == 2 else {
-            throw SecretaryPacket.Failure("The editor requires an open format-2 JSON packet from secretary prepare.")
+            throw SecretaryPacket.Failure("The secretary requires an open format-2 JSON packet from secretary prepare.")
         }
         guard !commit || (executor != nil && state.packetOnly != true) else {
-            throw SecretaryPacket.Failure("Applying requires an editor invocation and a packet prepared without --packet-only.")
+            throw SecretaryPacket.Failure("Applying requires a secretary invocation and a packet prepared without --packet-only.")
         }
         try validateWorkspace(state)
         try requireCurrentCodexSources(packet)
@@ -1090,7 +1090,7 @@ extension SecretaryPacketFiles {
                 sessionID: current.sessionID, model: current.model, error: current.error)
             try JSONEncoder().encode(execution).write(to: executionURL, options: .atomic)
             guard execution.exitStatus == 0, !execution.isError, let text = execution.finalText else {
-                throw SecretaryPacket.Failure("The editor did not return a successful response. See \(executionURL.path)")
+                throw SecretaryPacket.Failure("The secretary did not return a successful response. See \(executionURL.path)")
             }
             // Metered executors never spend again on an unknown cost; Codex reports tokens only.
             guard round == 1, execution.costUSD != nil || executor.name == "codex",
@@ -1112,7 +1112,7 @@ extension SecretaryPacketFiles {
             prompt = try masked(packetPages(session, inlinePolicy: policy).joined(separator: "\n\n")
                 + "\n\n" + SecretaryPacket.sectionsSuppliedNote(sections))
         }
-        guard let response = execution.finalText else { throw SecretaryPacket.Failure("The editor returned no response.") }
+        guard let response = execution.finalText else { throw SecretaryPacket.Failure("The secretary returned no response.") }
         let body = Data(response.utf8)
         let responseURL = directory.appendingPathComponent("response.json")
         try body.write(to: responseURL, options: .atomic)
@@ -1124,7 +1124,7 @@ extension SecretaryPacketFiles {
             validation = try await apply(runID: runID, response: body, dryRun: !commit, marks: marks,
                                          expectedInput: session.input, codexExecution: execution)
         } catch {
-            throw SecretaryPacket.Failure("Editor response saved at \(responseURL.path). Processing failed: \(error.localizedDescription)")
+            throw SecretaryPacket.Failure("Secretary response saved at \(responseURL.path). Processing failed: \(error.localizedDescription)")
         }
         try validation.write(to: directory.appendingPathComponent("validation.json"), options: .atomic)
         report["response"] = responseURL.path

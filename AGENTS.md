@@ -208,7 +208,7 @@ bookkeeping.
   (`NoteFingerprint.needsPass`).
 - The secretary-pass skill leaves all bookkeeping to Wimm (`prepare` → `read`
   → `apply`); fix bookkeeping gaps in Wimm, not with agent-run scripts. The
-  editor reads `read_order` pages (`export/packet-NNN.md`), never parses
+  secretary reads `read_order` pages (`export/packet-NNN.md`), never parses
   `input.json` itself; conversational `prepare` defaults to 64 KB.
 - Policy and voice live in the workspace (`secretary/README.md`,
   `protocol/*.md`, `SOUL.md`), not in this repository. Asides are Pandoc
@@ -216,7 +216,7 @@ bookkeeping.
 - The «Редакция» line (`**Редакция:` block) is edited without sources or new
   `[S…]`; `export/` masks key-like strings; a noise/applied note whose re-run
   only moved punctuation (`NoteFingerprint.wording`) stays settled.
-- Status lines (`**Состояние на …**`, `**Итог…**`): the pass editor never
+- Status lines (`**Состояние на …**`, `**Итог…**`): the secretary never
   patches them. After accepted edits Wimm asks for the touched topics' lines
   in a separate short request and replaces each whole; the label date is the
   host's (newest cited source, not the pass date). «Редакция» and «Последняя

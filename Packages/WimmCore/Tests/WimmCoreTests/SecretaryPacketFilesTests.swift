@@ -758,14 +758,14 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertTrue(marks.marks().isEmpty)
     }
 
-    func testEditorBundleRetainsEveryTypedBlockAndSharesOnlyExactBytes() async throws {
+    func testSecretaryBundleRetainsEveryTypedBlockAndSharesOnlyExactBytes() async throws {
         for file in files { try "Same exact body. Ёж 🦔\n".write(to: file, atomically: true, encoding: .utf8) }
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: files[0])) {
             $0["transcription"] = ["transcript": "No, not agreed.", "localTranscript": "No not agreed!",
                 "provider": "gemini", "previousRuns": [["transcript": "Agreed? No.", "provider": "parakeet"]]]; return true
         }
         let bundle = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: library, marks: marks, editorBundle: true))
+            sourceKB: 64, library: library, marks: marks, secretaryBundle: true))
         let pooled = Dictionary(uniqueKeysWithValues: (bundle["texts"] as! [[String: String]]).map { ($0["id"]!, $0["text"]!) })
         let sources = bundle["sources"] as! [[String: Any]]
         let suppliedLibrary = library

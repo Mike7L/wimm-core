@@ -38,13 +38,13 @@ final class SecretaryOperationTests: XCTestCase {
     func testPrimaryRoutingDoesNotLetBackgroundScreenWordsReplaceTheRelevantTopic() {
         let text = "# Document\n\nIntro.\n\n### Employment\n\n" + String(repeating: "Career salary contract.\n\n", count: 30) + "### Wimm\n\nRecording and transcription status.\n\n"
         let blocks = SecretaryPacket.blocks(text)
-        let context = SecretaryPacket.editorContext(blocks: blocks, sourceIDs: [], primaryText: "Wimm recording transcription", limit: 2000)
+        let context = SecretaryPacket.documentContext(blocks: blocks, sourceIDs: [], primaryText: "Wimm recording transcription", limit: 2000)
         XCTAssertTrue(context.blocks.contains { $0.text.contains("Recording and transcription status") })
         XCTAssertNotNil(context.report["sections"])
     }
 
     /// A later note about the same dish uses other word forms than the document's entry; the
-    /// entry must still be routed into the packet so the editor can see the contradiction.
+    /// entry must still be routed into the packet so the secretary can see the contradiction.
     func testRoutingMatchesInflectedWordsSoAnEarlierEntryOnTheSameTopicIsShown() {
         let names = ["Ольга": "Ольгой", "Пётр": "Петром", "Вера": "Верой", "Глеб": "Глебом", "Зоя": "Зоей", "Тимур": "Тимуром"]
         var text = "# Документ\n\nВступление.\n\n## Люди\n\nО людях.\n\n## Быт\n\nО быте.\n\n"
@@ -52,7 +52,7 @@ final class SecretaryOperationTests: XCTestCase {
         text += "### Еда\n\n- **Пирожки** (3 марта): тесто на дрожжах, 40 штук [S10].\n\n"
         let blocks = SecretaryPacket.blocks(text)
         let source = "Обсуждали праздник с Ольгой, Петром, Верой, Глебом, Зоей и Тимуром. Пирожков около 50, теста замешу без дрожжей, на разрыхлителе."
-        let context = SecretaryPacket.editorContext(blocks: blocks, sourceIDs: ["S20"], primaryText: source, limit: 4000)
+        let context = SecretaryPacket.documentContext(blocks: blocks, sourceIDs: ["S20"], primaryText: source, limit: 4000)
         let sections = (context.report["sections"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
         XCTAssertTrue(sections.contains("### Еда"), "\(sections)")
         XCTAssertTrue(context.blocks.contains { $0.text.contains("тесто на дрожжах") })

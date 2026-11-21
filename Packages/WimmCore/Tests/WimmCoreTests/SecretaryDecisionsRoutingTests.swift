@@ -30,7 +30,7 @@ final class SecretaryDecisionsRoutingTests: XCTestCase {
         for item in cases {
             let text = item["text"] as! String
             let start = DispatchTime.now().uptimeNanoseconds
-            // This is the current packet path, not the optional editor-bundle selector.
+            // This is the current packet path, not the optional secretary-bundle selector.
             let chosen = SecretaryPacket.select(blocks: blocks, sourceIDs: [], terms: SecretaryPacket.terms(text),
                 limit: limit, sourceTerms: [SecretaryPacket.evidenceTerms(text)])
             let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000

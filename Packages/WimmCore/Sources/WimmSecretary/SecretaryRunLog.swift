@@ -74,7 +74,7 @@ public struct SecretaryRunLog: Sendable, Equatable {
     }
 
     /// `time 14m02s: model_round_1 12m40s (90%), …` — slowest stage first, with the share
-    /// spent waiting for the editor. Nil for runs recorded before timings existed.
+    /// spent waiting for the secretary. Nil for runs recorded before timings existed.
     public static func timingLine(_ timings: [String: Double]?) -> String? {
         guard let timings, let total = timings["total"], total > 0 else { return nil }
         func span(_ ms: Double) -> String {
