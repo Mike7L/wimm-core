@@ -105,7 +105,10 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   by `AttachFileSplit`: the same command, sync install (files another device
   still bundles as `.attachment`) and the iPhone app once at launch. An exact
   copy goes (into the backup), a note without media takes the file, anything
-  else becomes its own note; the secretary mark follows the shown file.
+  else becomes its own note; the secretary mark follows the shown file (one
+  left on a gone `_Attach_` name moves: `AttachFileSplit.moveLeftMarks`). A
+  split-off note may inherit its parent's applied/noise status
+  (`SplitMarkInheritance`), never its `S…` number: one number = one note's mark.
   Bundles never carry `.attachment` files, and no listing, sidecar lookup
   (`FileStore.metadataURL`) or reader groups a file with a note by `_Attach_`.
   The library has no `Attachments/` folder (its leftovers were archived to

@@ -185,6 +185,11 @@ public enum AttachmentSplitMigration {
     @discardableResult
     public static func splitSyncedParent(sidecar: URL, library: URL = StoragePaths.baseDirectory()) -> Parent? {
         guard let parent = try? splitFreshParent(sidecar: sidecar, library: library) else { return nil }
+        if parent.items.contains(where: { $0.action == "promote" && $0.error == nil }) {
+            let base = String(sidecar.lastPathComponent.dropLast(".meta.json".count))
+            _ = try? AttachFileSplit.moveLeftMarks(recordings: sidecar.deletingLastPathComponent(), library: library,
+                                                   apply: true, bases: [base])
+        }
         let written = Set(parent.items
             .filter { changingActions.contains($0.action) && $0.error == nil }
             .compactMap { $0.target.map { ($0 as NSString).lastPathComponent } })

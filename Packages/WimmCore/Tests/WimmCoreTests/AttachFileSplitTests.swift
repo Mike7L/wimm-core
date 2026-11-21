@@ -197,4 +197,30 @@ final class AttachFileSplitTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: incoming.path))
         XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "image")
     }
+
+    /// A split that made another file the note's own left the mark on the old
+    /// name (2026-11-21); the next run moves it to the note, never over a mark.
+    func testMarkLeftOnGoneOldFormFileMovesToTheNote() throws {
+        try write("heic", "Wimm_2026-01-15_19-58-30.heic")
+        try sidecar("Wimm_2026-01-15_19-58-30", [:])
+        try write("heic", "Wimm_2026-01-16_10-00-00.heic")
+        try sidecar("Wimm_2026-01-16_10-00-00", [:])
+        try marks.update(["Wimm_2026-01-15_19-58-30_Attach_0.heic": mark("S1"),
+                          "Wimm_2026-01-16_10-00-00_Attach_0.heic": mark("S2"),
+                          "Wimm_2026-01-16_10-00-00.heic": mark("S3")])
+
+        let dry = try split(apply: false)
+        XCTAssertEqual(dry.markMoves, [
+            .init(from: "Wimm_2026-01-15_19-58-30_Attach_0.heic", to: "Wimm_2026-01-15_19-58-30.heic"),
+            .init(from: "Wimm_2026-01-16_10-00-00_Attach_0.heic", reason: "Wimm_2026-01-16_10-00-00.heic already has a mark"),
+        ])
+        XCTAssertNotNil(marks.mark(forFile: "Wimm_2026-01-15_19-58-30_Attach_0.heic"), "a dry run writes no marks")
+
+        _ = try split()
+        XCTAssertEqual(marks.mark(forFile: "Wimm_2026-01-15_19-58-30.heic"), mark("S1"), "moved unchanged")
+        XCTAssertNil(marks.mark(forFile: "Wimm_2026-01-15_19-58-30_Attach_0.heic"))
+        XCTAssertEqual(marks.mark(forFile: "Wimm_2026-01-16_10-00-00.heic")?.source, "S3")
+        XCTAssertEqual(marks.mark(forFile: "Wimm_2026-01-16_10-00-00_Attach_0.heic")?.source, "S2")
+        XCTAssertEqual(try split(apply: false).markMoves.compactMap(\.to), [])
+    }
 }

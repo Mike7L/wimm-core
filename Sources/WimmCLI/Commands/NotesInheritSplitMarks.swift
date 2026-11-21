@@ -4,12 +4,13 @@ import WimmDomain
 import WimmInfrastructure
 
 /// `wimm-cli notes inherit-split-marks`: notes split off by `split-attachments`
-/// take their parent's settled secretary mark, so text the secretary already read
-/// inside the parent is not offered again. Dry-run by default; writes marks only.
+/// take their parent's settled secretary status (never its `S…` number), so text the
+/// secretary already read inside the parent is not offered again; older copies that
+/// still carry the number lose it. Dry-run by default; writes marks only.
 struct NotesInheritSplitMarks: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "inherit-split-marks",
-        abstract: "Give split-off attachment notes their parent's applied/noise mark (dry-run unless --apply)"
+        abstract: "Give split-off attachment notes their parent's applied/noise status, without its source number (dry-run unless --apply)"
     )
 
     @Flag(name: .long, help: "Write the marks. Without it nothing changes.")

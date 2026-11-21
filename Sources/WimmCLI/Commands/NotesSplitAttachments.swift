@@ -84,6 +84,9 @@ struct NotesSplitAttachments: AsyncParsableCommand {
         if let files {
             let line = files.byAction.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
             print("_Attach_ files: \(files.items.count) (\(line.isEmpty ? "-" : line)); failed: \(files.failed)")
+            let moved = files.markMoves.filter { $0.to != nil }.count
+            print("Marks left on gone _Attach_ files: \(files.markMoves.count); \(apply ? "moved" : "to move"): \(moved)")
+            for move in files.markMoves where move.to == nil { print("  kept \(move.from): \(move.reason ?? "")") }
             for item in files.items where item.error != nil || item.action == "left" {
                 print("  \(item.action) \(item.file): \(item.error ?? item.reason ?? "")")
             }

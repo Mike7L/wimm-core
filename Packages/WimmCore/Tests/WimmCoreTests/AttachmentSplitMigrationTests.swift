@@ -312,7 +312,7 @@ final class AttachmentSplitMigrationTests: XCTestCase {
         for child in children {
             let mark = try XCTUnwrap(marks.mark(forFile: (child as NSString).lastPathComponent))
             XCTAssertEqual(mark.status, .noise)
-            XCTAssertEqual(mark.source, "S9")
+            XCTAssertNil(mark.source, "one registry number belongs to one note: the parent keeps S9")
             let fingerprint = NoteFingerprint.read(forRecordingURL: library.appendingPathComponent(child))
             XCTAssertEqual(mark.text, fingerprint.text, "the mark matches the child's own content")
         }
@@ -341,6 +341,36 @@ final class AttachmentSplitMigrationTests: XCTestCase {
         _ = try SplitMarkInheritance.run(library: library, apply: true)
         XCTAssertEqual(marks.marks().count, 3)
         XCTAssertEqual(try actions(), [.alreadyMarked, .alreadyMarked], "an existing mark is never replaced")
+    }
+
+    /// Copies written before the fix carried the parent's number; a run removes only
+    /// that number and leaves a mark the secretary set on the child alone.
+    func testInheritedMarkLosesTheParentsNumber() throws {
+        try makeEvernoteParent()
+        try markParent(.applied, at: "2026-11-04T09:00:00Z")
+        _ = try run(apply: true)
+        let children = try SplitMarkInheritance.run(library: library, apply: false).items.map(\.file)
+        XCTAssertEqual(children.count, 2)
+        var old = try XCTUnwrap(marks.mark(forFile: children[0]))
+        old.source = "S9"
+        var secretary = try XCTUnwrap(marks.mark(forFile: children[1]))
+        secretary.source = "S12"
+        secretary.comment = "read on its own"
+        try marks.update([children[0]: old, children[1]: secretary])
+
+        let dry = try SplitMarkInheritance.run(library: library, apply: false)
+        XCTAssertEqual(dry.items.map(\.action), [.numberDropped, .alreadyMarked])
+        XCTAssertEqual(marks.mark(forFile: children[0])?.source, "S9", "a dry run writes no marks")
+
+        _ = try SplitMarkInheritance.run(library: library, apply: true)
+        let fixed = try XCTUnwrap(marks.mark(forFile: children[0]))
+        XCTAssertNil(fixed.source)
+        XCTAssertEqual(fixed.status, .applied)
+        XCTAssertEqual(fixed.text, old.text, "only the number changes")
+        XCTAssertEqual(marks.mark(forFile: children[1])?.source, "S12")
+        XCTAssertEqual(marks.mark(forFile: "Wimm_2016-05-01_10-00-00_aaaaaaaa.txt")?.source, "S9")
+        XCTAssertEqual(try SplitMarkInheritance.run(library: library, apply: false).items.map(\.action),
+                       [.alreadyMarked, .alreadyMarked])
     }
 
     func testApplyWithoutBackupIsRefused() {

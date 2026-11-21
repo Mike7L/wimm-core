@@ -61,7 +61,16 @@ public enum AttachFileSplit {
         public var byAction: [String: Int] = [:]
         /// Split notes that took their parent's settled mark; nil in a dry run.
         public var marksInherited: Int?
+        /// Marks left on old-form files that are gone (`moveLeftMarks`); planned in a dry run.
+        public var markMoves: [MarkMove] = []
         public var failed: Int { items.filter { $0.error != nil }.count }
+    }
+
+    /// A mark on a gone old-form file: `to` is where it moves, or `reason` why it stays.
+    public struct MarkMove: Codable, Sendable, Equatable {
+        public var from: String
+        public var to: String?
+        public var reason: String?
     }
 
     public enum Failure: LocalizedError {
@@ -92,6 +101,7 @@ public enum AttachFileSplit {
                                     context: context)
         }
         for item in report.items { report.byAction[item.action, default: 0] += 1 }
+        report.markMoves = try moveLeftMarks(recordings: recordings, library: library, apply: apply)
         if apply {
             let written = Set(report.items.filter { $0.action == "split" && $0.error == nil }
                 .compactMap { $0.target.map { ($0 as NSString).lastPathComponent } })
@@ -124,6 +134,48 @@ public enum AttachFileSplit {
             _ = try? SplitMarkInheritance.run(library: library, apply: true, only: written)
         }
         return items
+    }
+
+    /// Marks are keyed by file name, and the old listing showed a note `{base}` by
+    /// its `{base}_Attach_…` file. When a split made another file the note's own
+    /// (`AttachmentSplitMigration`'s promote, 2026-11-21: 179 marks), the mark stayed
+    /// on a name that no longer exists, so the note looked unread and its registry
+    /// source failed the pass check. Such a mark moves, unchanged, to the file note
+    /// `{base}` shows now, never over a mark and never when one note has several.
+    /// Marks only; dry-run unless `apply`.
+    @discardableResult
+    public static func moveLeftMarks(recordings: URL, library: URL, apply: Bool,
+                                     bases: Set<String>? = nil) throws -> [MarkMove] {
+        let store = AgentMarkStore(directory: library.appendingPathComponent("AgentState", isDirectory: true))
+        let marks = store.marks()
+        var left: [String: [String]] = [:]
+        for name in marks.keys {
+            guard let range = name.range(of: marker) else { continue }
+            let base = String(name[..<range.lowerBound])
+            if let bases, !bases.contains(base) { continue }
+            guard !FileManager.default.fileExists(atPath: recordings.appendingPathComponent(name).path) else { continue }
+            left[base, default: []].append(name)
+        }
+        var moves: [MarkMove] = []
+        var changes: [String: AgentMarkStore.Mark?] = [:]
+        for base in left.keys.sorted() {
+            let names = left[base]!.sorted()
+            guard names.count == 1, let old = names.first else {
+                moves += names.map { MarkMove(from: $0, reason: "several marks for one note") }
+                continue
+            }
+            guard let now = anchor(base: base, extra: [], recordings: recordings)?.lastPathComponent else {
+                moves.append(MarkMove(from: old, reason: "note has no file")); continue
+            }
+            guard marks[now] == nil else {
+                moves.append(MarkMove(from: old, reason: "\(now) already has a mark")); continue
+            }
+            changes[old] = .some(nil)
+            changes[now] = marks[old]
+            moves.append(MarkMove(from: old, to: now))
+        }
+        if apply, !changes.isEmpty { try store.update(changes) }
+        return moves
     }
 
     /// Whether `name` is an old-form file of the note `base`. Lost-media

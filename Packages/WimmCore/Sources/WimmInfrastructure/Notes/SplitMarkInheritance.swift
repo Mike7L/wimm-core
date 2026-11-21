@@ -6,11 +6,15 @@ import WimmDomain
 /// already read as part of that parent (its sidecar `attachments` text was in the packets).
 /// Without a mark of its own it would come back as new and fill whole packets
 /// (2026-11-21: 4528 Evernote attachments, ~15 MB). This gives such a note its
-/// parent's settled mark (`applied` / `noise`, same `source`) when nothing in its
-/// text is newer than that mark. Everything else stays unmarked and goes to the
+/// parent's settled status (`applied` / `noise`) when nothing in its text is newer
+/// than that mark. It never copies the parent's registry number (`source`): one
+/// `S…` number belongs to one note's mark, and a shared one makes every pass fail
+/// its bookkeeping check and blocks re-marking the parent. A copy that still carries
+/// the number (written before 2026-11-21 22:40) loses it on the next applied run. Everything else stays unmarked and goes to the
 /// secretary: a parent never marked, marked `pending`/`failed`, or a child whose
 /// transcript or edit came after the parent's mark. An existing child mark is
-/// never replaced. Dry-run unless `apply`; marks only, notes are never written.
+/// never replaced; an inherited one only loses its number. Dry-run unless `apply`;
+/// marks only, notes are never written.
 public enum SplitMarkInheritance {
     public static let tool = "inherit-split-marks"
 
@@ -19,6 +23,8 @@ public enum SplitMarkInheritance {
         case inherit
         /// Already has a mark of its own.
         case alreadyMarked = "already-marked"
+        /// Has an inherited mark that still carries the parent's registry number; the number is removed.
+        case numberDropped = "number-dropped"
         /// The parent has no mark: the secretary never settled it.
         case parentUnmarked = "parent-unmarked"
         /// The parent is `pending` or `failed`: nothing settled to inherit.
@@ -34,6 +40,7 @@ public enum SplitMarkInheritance {
         public var parent: String?
         public var action: Action
         public var status: String?
+        /// The parent's registry number, for the report only; it is never copied to the child.
         public var source: String?
     }
 
@@ -74,8 +81,17 @@ public enum SplitMarkInheritance {
             let parent = parentBase.flatMap { parentMarks[$0] }
             var item = Item(file: file, parent: parent?.file, action: .inherit)
             let url = recordings.appendingPathComponent(file)
-            if known[file] != nil {
-                item.action = .alreadyMarked
+            if let own = known[file] {
+                if own.source != nil, isInherited(own) {
+                    var numberless = own
+                    numberless.source = nil
+                    changes[file] = numberless
+                    item.action = .numberDropped
+                    item.status = own.status.rawValue
+                    item.source = own.source
+                } else {
+                    item.action = .alreadyMarked
+                }
             } else if !FileManager.default.fileExists(atPath: url.path) {
                 item.action = .missingFile
             } else if let parent {
@@ -90,7 +106,7 @@ public enum SplitMarkInheritance {
                     let fingerprint = NoteFingerprint.read(forRecordingURL: url)
                     let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
                     changes[file] = AgentMarkStore.Mark(
-                        status: parent.mark.status, source: parent.mark.source,
+                        status: parent.mark.status, source: nil,
                         comment: "inherited from \(parent.file) (\(AttachmentSplitMigration.tool))",
                         markedAt: now, noteId: json["recordingId"] as? String ?? (file as NSString).deletingPathExtension,
                         sidecarSHA256: sha, text: fingerprint.text, analysis: fingerprint.analysis,
@@ -105,5 +121,11 @@ public enum SplitMarkInheritance {
         }
         if apply, !changes.isEmpty { try marks.update(changes) }
         return report
+    }
+
+    /// A mark this tool wrote (its comment names the split), as opposed to one the secretary set.
+    static func isInherited(_ mark: AgentMarkStore.Mark) -> Bool {
+        guard let comment = mark.comment else { return false }
+        return comment.hasPrefix("inherited from ") && comment.hasSuffix("(\(AttachmentSplitMigration.tool))")
     }
 }
