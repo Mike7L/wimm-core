@@ -62,9 +62,7 @@ struct StudioMainView: View {
         switch panel {
         case .timeline:
             StudioTimelineView(notes: recentNotes.allNotes, revision: recentNotes.revision,
-                               document: documentModel.document,
-                               revealNoteID: panels.revealNoteID,
-                               onOpenNote: { panels.open($0) })
+                               document: documentModel.document, panels: panels)
         case .document:
             StudioDocumentView(model: documentModel, capture: capture, recentNotes: recentNotes,
                                cloudSync: cloudSync, panels: panels)

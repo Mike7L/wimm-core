@@ -2,18 +2,19 @@ import Foundation
 import WimmDomain
 import WimmInfrastructure
 
-/// Library timeline alongside the document, with calibrated reading speed
-/// (700 chars/min) and a 10-second duration for images without text.
+/// The «Таймлайн» panel's content: the library in buckets of one zoom step,
+/// newest first, with calibrated reading speed (700 chars/min) and a 10-second
+/// duration for images without text.
 struct StudioTimeline: Sendable {
     enum Zoom: Int, CaseIterable, Comparable, Sendable {
         case day, week, month, year
 
         var label: String {
             switch self {
-            case .day: "Day"
-            case .week: "Week"
-            case .month: "Month"
-            case .year: "Year"
+            case .day: "День"
+            case .week: "Нед."
+            case .month: "Мес."
+            case .year: "Год"
             }
         }
 
@@ -41,6 +42,15 @@ struct StudioTimeline: Sendable {
 
     enum Kind: String, CaseIterable, Sendable {
         case voice, text, pdf, image
+
+        var title: String {
+            switch self {
+            case .voice: "голос"
+            case .text: "текст"
+            case .pdf: "PDF"
+            case .image: "фото"
+            }
+        }
 
         static func classify(_ note: Note) -> Kind {
             let ext = note.fileURL.pathExtension.lowercased()
@@ -75,6 +85,10 @@ struct StudioTimeline: Sendable {
         var id: Date { start }
         var minutes: Double { segments.reduce(0) { $0 + $1.minutes } }
         var citedCount: Int { segments.filter(\.isCited).count }
+        /// The day a click on the bucket shows in the note list: its newest
+        /// note's, so a week, month or year opens the list at its top
+        /// (the list is newest first).
+        var revealDate: Date { segments.map(\.note.absoluteDate).max() ?? start }
     }
 
     /// Calibrated reading speed: 700 characters per minute (~110–120 words/min).
@@ -119,6 +133,15 @@ struct StudioTimeline: Sendable {
         longestBucketMinutes = buckets.map(\.minutes).max() ?? 0
         totalCount = notes.count
         citedCount = citedTotal
+    }
+
+    /// «38 мин», «1 ч 10», «312 ч»: the bucket's time to read and listen.
+    static func durationLabel(_ minutes: Double) -> String {
+        let total = Int(minutes.rounded())
+        if total < 1 { return "< 1 мин" }
+        if total < 60 { return "\(total) мин" }
+        let hours = total / 60, rest = total % 60
+        return hours >= 10 || rest == 0 ? "\(hours) ч" : "\(hours) ч \(rest)"
     }
 
     static func minutes(of note: Note, kind: Kind? = nil) -> Double {

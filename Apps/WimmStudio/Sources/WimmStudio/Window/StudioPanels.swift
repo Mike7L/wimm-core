@@ -71,7 +71,7 @@ final class StudioWindowModel {
     private(set) var noteRequest: NoteRequest?
     /// The note panel has an open editor or a save in flight.
     @ObservationIgnored private(set) var isEditingNote = false
-    /// The note the timeline scrolls to; set after a yield so the same id twice still scrolls.
+    /// The note the timeline and the note list scroll to; set after a yield so the same id twice still scrolls.
     private(set) var revealNoteID: UUID?
     /// The day the note list scrolls to (`showDay`); a new request each time,
     /// so the same day twice still scrolls.
