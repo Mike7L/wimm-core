@@ -73,6 +73,9 @@ final class StudioWindowModel {
     @ObservationIgnored private(set) var isEditingNote = false
     /// The note the timeline scrolls to; set after a yield so the same id twice still scrolls.
     private(set) var revealNoteID: UUID?
+    /// The day the note list scrolls to (`showDay`); a new request each time,
+    /// so the same day twice still scrolls.
+    private(set) var revealDay: DayRequest?
     /// A document block to scroll to; the document panel clears it once used.
     var revealBlockID: Int?
     /// Mirror of `PrivateMode.isEnabled`, which is not observable itself.
@@ -187,12 +190,24 @@ final class StudioWindowModel {
         revealBlockID = blockID
     }
 
+    /// Shows the note list and scrolls it to `date`'s day (or the nearest
+    /// older day with notes under the current filter).
+    func showDay(_ date: Date) {
+        setVisible(.notes, true)
+        revealDay = DayRequest(day: date)
+    }
+
     func setPrivateMode(_ enabled: Bool) {
         PrivateMode.setStored(enabled)
         privateMode = PrivateMode.isEnabled
     }
 
     func refreshPrivateMode() { privateMode = PrivateMode.isEnabled }
+
+    struct DayRequest: Identifiable, Equatable {
+        let id = UUID()
+        let day: Date
+    }
 
     struct NoteRequest: Identifiable {
         enum Action {

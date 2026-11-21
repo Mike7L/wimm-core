@@ -9,8 +9,10 @@ struct StudioLibraryNote: Identifiable, Equatable, Sendable {
     let fileURL: URL
     let metadataURL: URL?
     let absoluteDate: Date
+    /// `StudioNoteLabel.title`, the same label the HUD shows.
     let studioTitle: String
     let kind: StudioTimeline.Kind
+    let contentKind: NoteContent.Kind
     let minutes: Double
 
     init(_ note: Note) {
@@ -18,6 +20,7 @@ struct StudioLibraryNote: Identifiable, Equatable, Sendable {
         absoluteDate = note.absoluteDate
         studioTitle = String(note.studioTitle.prefix(200))
         kind = StudioTimeline.Kind.classify(note)
+        contentKind = note.contentKind
         minutes = StudioTimeline.minutes(of: note, kind: kind)
     }
 }

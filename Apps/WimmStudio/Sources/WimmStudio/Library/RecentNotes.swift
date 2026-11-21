@@ -66,9 +66,10 @@ final class RecentNotes {
 }
 
 extension Note {
-    var studioTitle: String {
-        displayTitle(fallback: studioTitleFallback)
-    }
+    /// The note's label wherever Studio lists it (`StudioNoteLabel`).
+    var studioTitle: String { StudioNoteLabel.title(of: self) }
+
+    var contentKind: NoteContent.Kind { NoteContent.kind(of: fileURL) }
 
     /// Which transcript an audio note's text is right now, in the user's words:
     /// the live text until a file run replaces it, then that run's kind.
@@ -85,26 +86,38 @@ extension Note {
     var hasFileTranscript: Bool { TranscriptKind.ofProvider(transcriptionProvider) != nil }
 
     /// Quiet type glyph for a saved note; red stays reserved for "recording now".
-    var studioKindIcon: String {
-        let ext = fileURL.pathExtension.lowercased()
-        if FileStore.isAudioFile(fileURL) { return "mic.fill" }
-        if AttachmentTypeHelper.imageExtensions.contains(ext) { return "photo" }
-        if AttachmentTypeHelper.textExtensions.contains(ext) { return "text.alignleft" }
-        return "doc"
+    var studioKindIcon: String { StudioNoteLabel.icon(contentKind) }
+}
+
+/// How Studio names a note wherever it lists one (HUD rows, the note list):
+/// a literal preview of its text, else «тип · время». Never a title, never a
+/// model-made card. The kind is `NoteContent`'s one table.
+enum StudioNoteLabel {
+    static func typeName(_ kind: NoteContent.Kind) -> String {
+        switch kind {
+        case .audio: "Аудиозапись"
+        case .image: "Изображение"
+        case .text: "Заметка"
+        case .pdf, .document: "Документ"
+        }
     }
 
-    private var studioTitleFallback: String {
-        let ext = fileURL.pathExtension.lowercased()
-        let type: String
-        if FileStore.isAudioFile(fileURL) {
-            type = "Аудиозапись"
-        } else if AttachmentTypeHelper.imageExtensions.contains(ext) {
-            type = "Изображение"
-        } else if AttachmentTypeHelper.textExtensions.contains(ext) {
-            type = "Заметка"
-        } else {
-            type = "Документ"
+    static func icon(_ kind: NoteContent.Kind) -> String {
+        switch kind {
+        case .audio: "mic.fill"
+        case .image: "photo"
+        case .text: "text.alignleft"
+        case .pdf: "doc.richtext"
+        case .document: "doc"
         }
-        return "\(type) · \(absoluteDate.formatted(date: .omitted, time: .shortened))"
+    }
+
+    /// «Аудиозапись · 14:05»: a note without text to show.
+    static func fallback(kind: NoteContent.Kind, date: Date) -> String {
+        "\(typeName(kind)) · \(date.formatted(date: .omitted, time: .shortened))"
+    }
+
+    static func title(of note: Note) -> String {
+        note.displayTitle(fallback: fallback(kind: note.contentKind, date: note.absoluteDate))
     }
 }

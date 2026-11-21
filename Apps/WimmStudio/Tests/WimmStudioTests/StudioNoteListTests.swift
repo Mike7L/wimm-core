@@ -1,0 +1,120 @@
+import XCTest
+import WimmDomain
+import WimmInfrastructure
+@testable import WimmStudio
+
+@MainActor
+final class StudioNoteListTests: XCTestCase {
+    private var calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        return calendar
+    }()
+
+    private func date(_ day: Int, _ hour: Int, month: Int = 11) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))!
+    }
+
+    private func note(_ name: String, at date: Date, text: String = "") -> Note {
+        let file = URL(fileURLWithPath: "/tmp/studio-note-list/\(name)")
+        return Note(id: UUID(), index: 0, fileURL: file, fileCreated: date, start: 0, end: 0,
+                    text: text, isFailed: false,
+                    metadataURL: FileStore.metadataURL(forRecordingURL: file), hasRaw: false)
+    }
+
+    private func entry(_ name: String, at date: Date, text: String = "") -> StudioLibraryNote {
+        StudioLibraryNote(note(name, at: date, text: text))
+    }
+
+    func testNotesGroupByDayNewestFirstAndRowsKeepTheirNoteIDs() {
+        // `RecentNotes.allNotes` order: oldest first.
+        let notes = [
+            entry("a.m4a", at: date(19, 9)),
+            entry("b.txt", at: date(20, 8)),
+            entry("c.png", at: date(20, 23)),
+            entry("d.pdf", at: date(21, 0)),
+        ]
+        let list = StudioNoteList(notes: notes, filter: .all, calendar: calendar)
+        XCTAssertEqual(list.days.map(\.start), [date(21, 0), date(20, 0), date(19, 0)])
+        XCTAssertEqual(list.days.map { $0.notes.map(\.fileURL.lastPathComponent) },
+                       [["d.pdf"], ["c.png", "b.txt"], ["a.m4a"]])
+        XCTAssertEqual(list.days.flatMap(\.notes).map(\.id), notes.reversed().map(\.id))
+        XCTAssertEqual(list.count, 4)
+    }
+
+    func testFilterKeepsOneNoteContentKind() {
+        let notes = [
+            entry("voice.m4a", at: date(20, 9)),
+            entry("typed.md", at: date(20, 10)),
+            entry("log.csv", at: date(20, 11)),
+            entry("photo.heic", at: date(21, 9)),
+            entry("scan.pdf", at: date(21, 10)),
+        ]
+        func names(_ filter: StudioNoteList.Filter) -> [String] {
+            StudioNoteList(notes: notes, filter: filter, calendar: calendar).days
+                .flatMap(\.notes).map(\.fileURL.lastPathComponent)
+        }
+        XCTAssertEqual(names(.audio), ["voice.m4a"])
+        XCTAssertEqual(names(.text), ["typed.md"])
+        XCTAssertEqual(names(.image), ["photo.heic"])
+        XCTAssertEqual(names(.pdf), ["scan.pdf"])
+        XCTAssertEqual(names(.document), ["log.csv"], "NoteContent: csv is a document, not a typed note")
+        XCTAssertEqual(names(.all).count, 5)
+        // A filter that empties a day drops the day.
+        XCTAssertEqual(StudioNoteList(notes: notes, filter: .image, calendar: calendar).days.map(\.start), [date(21, 0)])
+    }
+
+    func testDayRequestFindsThatDayOrTheNearestOlderOne() {
+        let list = StudioNoteList(notes: [entry("a.m4a", at: date(10, 9)), entry("b.m4a", at: date(20, 9))],
+                                  filter: .all, calendar: calendar)
+        XCTAssertEqual(list.day(nearest: date(20, 18), calendar: calendar)?.start, date(20, 0))
+        XCTAssertEqual(list.day(nearest: date(15, 12), calendar: calendar)?.start, date(10, 0))
+        XCTAssertEqual(list.day(nearest: date(1, 12), calendar: calendar)?.start, date(10, 0),
+                       "before every note: the oldest day")
+        XCTAssertNil(StudioNoteList(notes: [], filter: .all).day(nearest: Date()))
+    }
+
+    func testShowDayShowsTheListAndRepeatsScroll() {
+        let name = "StudioNoteListTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        let model = StudioWindowModel(defaults: defaults)
+        XCTAssertFalse(model.isVisible(.notes))
+        model.showDay(date(20, 9))
+        XCTAssertTrue(model.isVisible(.notes))
+        let first = model.revealDay
+        model.showDay(date(20, 9))
+        XCTAssertEqual(model.revealDay?.day, date(20, 9))
+        XCTAssertNotEqual(model.revealDay, first, "the same day twice is a new request")
+    }
+
+    func testDayTitles() {
+        let now = date(21, 15)
+        XCTAssertEqual(StudioNoteList.dayTitle(date(21, 0), now: now, calendar: calendar), "Сегодня")
+        XCTAssertEqual(StudioNoteList.dayTitle(date(20, 0), now: now, calendar: calendar), "Вчера")
+        let older = StudioNoteList.dayTitle(date(10, 0), now: now, calendar: calendar)
+        XCTAssertTrue(older.contains("10"), older)
+        let lastYear = StudioNoteList.dayTitle(calendar.date(from: DateComponents(year: 2025, month: 3, day: 4))!,
+                                               now: now, calendar: calendar)
+        XCTAssertTrue(lastYear.contains("2025"), lastYear)
+    }
+
+    /// The HUD and the list name a note by one function: a text preview, else «тип · время».
+    func testHUDAndListShareOneLabel() {
+        let spoken = note("voice.m4a", at: date(20, 9), text: "  Позвонить   в банк\nзавтра  ")
+        XCTAssertEqual(spoken.studioTitle, StudioNoteLabel.title(of: spoken))
+        XCTAssertEqual(StudioLibraryNote(spoken).studioTitle, spoken.studioTitle)
+        XCTAssertTrue(spoken.studioTitle.hasPrefix("Позвонить в банк"), spoken.studioTitle)
+
+        let silent = note("voice2.m4a", at: date(20, 9), text: "No speech detected")
+        let time = date(20, 9).formatted(date: .omitted, time: .shortened)
+        XCTAssertEqual(silent.studioTitle, "Аудиозапись · \(time)")
+        XCTAssertEqual(StudioLibraryNote(silent).studioTitle, "Аудиозапись · \(time)")
+        XCTAssertEqual(note("p.heic", at: date(20, 9)).studioTitle, "Изображение · \(time)")
+        XCTAssertEqual(note("t.md", at: date(20, 9)).studioTitle, "Заметка · \(time)")
+        XCTAssertEqual(note("s.pdf", at: date(20, 9)).studioTitle, "Документ · \(time)")
+
+        XCTAssertEqual(spoken.studioKindIcon, StudioNoteLabel.icon(.audio))
+        XCTAssertEqual(StudioLibraryNote(spoken).contentKind, .audio)
+    }
+}

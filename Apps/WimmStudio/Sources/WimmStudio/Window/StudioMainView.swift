@@ -70,7 +70,11 @@ struct StudioMainView: View {
                                cloudSync: cloudSync, panels: panels)
         case .note:
             notePanel
-        case .notes, .alyona:
+        case .notes:
+            StudioNoteListView(notes: recentNotes.allNotes, revision: recentNotes.revision,
+                               isLoading: recentNotes.isLoading, document: documentModel.document,
+                               panels: panels)
+        case .alyona:
             ContentUnavailableView {
                 Label(panel.title, systemImage: panel.systemImage)
             } description: {
@@ -148,7 +152,7 @@ struct StudioMainView: View {
             ContentUnavailableView {
                 Label("Заметка не выбрана", systemImage: StudioPanel.note.systemImage)
             } description: {
-                Text("Выберите заметку в таймлайне, в документе или в HUD.")
+                Text("Выберите заметку в списке, в таймлайне, в документе или в HUD.")
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
