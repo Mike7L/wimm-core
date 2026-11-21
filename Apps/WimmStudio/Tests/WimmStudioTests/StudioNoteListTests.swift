@@ -64,6 +64,46 @@ final class StudioNoteListTests: XCTestCase {
         XCTAssertEqual(StudioNoteList(notes: notes, filter: .image, calendar: calendar).days.map(\.start), [date(21, 0)])
     }
 
+    func testMarkFilterKeepsNotesWithThatSecretaryMarkOrCitation() {
+        let notes = [
+            entry("kept.m4a", at: date(20, 9)),
+            entry("hiss.m4a", at: date(20, 10)),
+            entry("waiting.m4a", at: date(20, 11)),
+            entry("broken.m4a", at: date(20, 12)),
+            entry("fresh.m4a", at: date(21, 9)),
+            entry("scan.pdf", at: date(21, 10)),
+        ]
+        let marks: [String: AgentMarkStore.Mark.Status] = [
+            "kept.m4a": .applied, "hiss.m4a": .noise, "waiting.m4a": .pending, "broken.m4a": .failed, "scan.pdf": .noise,
+        ]
+        let cited: Set<String> = ["kept.meta.json"]
+        func names(_ mark: StudioNoteList.Mark, filter: StudioNoteList.Filter = .all) -> [String] {
+            StudioNoteList(notes: notes, filter: filter, mark: mark, marks: marks, cited: cited, calendar: calendar)
+                .days.flatMap(\.notes).map(\.fileURL.lastPathComponent)
+        }
+        XCTAssertEqual(names(.all).count, 6)
+        XCTAssertEqual(names(.noise), ["scan.pdf", "hiss.m4a"])
+        XCTAssertEqual(names(.noise, filter: .audio), ["hiss.m4a"], "kind and mark combine")
+        XCTAssertEqual(names(.applied), ["kept.m4a"])
+        XCTAssertEqual(names(.pending), ["waiting.m4a"])
+        XCTAssertEqual(names(.failed), ["broken.m4a"])
+        XCTAssertEqual(names(.unmarked), ["fresh.m4a"])
+        XCTAssertEqual(names(.cited), ["kept.m4a"])
+    }
+
+    func testTrashNotesListTheTrashFolderOnly() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudioTrashNotesTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "gone".write(to: root.appendingPathComponent("Wimm_2026-11-20_09-00-00.txt"), atomically: true, encoding: .utf8)
+        try "{}".write(to: root.appendingPathComponent("orphan.meta.json"), atomically: true, encoding: .utf8)
+        let trash = StudioTrashNotes(directory: root)
+        await trash.reload()
+        XCTAssertEqual(trash.notes.map(\.fileURL.lastPathComponent), ["Wimm_2026-11-20_09-00-00.txt"])
+        XCTAssertFalse(trash.isLoading)
+    }
+
     func testDayRequestFindsThatDayOrTheNearestOlderOne() {
         let list = StudioNoteList(notes: [entry("a.m4a", at: date(10, 9)), entry("b.m4a", at: date(20, 9))],
                                   filter: .all, calendar: calendar)

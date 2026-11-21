@@ -156,14 +156,16 @@ struct StudioMainView: View {
     @ViewBuilder
     private var notePanel: some View {
         if let note = panels.selectedNote {
+            let inTrash = note.isInTrash
             StudioNotePanel(entry: note, panels: panels, document: documentModel.document,
                             onSave: onNoteSaved,
-                            onTrash: { file in
+                            onTrash: inTrash ? nil : { file in
                                 guard await StudioNoteTrash.move(file) else { return false }
                                 // The file is gone from the library: only a full pass drops its entry.
                                 recentNotes.reload()
                                 return true
-                            })
+                            },
+                            isInTrash: inTrash)
                 .id(note.id)
                 // A link to another note inside this one opens it here.
                 .environment(\.openURL, OpenURLAction { url in

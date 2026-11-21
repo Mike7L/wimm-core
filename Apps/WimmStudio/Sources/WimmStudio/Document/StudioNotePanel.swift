@@ -17,6 +17,8 @@ struct StudioNotePanel: View {
     var onSave: ((URL) -> Void)? = nil
     /// Moves the note to the library trash; the button is absent without it.
     var onTrash: ((URL) async -> Bool)? = nil
+    /// A note in the library Trash: shown, never edited.
+    var isInTrash = false
     @State private var content: StudioNoteContent?
     @State private var selectedTabID = "body"
     @State private var selectedVersionID: UUID?
@@ -150,6 +152,9 @@ struct StudioNotePanel: View {
                 Text("· \(origin)").foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            if isInTrash {
+                Label("В корзине", systemImage: "trash").labelStyle(.titleAndIcon).foregroundStyle(.secondary)
+            }
             Button { NSWorkspace.shared.activateFileViewerSelecting([entry.fileURL]) } label: {
                 Image(systemName: "folder")
             }
@@ -250,7 +255,7 @@ struct StudioNotePanel: View {
                     } label: { Image(systemName: "doc.on.doc") }
                         .buttonStyle(.borderless).help("Копировать текст").accessibilityLabel("Копировать текст")
                 }
-                if content.editsBody(tabID: selectedTabID) {
+                if !isInTrash, content.editsBody(tabID: selectedTabID) {
                     Button { startEditing(content) } label: {
                         Image(systemName: "square.and.pencil")
                     }

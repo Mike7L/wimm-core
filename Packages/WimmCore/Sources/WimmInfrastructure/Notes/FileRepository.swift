@@ -16,8 +16,13 @@ public actor FileRepository: FileRepositoryProtocol {
     }
 
     private let fileManager = FileManager.default
+    /// Nil: Recordings (plus the legacy folder). Set: only this flat folder, e.g. the
+    /// library Trash, listed and grouped like Recordings.
+    private let directory: URL?
 
-    public init() {}
+    public init() { directory = nil }
+
+    public init(directory: URL) { self.directory = directory }
 
     // MARK: - Recordings Listing
     
@@ -43,7 +48,7 @@ public actor FileRepository: FileRepositoryProtocol {
         }
         
         let fm = fileManager
-        let primaryDir = FileStore.recordingsDirectory()
+        let primaryDir = directory ?? FileStore.recordingsDirectory()
         let legacyDir = FileStore.legacyRecordingsDirectory()
 
         func list(_ dir: URL) -> [URL] {
@@ -56,7 +61,7 @@ public actor FileRepository: FileRepositoryProtocol {
         all.append(contentsOf: primary)
 
         var isDir: ObjCBool = false
-        if fm.fileExists(atPath: legacyDir.path, isDirectory: &isDir), isDir.boolValue {
+        if directory == nil, fm.fileExists(atPath: legacyDir.path, isDirectory: &isDir), isDir.boolValue {
             let legacy = list(legacyDir)
             all.append(contentsOf: legacy)
         }

@@ -29,6 +29,63 @@ struct StudioNoteList: Sendable, Equatable {
         func includes(_ note: StudioLibraryNote) -> Bool { kind.map { note.contentKind == $0 } ?? true }
     }
 
+    /// The secretary's mark on a note (`AgentMarkStore`, keyed by file name), or
+    /// whether the document cites it. Only shows what is recorded; it sets nothing.
+    enum Mark: String, CaseIterable, Identifiable, Sendable {
+        case all, unmarked, pending, applied, noise, failed, cited
+
+        var id: String { rawValue }
+
+        /// Nil for the choices that need no marks file.
+        var status: AgentMarkStore.Mark.Status? {
+            switch self {
+            case .pending: .pending
+            case .applied: .applied
+            case .noise: .noise
+            case .failed: .failed
+            case .all, .unmarked, .cited: nil
+            }
+        }
+
+        var needsMarks: Bool { status != nil || self == .unmarked }
+
+        var title: String {
+            switch self {
+            case .all: "Любая отметка"
+            case .unmarked: "Без отметки"
+            case .pending: "Ждёт"
+            case .applied: "Встроено"
+            case .noise: "Шум"
+            case .failed: "Ошибка"
+            case .cited: "В документе"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .all: "tag"
+            case .unmarked: "circle.dashed"
+            case .pending: "clock"
+            case .applied: "checkmark.circle"
+            case .noise: "speaker.slash"
+            case .failed: "exclamationmark.triangle"
+            case .cited: "doc.text"
+            }
+        }
+
+        /// `marks`: status by note file name. `cited`: sidecar names the document cites.
+        func includes(_ note: StudioLibraryNote, marks: [String: AgentMarkStore.Mark.Status],
+                      cited: Set<String>) -> Bool {
+            switch self {
+            case .all: return true
+            case .unmarked: return marks[note.fileURL.lastPathComponent] == nil
+            case .cited: return note.metadataURL.map { cited.contains($0.lastPathComponent) } ?? false
+            case .pending, .applied, .noise, .failed:
+                return marks[note.fileURL.lastPathComponent] == status
+            }
+        }
+    }
+
     struct Day: Identifiable, Sendable, Equatable {
         /// Start of the day; also the section's id.
         let start: Date
@@ -42,10 +99,12 @@ struct StudioNoteList: Sendable, Equatable {
     var count: Int { days.reduce(0) { $0 + $1.notes.count } }
 
     /// `notes` in `RecentNotes.allNotes` order (oldest first).
-    init(notes: [StudioLibraryNote], filter: Filter, calendar: Calendar = .current) {
+    init(notes: [StudioLibraryNote], filter: Filter, mark: Mark = .all,
+         marks: [String: AgentMarkStore.Mark.Status] = [:], cited: Set<String> = [],
+         calendar: Calendar = .current) {
         var days: [Day] = []
         var current: (start: Date, notes: [StudioLibraryNote])?
-        for note in notes.reversed() where filter.includes(note) {
+        for note in notes.reversed() where filter.includes(note) && mark.includes(note, marks: marks, cited: cited) {
             let start = calendar.startOfDay(for: note.absoluteDate)
             if current?.start == start {
                 current?.notes.append(note)
@@ -107,9 +166,10 @@ struct StudioNoteList: Sendable, Equatable {
     }
 }
 
-/// The «Заметки» panel: every note by day, filtered by kind. A click opens the
-/// note in the note panel (`StudioWindowModel.open`); the selected note is
-/// highlighted. `StudioWindowModel.showDay` scrolls it to a day.
+/// The «Заметки» panel: every note by day, filtered by kind and by the
+/// secretary's mark (or citation); «Корзина» lists the library Trash instead.
+/// A click opens the note in the note panel (`StudioWindowModel.open`); the
+/// selected note is highlighted. `StudioWindowModel.showDay` scrolls it to a day.
 struct StudioNoteListView: View {
     let notes: [StudioLibraryNote]
     let revision: UInt64
@@ -118,6 +178,12 @@ struct StudioNoteListView: View {
     let panels: StudioWindowModel
 
     @AppStorage("WimmStudio.notes.filter") private var filterRaw = StudioNoteList.Filter.all.rawValue
+    @AppStorage("WimmStudio.notes.mark") private var markRaw = StudioNoteList.Mark.all.rawValue
+    @AppStorage("WimmStudio.notes.trash") private var showsTrash = false
+    @State private var trash = StudioTrashNotes()
+    /// The marks file's modification date, polled while a mark filter is on:
+    /// a secretary pass changes marks without touching any note.
+    @State private var marksStamp: Date?
     @State private var list: StudioNoteList?
     @State private var citedNames: Set<String> = []
     /// The list shows the newest days holding about this many notes; «Показать
@@ -128,12 +194,20 @@ struct StudioNoteListView: View {
     static let page = 300
 
     private var filter: StudioNoteList.Filter { .init(rawValue: filterRaw) ?? .all }
+    private var mark: StudioNoteList.Mark { .init(rawValue: markRaw) ?? .all }
+    private var source: [StudioLibraryNote] { showsTrash ? trash.notes : notes }
+    private var sourceIsLoading: Bool { showsTrash ? trash.isLoading : isLoading }
+    private var isNarrowed: Bool { mark != .all || showsTrash }
 
     private struct BuildKey: Equatable {
         let revision: UInt64
         let count: Int
         let newest: UUID?
         let filter: StudioNoteList.Filter
+        let mark: StudioNoteList.Mark
+        let trash: Bool
+        let marksStamp: Date?
+        let citedCount: Int
     }
 
     var body: some View {
@@ -143,13 +217,30 @@ struct StudioNoteListView: View {
             content
         }
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.6))
-        .task(id: BuildKey(revision: revision, count: notes.count, newest: notes.last?.id, filter: filter)) {
-            let notes = notes, filter = filter
+        .task(id: BuildKey(revision: showsTrash ? trash.revision : revision, count: source.count,
+                           newest: source.last?.id, filter: filter, mark: mark, trash: showsTrash,
+                           marksStamp: marksStamp, citedCount: citedNames.count)) {
+            let notes = source, filter = filter, mark = mark, cited = citedNames
             let built = await Task.detached(priority: .userInitiated) {
-                StudioNoteList(notes: notes, filter: filter)
+                let marks = mark.needsMarks ? AgentMarkStore().marks().mapValues(\.status) : [:]
+                return StudioNoteList(notes: notes, filter: filter, mark: mark, marks: marks, cited: cited)
             }.value
             guard !Task.isCancelled else { return }
             if built != list { list = built }
+        }
+        // The Trash is read only while it is shown; a library change (a note just
+        // trashed) rereads it.
+        .task(id: showsTrash ? revision : nil) {
+            guard showsTrash else { return }
+            await trash.reload()
+        }
+        .task(id: mark.needsMarks) {
+            guard mark.needsMarks else { return }
+            while !Task.isCancelled {
+                let stamp = Self.marksModified()
+                if stamp != marksStamp { marksStamp = stamp }
+                try? await Task.sleep(for: .seconds(20))
+            }
         }
         // The document's citations are read from the document already loaded: no library walk.
         .task(id: document?.text) {
@@ -170,17 +261,57 @@ struct StudioNoteListView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+            markMenu
             Spacer(minLength: 0)
             if let list {
                 Text("\(list.count)")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .help("\(filter.title): \(list.count)")
+                    .foregroundStyle(isNarrowed ? Color.accentColor : .secondary)
+                    .help(countHelp(list.count))
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
+    }
+
+    /// Mark and Trash choices; the glyph is filled while either narrows the list.
+    private var markMenu: some View {
+        Menu {
+            Picker("Отметка", selection: Binding(get: { mark }, set: { markRaw = $0.rawValue })) {
+                ForEach(StudioNoteList.Mark.allCases) { option in
+                    Label(option.title, systemImage: option.systemImage).tag(option)
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Toggle(isOn: $showsTrash) { Label("Корзина", systemImage: "trash") }
+            if isNarrowed {
+                Divider()
+                Button("Сбросить") { markRaw = StudioNoteList.Mark.all.rawValue; showsTrash = false }
+            }
+        } label: {
+            Image(systemName: isNarrowed ? "line.3.horizontal.decrease.circle.fill"
+                                         : "line.3.horizontal.decrease.circle")
+                .foregroundStyle(isNarrowed ? Color.accentColor : .secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(isNarrowed ? narrowingTitle : "Отметка секретаря, документ, корзина")
+    }
+
+    private var narrowingTitle: String {
+        [showsTrash ? "Корзина" : nil, mark == .all ? nil : mark.title].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func countHelp(_ count: Int) -> String {
+        ([filter.title] + (isNarrowed ? [narrowingTitle] : [])).joined(separator: " · ") + ": \(count)"
+    }
+
+    private static func marksModified() -> Date? {
+        let url = AgentMarkStore().directory.appendingPathComponent("marks.json")
+        return (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
     @ViewBuilder
@@ -221,17 +352,23 @@ struct StudioNoteListView: View {
                     reveal(dayIndex: index, in: list) { proxy.scrollTo(id) }
                 }
             }
-        } else if list == nil || (isLoading && notes.isEmpty) {
+        } else if list == nil || (sourceIsLoading && source.isEmpty) {
             Spacer()
             ProgressView().controlSize(.small)
             Spacer()
         } else {
             ContentUnavailableView {
-                Label(filter == .all ? "Заметок нет" : "Нет заметок этого вида",
-                      systemImage: filter.systemImage)
+                Label(emptyTitle, systemImage: showsTrash ? "trash" : filter.systemImage)
+            } description: {
+                if isNarrowed { Text(narrowingTitle) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private var emptyTitle: String {
+        if showsTrash && filter == .all && mark == .all { return "Корзина пуста" }
+        return filter == .all && !isNarrowed ? "Заметок нет" : "Нет таких заметок"
     }
 
     /// Grows the shown days to include `dayIndex`, then scrolls once the rows exist.
@@ -290,5 +427,38 @@ struct StudioNoteListRow: View, Equatable {
         .contextMenu {
             Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([note.fileURL]) }
         }
+    }
+}
+
+/// The library Trash as list entries, read with the same store as the library
+/// (`StudioLibraryStore` over `FileRepository(directory:)`), only while the list
+/// shows it. Read-only: nothing here moves or restores a file.
+@MainActor @Observable
+final class StudioTrashNotes {
+    private(set) var notes: [StudioLibraryNote] = []
+    private(set) var isLoading = false
+    private(set) var revision: UInt64 = 0
+    @ObservationIgnored private let store: StudioLibraryStore
+
+    init(directory: URL = FileStore.trashDirectory()) {
+        store = StudioLibraryStore(limit: 0, repository: FileRepository(directory: directory), today: { nil })
+    }
+
+    func reload() async {
+        isLoading = true
+        let snapshot = await store.update()
+        isLoading = false
+        if snapshot.revision != revision || snapshot.entries.count != notes.count {
+            notes = snapshot.entries
+            revision = snapshot.revision
+        }
+    }
+}
+
+extension StudioLibraryNote {
+    /// The note's file sits in the library Trash (a note opened from «Корзина»).
+    var isInTrash: Bool {
+        fileURL.deletingLastPathComponent().standardizedFileURL.path
+            == FileStore.trashDirectory().standardizedFileURL.path
     }
 }
