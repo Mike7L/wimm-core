@@ -53,6 +53,8 @@ struct ResponsiveHUDView: View {
     /// False once the user scrolls up; new text then stays put until they
     /// scroll back to the end or start a recording.
     @State private var followsTail = true
+    /// The top row when an older page was asked for; kept in view when it lands.
+    @State private var olderPageAnchor: UUID?
 
     private static let bottomAnchorID = "hud-stream-bottom"
     private static let vikReplyID = "hud-vik-reply"
@@ -300,7 +302,19 @@ struct ResponsiveHUDView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 5) {
-                    if activeNote == nil && !capture.isRecording && capture.anchors.isEmpty && !showsVikReply {
+                    if recentNotes.hasOlderHUDNotes {
+                        // Scrolling back to the top loads the next older page.
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 4)
+                            .onAppear {
+                                olderPageAnchor = recentNotes.notes.first?.id
+                                recentNotes.showOlderInHUD()
+                            }
+                    }
+
+                    if recentNotes.notes.isEmpty && !capture.isRecording && capture.anchors.isEmpty && !showsVikReply {
                         Text(recentNotes.isLoading ? "Loading library…" : "No recent notes")
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(.secondary)
@@ -308,15 +322,19 @@ struct ResponsiveHUDView: View {
                             .padding(.vertical, 16)
                     }
 
-                    // Only the active note lives here; older ones are in the
-                    // library timeline (list button in the bar).
+                    // Today's notes, at least the last 30 (`HUDNoteWindow`);
+                    // the whole library is the timeline (list button in the bar).
                     let placement = vikPlacement
-                    if let note = activeNote {
-                        noteRow(note)
+                    let active = activeNote?.id
+                    ForEach(recentNotes.notes) { note in
+                        noteRow(note, isActive: note.id == active)
                             .id(note.id)
+                        if let vik, placement == .afterNote(note.id) {
+                            ObservedRow { vikReply(vik) }.id(Self.vikReplyID)
+                        }
                     }
 
-                    if let vik, placement != .hidden, placement != .afterLive {
+                    if let vik, placement == .afterNotes {
                         ObservedRow { vikReply(vik) }.id(Self.vikReplyID)
                     }
 
@@ -361,7 +379,14 @@ struct ResponsiveHUDView: View {
             .onChange(of: recentNotes.notes.count) { _, _ in
                 followTail(proxy)
             }
-            .onChange(of: capture.isRecording) { _, _ in
+            .onChange(of: recentNotes.notes.first?.id) { _, _ in
+                // An older page arrived above: keep the row the reader was at.
+                guard let anchor = olderPageAnchor else { return }
+                olderPageAnchor = nil
+                proxy.scrollTo(anchor, anchor: .top)
+            }
+            .onChange(of: capture.isRecording) { _, recording in
+                if recording { recentNotes.resetHUDWindow() }
                 followsTail = true
                 scrollToBottom(proxy)
             }
@@ -396,14 +421,16 @@ struct ResponsiveHUDView: View {
         }
     }
 
-    /// The note the HUD is about: the live recording, else the newest note.
+    /// The note the HUD is about: the live recording, else the newest note,
+    /// which alone is shown in full.
     private var activeNote: Note? {
         capture.isRecording ? nil : recentNotes.notes.last
     }
 
-    private func noteRow(_ note: Note) -> some View {
+    private func noteRow(_ note: Note, isActive: Bool) -> some View {
         HUDNoteRow(
             note: note,
+            isActive: isActive,
             showsTooltip: island?.showsPill != true,
             onOpen: { onOpenNote(note.fileURL) },
             onCopy: { copyText($0) }
@@ -834,6 +861,8 @@ private struct ObservedRow<Content: View>: View {
 
 private struct HUDNoteRow: View {
     let note: Note
+    /// The newest note is read in full; older ones show a two-line preview.
+    var isActive = false
     let showsTooltip: Bool
     let onOpen: () -> Void
     let onCopy: (String) -> Void
@@ -854,9 +883,10 @@ private struct HUDNoteRow: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         // The active note is read in full; the HUD scrolls it.
-                        Text(note.insertableText ?? note.studioTitle)
+                        Text(isActive ? note.insertableText ?? note.studioTitle : note.studioTitle)
                             .font(.system(size: 12, weight: .medium, design: .rounded))
                             .foregroundStyle(.primary.opacity(0.88))
+                            .lineLimit(isActive ? nil : 2)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
 

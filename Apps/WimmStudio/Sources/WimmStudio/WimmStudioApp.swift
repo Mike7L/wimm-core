@@ -215,7 +215,7 @@ struct WimmStudioApp: App {
 final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     let capture = CaptureSession()
     let documentModel = DocumentModel(url: DocumentProfile.enabled ? DocumentProfile.documentURL : nil)
-    let recentNotes = RecentNotes(limit: 60)
+    let recentNotes = RecentNotes()
     let panels = StudioWindowModel()
     private var hudPanel: ResponsiveHUDPanel?
     private let webLauncher = StudioWebLauncher()

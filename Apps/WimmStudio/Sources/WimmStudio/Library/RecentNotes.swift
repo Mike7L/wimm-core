@@ -3,7 +3,8 @@ import Observation
 import WimmDomain
 import WimmInfrastructure
 
-/// A bounded full-text HUD slice and a compact, incremental timeline projection.
+/// A bounded full-text HUD slice (`HUDNoteWindow`) and a compact, incremental
+/// timeline projection.
 @MainActor @Observable
 final class RecentNotes {
     private(set) var notes: [Note] = []
@@ -17,24 +18,56 @@ final class RecentNotes {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var pendingReconcile = false
     @ObservationIgnored private var pendingFiles: Set<URL> = []
-    let hudLimit: Int
+    @ObservationIgnored private var pendingLimit = false
+    /// The HUD slice's minimum size: `baseHUDLimit`, grown by scrolling back.
+    private(set) var hudLimit: Int
+    let baseHUDLimit: Int
 
-    init(limit: Int = 60, store: StudioLibraryStore? = nil) {
-        hudLimit = limit; self.store = store ?? StudioLibraryStore(limit: limit)
+    /// `limit`: how many newest notes the HUD keeps in full besides today's
+    /// (`HUDNoteWindow`).
+    init(limit: Int = HUDNoteWindow.page, store: StudioLibraryStore? = nil) {
+        hudLimit = limit; baseHUDLimit = limit
+        self.store = store ?? StudioLibraryStore(limit: limit)
+    }
+
+    /// The library holds notes older than the HUD slice.
+    var hasOlderHUDNotes: Bool { notes.count < allNotes.count }
+
+    /// Scrolling back in the HUD: one more page of older notes in full. A call
+    /// before the last page has arrived adds nothing.
+    func showOlderInHUD() {
+        guard hasOlderHUDNotes, notes.count >= hudLimit else { return }
+        hudLimit = max(hudLimit, notes.count) + HUDNoteWindow.page
+        pendingLimit = true
+        drain()
+    }
+
+    /// Back to today's notes or the last `baseHUDLimit`.
+    func resetHUDWindow() {
+        guard hudLimit != baseHUDLimit else { return }
+        hudLimit = baseHUDLimit
+        pendingLimit = true
+        drain()
     }
 
     /// Repeated requests join one drain. Detached, uncancellable full builds are absent.
     func reload(changedFiles: [URL]? = nil) {
         if let changedFiles { pendingFiles.formUnion(changedFiles) }
         else { pendingReconcile = true }
+        drain()
+    }
+
+    private func drain() {
         guard task == nil else { return }
         isLoading = true
         task = Task {
-            while pendingReconcile || !pendingFiles.isEmpty {
+            while pendingReconcile || !pendingFiles.isEmpty || pendingLimit {
                 let reconcile = pendingReconcile
                 let files = pendingFiles
-                pendingReconcile = false; pendingFiles.removeAll()
-                let snapshot = await store.update(changedFiles: reconcile ? nil : files, preview: { [weak self] snapshot in
+                let limit = pendingLimit ? hudLimit : nil
+                pendingReconcile = false; pendingFiles.removeAll(); pendingLimit = false
+                let snapshot = await store.update(changedFiles: reconcile ? nil : files, limit: limit,
+                                                  preview: { [weak self] snapshot in
                     await self?.publishPreview(snapshot)
                 })
                 if allNotes != snapshot.entries {

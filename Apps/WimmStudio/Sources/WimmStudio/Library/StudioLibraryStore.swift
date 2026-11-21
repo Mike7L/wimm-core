@@ -25,6 +25,26 @@ struct StudioLibraryNote: Identifiable, Equatable, Sendable {
     }
 }
 
+/// How many of the newest notes the HUD keeps in full: every note made today,
+/// and at least `minimum` (the last 30, plus what scrolling asked for).
+enum HUDNoteWindow {
+    static let page = 30
+
+    /// `ordered`: oldest first. `today` nil counts no day at all.
+    static func count(_ ordered: [StudioLibraryNote], minimum: Int, today: Date?,
+                      calendar: Calendar = .current) -> Int {
+        var todays = 0
+        if let today {
+            let start = calendar.startOfDay(for: today)
+            for note in ordered.reversed() {
+                guard note.absoluteDate >= start else { break }
+                todays += 1
+            }
+        }
+        return min(ordered.count, max(minimum, todays))
+    }
+}
+
 /// One serialized owner, called by RecentNotes' coalescing drain. Unchanged files
 /// retain their small projections; only the newest HUD slice retains full Notes.
 actor StudioLibraryStore {
@@ -99,18 +119,24 @@ actor StudioLibraryStore {
     private var items: [URL: Item] = [:]
     private var hud: [URL: Note] = [:]
     private var revision: UInt64 = 0
-    private let limit: Int
+    private var limit: Int
+    private let today: @Sendable () -> Date?
 
+    /// `today`: the day whose notes all stay in the HUD slice; nil for none.
     init(limit: Int, repository: any FileRepositoryProtocol = FileRepository(),
          metadata: any MetadataRepositoryProtocol = MetadataRepository(),
-         transcripts: any TranscriptRepositoryProtocol = TranscriptRepository()) {
+         transcripts: any TranscriptRepositoryProtocol = TranscriptRepository(),
+         today: @escaping @Sendable () -> Date? = { Date() }) {
         self.limit = max(0, limit); self.repository = repository
-        self.metadata = metadata; self.transcripts = transcripts
+        self.metadata = metadata; self.transcripts = transcripts; self.today = today
     }
 
     /// nil reconciles discovery and versions (including outside edits/deletes).
     /// Known local changes skip library discovery and decoding of unchanged notes.
-    func update(changedFiles: Set<URL>? = nil, preview: (@Sendable (Snapshot) async -> Void)? = nil) async -> Snapshot {
+    /// `limit` replaces the HUD slice's minimum size (scrolling back grows it).
+    func update(changedFiles: Set<URL>? = nil, limit newLimit: Int? = nil,
+                preview: (@Sendable (Snapshot) async -> Void)? = nil) async -> Snapshot {
+        if let newLimit { limit = max(0, newLimit) }
         let firstLoad = items.isEmpty
         let previousCount = items.count
         var candidates: [URL]
@@ -183,18 +209,32 @@ actor StudioLibraryStore {
             hud.removeValue(forKey: file)
         }
         let ordered = items.values.compactMap(\.entry).sorted(by: isOlder)
-        let wanted = Set(ordered.suffix(limit).map(\.fileURL))
+        let hudCount = HUDNoteWindow.count(ordered, minimum: limit, today: today())
+        let wanted = Set(ordered.suffix(hudCount).map(\.fileURL))
         hud = hud.filter { wanted.contains($0.key) }
-        // A deletion/cancellation can promote a previously non-HUD entry.
-        for file in wanted where hud[file] == nil {
-            let note = await NoteBuilder.build(file: file, index: 0, metaRepo: metadata,
-                                              transcriptRepo: transcripts, directoryIndex: dirIndex,
-                                              includeSearchMetadata: false)
-            decoded += 1
-            if !note.isCanceled { hud[file] = note }
+        // A deletion/cancellation, a busy day or a larger limit can promote a
+        // previously non-HUD entry.
+        let missing = wanted.filter { hud[$0] == nil }
+        await withTaskGroup(of: (URL, Note).self) { group in
+            var iterator = missing.makeIterator()
+            func enqueue() {
+                guard let file = iterator.next() else { return }
+                group.addTask {
+                    let note = await NoteBuilder.build(file: file, index: 0, metaRepo: metaRepo,
+                                                       transcriptRepo: transcriptRepo, directoryIndex: dirIndex,
+                                                       includeSearchMetadata: false)
+                    return (file, note)
+                }
+            }
+            for _ in 0..<min(16, missing.count) { enqueue() }
+            while let (file, note) = await group.next() {
+                decoded += 1
+                if !note.isCanceled { hud[file] = note }
+                enqueue()
+            }
         }
         if decoded > 0 || items.count != previousCount { revision &+= 1 }
-        return Snapshot(entries: ordered, recent: ordered.suffix(limit).compactMap { hud[$0.fileURL] },
+        return Snapshot(entries: ordered, recent: ordered.suffix(hudCount).compactMap { hud[$0.fileURL] },
                         decoded: decoded, revision: revision)
     }
 }
