@@ -26,7 +26,7 @@ struct CleanDerived: ParsableCommand {
     @Flag(name: .long, help: "Delete the files immediately")
     var force: Bool = false
 
-    @Flag(name: .long, help: "Also delete legacy _mini files (the retired tier; regenerable as _micro), wherever they live under the app container")
+    @Flag(name: .long, help: "Also delete legacy _mini files (the retired tier; regenerable as _micro) in Recordings and Trash")
     var mini: Bool = false
 
     @Flag(name: .long, help: "Print every candidate and orphan instead of the first 20")
@@ -41,11 +41,9 @@ struct CleanDerived: ParsableCommand {
             options: [.skipsHiddenFiles]
         )
         if mini {
-            // Legacy _mini files also live next to transcribed attachments (e.g.
-            // Attachments/Evernote/...) and in Trash; sweep the whole container.
-            let container = recDir.deletingLastPathComponent()
+            // Legacy _mini files also live in Trash (and its subfolders).
             if let enumerator = fm.enumerator(
-                at: container,
+                at: FileStore.trashDirectory(),
                 includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
                 options: [.skipsHiddenFiles, .skipsPackageDescendants]
             ) {

@@ -43,7 +43,7 @@ public enum AttachmentSplitMigration {
         public var onlyParents: Set<String>?
         public var limit: Int?
         public var now: Date
-        /// The library root (`Recordings/`, `Attachments/`). Nothing outside it is touched.
+        /// The library root. Nothing outside it is touched.
         public var library: URL
 
         public init(apply: Bool = false, backupDirectory: URL? = nil, onlyParents: Set<String>? = nil,
@@ -248,7 +248,6 @@ public enum AttachmentSplitMigration {
         var targetURL: URL?
         var journalPrompt: String?
         var relativeSource: String?
-        var library: URL? = nil
     }
 
     static func splitParent(sidecar: URL, json: [String: Any], options: Options,
@@ -302,7 +301,7 @@ public enum AttachmentSplitMigration {
             let relative = relativePath(local, library: context.library)
             item.source = relative
             var plan = Planned(item: item, entry: entry, sourceURL: local, journalPrompt: entry["journalPrompt"] as? String,
-                               relativeSource: relative, library: context.library)
+                               relativeSource: relative)
 
             if let promoted, (promoted["attachmentID"] as? String)?.uppercased() == rawID, let file = promoted["file"] as? String {
                 plan.item.action = "promote"
@@ -422,7 +421,6 @@ public enum AttachmentSplitMigration {
                 }
                 return changed
             }
-            removeEmptyAttachmentDirectories(plans.compactMap(\.sourceURL), library: context.library)
         } catch {
             parent.error = error.localizedDescription
         }
@@ -661,16 +659,6 @@ public enum AttachmentSplitMigration {
             targets += [relative, relative.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? relative]
         }
         targets += [source.path, source.absoluteString, plan.entry["url"] as? String ?? ""]
-        // A converted attachment (AttachmentConversion): the body still names the original file.
-        if let original = plan.entry[AttachmentConversion.convertedFromKey] as? String,
-           let url = resolve(original, library: plan.library ?? URL(fileURLWithPath: "/")) {
-            targets.append(original)
-            if let library = plan.library, let local = localize(url, library: library) {
-                let relative = relativePath(local, library: library)
-                targets += [relative, relative.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? relative,
-                            local.path, local.absoluteString]
-            }
-        }
         var seen = Set<String>()
         return targets.filter { !$0.isEmpty && seen.insert($0).inserted }
     }
@@ -796,7 +784,6 @@ public enum AttachmentSplitMigration {
         }
     }
 
-    /// `Attachments/<kind>/<note>/` folders the moves left empty.
     /// Attachment URLs are `file://` URLs, absolute paths, or paths relative to the library.
     static func resolve(_ raw: String, library: URL) -> URL? {
         if let url = URL(string: raw), url.isFileURL { return url.standardizedFileURL }
@@ -809,15 +796,5 @@ public enum AttachmentSplitMigration {
         let base = library.resolvingSymlinksInPath().standardizedFileURL.path
         let path = url.resolvingSymlinksInPath().standardizedFileURL.path
         return path.hasPrefix(base + "/") ? String(path.dropFirst(base.count + 1)) : path
-    }
-
-    private static func removeEmptyAttachmentDirectories(_ sources: [URL], library: URL) {
-        let fm = FileManager.default
-        let attachments = library.resolvingSymlinksInPath().appendingPathComponent("Attachments").standardizedFileURL.path
-        for directory in Set(sources.map { $0.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path })
-        where directory.hasPrefix(attachments + "/") {
-            let contents = (try? fm.contentsOfDirectory(atPath: directory)) ?? ["?"]
-            if contents.allSatisfy({ $0 == ".DS_Store" }) { try? fm.removeItem(atPath: directory) }
-        }
     }
 }

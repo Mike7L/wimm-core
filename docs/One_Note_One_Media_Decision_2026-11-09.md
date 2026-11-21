@@ -20,8 +20,22 @@ retranscription, the evening journal's legacy answers and the
 `attachments`/`meta migrate-attachments`/`meta migrate-txt-stubs` commands are
 gone; recall no longer prints attachment text (`cacheBuilderVersion` 2). A
 note's own OCR goes through `NoteOCRStore`. If an iPhone copy still carries
-`attachments`, its media is not shown until `notes convert-attachments` and
-`notes split-attachments` run on the Mac after sync.
+`attachments`, sync install splits it (`splitSyncedParent`); entries whose
+file is missing or of an unlisted type stay and show in
+`notes split-attachments`.
+
+**`Attachments/` retired 2026-11-21** (user's decision). The folder held 305
+files no note pointed to: 112 per-recording transcript sidecars (their text
+was already in the split notes), 173 originals of converted files (their
+PNG/m4a/text notes exist), 12 duplicates and web-clip pixels/logos, and 8
+user files that had never been listed in any sidecar. 7 of those became
+notes beside their Evernote parent (the 8th, a PNG whose parent is in Trash,
+stays in the archive); everything else moved to
+`repair-backups/attachments-folder-20261121/`, and the 13 converted text
+notes that named an original now name its archive path. `AttachmentConversion`
+and `notes convert-attachments`, the split's empty-folder cleanup, the web
+`/api/media` access to `Attachments/` and the `clean --mini` container sweep
+(now Recordings and Trash) are gone.
 
 ## Decision
 

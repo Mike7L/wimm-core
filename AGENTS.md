@@ -95,9 +95,8 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   document, never a group field. The split migration was applied to the Mac
   library on 2026-11-21 and the `attachments` read paths were removed the
   same day (user's decision, before checking the iPhone's copies). Only the
-  split migration reads the key: `notes convert-attachments`,
-  `notes split-attachments`, and sync install, which splits a sidecar that
-  another device still sends with `attachments`
+  split migration reads the key: `notes split-attachments` and sync install,
+  which splits a sidecar that another device still sends with `attachments`
   (`AttachmentSplitMigration.splitSyncedParent`). No other code reads or
   writes it, so a sidecar with the key is always split, never worked around.
   The other old form, `{base}_Attach_*` files no sidecar names, is read only
@@ -107,6 +106,9 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   else becomes its own note; the secretary mark follows the shown file.
   Bundles never carry `.attachment` files, and no listing, sidecar lookup
   (`FileStore.metadataURL`) or reader groups a file with a note by `_Attach_`.
+  The library has no `Attachments/` folder (its leftovers were archived to
+  `repair-backups/attachments-folder-20261121/`); no code reads, serves or
+  writes one.
 - **A note's kind and body text come from `NoteContent`** (`WimmDomain`): a
   text note (`txt/md/markdown`) is its file, never a sidecar copy; never add a
   per-reader extension check. Notes with lost media are plain `.txt` notes with

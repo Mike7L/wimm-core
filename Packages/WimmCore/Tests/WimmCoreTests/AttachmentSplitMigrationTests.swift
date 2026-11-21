@@ -257,8 +257,6 @@ final class AttachmentSplitMigrationTests: XCTestCase {
         XCTAssertTrue(body.contains("ответ\n\n[голос](\(child).meta.json)\n\n## Мысли"), body)
         let childMeta = try readJSON(recordings.appendingPathComponent("\(child).meta.json"))
         XCTAssertEqual((childMeta["origin"] as? [String: Any])?["journalPrompt"] as? String, "Что удивило?")
-        XCTAssertFalse(fm.fileExists(atPath: library.appendingPathComponent("Attachments/Journal/\(base)").path),
-                       "the emptied answer folder goes")
         XCTAssertNil(try readJSON(empty)["attachments"])
         XCTAssertEqual(report.totals.emptyLists, 1)
     }

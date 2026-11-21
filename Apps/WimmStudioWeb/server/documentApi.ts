@@ -1212,7 +1212,6 @@ export function createStudioApi(): StudioApi {
             res.setHeader('X-Content-Type-Options', 'nosniff');
             const allowedDirs = [
               path.resolve(WIMM_RECORDINGS_DIR),
-              path.resolve(WIMM_RECORDINGS_DIR, '..', 'Attachments'),
               path.resolve(path.dirname(DEFAULT_DOC_PATH), '..'),
             ];
             // Real paths on both sides: a symlink inside an allowed folder must not lead out of it.
