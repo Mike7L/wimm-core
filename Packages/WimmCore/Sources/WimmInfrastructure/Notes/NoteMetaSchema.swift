@@ -12,7 +12,6 @@ public enum MetadataKey: String {
     case publishedAt = "publishedAt"        // Publication/send date (e.g., when email was sent)
     case sourcePath = "sourcePath"
     case document = "document"
-    case attachments = "attachments"
     case ocr = "ocr"
     case ocrStatus = "ocrStatus"
     case ocrReason = "ocrReason"

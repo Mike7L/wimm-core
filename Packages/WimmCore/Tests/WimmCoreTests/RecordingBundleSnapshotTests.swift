@@ -53,15 +53,6 @@ final class RecordingBundleSnapshotTests: XCTestCase {
             listings += 1
         }
         for url in FileStore.allScreenshotURLs(forRecordingURL: recording) { append(url, .screenshot) }
-        if let data = try? Data(contentsOf: meta),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let attachments = json["attachments"] as? [[String: Any]] {
-            for attachment in attachments {
-                guard let raw = attachment["url"] as? String else { continue }
-                let url = raw.contains("://") ? URL(string: raw) : nil
-                append(url?.isFileURL == true ? url! : FileStore.resolveRelativePath(raw), .attachment)
-            }
-        }
         listings += 1
         let prefix = recording.deletingPathExtension().lastPathComponent + "_Attach_"
         for url in try FileManager.default.contentsOfDirectory(at: recording.deletingLastPathComponent(), includingPropertiesForKeys: nil)
@@ -92,15 +83,8 @@ final class RecordingBundleSnapshotTests: XCTestCase {
         try touch("fallback_Attach_screenshot_A.heic")
         try touch("screens_screen1.heic")
         try touch("screens_Attach_screenshot_A.heic")
-        let attachment = try touch("audio_Attach_clip.txt")
+        try touch("audio_Attach_clip.txt")
         try touch("audio_Attach_no-metadata.bin")
-        let nested = base.appendingPathComponent("Attachments/Evernote/id/file.pdf")
-        try FileManager.default.createDirectory(at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("pdf".utf8).write(to: nested)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: primaries[0])) { json in
-            json["attachments"] = [["url": attachment.absoluteString], ["url": FileStore.relativePath(for: nested)], ["url": "missing.pdf"]]
-            return true
-        }
         // Preserve legacy .metadata.json selection as well.
         try FileStore.mutateSidecar(at: recordings.appendingPathComponent("legacy.metadata.json")) { $0["title"] = "legacy"; return true }
         for primary in primaries { try identify(primary) }
@@ -158,11 +142,12 @@ final class RecordingBundleSnapshotTests: XCTestCase {
         let changed = try builder.build(for: primary, assignSyncID: false, directorySnapshot: snapshot)
         XCTAssertFalse(changed.files.contains { $0.url == newAttachment || $0.url == newScreen })
         XCTAssertTrue(changed.files.contains { $0.url == renamed && $0.descriptor.role == .attachment })
+        // Sidecar `attachments` is split on sync install, never bundled from.
         let external = base.appendingPathComponent("external.txt")
         try Data("new external attachment".utf8).write(to: external)
         try FileStore.mutateSidecar(at: sidecar) { $0["attachments"] = [["url": external.absoluteString]]; return true }
         let edited = try builder.build(for: primary, assignSyncID: false, directorySnapshot: snapshot)
-        XCTAssertTrue(edited.files.contains { $0.url == external })
+        XCTAssertFalse(edited.files.contains { $0.url == external })
         XCTAssertEqual(snapshot.directoryEnumerationCount, 4)
     }
 

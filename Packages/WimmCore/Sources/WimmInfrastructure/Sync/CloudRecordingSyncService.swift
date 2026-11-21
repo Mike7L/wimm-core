@@ -608,6 +608,13 @@ public actor CloudRecordingSyncService {
             for: primaryURL,
             now: remote.manifest.updatedAt
         )
+        // One note = one media: a device that still holds this note unsplit
+        // sends `attachments` back. Split it here, the one place sync reads
+        // the key, so no other reader has to.
+        AttachmentSplitMigration.splitSyncedParent(
+            sidecar: FileStore.metadataURL(forRecordingURL: primaryURL),
+            library: directory.deletingLastPathComponent()
+        )
         return primaryURL
     }
 

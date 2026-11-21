@@ -33,47 +33,6 @@ public struct MetaValidationReport: Codable, Sendable {
     }
 }
 
-public struct AttachmentAuditEntry: Codable, Sendable {
-    public let file: String
-    public let total: Int
-    public let invalidURL: Int
-    public let missingFiles: Int
-    public let missingOCR: Int
-
-    public init(file: String, total: Int, invalidURL: Int, missingFiles: Int, missingOCR: Int) {
-        self.file = file
-        self.total = total
-        self.invalidURL = invalidURL
-        self.missingFiles = missingFiles
-        self.missingOCR = missingOCR
-    }
-}
-
-public struct AttachmentAuditReport: Codable, Sendable {
-    public let scannedFiles: Int
-    public let entriesWithFindings: Int
-    public let invalidURL: Int
-    public let missingFiles: Int
-    public let missingOCR: Int
-    public let entries: [AttachmentAuditEntry]
-
-    public init(
-        scannedFiles: Int,
-        entriesWithFindings: Int,
-        invalidURL: Int,
-        missingFiles: Int,
-        missingOCR: Int,
-        entries: [AttachmentAuditEntry]
-    ) {
-        self.scannedFiles = scannedFiles
-        self.entriesWithFindings = entriesWithFindings
-        self.invalidURL = invalidURL
-        self.missingFiles = missingFiles
-        self.missingOCR = missingOCR
-        self.entries = entries
-    }
-}
-
 public struct TranscriptRebuildItem: Codable, Sendable {
     public let file: String
     public let status: String
@@ -203,16 +162,6 @@ public actor MetadataAuditService {
                 }
             }
 
-            if let attachments = json["attachments"], !(attachments is [[String: Any]]) {
-                errors += 1
-                issues.append(MetaValidationIssue(
-                    file: fileLabel,
-                    code: "attachments_invalid_shape",
-                    message: "attachments must be an array of objects",
-                    fixed: false
-                ))
-            }
-
             if modified {
                 // Re-apply the same idempotent repairs to a fresh read under the
                 // sidecar lock instead of writing back the copy read at the top of
@@ -237,72 +186,6 @@ public actor MetadataAuditService {
             errors: errors,
             fixed: fixedCount,
             issues: issues
-        )
-    }
-
-    public func auditAttachments() async -> AttachmentAuditReport {
-        let files = await fileRepository.recordings(order: .descending)
-        var entries: [AttachmentAuditEntry] = []
-        var totalInvalidURL = 0
-        var totalMissingFiles = 0
-        var totalMissingOCR = 0
-
-        for file in files {
-            let metaURL = FileStore.metadataURL(forRecordingURL: file)
-            guard let data = try? Data(contentsOf: metaURL),
-                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let attachments = json["attachments"] as? [[String: Any]],
-                  !attachments.isEmpty else {
-                continue
-            }
-
-            var invalidURL = 0
-            var missingFiles = 0
-            var missingOCR = 0
-
-            for attachment in attachments {
-                guard let rawURL = attachment["url"] as? String, let url = URL(string: rawURL) else {
-                    invalidURL += 1
-                    continue
-                }
-
-                if !url.isFileURL {
-                    invalidURL += 1
-                } else if !fileManager.fileExists(atPath: url.path) {
-                    missingFiles += 1
-                }
-
-                let extracted = (
-                    (attachment["extractedText"] as? String)
-                        ?? (attachment["ocrText"] as? String)
-                )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if extracted.isEmpty {
-                    missingOCR += 1
-                }
-            }
-
-            if invalidURL > 0 || missingFiles > 0 || missingOCR > 0 {
-                entries.append(AttachmentAuditEntry(
-                    file: file.lastPathComponent,
-                    total: attachments.count,
-                    invalidURL: invalidURL,
-                    missingFiles: missingFiles,
-                    missingOCR: missingOCR
-                ))
-            }
-
-            totalInvalidURL += invalidURL
-            totalMissingFiles += missingFiles
-            totalMissingOCR += missingOCR
-        }
-
-        return AttachmentAuditReport(
-            scannedFiles: files.count,
-            entriesWithFindings: entries.count,
-            invalidURL: totalInvalidURL,
-            missingFiles: totalMissingFiles,
-            missingOCR: totalMissingOCR,
-            entries: entries
         )
     }
 

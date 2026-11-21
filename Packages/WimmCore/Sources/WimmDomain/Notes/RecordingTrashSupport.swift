@@ -58,7 +58,6 @@ public enum RecordingTrashSupport {
 
         guard let mainDestination else { return nil }
 
-        rewriteAttachmentURLs(inMetadataFor: mainDestination, movedFilesBySource: movedFilesBySource)
         FileStore.upsertMetadata(for: mainDestination, updates: [
             "trashed": true, "trashedAt": ISO8601.now, "originalPath": file.path
         ])
@@ -119,7 +118,6 @@ public enum RecordingTrashSupport {
         }
 
         guard let mainRestoredURL else { return nil }
-        rewriteAttachmentURLs(inMetadataFor: mainRestoredURL, movedFilesBySource: restoredFilesBySource)
         removeTrashMarker(file: mainRestoredURL)
         didRestoreMain?(mainRestoredURL)
         return mainRestoredURL
@@ -155,64 +153,7 @@ public enum RecordingTrashSupport {
             }
         }
 
-        for attachmentURL in attachmentFilesReferenced(byMetadataAt: metadataURL) {
-            let standardAttachment = attachmentURL.resolvingSymlinksInPath()
-            if fileManager.fileExists(atPath: standardAttachment.path) {
-                files.insert(standardAttachment)
-            }
-        }
-
         return Array(files).sorted { $0.path < $1.path }
-    }
-
-    private static func attachmentFilesReferenced(byMetadataAt metadataURL: URL) -> [URL] {
-        guard let data = try? Data(contentsOf: metadataURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let attachments = json["attachments"] as? [[String: Any]] else {
-            return []
-        }
-
-        return attachments.compactMap { attachment in
-            guard let rawURL = attachment["url"] as? String else { return nil }
-
-            if let parsedURL = URL(string: rawURL), parsedURL.isFileURL {
-                return parsedURL
-            }
-            if rawURL.hasPrefix("/") {
-                return URL(fileURLWithPath: rawURL)
-            }
-            return FileStore.resolveRelativePath(rawURL)
-        }
-    }
-
-    private static func rewriteAttachmentURLs(inMetadataFor file: URL, movedFilesBySource: [URL: URL]) {
-        let metaURL = FileStore.metadataURL(forRecordingURL: file)
-        guard FileManager.default.fileExists(atPath: metaURL.path) else { return }
-        try? FileStore.mutateSidecar(at: metaURL) { json in
-            guard var attachments = json["attachments"] as? [[String: Any]] else { return false }
-
-            var didChange = false
-            for index in attachments.indices {
-                guard let rawURL = attachments[index]["url"] as? String else { continue }
-
-                let currentURL: URL?
-                if let parsedURL = URL(string: rawURL), parsedURL.isFileURL {
-                    currentURL = parsedURL.resolvingSymlinksInPath()
-                } else if rawURL.hasPrefix("/") {
-                    currentURL = URL(fileURLWithPath: rawURL).resolvingSymlinksInPath()
-                } else {
-                    currentURL = FileStore.resolveRelativePath(rawURL).resolvingSymlinksInPath()
-                }
-
-                guard let currentURL, let movedURL = movedFilesBySource[currentURL] else { continue }
-                attachments[index]["url"] = movedURL.absoluteString
-                didChange = true
-            }
-
-            guard didChange else { return false }
-            json["attachments"] = attachments
-            return true
-        }
     }
 
     private static func removeTrashMarker(file: URL) {

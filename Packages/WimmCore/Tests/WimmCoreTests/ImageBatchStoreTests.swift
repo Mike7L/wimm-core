@@ -29,20 +29,21 @@ final class ImageBatchStoreTests: XCTestCase {
         meta = try read(note); ocr = try XCTUnwrap(meta["ocr"] as? [String:Any])
         XCTAssertTrue((ocr["text"] as? String ?? "").contains("Third screen"))
     }
-    func testAttachmentUpdatePreservesHistoryAndOriginalTextNote() throws {
-        let folder = try fixture(), note = folder.appendingPathComponent("note.txt"), image = folder.appendingPathComponent("photo.png"), id = UUID()
+    /// One note = one media: an `_Attach_` image's text never goes into its
+    /// parent's sidecar; it waits for `notes split-attachments`.
+    func testAttachmentImageIsSkippedAndParentSidecarUntouched() throws {
+        let folder = try fixture(), note = folder.appendingPathComponent("note.txt")
+        let image = folder.appendingPathComponent("note_Attach_photo.png")
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data("User text".utf8).write(to: note)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) {
-            $0["attachments"] = [["id":id.uuidString,"url":image.absoluteString,"type":"image","extractedText":"Old OCR","custom":42]]; return true
-        }
-        let target = LibraryImageInventory.Target(note: note.path,image:image.path,kind:.attachment,attachmentID:id)
-        _ = try ImageBatchStore.apply([(target,record(image,"New OCR"))],to:note)
-        let rows = try XCTUnwrap(try read(note)["attachments"] as? [[String:Any]])
-        XCTAssertEqual(rows[0]["custom"] as? Int,42)
-        XCTAssertEqual(rows[0]["extractedText"] as? String,"New OCR")
-        XCTAssertTrue(((rows[0]["previousRuns"] as? [[String:Any]]) ?? []).contains { $0["text"] as? String == "Old OCR" })
-        XCTAssertEqual(try String(contentsOf:note,encoding:.utf8),"User text")
+        try Data().write(to: image)
+        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) { $0["custom"] = 42; return true }
+        let before = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: note))
+        let target = LibraryImageInventory.Target(note: note.path, image: image.path, kind: .attachment, attachmentID: UUID())
+        XCTAssertEqual(try ImageBatchStore.apply([(target, record(image, "New OCR"))], to: note), 0)
+        XCTAssertEqual(try Data(contentsOf: FileStore.metadataURL(forRecordingURL: note)), before)
+        XCTAssertNil(try read(note)["attachments"])
+        XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), "User text")
     }
     func testStandaloneArchivesOldRunAndDoesNotBorrowConfidence() throws {
         let folder = try fixture(), note = folder.appendingPathComponent("photo.png")

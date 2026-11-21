@@ -118,25 +118,9 @@ public struct RecordingBundleBuilder: Sendable {
     }
 
     private func attachmentURLs(for recordingURL: URL, directoryIndex: RecordingsDirectoryIndex) -> [URL] {
-        let metaURL = FileStore.metadataURL(forRecordingURL: recordingURL)
-        var urls: [URL] = []
-        if let data = try? Data(contentsOf: metaURL),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let attachments = json["attachments"] as? [[String: Any]] {
-            for attachment in attachments {
-                guard let raw = attachment["url"] as? String else { continue }
-                let resolved: URL
-                if raw.contains("://"), let url = URL(string: raw) {
-                    resolved = url.isFileURL ? url : FileStore.resolveRelativePath(raw)
-                } else {
-                    resolved = FileStore.resolveRelativePath(raw)
-                }
-                urls.append(resolved)
-            }
-        }
-
-        urls.append(contentsOf: directoryIndex.attachmentURLs(forRecordingURL: recordingURL))
-        return urls
+        // Only `{base}_Attach_*` files by name: sidecar `attachments` is split
+        // into notes of their own when sync installs it.
+        directoryIndex.attachmentURLs(forRecordingURL: recordingURL)
     }
 
     private func makeFile(url: URL, role: RecordingBundleFileRole) throws -> LocalRecordingBundleFile {

@@ -19,47 +19,6 @@ final class RecordingTrashAndAttachmentReadTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    func testMoveToTrash_MovesReferencedAttachmentsAndRewritesMetadata() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer {
-            unsetenv("WIMM_BASE_DIR")
-            try? FileManager.default.removeItem(at: base)
-        }
-
-        let recordingsDir = FileStore.recordingsDirectory()
-        try FileManager.default.createDirectory(at: recordingsDir, withIntermediateDirectories: true)
-
-        let recording = recordingsDir.appendingPathComponent("ios-trash.m4a")
-        let metadataURL = FileStore.metadataURL(forRecordingURL: recording)
-        let attachmentURL = recordingsDir.appendingPathComponent("ios-trash_Attach_clip.txt")
-        FileManager.default.createFile(atPath: recording.path, contents: Data())
-        FileManager.default.createFile(atPath: attachmentURL.path, contents: Data("hello".utf8))
-
-        FileStore.upsertMetadata(for: recording, updates: [
-            "attachments": [[
-                "id": UUID().uuidString,
-                "url": attachmentURL.absoluteString,
-                "type": "text"
-            ]]
-        ])
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: metadataURL.path))
-
-        let maybeTrashedURL = await TrashRepository().moveToTrash(file: recording)
-        let trashedURL = try XCTUnwrap(maybeTrashedURL)
-        let trashedAttachmentURL = FileStore.trashDirectory().appendingPathComponent(attachmentURL.lastPathComponent)
-
-        XCTAssertFalse(FileManager.default.fileExists(atPath: recording.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: attachmentURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: trashedAttachmentURL.path))
-
-        let trashedMetadata = try loadMeta(for: trashedURL)
-        let attachments = try XCTUnwrap(trashedMetadata["attachments"] as? [[String: Any]])
-        XCTAssertEqual(attachments.first?["url"] as? String, trashedAttachmentURL.absoluteString)
-    }
-
-    /// Every delete path marks the trashed sidecar in one place, and a restore
-    /// clears the marker (iOS used to leave Trash sidecars unmarked).
     func testTrashMarkerIsWrittenOnMoveAndClearedOnRestore() async throws {
         let base = try makeEnvIsolatedBase()
         defer {

@@ -613,7 +613,6 @@ final class CloudSyncTests: XCTestCase {
         let metadata: [String: Any] = [
             "recordingURL": "Recordings/same-name.m4a",
             "noteCard": ["note_file": "same-name.m4a"],
-            "attachments": [["url": "Recordings/same-name_Attach_photo.heic"]],
         ]
         let metadataData = try JSONSerialization.data(withJSONObject: metadata)
         let manifest = RecordingBundleManifest(
@@ -672,13 +671,69 @@ final class CloudSyncTests: XCTestCase {
             "\(renamedBase).m4a"
         )
         XCTAssertEqual(
-            ((installed["attachments"] as? [[String: Any]])?.first)?["url"] as? String,
-            "Recordings/\(renamedBase)_Attach_photo.heic"
-        )
-        XCTAssertEqual(
             RecordingSyncMetadata.readSyncID(for: remotePrimary),
             remoteSyncId
         )
+    }
+
+    /// A device that still holds a note unsplit sends `attachments` back:
+    /// install splits it, and the same bundle again (sync echo) changes nothing.
+    func testInstalledSidecarWithAttachmentsIsSplitIntoNotesOfTheirOwn() async throws {
+        let base = try makeEnvIsolatedBase()
+        defer { tearDownBase(base) }
+
+        let syncId = SyncRecordingID(rawValue: "7B14DCF0-2345-6789-ABCD-EF0123456789")
+        let primary = RecordingBundleFile(role: .primary, relativePath: "Recordings/Wimm_2026-03-02_10-00-00.m4a",
+                                          fileName: "Wimm_2026-03-02_10-00-00.m4a", byteSize: 5, modifiedAt: Date())
+        let metadata = RecordingBundleFile(role: .metadata, relativePath: "Recordings/Wimm_2026-03-02_10-00-00.meta.json",
+                                           fileName: "Wimm_2026-03-02_10-00-00.meta.json", byteSize: 0, modifiedAt: Date())
+        let photoName = "Wimm_2026-03-02_10-00-00_Attach_photo.heic"
+        let photo = RecordingBundleFile(role: .attachment, relativePath: "Recordings/\(photoName)",
+                                        fileName: photoName, byteSize: 5, modifiedAt: Date())
+        let sidecar: [String: Any] = [
+            "attachments": [["id": "5D3C2B1A-0000-4000-8000-000000000001", "type": "image",
+                             "url": "Recordings/\(photoName)", "extractedText": "Табличка: Гартенштрассе"]],
+        ]
+        // Each round is a newer remote version, so the second one installs again.
+        func bundle(_ round: Int) throws -> RemoteRecordingBundle { RemoteRecordingBundle(
+            manifest: RecordingBundleManifest(syncId: syncId, filenamePrefix: "Wimm_2026-03-02_10-00-00",
+                                              createdAt: Date(), updatedAt: Date().addingTimeInterval(Double(round) * 3600),
+                                              originDeviceId: "phone",
+                                              files: [primary, metadata, photo]),
+            files: [
+                RemoteRecordingBundleFile(descriptor: primary, data: Data("audio".utf8)),
+                RemoteRecordingBundleFile(descriptor: metadata, data: try JSONSerialization.data(withJSONObject: sidecar)),
+                RemoteRecordingBundleFile(descriptor: photo, data: Data("image".utf8)),
+            ]
+        ) }
+        let recordings = FileStore.recordingsDirectory()
+        func children() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: recordings.path)
+                .filter { $0.hasSuffix(".heic") }.sorted()
+        }
+        func parent() throws -> [String: Any] {
+            let data = try Data(contentsOf: recordings.appendingPathComponent("Wimm_2026-03-02_10-00-00.meta.json"))
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+
+        for round in 1...2 {
+            let service = CloudRecordingSyncService(
+                stateStore: SyncStateStore(stateURL: base.appendingPathComponent("state-\(round).json")),
+                transport: FakeCloudTransport(remote: [try bundle(round)])
+            )
+            try await service.downloadRemoteChanges()
+
+            XCTAssertNil(try parent()["attachments"], "round \(round)")
+            let heics = try children()
+            XCTAssertEqual(heics.count, 1, "round \(round): one note of its own, the echo removed: \(heics)")
+            XCTAssertFalse(heics.contains(photoName), "round \(round)")
+            let child = recordings.appendingPathComponent(try XCTUnwrap(heics.first))
+            XCTAssertEqual(try Data(contentsOf: child), Data("image".utf8))
+            let childData = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: child))
+            let childMeta = try XCTUnwrap(JSONSerialization.jsonObject(with: childData) as? [String: Any])
+            XCTAssertEqual((childMeta[AttachmentSplitMigration.splitFromKey] as? [String: Any])?["parentSidecar"] as? String,
+                           "Wimm_2026-03-02_10-00-00.meta.json")
+        }
     }
 
     func testRemoteAbsoluteDevicePathInstallsIntoLocalRecordingsDirectory() async throws {

@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn } from 'node:child_process';
 import { attachSourceDates, bulkImportDays } from './blockDates.ts';
 import { documentChanges } from './documentChanges.ts';
@@ -711,7 +710,7 @@ function resolveSourceDetail(
         // ignore
       }
 
-      // 3. Sidecar meta.attachments & screenshotURL
+      // 3. Sidecar screenshotURL
       if (typeof meta.screenshotURL === 'string') {
         const scrCandidates = [
           path.join(dir, path.basename(meta.screenshotURL)),
@@ -720,38 +719,6 @@ function resolveSourceDetail(
         const foundScr = scrCandidates.find((p) => fs.existsSync(p));
         if (foundScr && !imagePaths.includes(foundScr)) {
           imagePaths.push(foundScr);
-        }
-      }
-
-      if (Array.isArray(meta.attachments)) {
-        for (const att of meta.attachments) {
-          if (!att || typeof att.url !== 'string') continue;
-          let attachmentPath: string;
-          try {
-            attachmentPath = att.url.startsWith('file:')
-              ? fileURLToPath(att.url) : decodeURIComponent(att.url);
-          } catch {
-            continue;
-          }
-          const attBase = path.basename(attachmentPath);
-          const attCandidates = [
-            path.resolve(dir, '..', attachmentPath),
-            path.join(dir, attBase),
-            path.join(dir, 'Attachments', attBase),
-          ];
-          const foundAtt = attCandidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
-          if (foundAtt) {
-            const ext = path.extname(foundAtt).toLowerCase();
-            if (audioExts.includes(ext) && !audioPaths.includes(foundAtt)) {
-              audioPaths.push(foundAtt);
-            }
-            if (documentExts.includes(ext) && !documentPaths.includes(foundAtt)) {
-              documentPaths.push(foundAtt);
-            }
-            if (imgExts.includes(ext) && !imagePaths.includes(foundAtt)) {
-              imagePaths.push(foundAtt);
-            }
-          }
         }
       }
 
@@ -776,7 +743,7 @@ function resolveSourceDetail(
             }
             // The note body is the note itself: it wins over NoteCard
             // summary/refined_text fallbacks (Evernote imports keep their
-            // text here, media in sidecar attachments).
+            // text here).
             if (['.txt', '.md', '.markdown', '.log', '.csv', '.text'].includes(ext) && isPlaceholderText(rawTranscript)) {
               const body = fs.readFileSync(p, 'utf8');
               if (!isPlaceholderText(body)) {
@@ -787,14 +754,10 @@ function resolveSourceDetail(
         }
       if (documentPaths.length > 0) detail.documentPaths = documentPaths;
 
-      // Legacy Evernote notes keep the body in .txt and the audio transcript
-      // (or OCR) in attachments[].extractedText. Preserve both as separate views.
+      // A document's or image's own extracted text, beside the note body.
       const attachmentTexts: unknown[] = [
         meta.document?.text,
         meta.ocr?.text,
-        ...(Array.isArray(meta.attachments)
-          ? meta.attachments.map((att: any) => att?.extractedText)
-          : []),
       ];
       detail.attachmentText = [...new Set(attachmentTexts.filter(
         (text): text is string => typeof text === 'string'

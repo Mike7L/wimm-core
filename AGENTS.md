@@ -94,9 +94,12 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   captured file is its own note. Grouping is time + `[[links]]` + the
   document, never a group field. The split migration was applied to the Mac
   library on 2026-11-21 and the `attachments` read paths were removed the
-  same day (user's decision, before checking the iPhone's copies). Only
-  `notes convert-attachments` and `notes split-attachments` still read the
-  key: run them if old sidecars with `attachments` come back through sync.
+  same day (user's decision, before checking the iPhone's copies). Only the
+  split migration reads the key: `notes convert-attachments`,
+  `notes split-attachments`, and sync install, which splits a sidecar that
+  another device still sends with `attachments`
+  (`AttachmentSplitMigration.splitSyncedParent`). No other code reads or
+  writes it, so a sidecar with the key is always split, never worked around.
 - **A note's kind and body text come from `NoteContent`** (`WimmDomain`): a
   text note (`txt/md/markdown`) is its file, never a sidecar copy; never add a
   per-reader extension check. Notes with lost media are plain `.txt` notes with

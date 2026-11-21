@@ -284,7 +284,6 @@ public enum VoiceMemosMerge {
             return .failure("imported note or its sidecar is missing")
         }
         guard new["voicememos"] == nil, new["voiceMemos"] != nil else { return .failure("new note is not a Voice Memos import") }
-        guard new["attachments"] == nil else { return .failure("new note has attachments") }
 
         let oldBase = String(pair.old.dropLast(4)), newBase = String(pair.new.dropLast(4))
         let oldExists = fm.fileExists(atPath: oldURL.path)
@@ -293,7 +292,6 @@ public enum VoiceMemosMerge {
 
         if oldExists {
             guard let old = readDict(sidecar(oldURL)) else { return .failure("old sidecar unreadable") }
-            guard old["attachments"] == nil else { return .failure("old note has attachments") }
             guard let transcription = old["transcription"] as? [String: Any], !transcription.isEmpty else {
                 return .failure("old note has no transcription to move")
             }
@@ -362,7 +360,6 @@ public enum VoiceMemosMerge {
         guard FileManager.default.fileExists(atPath: url.path), let kept = readDict(sidecar(url)) else {
             return .failure("kept note or its sidecar is missing")
         }
-        guard kept["attachments"] == nil else { return .failure("kept note has attachments") }
         let base = String(pair.old.dropLast(4))
         var sourceID: String?, status: String?
         if let registry {
@@ -392,7 +389,7 @@ public enum VoiceMemosMerge {
             return trashedCopy(of: url) != nil ? .success(nil) : .failure("duplicate import is missing")
         }
         guard let dict = readDict(sidecar(url)), dict["voiceMemos"] != nil else { return .failure("duplicate is not a Voice Memos import") }
-        guard dict["transcription"] == nil, dict["noteCard"] == nil, dict["attachments"] == nil else {
+        guard dict["transcription"] == nil, dict["noteCard"] == nil else {
             return .failure("duplicate import has content of its own")
         }
         guard marks[name] == nil else { return .failure("duplicate import has a mark") }
@@ -436,7 +433,6 @@ public enum VoiceMemosMerge {
         }
         guard let twin = readDict(sidecar(url)), let old = readDict(sidecar(options.recordings.appendingPathComponent(pair.old)))
               ?? (kept ? [:] : nil) else { return .failure("twin sidecar unreadable") }
-        guard twin["attachments"] == nil else { return .failure("twin has attachments") }
         guard let transcription = twin["transcription"] as? [String: Any], let text = transcription["transcript"] as? String else {
             return .failure("twin has no transcription")
         }

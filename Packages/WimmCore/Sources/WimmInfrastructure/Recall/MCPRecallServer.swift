@@ -228,7 +228,7 @@ public struct MCPRecallServer: Sendable {
         [
             "name": "changed_notes",
             "x-wimm-queue-receipts": 1,
-            "description": "Notes whose text, transcript, analysis, attachments or metadata changed at or after a moment — old notes included — oldest change first. Page with the returned next_cursor until remaining is 0; keep the last cursor (or as_of) as the start of your next pass, or store it with set_pass_boundary. Change times come from file and sidecar modification times on this Mac, so a sync or status write also counts as a change; each note says what changed (changes: transcript / analysis / edited / sync / metadata — read from the timestamps the pipeline stamps, a hint rather than a diff) and, when you marked it, whether its text or analysis changed since your mark.",
+            "description": "Notes whose text, transcript, analysis or metadata changed at or after a moment — old notes included — oldest change first. Page with the returned next_cursor until remaining is 0; keep the last cursor (or as_of) as the start of your next pass, or store it with set_pass_boundary. Change times come from file and sidecar modification times on this Mac, so a sync or status write also counts as a change; each note says what changed (changes: transcript / analysis / edited / sync / metadata — read from the timestamps the pipeline stamps, a hint rather than a diff) and, when you marked it, whether its text or analysis changed since your mark.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -269,7 +269,7 @@ public struct MCPRecallServer: Sendable {
         ],
         [
             "name": "request_retranscription",
-            "description": "Queue a fresh transcription of audio notes (empty, failed, looped or no-speech transcripts), or of the audio attachments of a text note (Evernote imports keep their recordings as attachments; each one is its own queue entry and its text is written back onto that attachment). Runs in the background, one note at a time, and survives this session ending. The new transcript replaces the current one, which stays readable in get_note as an earlier transcript; a no-speech verdict never replaces existing text. When done the note shows up in changed_notes with changes: transcript, and get_note / retranscription_queue show the outcome. Costs a cloud call per note unless model is parakeet:ultra (on-device); in private mode only parakeet:ultra is accepted.",
+            "description": "Queue a fresh transcription of audio notes (empty, failed, looped or no-speech transcripts). Runs in the background, one note at a time, and survives this session ending. The new transcript replaces the current one, which stays readable in get_note as an earlier transcript; a no-speech verdict never replaces existing text. When done the note shows up in changed_notes with changes: transcript, and get_note / retranscription_queue show the outcome. Costs a cloud call per note unless model is parakeet:ultra (on-device); in private mode only parakeet:ultra is accepted.",
             "inputSchema": [
                 "type": "object",
                 "properties": [

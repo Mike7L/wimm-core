@@ -167,8 +167,8 @@ public enum AttachmentSplitMigration {
         return report
     }
 
-    /// Splits one parent right after it was written (the Evernote importer):
-    /// nothing to resume, nothing to back up.
+    /// Splits one parent right after it was written (a sync install):
+    /// nothing to back up.
     public static func splitFreshParent(sidecar: URL, library: URL) throws -> Parent? {
         guard let data = try? Data(contentsOf: sidecar),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -176,6 +176,22 @@ public enum AttachmentSplitMigration {
         var context = Context(library: library)
         return splitParent(sidecar: sidecar, json: json, options: Options(apply: true, library: library),
                            context: &context, backUp: false)
+    }
+
+    /// Splits a sidecar that sync has just installed with `attachments`: the
+    /// other device still holds the note unsplit. New notes inherit the
+    /// parent's secretary mark, as in a library run. Never throws: a parent
+    /// that cannot be split keeps its entries for `notes split-attachments`.
+    @discardableResult
+    public static func splitSyncedParent(sidecar: URL, library: URL = StoragePaths.baseDirectory()) -> Parent? {
+        guard let parent = try? splitFreshParent(sidecar: sidecar, library: library) else { return nil }
+        let written = Set(parent.items
+            .filter { changingActions.contains($0.action) && $0.error == nil }
+            .compactMap { $0.target.map { ($0 as NSString).lastPathComponent } })
+        if !written.isEmpty {
+            _ = try? SplitMarkInheritance.run(library: library, apply: true, only: written)
+        }
+        return parent
     }
 
     private static func add(_ parent: Parent, to totals: inout Totals) {
@@ -478,9 +494,14 @@ public enum AttachmentSplitMigration {
         let sourceExists = fm.fileExists(atPath: source.path)
         let targetExists = fm.fileExists(atPath: target.path)
         if sourceExists && targetExists {
-            throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: target.path])
-        }
-        if sourceExists {
+            // Sync can bring an already split attachment back beside its old
+            // parent. A byte-identical copy is that echo: the note keeps the
+            // media, the echo goes. Anything else is a real conflict.
+            guard fm.contentsEqual(atPath: source.path, andPath: target.path) else {
+                throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: target.path])
+            }
+            try fm.removeItem(at: source)
+        } else if sourceExists {
             try fm.moveItem(at: source, to: target)
         } else if !targetExists {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: source.path])
@@ -749,7 +770,17 @@ public enum AttachmentSplitMigration {
         for length in [8, 32] {
             let url = directory.appendingPathComponent(identity.fileName(extension: ext.lowercased(), idLength: length))
             let fm = FileManager.default
-            if !fm.fileExists(atPath: url.path), !fm.fileExists(atPath: FileStore.metadataURL(forRecordingURL: url).path) {
+            let sidecar = FileStore.metadataURL(forRecordingURL: url)
+            if !fm.fileExists(atPath: url.path), !fm.fileExists(atPath: sidecar.path) {
+                return url
+            }
+            // This attachment's own note from an earlier split (a run without
+            // the library index, e.g. after sync brought the parent back).
+            if let data = try? Data(contentsOf: sidecar),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let split = json[splitFromKey] as? [String: Any],
+               split["parentSidecar"] as? String == parentSidecar,
+               (split["attachmentID"] as? String)?.uppercased() == attachmentID.uppercased() {
                 return url
             }
         }

@@ -25,38 +25,10 @@ public enum ImageBatchStore {
                 switch target.kind {
                 case .orphan: continue
                 case .attachment:
-                    var attachments = meta["attachments"] as? [[String: Any]] ?? []
-                    let index = attachments.firstIndex { item in
-                        if let raw = item["url"] as? String, let url = FileStore.resolveStoredPath(raw) {
-                            return url.standardizedFileURL.resolvingSymlinksInPath().path == target.image
-                        }
-                        return (item["id"] as? String).flatMap(UUID.init(uuidString:)) == target.attachmentID
-                    }
-                    let i: Int
-                    if let index { i = index } else {
-                        guard let id = target.attachmentID,
-                              FileStore.isAttachmentFile(URL(fileURLWithPath: target.image)),
-                              FileStore.metadataURL(forRecordingURL: URL(fileURLWithPath: target.image)) == FileStore.metadataURL(forRecordingURL: note) else {
-                            throw NSError(domain: "ImageBatchStore", code: 2, userInfo: [NSLocalizedDescriptionKey:"Attachment was removed or has no verified legacy parent"])
-                        }
-                        // Legacy filename-backed attachments are already library assets.
-                        // Register their durable URL without creating a new note.
-                        attachments.append(["id": id.uuidString, "url": URL(fileURLWithPath: target.image).absoluteString, "type": "image"])
-                        i = attachments.count - 1
-                    }
-                    let old = (attachments[i]["extractedText"] as? String ?? attachments[i]["ocrText"] as? String ?? "")
-                    if !text.isEmpty || old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        archivePreviousExtractionRun(in: &attachments[i], replacingWith: text, textKey: "extractedText",
-                            legacyTextKey: "ocrText", providerKey: "extractionProvider", legacyProviderKey: "ocrProvider",
-                            modelKey: "extractionModel", legacyModelKey: "ocrModel")
-                        attachments[i]["extractedText"] = text
-                        attachments[i]["extractionProvider"] = record.provider
-                        attachments[i]["extractionModel"] = record.model
-                    }
-                    attachments[i]["startedAt"] = record.completedAt ?? ISO8601.string(from: Date())
-                    try ImageAnalysisHistory.store(record,in:&attachments[i])
-                    meta["attachments"] = attachments
-                    changed += 1
+                    // One note = one media: an `{base}_Attach_*` file is not
+                    // part of its parent's sidecar. It gets text once
+                    // `notes split-attachments` makes it a note of its own.
+                    continue
                 case .standalone:
                     guard LibraryImageInventory.isImage(note), !FileStore.isAttachmentFile(note) else {
                         throw NSError(domain: "ImageBatchStore", code: 1, userInfo: [NSLocalizedDescriptionKey:"Refusing to replace a non-image or parent transcript"])
