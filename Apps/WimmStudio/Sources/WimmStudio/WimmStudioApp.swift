@@ -31,6 +31,7 @@ struct WimmStudioApp: App {
                 documentModel: appDelegate.documentModel,
                 capture: appDelegate.capture,
                 recentNotes: appDelegate.recentNotes,
+                vik: appDelegate.vik,
                 cloudSync: appDelegate.cloudSync,
                 onNoteSaved: { appDelegate.noteChanged([$0]) },
                 onPrivateModeChanged: { appDelegate.playCue($0 ? .lockOn : .lockOff) }

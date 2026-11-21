@@ -678,6 +678,176 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: saved.path))
     }
 
+    // MARK: Typed question (panel)
+
+    func testTypedQuestionSendsOnlyTheTextAndLeavesRecordingOpen() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.capture.liveText = "Мысль про Киль, без обращения."
+        let recording = h.capture.recordingURL
+        XCTAssertTrue(h.assistant.ask(text: "  где ключи?  "))
+        XCTAssertTrue(h.assistant.isTextExchange)
+        await waitUntil { h.calls.count == 1 }
+        // Only the typed text: no note, no past replies (they stay an on-demand tool).
+        XCTAssertEqual(h.calls[0].query, "где ключи?")
+        XCTAssertEqual(h.calls[0].note, "")
+        XCTAssertTrue(h.calls[0].tools.contains("my_recent_replies"))
+        h.reply?.yield("Ключи в куртке. ")
+        h.reply?.finish()
+        await waitUntil { h.assistant.phase == .idle }
+        // Recording without headphones: the reply stays text, capture is untouched.
+        XCTAssertTrue(h.voice.lines.isEmpty)
+        XCTAssertEqual(h.capture.stops, 0)
+        XCTAssertEqual(h.capture.starts, 0)
+        XCTAssertTrue(h.capture.isRecording)
+        XCTAssertEqual(h.capture.recordingURL, recording)
+        XCTAssertNil(h.assistant.replySource)
+        XCTAssertEqual(h.assistant.answer, "Ключи в куртке. ")
+        let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
+        XCTAssertEqual(VikReplyLog.source(of: saved), VikReplyLog.typedSource)
+        XCTAssertFalse(saved.contains("Мысль про Киль"))
+        XCTAssertEqual(VikReplyLog.parse(saved)?.request, "где ключи?")
+
+        let message = VikAssistant.message(note: nil, context: "outline", query: "где ключи?")
+        XCTAssertFalse(message.contains("<current_note>"))
+        XCTAssertTrue(message.contains("<typed>") && message.contains("<question>\nгде ключи?\n</question>"))
+    }
+
+    func testTypedQuestionIsRefusedInPrivateMode() async {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.privateMode = true
+        XCTAssertTrue(h.assistant.ask(text: "что вчера?"))
+        XCTAssertEqual(h.assistant.phase, .failed)
+        XCTAssertEqual(h.assistant.errorMessage, "Алёна недоступна в приватном режиме.")
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(h.calls.count, 0)
+        XCTAssertNil(h.assistant.savedReply)
+
+        // Private mode switched on mid-reply stops it the same way as a spoken one.
+        h.privateMode = false
+        XCTAssertTrue(h.assistant.ask(text: "что вчера?"))
+        await waitUntil { h.calls.count == 1 }
+        h.privateMode = true
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .failed)
+        h.reply?.yield("Вчера ты…")
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(h.assistant.answer.isEmpty)
+        XCTAssertNil(h.assistant.savedReply)
+    }
+
+    func testTypedReplyIsSpokenOnlyWhileTheUserIsQuiet() async {
+        // Microphone off: she reads the reply.
+        let off = VikHarness()
+        defer { off.assistant.shutdown() }
+        off.capture.isRecording = false
+        XCTAssertTrue(off.assistant.ask(text: "который час?"))
+        await waitUntil { off.calls.count == 1 }
+        off.reply?.yield("Четырнадцать ноль пять. ")
+        off.reply?.finish()
+        await waitUntil { off.voice.lines.count == 1 }
+        XCTAssertEqual(off.assistant.phase, .thinking)
+        off.voice.onStarted?()
+        XCTAssertEqual(off.assistant.phase, .speaking)
+        off.voice.onIdle?()
+        await waitUntil { off.assistant.phase == .idle }
+        XCTAssertEqual(off.capture.starts, 0, "a typed reply never opens the microphone")
+
+        // Headphones while the user speaks: no voice over speech; text only.
+        let talking = VikHarness()
+        defer { talking.assistant.shutdown() }
+        talking.assistant.keepMicOpen = true
+        talking.capture.liveText = "Я говорю"
+        talking.capture.quietAfterSpeech = (1, 1)
+        XCTAssertTrue(talking.assistant.ask(text: "который час?"))
+        await waitUntil { talking.calls.count == 1 }
+        talking.reply?.yield("Встреча переносится на следующую пятницу, вот. ")
+        await waitUntil { !talking.assistant.answer.isEmpty }
+        talking.capture.quietAfterSpeech = (6, 1)
+        talking.reply?.yield("Второе. ")
+        talking.reply?.finish()
+        await waitUntil { talking.assistant.phase == .idle }
+        XCTAssertTrue(talking.voice.lines.isEmpty, "once muted, the rest of the reply stays text")
+        XCTAssertEqual(talking.assistant.answer, "Встреча переносится на следующую пятницу, вот. Второе. ")
+
+        // Headphones after a pause: spoken.
+        let quiet = VikHarness()
+        defer { quiet.assistant.shutdown() }
+        quiet.assistant.keepMicOpen = true
+        quiet.capture.liveText = "Я говорил"
+        quiet.capture.quietAfterSpeech = (6, 1)
+        XCTAssertTrue(quiet.assistant.ask(text: "который час?"))
+        await waitUntil { quiet.calls.count == 1 }
+        quiet.reply?.yield("Скоро обед. ")
+        await waitUntil { quiet.voice.lines.count == 1 }
+    }
+
+    func testCaptureCommandsMuteButNeverCancelATypedReply() async {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.capture.isRecording = false
+        XCTAssertTrue(h.assistant.ask(text: "что дальше?"))
+        await waitUntil { h.calls.count == 1 }
+        h.reply?.yield("Сначала письмо. ")
+        await waitUntil { h.voice.lines.count == 1 }
+        h.voice.onStarted?()
+        h.capture.userStart()
+        XCTAssertTrue(h.assistant.isResponding, "the typed reply survives a new recording")
+        XCTAssertFalse(h.voice.isPlaying)
+        h.assistant.tick()
+        XCTAssertTrue(h.assistant.isResponding)
+        h.reply?.yield("Потом звонок. ")
+        h.reply?.finish()
+        await waitUntil { h.assistant.phase == .idle }
+        XCTAssertEqual(h.voice.lines.count, 1, "nothing is spoken into the new note")
+        XCTAssertEqual(h.assistant.answer, "Сначала письмо. Потом звонок. ")
+        XCTAssertNotNil(h.assistant.savedReply)
+        XCTAssertEqual(h.capture.stops, 0)
+    }
+
+    func testTypedQuestionNeverRunsCommandsAndYieldsToSpeech() async {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.assistant.offerSecretary(pending: 5, bytes: 600_000)
+        XCTAssertTrue(h.assistant.ask(text: "запусти секретаря"))
+        await waitUntil { h.calls.count == 1 }
+        XCTAssertEqual(h.secretaryRuns, 0, "only a button or speech starts the secretary")
+        XCTAssertNotNil(h.assistant.secretaryOffer)
+        XCTAssertTrue(h.assistant.ask(text: "задача для кода: тест"))
+        await waitUntil { h.calls.count == 2 }
+        XCTAssertTrue(h.opened.isEmpty)
+
+        // A spoken address replaces the typed reply; while listening, typing is refused.
+        h.capture.liveText = "Эй Алёна ответь"
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .listening)
+        XCTAssertFalse(h.assistant.isTextExchange)
+        XCTAssertFalse(h.assistant.ask(text: "ещё вопрос"))
+        h.assistant.enabled = false
+        XCTAssertFalse(h.assistant.ask(text: "ещё вопрос"))
+    }
+
+    func testReplyLogFeedListsTodaysExchangesWithTheirSource() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date()
+        let files: [(String, Date, String)] = [
+            ("a", now, "Recordings/x.m4a"),
+            ("b", now, VikReplyLog.typedSource),
+            ("c", now.addingTimeInterval(-3 * 86_400), "Recordings/old.m4a"),
+        ]
+        for (name, date, source) in files {
+            let text = VikReplyLog.text(date: date, source: source, request: "вопрос \(name)", answer: "ответ",
+                                        note: "", context: "")
+            try Data(text.utf8).write(to: directory.appendingPathComponent("\(name).md"))
+        }
+        let feed = VikReplyLog.saved(on: now, directory: directory)
+        XCTAssertEqual(feed.map(\.entry.request), ["вопрос a", "вопрос b"])
+        XCTAssertEqual(feed.map(\.isTyped), [false, true])
+    }
+
     func testHUDRendersVikReplyAtCompactAndExpandedSizes() async throws {
         let h = VikHarness()
         defer { h.assistant.shutdown() }

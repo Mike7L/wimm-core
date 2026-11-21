@@ -61,6 +61,13 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   ≥ packet size), she asks once per packet whether to start a pass: a banner
   with «Запустить»/«Не сейчас» buttons; only a button, a spoken yes or
   «запусти секретаря» starts it (`VikSecretaryOffer`), never code alone.
+- Alyona's panel (`VikPanel`) also takes a typed question
+  (`VikAssistant.ask(text:)`): same private-mode refusal; the model gets only
+  the typed text (no current note, no feed or past replies); it never closes,
+  sends or reopens capture, and commands (secretary, code task) stay spoken or
+  on buttons. Its reply is spoken only while `userIsQuiet` (otherwise text
+  only) and is saved in `VikReplyLog` with `Источник: текст`. The panel's feed
+  only displays today's `VikReplyLog` files.
 - Alyona never interrupts the user on her own: unprompted speech waits for a
   pause (`VikAssistant.userIsQuiet`: mic off, or headphones with ≥ 5 s quiet;
   never while recording without headphones). An emergency exception needs a

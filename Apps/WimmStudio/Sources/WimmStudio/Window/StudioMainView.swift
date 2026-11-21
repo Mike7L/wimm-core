@@ -11,6 +11,7 @@ struct StudioMainView: View {
     let documentModel: DocumentModel
     let capture: CaptureSession
     let recentNotes: RecentNotes
+    let vik: VikAssistant
     var cloudSync: StudioCloudSync?
     /// A note was edited in the note panel (the delegate refreshes the library and sync).
     var onNoteSaved: @MainActor (URL) -> Void = { _ in }
@@ -73,12 +74,7 @@ struct StudioMainView: View {
                                isLoading: recentNotes.isLoading, document: documentModel.document,
                                panels: panels)
         case .alyona:
-            ContentUnavailableView {
-                Label(panel.title, systemImage: panel.systemImage)
-            } description: {
-                Text("Панель появится на следующих шагах переделки Studio.")
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VikPanel(vik: vik, capture: capture, recentNotes: recentNotes, panels: panels)
         }
     }
 
