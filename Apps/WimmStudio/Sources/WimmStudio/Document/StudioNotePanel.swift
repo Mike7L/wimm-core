@@ -19,6 +19,8 @@ struct StudioNotePanel: View {
     var onTrash: ((URL) async -> Bool)? = nil
     /// A note in the library Trash: shown, never edited.
     var isInTrash = false
+    /// Brings a trashed note back to the library; the button is absent without it.
+    var onRestore: ((URL) async -> Bool)? = nil
     @State private var content: StudioNoteContent?
     @State private var selectedTabID = "body"
     @State private var selectedVersionID: UUID?
@@ -39,6 +41,7 @@ struct StudioNotePanel: View {
     /// Another note was asked for while the editor holds no text.
     @State private var confirmsEmptySave = false
     @State private var isTrashing = false
+    @State private var isRestoring = false
     @State private var playback = NoteAudioPlayer()
     private let history = NoteVersionStore()
 
@@ -47,7 +50,7 @@ struct StudioNotePanel: View {
     private enum SaveStatus { case idle, saving, saved }
     private enum SaveOutcome { case unchanged, saved, failed }
 
-    private var isBusy: Bool { isEditing || isSaving || isTrashing }
+    private var isBusy: Bool { isEditing || isSaving || isTrashing || isRestoring }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -154,6 +157,12 @@ struct StudioNotePanel: View {
             Spacer()
             if isInTrash {
                 Label("В корзине", systemImage: "trash").labelStyle(.titleAndIcon).foregroundStyle(.secondary)
+                if onRestore != nil {
+                    Button("Восстановить", systemImage: "arrow.uturn.backward") { restore() }
+                        .labelStyle(.titleAndIcon)
+                        .help("Вернуть заметку в библиотеку; на других устройствах она тоже вернётся")
+                        .disabled(isBusy)
+                }
             }
             Button { NSWorkspace.shared.activateFileViewerSelecting([entry.fileURL]) } label: {
                 Image(systemName: "folder")
@@ -205,6 +214,17 @@ struct StudioNotePanel: View {
             if await onTrash(entry.fileURL) { panels.closeNote() }
             else { error = "Не удалось переместить заметку в корзину." }
             isTrashing = false
+        }
+    }
+
+    private func restore() {
+        guard let onRestore, !isBusy else { return }
+        isRestoring = true; error = nil
+        playback.stop()
+        Task {
+            if await onRestore(entry.fileURL) { panels.closeNote() }
+            else { error = "Не удалось восстановить заметку из корзины." }
+            isRestoring = false
         }
     }
 

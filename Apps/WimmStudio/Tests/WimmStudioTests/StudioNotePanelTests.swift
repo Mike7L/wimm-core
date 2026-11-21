@@ -111,6 +111,35 @@ final class StudioNotePanelTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: trashed, encoding: .utf8), "Ненужная заметка")
     }
 
+    func testRestoreBringsATrashedNoteBackWithoutItsTrashMarker() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let name = "restore-\(UUID().uuidString).txt"
+        let file = dir.appendingPathComponent(name)
+        try "Нужная заметка".write(to: file, atomically: true, encoding: .utf8)
+        let moved = await StudioNoteTrash.move(file, cloudSync: nil)
+        XCTAssertTrue(moved)
+        let trashed = FileStore.trashDirectory().appendingPathComponent(name)
+        defer { try? FileManager.default.removeItem(at: trashed) }
+        XCTAssertTrue(StudioLibraryNote(Note(id: UUID(), index: 0, fileURL: trashed, fileCreated: Date(), start: 0, end: 0,
+                                             text: "", isFailed: false, metadataURL: nil, hasRaw: false)).isInTrash)
+
+        let back = await StudioNoteTrash.restore(trashed, cloudSync: nil)
+        let restored = try XCTUnwrap(back)
+        defer {
+            try? FileManager.default.removeItem(at: restored)
+            try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: restored))
+        }
+        XCTAssertEqual(restored.deletingLastPathComponent().standardizedFileURL,
+                       FileStore.recordingsDirectory().standardizedFileURL)
+        XCTAssertEqual(try String(contentsOf: restored, encoding: .utf8), "Нужная заметка")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: trashed.path))
+        let data = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: restored))
+        let meta = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(meta["trashed"]); XCTAssertNil(meta["originalPath"])
+    }
+
     func testLegacyOCROnlyDeduplicatesExactCopiesOfTheSameSource() {
         let file = URL(fileURLWithPath: "/tmp/photo.png")
         let metadata: [String: Any] = [

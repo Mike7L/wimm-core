@@ -192,4 +192,9 @@ enum StudioNoteTrash {
     static func move(_ file: URL, cloudSync: CloudRecordingSyncService? = .live()) async -> Bool {
         await NoteTrash.moveToTrash(file, cloudSync: cloudSync) != nil
     }
+
+    /// Back from the library trash into Recordings; queued for upload again (`NoteTrash.restore`).
+    static func restore(_ trashedFile: URL, cloudSync: CloudRecordingSyncService? = .live()) async -> URL? {
+        await NoteTrash.restore(trashedFile, cloudSync: cloudSync)
+    }
 }

@@ -165,7 +165,13 @@ struct StudioMainView: View {
                                 recentNotes.reload()
                                 return true
                             },
-                            isInTrash: inTrash)
+                            isInTrash: inTrash,
+                            onRestore: inTrash ? { file in
+                                guard await StudioNoteTrash.restore(file) != nil else { return false }
+                                // The library pass picks the note up; the shown Trash rereads with it.
+                                recentNotes.reload()
+                                return true
+                            } : nil)
                 .id(note.id)
                 // A link to another note inside this one opens it here.
                 .environment(\.openURL, OpenURLAction { url in

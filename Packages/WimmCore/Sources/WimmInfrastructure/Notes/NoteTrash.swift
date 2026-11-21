@@ -25,4 +25,25 @@ public enum NoteTrash {
         }
         return trashed
     }
+
+    /// The user's restore: the note's files go back to Recordings (under the
+    /// name the trash marker kept, `RecordingTrashSupport`), the marker is
+    /// dropped, and the note is queued for upload again so devices that
+    /// applied its tombstone get it back (`markRestored`).
+    @discardableResult
+    public static func restore(_ trashedFile: URL, cloudSync: CloudRecordingSyncService?) async -> URL? {
+        let restored = RecordingTrashSupport.restoreFromTrash(file: trashedFile, onFailure: { source, error in
+            log("Failed to restore \(source.lastPathComponent) from trash: \(error)")
+        })
+        if let restored, let cloudSync {
+            Task.detached(priority: .utility) {
+                do {
+                    try await cloudSync.markRestored(recordingURL: restored)
+                } catch {
+                    log("[CloudSync] could not queue restore of \(restored.lastPathComponent): \(error)")
+                }
+            }
+        }
+        return restored
+    }
 }
