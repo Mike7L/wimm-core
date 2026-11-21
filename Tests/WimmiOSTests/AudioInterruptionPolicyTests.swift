@@ -4,44 +4,32 @@ import WimmDomain
 @testable import WimmiOSApp
 
 final class AudioInterruptionPolicyTests: XCTestCase {
-    func testCallClosesTheNoteAndPlansARestart() {
-        XCTAssertEqual(
-            AudioInterruptionPolicy.action(for: .began, isRecording: true, isUserPaused: false, restartPending: false),
-            .finish(restartAfter: true))
+    private func action(_ event: AudioInterruptionEvent, recording: Bool = false, pending: Bool = false,
+                        declined: Bool = false) -> AudioInterruptionPolicy.Action {
+        AudioInterruptionPolicy.action(for: event, isRecording: recording, restartPending: pending,
+                                       userDeclinedRestart: declined)
     }
 
-    func testCallDuringUserPauseClosesTheNoteWithoutRestart() {
-        XCTAssertEqual(
-            AudioInterruptionPolicy.action(for: .began, isRecording: true, isUserPaused: true, restartPending: false),
-            .finish(restartAfter: false))
+    func testCallClosesTheNoteAndPlansARestart() {
+        XCTAssertEqual(action(.began, recording: true), .finish(restartAfter: true))
     }
 
     func testCallEndStartsANewNoteOnlyWhenAllowed() {
-        XCTAssertEqual(
-            AudioInterruptionPolicy.action(
-                for: .ended(shouldResume: true), isRecording: false, isUserPaused: false, restartPending: true),
-            .startNewRecording)
-        XCTAssertEqual(
-            AudioInterruptionPolicy.action(
-                for: .ended(shouldResume: false), isRecording: false, isUserPaused: false, restartPending: true),
-            .none)
-        XCTAssertEqual(
-            AudioInterruptionPolicy.action(
-                for: .ended(shouldResume: true), isRecording: false, isUserPaused: false, restartPending: false),
-            .none)
+        XCTAssertEqual(action(.ended(shouldResume: true), pending: true), .startNewRecording)
+        XCTAssertEqual(action(.ended(shouldResume: false), pending: true), .none)
+        XCTAssertEqual(action(.ended(shouldResume: true)), .none)
+    }
+
+    func testDontStartOnTheCallScreenKeepsTheMicrophoneOff() {
+        XCTAssertEqual(action(.ended(shouldResume: true), pending: true, declined: true), .none)
     }
 
     func testUserAlreadyRecordingAgainIsLeftAlone() {
-        XCTAssertEqual(
-            AudioInterruptionPolicy.action(
-                for: .ended(shouldResume: true), isRecording: true, isUserPaused: false, restartPending: true),
-            .none)
+        XCTAssertEqual(action(.ended(shouldResume: true), recording: true, pending: true), .none)
     }
 
     func testNothingHappensWhenNotRecording() {
-        XCTAssertEqual(
-            AudioInterruptionPolicy.action(for: .began, isRecording: false, isUserPaused: false, restartPending: false),
-            .none)
+        XCTAssertEqual(action(.began), .none)
     }
 
     func testNotificationUserInfoIsDecoded() {
@@ -78,9 +66,27 @@ final class CallInterruptionFlowTests: XCTestCase {
         XCTAssertEqual(state.syncedURLs, [url], "Uploaded like a note stopped by hand")
         XCTAssertTrue(state.restartAfterInterruption)
 
+        XCTAssertEqual(state.callInterruption?.noteURL, url, "The call screen shows the closed note")
+
         await state.handleAudioInterruption(.ended(shouldResume: true))
         XCTAssertEqual(recorder.startCount, 1, "A new note starts after the call")
         XCTAssertTrue(state.showCapture)
+        XCTAssertFalse(state.restartAfterInterruption)
+        XCTAssertNil(state.callInterruption)
+    }
+
+    func testDontStartKeepsTheNextNoteFromStarting() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = CallStubRecorder()
+        let state = NoSyncAppState(audioRecorder: recorder, startServices: false)
+        recorder.begin(at: directory.appendingPathComponent("a.m4a"))
+
+        await state.handleAudioInterruption(.began)
+        state.callInterruption?.declinesRestart = true
+        await state.handleAudioInterruption(.ended(shouldResume: true))
+        XCTAssertEqual(recorder.startCount, 0)
         XCTAssertFalse(state.restartAfterInterruption)
     }
 

@@ -1264,3 +1264,30 @@
 "settings.secretary.packet_size" = "Packet size";
 "settings.secretary.packet_size_hint" = "Note volume per packet pass. A large note can run alone, up to twice this limit.";
 "settings.secretary.packet_size_unit" = "KB";
+
+/* iPhone new UI, build 1 */
+"ios.tabs.notes" = "Notes";
+"ios.tabs.document" = "Document";
+"ios.capture.photos_from_library" = "Photo from library";
+"ios.capture.file" = "File";
+"ios.capture.add" = "Add";
+"ios.capture.record" = "Record";
+"ios.capture.open_recording" = "Recording, open";
+"ios.capture.collapse" = "Minimize, recording continues";
+"ios.capture.microphone_iphone_short" = "iPhone";
+"ios.capture.added_in_row_fmt" = "Added in a row: %d, open all";
+"ios.capture.stop_and_save" = "Stop and save the note";
+"ios.capture.next_note" = "Another";
+"ios.capture.next_note_hint" = "Save and start a new note right away";
+"ios.capture.state_speech" = "Speech";
+"ios.capture.state_sound" = "Sound";
+"ios.capture.state_quiet" = "Quiet";
+"ios.capture.airpods_silent" = "AirPods send no sound";
+"ios.capture.microphone_silent" = "The microphone sends no sound";
+"ios.call.in_call" = "On a call";
+"ios.call.note_saved" = "Note saved";
+"ios.call.to_notes" = "To notes";
+"ios.call.new_note_after_call" = "A new note starts after the call";
+"ios.call.no_new_note" = "No new note will start";
+"ios.call.dont_start" = "Don't start";
+"ios.call.start_after_all" = "Start after the call after all";

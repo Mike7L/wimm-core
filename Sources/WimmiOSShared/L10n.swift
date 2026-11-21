@@ -1789,6 +1789,41 @@ internal enum L10n {
             internal static let attachFile = NSLocalizedString("ios.capture.attach_file", comment: "Attachment menu item")
             internal static let addAttachment = NSLocalizedString("ios.capture.add_attachment", comment: "Attachment menu accessibility label")
             internal static let tapToRecord = NSLocalizedString("ios.capture.tap_to_record", comment: "Bar subtitle")
+            internal static let photosFromLibrary = NSLocalizedString("ios.capture.photos_from_library", comment: "Add menu item")
+            internal static let file = NSLocalizedString("ios.capture.file", comment: "Add menu item")
+            internal static let add = NSLocalizedString("ios.capture.add", comment: "The + button")
+            internal static let record = NSLocalizedString("ios.capture.record", comment: "Record button")
+            internal static let openRecording = NSLocalizedString("ios.capture.open_recording", comment: "Record button while a recording runs behind a closed screen")
+            internal static let collapse = NSLocalizedString("ios.capture.collapse", comment: "Recording screen: close it, recording goes on")
+            internal static let microphoneIPhoneShort = NSLocalizedString("ios.capture.microphone_iphone_short", comment: "Recording mic switch: iPhone position")
+            internal static let stopAndSave = NSLocalizedString("ios.capture.stop_and_save", comment: "Recording toggle accessibility label")
+            internal static let nextNote = NSLocalizedString("ios.capture.next_note", comment: "Recording screen: save and start the next note")
+            internal static let nextNoteHint = NSLocalizedString("ios.capture.next_note_hint", comment: "Accessibility label of Another")
+            internal static let stateSpeech = NSLocalizedString("ios.capture.state_speech", comment: "Recording toggle state")
+            internal static let stateSound = NSLocalizedString("ios.capture.state_sound", comment: "Recording toggle state")
+            internal static let stateQuiet = NSLocalizedString("ios.capture.state_quiet", comment: "Recording toggle state")
+            internal static let airPodsSilent = NSLocalizedString("ios.capture.airpods_silent", comment: "Under the toggle: AirPods input delivers nothing")
+            internal static let microphoneSilent = NSLocalizedString("ios.capture.microphone_silent", comment: "Under the toggle: input delivers nothing")
+
+            internal static func addedInRow(_ count: Int) -> String {
+                let format = NSLocalizedString("ios.capture.added_in_row_fmt", comment: "Photos in a row in the recording feed")
+                return String(format: format, locale: Locale.current, count)
+            }
+        }
+
+        internal enum Tabs {
+            internal static let notes = NSLocalizedString("ios.tabs.notes", comment: "Root tab")
+            internal static let document = NSLocalizedString("ios.tabs.document", comment: "Root tab")
+        }
+
+        internal enum Call {
+            internal static let inCall = NSLocalizedString("ios.call.in_call", comment: "Call screen chip")
+            internal static let noteSaved = NSLocalizedString("ios.call.note_saved", comment: "Call screen title")
+            internal static let toNotes = NSLocalizedString("ios.call.to_notes", comment: "Call screen button")
+            internal static let newNoteAfterCall = NSLocalizedString("ios.call.new_note_after_call", comment: "Call screen: restart planned")
+            internal static let noNewNote = NSLocalizedString("ios.call.no_new_note", comment: "Call screen: restart declined")
+            internal static let dontStart = NSLocalizedString("ios.call.dont_start", comment: "Call screen button")
+            internal static let startAfterAll = NSLocalizedString("ios.call.start_after_all", comment: "Call screen button")
         }
         
         internal enum Chat {

@@ -1,8 +1,8 @@
 import SwiftUI
-import WimmDocumentUI
 
-/// What the microphone toggle shows. One rule for the HUD bar and the island pill.
-enum MicToggleMode: Equatable {
+/// What the microphone toggle shows. One rule for Studio's HUD bar and island pill
+/// and the iPhone recording screen. The `vik*` modes are Алёна's; only Studio sets them.
+public enum MicToggleMode: Equatable, Sendable {
     case off
     /// Starting or stopping: the click is taken, capture is not running yet.
     case busy
@@ -16,54 +16,47 @@ enum MicToggleMode: Equatable {
     case vikThinking(micOpen: Bool)
     case vikSpeaking(micOpen: Bool)
 
-    struct Input: Equatable {
-        var isRecording = false
-        var isBusy = false
-        var level: CGFloat = 0
-        var isSpeech = false
-        var inputTrouble = false
-        var vik: VikAssistant.Phase = .idle
-        var vikKeepsMicOpen = false
-    }
-
     /// `LevelMeter` value below which sound draws nothing (RMS ≈ 0.006, −44 dBFS).
     /// Above the silence gate's floor on purpose: room noise must not keep the toggle moving.
-    static let soundFloor: CGFloat = 0.16
+    public static let soundFloor: CGFloat = 0.16
 
-    static func resolve(_ input: Input) -> MicToggleMode {
-        let micOpen = input.vikKeepsMicOpen && input.isRecording
-        switch input.vik {
-        case .speaking: return .vikSpeaking(micOpen: micOpen)
-        case .thinking, .finishing: return .vikThinking(micOpen: micOpen)
-        case .listening where input.isRecording && !input.inputTrouble: return .vikListening
-        case .listening, .idle, .failed: break
-        }
-        if input.isBusy { return .busy }
-        guard input.isRecording else { return .off }
-        if input.inputTrouble { return .trouble }
-        if input.isSpeech { return .speech }
-        return input.level >= soundFloor ? .sound : .quiet
+    /// A meter reading in dBFS (AVAudioRecorder `averagePower`) on `LevelMeter`'s scale,
+    /// so `soundFloor` means the same on the iPhone as in Studio.
+    public static func level(powerDb: Float) -> CGFloat {
+        guard powerDb.isFinite else { return 0 }
+        let rms = pow(10, min(0, powerDb) / 20)
+        return CGFloat(min(1, (rms * 4).squareRoot()))
+    }
+
+    /// Recording modes from the capture signals alone, without an assistant.
+    public static func capture(isRecording: Bool, isBusy: Bool, level: CGFloat,
+                               isSpeech: Bool, inputTrouble: Bool) -> MicToggleMode {
+        if isBusy { return .busy }
+        guard isRecording else { return .off }
+        if inputTrouble { return .trouble }
+        if isSpeech { return .speech }
+        return level >= soundFloor ? .sound : .quiet
     }
 
     /// Modes that move on their own and need a frame clock.
-    var animates: Bool {
+    public var animates: Bool {
         switch self {
         case .off, .quiet, .trouble: false
         case .busy, .sound, .speech, .vikListening, .vikThinking, .vikSpeaking: true
         }
     }
 
-    var showsCountdown: Bool { self == .quiet || self == .sound }
+    public var showsCountdown: Bool { self == .quiet || self == .sound }
 }
 
 /// The fill that runs out while quiet after speech is about to send the note.
-struct MicToggleCountdown: Equatable {
+public struct MicToggleCountdown: Equatable, Sendable {
     /// Share of the track still filled, counted from the microphone.
-    var length: CGFloat
-    var opacity: CGFloat
+    public var length: CGFloat
+    public var opacity: CGFloat
 
     /// Short pauses between phrases stay invisible: nothing shows for the first 3 s.
-    static func make(quietSeconds: Double, totalSeconds: Double) -> MicToggleCountdown? {
+    public static func make(quietSeconds: Double, totalSeconds: Double) -> MicToggleCountdown? {
         guard totalSeconds > 0, quietSeconds < totalSeconds else { return nil }
         let hidden = min(3, totalSeconds * 0.3)
         let opacity = min(1, max(0, (quietSeconds - hidden) / 0.6))
@@ -76,8 +69,8 @@ struct MicToggleCountdown: Equatable {
 /// (microphone, or the speaker while Алёна talks) and sound runs from it to both
 /// ends as a row of bars. Background colour says what is going on, the shape of
 /// the wave says whose sound it is. One element for the HUD bar and the island pill.
-struct MicToggle: View {
-    static let barSize = CGSize(width: 56, height: 22)
+public struct MicToggle: View {
+    public static let barSize = CGSize(width: 56, height: 22)
 
     let mode: MicToggleMode
     var level: CGFloat = 0
@@ -99,9 +92,22 @@ struct MicToggle: View {
     @State private var showsSend = false
 
     private static let sweepSeconds = 0.5
-    private static let barsPerSide = 5
+    nonisolated private static let barsPerSide = 5
 
-    var body: some View {
+    public init(mode: MicToggleMode, level: CGFloat = 0, countdown: MicToggleCountdown? = nil,
+                sendCount: UInt64 = 0, failed: Bool = false, trackSize: CGSize = MicToggle.barSize,
+                vertical: Bool = false, fillsContainer: Bool = false) {
+        self.mode = mode
+        self.level = level
+        self.countdown = countdown
+        self.sendCount = sendCount
+        self.failed = failed
+        self.trackSize = trackSize
+        self.vertical = vertical
+        self.fillsContainer = fillsContainer
+    }
+
+    public var body: some View {
         let thickness = trackSize.height
         let glyphSize = thickness * 0.62
         let transient = sweepStart != nil || blinkStart != nil
@@ -147,9 +153,10 @@ struct MicToggle: View {
 
     // MARK: - Look
 
-    private static let red = Color(red: 0.43, green: 0.07, blue: 0.09)
-    private static let redFill = Color(red: 0.85, green: 0.22, blue: 0.23)
-    private static let amber = Color(red: 0.82, green: 0.52, blue: 0.05)
+    /// Cinnabar `#E8401C`: bright while speech is heard, its dark shade for sound and quiet.
+    public static let cinnabar = Color(red: 0xE8 / 255, green: 0x40 / 255, blue: 0x1C / 255)
+    private static let red = Color(red: 0.42, green: 0.11, blue: 0.05)
+    private static let redFill = Color(red: 0.70, green: 0.19, blue: 0.08)
     private static let violet = Color(red: 0.24, green: 0.20, blue: 0.54)
     private static let violetLight = Color(red: 0.50, green: 0.47, blue: 0.87)
     private static let gray = Color(white: 0.53)
@@ -209,7 +216,7 @@ struct MicToggle: View {
 
         switch mode {
         case .speech, .sound:
-            if motion.heat > 0.01 { context.fill(Path(whole), with: .color(Self.amber.opacity(motion.heat))) }
+            if motion.heat > 0.01 { context.fill(Path(whole), with: .color(Self.cinnabar.opacity(motion.heat))) }
         case .vikThinking:
             context.fill(Path(whole), with: .color(Self.violetLight.opacity(0.18 + 0.14 * sin(t * 2.4))))
         case .busy:
@@ -299,52 +306,3 @@ struct MicToggle: View {
     }
 }
 
-/// `MicToggle` bound to the capture session and Алёна. It reads them in its own
-/// body, so the 10 Hz level only redraws the toggle, not the whole HUD.
-struct CaptureMicToggle: View {
-    let capture: CaptureSession
-    var vik: VikAssistant?
-    var trackSize = MicToggle.barSize
-    var vertical = false
-    var fillsContainer = false
-    var hitSize: CGSize?
-    /// The collapsed pill takes its clicks in the panel, not in the view.
-    var interactive = true
-
-    var body: some View {
-        let toggle = MicToggle(
-            mode: MicToggleMode.resolve(.init(
-                isRecording: capture.isRecording,
-                isBusy: capture.isBusy,
-                level: CGFloat(capture.level),
-                isSpeech: capture.isSpeech,
-                inputTrouble: capture.inputTrouble,
-                vik: vik?.phase ?? .idle,
-                vikKeepsMicOpen: vik?.keepMicOpen ?? false)),
-            level: CGFloat(capture.level),
-            countdown: capture.pendingSend.flatMap {
-                MicToggleCountdown.make(quietSeconds: $0.quietSeconds, totalSeconds: $0.totalSeconds)
-            },
-            sendCount: capture.sendCount,
-            failed: vik?.phase == .failed,
-            trackSize: trackSize,
-            vertical: vertical,
-            fillsContainer: fillsContainer)
-        if interactive {
-            Button { capture.toggle() } label: {
-                toggle
-                    .frame(minWidth: hitSize?.width, minHeight: hitSize?.height)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .keyboardShortcut("x", modifiers: [])
-            .help(capture.isRecording ? "Stop recording (⌥W; X in HUD)" : "Start recording (⌥W; X in HUD)")
-            .accessibilityLabel(capture.isRecording ? "Recording" : "Record")
-            .accessibilityAddTraits(.isToggle)
-            .accessibilityValue(capture.isRecording ? "On" : "Off")
-        } else {
-            toggle.accessibilityHidden(true)
-        }
-    }
-}

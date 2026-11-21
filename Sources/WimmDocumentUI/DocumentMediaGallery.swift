@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import ImageIO
 import SwiftUI
@@ -84,3 +85,5 @@ private struct DocumentMediaImage: View {
         }
     }
 }
+
+#endif

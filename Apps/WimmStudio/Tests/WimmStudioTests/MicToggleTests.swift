@@ -1,5 +1,6 @@
 import XCTest
 @testable import WimmStudio
+import WimmDocumentUI
 
 final class MicToggleTests: XCTestCase {
     private func mode(_ change: (inout MicToggleMode.Input) -> Void) -> MicToggleMode {

@@ -111,6 +111,8 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// Bumped by an AirPods press while recording; the open capture screen splits
     /// the note (closes it and records on into a new one), as its own split button.
     @Published private(set) var splitRequest: UInt64 = 0
+    /// Set when a call closed the note: the call screen shows it.
+    @Published var callInterruption: CallInterruption?
     /// Notes with a manual re-transcription in flight.
     @Published var reprocessingURLs: Set<URL> = []
     
@@ -266,20 +268,44 @@ class AppState: ObservableObject, ProcessingPerformer {
     func handleAudioInterruption(_ event: AudioInterruptionEvent) async {
         let action = AudioInterruptionPolicy.action(
             for: event, isRecording: audioRecorder.isRecording,
-            isUserPaused: audioRecorder.isPaused, restartPending: restartAfterInterruption)
+            restartPending: restartAfterInterruption,
+            userDeclinedRestart: callInterruption?.declinesRestart ?? false)
         switch action {
         case .none:
-            if case .ended = event { restartAfterInterruption = false }
+            if case .ended = event {
+                restartAfterInterruption = false
+                callInterruption?.callEnded = true
+            }
         case .finish(let restartAfter):
             log("[IOSRecorder] interrupted (call); closing the note, restart after: \(restartAfter)")
+            let url = audioRecorder.recordingURL
+            let preview = audioRecorder.transcribedText
+            let captureWasUp = showCapture
             await finishRecording()
             restartAfterInterruption = restartAfter
+            // One full-screen cover at a time: let the recording screen go first.
+            if captureWasUp { try? await Task.sleep(nanoseconds: 450_000_000) }
+            if let url { showCallScreen(for: url, preview: preview) }
         case .startNewRecording:
             restartAfterInterruption = false
             log("[IOSRecorder] interruption ended; starting a new note")
-            showCapture = true
+            let screenWasUp = callInterruption != nil
+            callInterruption = nil
             await audioRecorder.startRecording()
+            // One full-screen cover at a time: let the call screen go first.
+            if screenWasUp { try? await Task.sleep(nanoseconds: 450_000_000) }
+            showCapture = true
         }
+    }
+
+    private func showCallScreen(for url: URL, preview: String) {
+        let metadata = try? RecordingMetadata.load(for: url)
+        let text = preview.isEmpty ? (metadata?.transcription ?? "") : preview
+        callInterruption = CallInterruption(
+            noteURL: url,
+            preview: text.trimmingCharacters(in: .whitespacesAndNewlines),
+            startedAt: metadata?.timestamp,
+            duration: metadata?.duration)
     }
 
     private var lastAirPodsPress: Date?
@@ -299,6 +325,7 @@ class AppState: ObservableObject, ProcessingPerformer {
     func handleGlobalPlayPause() async {
         // An explicit command after a call replaces the automatic restart.
         restartAfterInterruption = false
+        callInterruption = nil
         guard !isFinishingRecording else { return }
         if audioRecorder.isRecording {
             // Send, as in Studio: the note closes and recording goes on in a new one.
@@ -325,6 +352,7 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// stop one. A running recording just brings the capture screen forward.
     func startRecordingFromShortcut() async {
         restartAfterInterruption = false
+        callInterruption = nil
         guard !isFinishingRecording else { return }
         log("[IOSRecorder] start from shortcut, recording: \(audioRecorder.isRecording)")
         showCapture = true

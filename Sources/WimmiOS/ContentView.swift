@@ -6,11 +6,11 @@
     import WimmDomain
     import WimmInfrastructure
 
-    struct ContentView: View {
+    /// The "Заметки" tab: the library list, its search and selection.
+    struct NotesTab: View {
         @EnvironmentObject var appState: AppState
         @State private var showRecoveryAlert = false
         @State private var searchText = ""
-        @State private var showNewTextNote = false
         @State private var showSettings = false
         @State private var showQueue = false
         @State private var editMode: EditMode = .inactive
@@ -20,7 +20,7 @@
             NavigationStack {
                 RecordingsList(searchText: searchText, selection: $selection)
                     .environment(\.editMode, $editMode)
-                    .navigationTitle(L10n.iOS.Root.title)
+                    .navigationTitle(L10n.iOS.Tabs.notes)
                     .navigationBarTitleDisplayMode(.large)
                     .searchable(
                         text: $searchText,
@@ -34,21 +34,10 @@
                                 .background(.regularMaterial)
                         }
                     }
-                    .fullScreenCover(isPresented: $appState.showCapture) {
-                        SketchCaptureView(audioRecorder: appState.audioRecorder)
-                            .environmentObject(appState)
-                    }
-                    .sheet(isPresented: $showNewTextNote) {
-                        NewTextNoteView()
-                            .environmentObject(appState)
-                    }
                     .alert(L10n.iOS.Success.recoveryComplete, isPresented: $showRecoveryAlert) {
                         Button(L10n.Common.ok, role: .cancel) {}
                     } message: {
                         Text(appState.recoveryMessage ?? "")
-                    }
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        HomeCaptureBar(showNewTextNote: $showNewTextNote)
                     }
                     .refreshable {
                         await appState.syncNow(fullScan: true)
@@ -74,14 +63,6 @@
                                     showQueue = true
                                 }
                             }
-                        }
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            NavigationLink {
-                                IOSPersonalDocumentView()
-                            } label: {
-                                Image(systemName: "doc.richtext")
-                            }
-                            .accessibilityLabel(L10n.PersonalDocument.title)
                         }
                         ToolbarItem(placement: .navigationBarTrailing) {
                             ProcessingQueueButton(queue: appState.processingQueue) {
@@ -110,11 +91,10 @@
                         }
                     }
             }
-            .tint(.red)
         }
     }
 
-    extension ContentView {
+    extension NotesTab {
         /// Selected audio notes, in list order.
         fileprivate var selectedAudioURLs: [URL] {
             appState.recordings
@@ -354,223 +334,6 @@
     }
 
     /// A compact action row that takes its own space below the note list.
-    struct HomeCaptureBar: View {
-        @EnvironmentObject var appState: AppState
-        @Binding var showNewTextNote: Bool
-        @State private var selectedItems: [PhotosPickerItem] = []
-        @State private var showPhotosPicker = false
-        @State private var showCamera = false
-        @State private var showFileImporter = false
-        @State private var showScanner = false
-        @State private var scannedPDF: URL?
-        @State private var showImportAlert = false
-        @State private var alertMessage = ""
-
-        private var importableTypes: [UTType] {
-            var types: [UTType] = [.pdf, .image, .audio, .plainText]
-            types.append(contentsOf: ["md", "docx", "doc"].compactMap { UTType(filenameExtension: $0) })
-            return types
-        }
-
-        var body: some View {
-            HStack(spacing: 0) {
-                Menu {
-                    Button {
-                        if VNDocumentCameraViewController.isSupported {
-                            showScanner = true
-                        } else {
-                            showAlert(message: L10n.iOS.Error.cameraUnavailable)
-                        }
-                    } label: {
-                        Label(L10n.iOS.Capture.scanDocument, systemImage: "doc.viewfinder")
-                    }
-
-                    Button {
-                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                            showCamera = true
-                        } else {
-                            showAlert(message: L10n.iOS.Error.cameraUnavailable)
-                        }
-                    } label: {
-                        Label(L10n.iOS.Capture.takePhoto, systemImage: "camera")
-                    }
-
-                    Button {
-                        showPhotosPicker = true
-                    } label: {
-                        Label(L10n.iOS.Capture.photos, systemImage: "photo.on.rectangle")
-                    }
-
-                    Button {
-                        showFileImporter = true
-                    } label: {
-                        Label(L10n.iOS.Capture.attachFile, systemImage: "folder")
-                    }
-                } label: {
-                    HomeToolIcon(systemName: "plus")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.iOS.Capture.addAttachment)
-                .frame(maxWidth: .infinity)
-
-                Button {
-                    showNewTextNote = true
-                } label: {
-                    HomeToolIcon(systemName: "square.and.pencil")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.iOS.NewNote.title)
-                .frame(maxWidth: .infinity)
-
-                RecordButton {
-                    appState.showCapture = true
-                }
-                .frame(maxWidth: .infinity)
-
-                Button {
-                    Task {
-                        await pasteFromClipboard()
-                    }
-                } label: {
-                    HomeToolIcon(systemName: "doc.on.clipboard")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.iOS.Capture.paste)
-                .frame(maxWidth: .infinity)
-            }
-            .frame(maxWidth: 420)
-            .frame(height: 60)
-            .frame(maxWidth: .infinity)
-            .background {
-                Color(.systemBackground)
-                    .ignoresSafeArea(edges: .bottom)
-            }
-            .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(.quaternary)
-                    .frame(height: 0.5)
-            }
-            .photosPicker(isPresented: $showPhotosPicker, selection: $selectedItems, matching: .images)
-            .onChange(of: selectedItems) { _, newItems in
-                guard !newItems.isEmpty else { return }
-                Task {
-                    var loadedImages: [UIImage] = []
-                    var originals: [MediaOrigin] = []
-                    for item in newItems {
-                        if let data = try? await item.loadTransferable(type: Data.self),
-                           let uiImage = UIImage(data: data) {
-                            loadedImages.append(uiImage)
-                            originals.append(MediaOrigin.read(imageData: data))
-                        }
-                    }
-                    selectedItems.removeAll()
-                    await appState.importImages(loadedImages, originals: originals)
-                }
-            }
-            .sheet(isPresented: $showCamera) {
-                CameraPicker { image in
-                    if let image {
-                        Task {
-                            await appState.importImages([image])
-                        }
-                    }
-                }
-            }
-            .fullScreenCover(isPresented: $showScanner) {
-                DocumentScannerView(scannedPDF: $scannedPDF)
-                    .ignoresSafeArea()
-            }
-            .onChange(of: scannedPDF) { _, newURL in
-                guard let url = newURL else { return }
-                scannedPDF = nil
-                Task {
-                    await appState.importScannedDocument(url)
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                }
-            }
-            .fileImporter(
-                isPresented: $showFileImporter,
-                allowedContentTypes: importableTypes,
-                allowsMultipleSelection: true
-            ) { result in
-                guard case .success(let urls) = result else { return }
-                Task {
-                    let allSupported = await appState.importFiles(urls)
-                    if !allSupported {
-                        showAlert(message: L10n.iOS.Error.unsupportedFile)
-                    }
-                }
-            }
-            .alert(L10n.iOS.Error.unavailable, isPresented: $showImportAlert) {
-                Button(L10n.Common.ok, role: .cancel) {}
-            } message: {
-                Text(alertMessage)
-            }
-        }
-
-        private func pasteFromClipboard() async {
-            let outcome = await appState.importPasteboard()
-            switch outcome {
-            case .imported:
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            case .empty:
-                showAlert(message: L10n.iOS.Error.clipboardEmpty)
-            }
-        }
-
-        private func showAlert(message: String) {
-            alertMessage = message
-            showImportAlert = true
-        }
-    }
-
-    struct HomeToolIcon: View {
-        let systemName: String
-
-        var body: some View {
-            Image(systemName: systemName)
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .background(.ultraThinMaterial)
-                .clipShape(Circle())
-                .overlay(
-                    Circle()
-                        .strokeBorder(.quaternary, lineWidth: 0.5)
-                )
-                .frame(width: 64, height: 60)
-                .contentShape(Rectangle())
-        }
-    }
-
-    struct RecordButton: View {
-        let onTap: () -> Void
-
-        var body: some View {
-            Button(action: onTap) {
-                ZStack {
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .frame(width: 56, height: 56)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(.quaternary, lineWidth: 0.5)
-                        )
-                    Circle()
-                        .fill(Color.red.gradient)
-                        .frame(width: 46, height: 46)
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: 64, height: 60)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.iOS.Capture.quickCapture)
-        }
-    }
-
     #Preview {
         ContentView()
             .environmentObject(AppState())

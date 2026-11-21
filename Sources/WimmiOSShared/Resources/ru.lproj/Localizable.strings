@@ -1262,3 +1262,30 @@
 "settings.secretary.packet_size" = "Размер пакета";
 "settings.secretary.packet_size_hint" = "Объём заметок за один пакетный проход. Крупная заметка может идти отдельно, до двойного лимита.";
 "settings.secretary.packet_size_unit" = "КБ";
+
+/* iPhone new UI, build 1 */
+"ios.tabs.notes" = "Заметки";
+"ios.tabs.document" = "Документ";
+"ios.capture.photos_from_library" = "Фото из галереи";
+"ios.capture.file" = "Файл";
+"ios.capture.add" = "Добавить";
+"ios.capture.record" = "Записать";
+"ios.capture.open_recording" = "Идёт запись, открыть";
+"ios.capture.collapse" = "Свернуть, запись продолжится";
+"ios.capture.microphone_iphone_short" = "iPhone";
+"ios.capture.added_in_row_fmt" = "Добавлено подряд: %d, открыть все";
+"ios.capture.stop_and_save" = "Остановить и сохранить заметку";
+"ios.capture.next_note" = "Ещё одна";
+"ios.capture.next_note_hint" = "Сохранить и сразу начать новую заметку";
+"ios.capture.state_speech" = "Слышна речь";
+"ios.capture.state_sound" = "Звук";
+"ios.capture.state_quiet" = "Тихо";
+"ios.capture.airpods_silent" = "AirPods не дают звука";
+"ios.capture.microphone_silent" = "Микрофон не даёт звука";
+"ios.call.in_call" = "Идёт звонок";
+"ios.call.note_saved" = "Заметка сохранена";
+"ios.call.to_notes" = "К заметкам";
+"ios.call.new_note_after_call" = "После звонка начнётся новая заметка";
+"ios.call.no_new_note" = "Новая заметка не начнётся";
+"ios.call.dont_start" = "Не начинать";
+"ios.call.start_after_all" = "Всё-таки начать после звонка";

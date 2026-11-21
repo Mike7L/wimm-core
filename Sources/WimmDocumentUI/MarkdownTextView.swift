@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 private struct MarkdownTextSelection: ViewModifier {
@@ -247,3 +248,5 @@ struct CodeBlockView: View {
     }
 }
 
+
+#endif

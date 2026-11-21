@@ -312,8 +312,9 @@ still apply.
 - iOS share extension: keep its extension list in sync with `FileStore`; it
   links no domain code.
 - iOS phone call: interruption start closes the note like stop (never a
-  paused AAC through the call); after the call a new note starts only if iOS
-  allows and the user had not paused (`AudioInterruptionPolicy`).
+  paused AAC through the call) and shows the call screen; after the call a new
+  note starts only if iOS allows and the user did not tap «Не начинать» there
+  (`AudioInterruptionPolicy`). The recording screen has no pause.
 - iOS-only shared files (`L10n.swift`, localized
   resources) live in `Sources/WimmiOSShared`; `project.yml` lists them.
 

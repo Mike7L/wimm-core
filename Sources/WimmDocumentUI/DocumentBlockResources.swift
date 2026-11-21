@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -58,3 +59,5 @@ public enum DocumentOutline {
     }
     public static func removeAll() { cache.removeAllObjects() }
 }
+
+#endif

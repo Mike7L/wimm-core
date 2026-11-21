@@ -1,3 +1,4 @@
+#if os(macOS)
 import Carbon
 import AppKit
 
@@ -86,3 +87,5 @@ public final class HotKeyCenter {
 
     fileprivate func handle(id: UInt32) { actions[id]?() }
 }
+
+#endif

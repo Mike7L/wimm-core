@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 import Darwin
@@ -127,3 +128,5 @@ import WimmDomain
         }
     }
 }
+
+#endif

@@ -1263,3 +1263,30 @@
 "settings.secretary.packet_size" = "Paketgröße";
 "settings.secretary.packet_size_hint" = "Umfang der Notizen pro Paketdurchlauf. Eine große Notiz kann einzeln bis zum doppelten Limit verarbeitet werden.";
 "settings.secretary.packet_size_unit" = "KB";
+
+/* iPhone new UI, build 1 */
+"ios.tabs.notes" = "Notizen";
+"ios.tabs.document" = "Dokument";
+"ios.capture.photos_from_library" = "Foto aus Mediathek";
+"ios.capture.file" = "Datei";
+"ios.capture.add" = "Hinzufügen";
+"ios.capture.record" = "Aufnehmen";
+"ios.capture.open_recording" = "Aufnahme läuft, öffnen";
+"ios.capture.collapse" = "Minimieren, Aufnahme läuft weiter";
+"ios.capture.microphone_iphone_short" = "iPhone";
+"ios.capture.added_in_row_fmt" = "Nacheinander hinzugefügt: %d, alle öffnen";
+"ios.capture.stop_and_save" = "Stoppen und Notiz sichern";
+"ios.capture.next_note" = "Noch eine";
+"ios.capture.next_note_hint" = "Sichern und sofort eine neue Notiz beginnen";
+"ios.capture.state_speech" = "Sprache";
+"ios.capture.state_sound" = "Geräusch";
+"ios.capture.state_quiet" = "Still";
+"ios.capture.airpods_silent" = "AirPods liefern keinen Ton";
+"ios.capture.microphone_silent" = "Das Mikrofon liefert keinen Ton";
+"ios.call.in_call" = "Anruf läuft";
+"ios.call.note_saved" = "Notiz gesichert";
+"ios.call.to_notes" = "Zu den Notizen";
+"ios.call.new_note_after_call" = "Nach dem Anruf beginnt eine neue Notiz";
+"ios.call.no_new_note" = "Es beginnt keine neue Notiz";
+"ios.call.dont_start" = "Nicht beginnen";
+"ios.call.start_after_all" = "Doch nach dem Anruf beginnen";

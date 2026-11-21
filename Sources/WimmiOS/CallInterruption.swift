@@ -26,7 +26,9 @@ enum AudioInterruptionEvent: Equatable {
 /// A phone call (or Siri, an alarm) closes the current note as if the user
 /// pressed stop: an AAC file left paused through a long call is unreadable if
 /// iOS kills the app meanwhile. After the call a new note starts, unless the
-/// user had paused, iOS does not allow resuming, or the user already acted.
+/// user chose "Не начинать" on the call screen, iOS does not allow resuming, or
+/// the user already acted. The recording screen has no pause (decision 14), so
+/// a pause no longer decides the restart.
 enum AudioInterruptionPolicy {
     enum Action: Equatable {
         case none
@@ -36,16 +38,31 @@ enum AudioInterruptionPolicy {
     }
 
     static func action(
-        for event: AudioInterruptionEvent, isRecording: Bool, isUserPaused: Bool, restartPending: Bool
+        for event: AudioInterruptionEvent, isRecording: Bool, restartPending: Bool, userDeclinedRestart: Bool
     ) -> Action {
         switch event {
         case .began:
             guard isRecording else { return .none }
-            return .finish(restartAfter: !isUserPaused)
+            return .finish(restartAfter: true)
         case .ended(let shouldResume):
-            guard restartPending, !isRecording, shouldResume else { return .none }
+            guard restartPending, !userDeclinedRestart, !isRecording, shouldResume else { return .none }
             return .startNewRecording
         }
     }
+}
+
+/// What the call screen shows: the note the call closed and whether a new note
+/// will start when the call ends.
+struct CallInterruption: Identifiable, Equatable {
+    let id = UUID()
+    let noteURL: URL
+    let preview: String
+    let startedAt: Date?
+    let duration: TimeInterval?
+    let callStartedAt = Date()
+    /// The user tapped "Не начинать".
+    var declinesRestart = false
+    /// The call is over and no new note started.
+    var callEnded = false
 }
 #endif

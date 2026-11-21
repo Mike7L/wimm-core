@@ -2,6 +2,7 @@
 import Foundation
 import AVFoundation
 import UIKit
+import WimmDocumentUI
 import WimmDomain
 import WimmInfrastructure
 
@@ -25,6 +26,13 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published private(set) var voiceProcessingActive = false
     /// Latest pulse of the running recording (trial setting), nil without one.
     @Published private(set) var heartRateBPM: Int?
+    /// Latest input level on Studio's `LevelMeter` scale (0…1), for the recording toggle.
+    @Published private(set) var level: Float = 0
+    /// The speech detector hears speech now (only while the level meter runs).
+    @Published private(set) var isSpeech = false
+    /// The input delivers digital silence: "вход молчит".
+    @Published private(set) var inputSilent = false
+    private var silentInput = SilentInputTracker()
     
     private var audioRecorder: AVAudioRecorder?
     private var isStarting = false
@@ -430,6 +438,8 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     private func startLevelMonitoring() {
+        silentInput.reset()
+        streamingTranscriber?.feedsSpeechDetector = true
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             // Only capture `self` weakly outside, then hop to the main actor for property access.
             guard let self = self else { return }
@@ -440,6 +450,11 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 
                 // Convert dB to normalized 0-1 range
                 let normalizedLevel = self.normalizeSoundLevel(level: level)
+                self.level = Float(MicToggleMode.level(powerDb: level))
+                self.silentInput.feed(powerDb: level, seconds: 0.1)
+                if self.inputSilent != self.silentInput.isSilent { self.inputSilent = self.silentInput.isSilent }
+                let speaking = self.streamingTranscriber?.isSpeech ?? false
+                if self.isSpeech != speaking { self.isSpeech = speaking }
                 
                 self.audioLevels.append(normalizedLevel)
                 if self.audioLevels.count > 50 {
@@ -452,6 +467,10 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func stopLevelMonitoring() {
         levelTimer?.invalidate()
         levelTimer = nil
+        streamingTranscriber?.feedsSpeechDetector = false
+        level = 0
+        isSpeech = false
+        inputSilent = false
     }
     
     @MainActor

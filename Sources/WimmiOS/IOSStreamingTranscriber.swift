@@ -3,6 +3,7 @@ import Foundation
 import AVFoundation
 import Speech
 import WimmDomain
+import WimmInfrastructure
 
 /// iOS native streaming speech recognizer - transcribes audio in real-time as it's being recorded
 @MainActor
@@ -38,6 +39,20 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
     }
     
     private let isPausedValue = ThreadSafeBool()
+    /// Set while the recording screen is visible: only then is the tap fed to the speech detector.
+    private let feedsSpeechValue = ThreadSafeBool()
+    /// Speech vs other sound for the recording screen's toggle; never stored or sent.
+    /// Created with the first tap, so its model loads once per launch.
+    private lazy var speechDetector = SpeechDetector()
+
+    /// Feed the tap to the speech detector (the recording screen is on screen).
+    var feedsSpeechDetector: Bool {
+        get { feedsSpeechValue.val }
+        set { feedsSpeechValue.val = newValue }
+    }
+
+    /// The detector heard speech in the latest chunks (false while not fed).
+    var isSpeech: Bool { feedsSpeechValue.val && speechDetector.isSpeech }
     
     // MARK: - Private Properties
     private var speechRecognizer: SFSpeechRecognizer?
@@ -214,9 +229,14 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
             throw TranscriptionError.audioEngineError
         }
 
+        let detector = speechDetector
+        let feedsSpeech = feedsSpeechValue
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self] buffer, _ in
             guard let self = self, !self.isPausedValue.val else { return }
             self.recognitionRequest?.append(buffer)
+            if feedsSpeech.val {
+                detector.feed(ParakeetLiveTranscriber.samples16k(from: buffer))
+            }
         }
 
         audioEngine.prepare()

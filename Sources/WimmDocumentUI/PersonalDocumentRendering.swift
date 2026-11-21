@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import Foundation
 
@@ -167,3 +168,5 @@ public enum PersonalDocumentRendering {
     }
 }
 
+
+#endif

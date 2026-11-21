@@ -41,6 +41,10 @@ class ReliableRecorder: ObservableObject {
 
     /// Latest pulse of the running recording (trial setting), nil without one
     @Published var heartRateBPM: Int?
+    /// Input level, speech and "вход молчит" for the recording toggle.
+    @Published var level: Float = 0
+    @Published var isSpeech = false
+    @Published var inputSilent = false
 
     /// The recording goes through iOS voice processing (trial setting)
     @Published var voiceProcessingActive = false
@@ -109,6 +113,10 @@ class ReliableRecorder: ObservableObject {
 
         baseRecorder.$voiceProcessingActive
             .assign(to: &$voiceProcessingActive)
+
+        baseRecorder.$level.assign(to: &$level)
+        baseRecorder.$isSpeech.assign(to: &$isSpeech)
+        baseRecorder.$inputSilent.assign(to: &$inputSilent)
 
         // The file recorder can end on its own (encode error, a failed
         // finish); the note must end with it rather than keep a clock running.

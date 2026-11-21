@@ -93,7 +93,8 @@ extension AppState {
     /// Takes the PDF produced by the VisionKit document scanner and files it as
     /// a standalone journal item. The scanner writes into a temp directory, so
     /// the file is moved rather than copied.
-    func importScannedDocument(_ sourceURL: URL) async {
+    @discardableResult
+    func importScannedDocument(_ sourceURL: URL) async -> URL? {
         let allocation = Self.uniqueImportURL(fileExtension: sourceURL.pathExtension.isEmpty ? "pdf" : sourceURL.pathExtension)
         let destination = allocation.url
         do {
@@ -108,8 +109,11 @@ extension AppState {
             )
         } catch {
             print("[QuickImport] Failed to save scan: \(error)")
+            await loadRecordings()
+            return nil
         }
         await loadRecordings()
+        return destination
     }
 
     /// Copies picked files into the recordings directory. Returns false when

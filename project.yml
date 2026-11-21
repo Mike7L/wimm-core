@@ -36,6 +36,8 @@ targets:
     dependencies:
       - package: WimmPackage
         product: WimmTranscription
+      - package: WimmPackage
+        product: WimmDocumentUI
       - package: WimmCore
         product: WimmDomain
       - package: WimmCore

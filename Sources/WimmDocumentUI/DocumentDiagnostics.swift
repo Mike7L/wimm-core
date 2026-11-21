@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 import Observation
@@ -95,3 +96,5 @@ import Observation
         return result
     }
 }
+
+#endif
