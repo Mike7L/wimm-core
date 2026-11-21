@@ -28,6 +28,13 @@ struct RecordingDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var reprocessError: String?
     @State private var transcriptVariants: [NoteTranscriptVariant] = []
+    @State private var turns: SpeakerTurnsRecord?
+    @State private var about = NoteAbout()
+    @State private var showVersions = false
+    @State private var currentRun: TranscriptRun?
+    /// Screen 5: the scan's recognized text (OCR in the sidecar) and which view shows.
+    @State private var scanText: String?
+    @State private var showsScanText = false
     @FocusState private var editorFocused: Bool
 
     private var kind: NoteMediaKind {
@@ -84,10 +91,27 @@ struct RecordingDetailView: View {
 
                 switch kind {
                 case .pdf:
-                    PDFViewer(url: recording.fileURL)
-                        .frame(height: 500)
-                        .background(Color(.secondarySystemGroupedBackground))
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    if let scanText, !scanText.isEmpty {
+                        Picker(L10n.iOS.Note.scanView, selection: $showsScanText) {
+                            Text(L10n.iOS.Note.page).tag(false)
+                            Text(L10n.iOS.Note.text).tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    if showsScanText, let scanText {
+                        Text(scanText)
+                            .font(.system(size: 15))
+                            .lineSpacing(4)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                            .background(WimmTheme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    } else {
+                        PDFViewer(url: recording.fileURL)
+                            .frame(height: 500)
+                            .background(WimmTheme.card)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
                 case .image:
                     photoCard
                 case .audio:
@@ -100,21 +124,37 @@ struct RecordingDetailView: View {
                     documentCard
                 }
 
-                if isEditing || (!bodyText.isEmpty && !isPlaceholder(bodyText)) {
-                    noteBodyCard
+                if kind == .audio, !isEditing, let versionLine {
+                    Button {
+                        showVersions = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(versionLine)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(WimmTheme.graphite)
+                        .padding(.horizontal, 14)
+                        .frame(height: 44)
+                        .background(WimmTheme.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(WimmTheme.hairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(L10n.iOS.Note.versionsHint)
                 }
 
-                if kind == .audio, !visibleVariants.isEmpty {
-                    TranscriptVariantsCard(variants: visibleVariants, bodyText: bodyText) { text in
-                        Task { await useAsText(text) }
-                    }
+                if !isEditing, let turns, showsTurns {
+                    SpeakerTurnsList(record: turns, player: player, url: recording.fileURL)
+                } else if isEditing || (!bodyText.isEmpty && !isPlaceholder(bodyText) && !bodyIsScanText) {
+                    noteBodyCard
                 }
 
                 if !sources.isEmpty {
                     sourcesSection
                 }
 
-                if let card {
+                if card != nil {
                     if let summaryText {
                         DetailCard(title: L10n.iOS.Recording.summary, systemImage: "text.alignleft") {
                             Text(summaryText)
@@ -123,55 +163,17 @@ struct RecordingDetailView: View {
                         }
                     }
 
-                    if let recommendation = card.agent_recommendation, !recommendation.isEmpty {
-                        DetailCard(title: L10n.iOS.Recording.suggestedProject, systemImage: "lightbulb") {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(recommendation)
-                                    .font(.body)
-                                if let reason = card.agent_reason, !reason.isEmpty {
-                                    Text(reason)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
                 }
 
-                DetailCard(title: L10n.iOS.Recording.details, systemImage: "info.circle") {
-                    VStack(spacing: 10) {
-                        LabeledContent(L10n.iOS.Recording.created) {
-                            Text(recording.timestamp, style: .date)
-                        }
-                        Divider()
-                        LabeledContent(L10n.iOS.Recording.time) {
-                            Text(recording.timestamp, style: .time)
-                        }
-                        if kind == .audio, audioDuration > 0 {
-                            Divider()
-                            LabeledContent(L10n.iOS.Recording.duration) {
-                                Text(formatDuration(audioDuration))
-                                    .monospacedDigit()
-                            }
-                        }
-                        if let originText {
-                            Divider()
-                            LabeledContent(L10n.iOS.Recording.device) {
-                                Text(originText)
-                            }
-                        }
-                        if let shareSource {
-                            shareSourceRows(shareSource)
-                        }
-                    }
-                    .font(.subheadline)
-                }
+                NearbyNotesSection(recording: recording)
+
+                NoteAboutSection(about: about, shareSource: shareSource, originText: originText)
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
-        .background(Color(.systemGroupedBackground))
-        .navigationTitle(navigationTitle)
+        .background(WimmTheme.paper)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
@@ -184,16 +186,20 @@ struct RecordingDetailView: View {
                     .accessibilityLabel(L10n.iOS.Recording.edit)
                 }
                 ShareLink(item: recording.fileURL)
-                if !isEditing, kind == .audio {
-                    NoteReprocessMenu(
-                        queue: appState.processingQueue,
-                        url: recording.fileURL,
-                        isAudio: kind == .audio,
-                        onFinished: { await reloadNote() },
-                        onError: { reprocessError = $0 }
-                    )
-                }
             }
+        }
+        .sheet(isPresented: $showVersions) {
+            NoteVersionsSheet(
+                url: recording.fileURL,
+                variants: visibleVariants,
+                bodyText: bodyText,
+                onUseAsText: { text in
+                    showVersions = false
+                    Task { await useAsText(text) }
+                },
+                onFinished: { await reloadNote() },
+                onError: { reprocessError = $0 })
+            .environmentObject(appState)
         }
         .fullScreenCover(isPresented: $showPhotoViewer) {
             PhotoViewerScreen(url: recording.fileURL)
@@ -277,6 +283,20 @@ struct RecordingDetailView: View {
         shareSource = NoteShareSource(metadata: metadata)
         transcriptVariants = NoteTranscriptVariant.variants(fromSidecar: metadata)
             .map { $0.rendered(speakerLabel: L10n.Reader.NoteView.Variants.speakerLabel) }
+        let transcriptionValue = TranscriptRuns.transcription(fromSidecar: metadata)
+        turns = (transcriptionValue?[SpeakerTurnsRecord.sidecarKey])
+            .flatMap { SpeakerTurnsRecord(sidecarValue: $0) }
+            .flatMap { $0.isMultiSpeaker ? $0 : nil }
+        about = NoteAbout(metadata: metadata)
+        if kind == .pdf {
+            let ocr = (metadata["ocr"] as? [String: Any])?["text"] as? String
+            let extracted = (metadata["document"] as? [String: Any])?["text"] as? String
+            scanText = [ocr, extracted].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+        }
+        currentRun = transcriptionValue.flatMap { value in
+            TranscriptRuns.runs(in: value).first(where: \.isCurrent)
+        }
     }
 
     /// A single transcript identical to the body tells the reader nothing.
@@ -561,16 +581,64 @@ struct RecordingDetailView: View {
         appState.recordings.first { $0.id == recording.id } ?? recording
     }
 
+    /// Decision: the label is the start of the text, no title; above it the
+    /// date, time and kind.
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(currentRecording.displayTitle)
-                .font(.title2)
-                .fontWeight(.bold)
-            Text(recording.timestamp.formatted(date: .abbreviated, time: .shortened))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(headerLine)
+                .font(.system(size: 13))
+                .foregroundStyle(WimmTheme.secondaryText)
+            if let lead {
+                Text(lead)
+                    .font(.system(size: 20, weight: .semibold))
+                    .lineSpacing(2)
+                    .lineLimit(4)
+                    .foregroundStyle(WimmTheme.graphite)
+            }
         }
     }
+
+    private var headerLine: String {
+        var parts = [recording.timestamp.formatted(.dateTime.weekday(.wide).day().month(.wide)),
+                     recording.timestamp.formatted(date: .omitted, time: .shortened)]
+        if kind == .audio, audioDuration > 0 {
+            parts.append(L10n.iOS.Note.voiceDuration(formatDuration(audioDuration)))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The first words of the note; nothing for a photo or scan without text.
+    private var lead: String? {
+        let text = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isPlaceholder(text) else { return nil }
+        let line = text.replacingOccurrences(of: "\n", with: " ")
+        return line.count > 160 ? String(line.prefix(160)) + "…" : line
+    }
+
+    /// "Текст: Parakeet · 14:09": which run the text is; the sheet has the rest.
+    private var versionLine: String? {
+        guard let currentRun else {
+            return transcriptVariants.isEmpty ? nil : L10n.iOS.Note.versionLive
+        }
+        let name = currentRun.kind.map { kind -> String in
+            switch kind {
+            case .local: "Parakeet"
+            case .cloud: currentRun.model ?? "Gemini"
+            case .realtime: L10n.iOS.Note.heardWhileRecording
+            }
+        } ?? (currentRun.model ?? currentRun.provider ?? "—")
+        let time = currentRun.startedAt.map { " · " + $0.formatted(date: .omitted, time: .shortened) } ?? ""
+        return L10n.iOS.Note.versionLine(name + time)
+    }
+
+    /// A scan's body is its recognized text, already behind "Текст".
+    private var bodyIsScanText: Bool {
+        guard kind == .pdf, let scanText, !isUserEdited else { return false }
+        return bodyText.trimmingCharacters(in: .whitespacesAndNewlines) == scanText
+    }
+
+    /// Turns replace the plain body unless the text was edited by hand.
+    private var showsTurns: Bool { !isUserEdited }
 
     private var playerCard: some View {
         VStack(spacing: 14) {
@@ -604,12 +672,12 @@ struct RecordingDetailView: View {
                 } label: {
                     Image(systemName: player.skipSilence ? "forward.end.fill" : "forward.end")
                         .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(player.skipSilence ? Color.red : Color.secondary)
+                        .foregroundStyle(player.skipSilence ? WimmTheme.cinnabar : WimmTheme.rgb(0x9AA0A6))
                 }
                 .accessibilityLabel("Skip silence")
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.red)
+            .foregroundStyle(WimmTheme.Capture.text)
 
             VStack(spacing: 4) {
                 Slider(
@@ -627,12 +695,13 @@ struct RecordingDetailView: View {
                     Text(formatDuration(player.duration > 0 ? player.duration : recording.durationSeconds))
                 }
                 .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(WimmTheme.rgb(0x9AA0A6))
             }
+            .tint(WimmTheme.Capture.text)
         }
         .padding(16)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(WimmTheme.rgb(0x111315))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private func togglePlayback() {
@@ -647,58 +716,6 @@ struct RecordingDetailView: View {
         let minutes = Int(seconds) / 60
         let secs = Int(seconds) % 60
         return String(format: "%d:%02d", minutes, secs)
-    }
-}
-/// The note's ⋯ menu. Jobs go through the shared queue so they show up on
-/// the Processing screen and outlive this view; the view only refreshes
-/// itself if it is still on screen when its job ends.
-private struct NoteReprocessMenu: View {
-    @ObservedObject var queue: ProcessingQueue
-    let url: URL
-    let isAudio: Bool
-    let onFinished: () async -> Void
-    let onError: (String) -> Void
-
-    var body: some View {
-        if queue.isActive(url) {
-            ProgressView()
-                .accessibilityLabel(L10n.iOS.Reprocess.running)
-        } else {
-            Menu {
-                if isAudio {
-                    Button {
-                        run(.transcribe)
-                    } label: {
-                        Label(L10n.iOS.Reprocess.retranscribe, systemImage: "waveform.badge.magnifyingglass")
-                    }
-                    Button {
-                        run(.transcribeLocal)
-                    } label: {
-                        Label(L10n.iOS.Reprocess.retranscribeOnDevice, systemImage: "iphone")
-                    }
-                    // Audio cannot be masked: private mode never offers the cloud.
-                    if !PrivateMode.isEnabled, let cloud = TranscriptKind.cloud.retranscriptionModel() {
-                        Button {
-                            run(.transcribeCloud)
-                        } label: {
-                            Label(L10n.iOS.Reprocess.retranscribeCloud(cloud), systemImage: "cloud")
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .accessibilityLabel(L10n.iOS.Reprocess.menu)
-        }
-    }
-
-    private func run(_ kind: ProcessingJobKind) {
-        Task { @MainActor in
-            switch await queue.run(url, kind: kind) {
-            case .failed(let message): onError(message)
-            default: await onFinished()
-            }
-        }
     }
 }
 #endif

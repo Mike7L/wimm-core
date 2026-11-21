@@ -5,18 +5,17 @@ import SwiftUI
 /// on every tab. The recording screen covers everything while it is open.
 struct ContentView: View {
     @EnvironmentObject var appState: AppState
-    @State private var tab: RootTab = .notes
     @State private var showNewTextNote = false
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: $appState.rootTab) {
             NotesTab()
-                .rootBar(tab: $tab, showNewTextNote: $showNewTextNote)
+                .rootBar(tab: $appState.rootTab, showNewTextNote: $showNewTextNote)
                 .tag(RootTab.notes)
             NavigationStack {
                 IOSPersonalDocumentView()
             }
-            .rootBar(tab: $tab, showNewTextNote: $showNewTextNote)
+            .rootBar(tab: $appState.rootTab, showNewTextNote: $showNewTextNote)
             .tag(RootTab.document)
         }
         .tint(WimmTheme.graphite)

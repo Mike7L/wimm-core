@@ -1,32 +1,40 @@
 #if os(iOS)
+    import PDFKit
     import SwiftUI
-    import PhotosUI
-    import UniformTypeIdentifiers
-    import VisionKit
+    import WimmDocumentUI
     import WimmDomain
     import WimmInfrastructure
 
-    /// The "Заметки" tab: the library list, its search and selection.
+    /// Screen 1, "Заметки": the library, newest day first, a kind filter and a
+    /// search that also finds blocks of the personal document.
     struct NotesTab: View {
         @EnvironmentObject var appState: AppState
+        @AppStorage("PersonalDocument.iOS.source") private var documentSource = "synced"
         @State private var showRecoveryAlert = false
         @State private var searchText = ""
-        @State private var showSettings = false
+        @State private var filter: RecordingFilter = .all
+        @State private var showStatus = false
         @State private var showQueue = false
         @State private var editMode: EditMode = .inactive
         @State private var selection: Set<String> = []
+        @State private var hasChats = false
+        @State private var documentHits: [DocumentSearch.Hit] = []
 
         var body: some View {
             NavigationStack {
-                RecordingsList(searchText: searchText, selection: $selection)
+                RecordingsList(searchText: searchText, filter: filter, documentHits: documentHits,
+                               selection: $selection, hasChats: $hasChats)
                     .environment(\.editMode, $editMode)
                     .navigationTitle(L10n.iOS.Tabs.notes)
                     .navigationBarTitleDisplayMode(.large)
                     .searchable(
                         text: $searchText,
                         placement: .navigationBarDrawer(displayMode: .automatic),
-                        prompt: Text(L10n.iOS.List.searchPrompt)
+                        prompt: Text(L10n.iOS.List.searchPromptWithDocument)
                     )
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        NoteFilterBar(filter: $filter, showsChats: hasChats || filter == .chat)
+                    }
                     .overlay {
                         if appState.isLoading && appState.recordings.isEmpty {
                             ProgressView(L10n.iOS.Root.loading)
@@ -44,14 +52,6 @@
                         await appState.loadRecordings()
                     }
                     .toolbar {
-                        ToolbarItem(placement: .navigationBarLeading) {
-                            Button(editMode.isEditing ? L10n.Common.done : L10n.iOS.Reprocess.select) {
-                                withAnimation {
-                                    editMode = editMode.isEditing ? .inactive : .active
-                                    selection = []
-                                }
-                            }
-                        }
                         if editMode.isEditing {
                             ToolbarItem(placement: .navigationBarLeading) {
                                 BulkRetranscribeMenu(
@@ -63,23 +63,36 @@
                                     showQueue = true
                                 }
                             }
-                        }
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            ProcessingQueueButton(queue: appState.processingQueue) {
-                                showQueue = true
+                        } else {
+                            ToolbarItem(placement: .navigationBarTrailing) {
+                                Button {
+                                    showStatus = true
+                                } label: {
+                                    Image(systemName: "slider.horizontal.3")
+                                }
+                                .accessibilityLabel(L10n.iOS.Status.title)
+                            }
+                            ToolbarItem(placement: .navigationBarTrailing) {
+                                NavigationLink {
+                                    TrashListView()
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .accessibilityLabel(L10n.iOS.Trash.title)
                             }
                         }
                         ToolbarItem(placement: .navigationBarTrailing) {
-                            Button {
-                                showSettings = true
-                            } label: {
-                                Image(systemName: "gearshape")
+                            Button(editMode.isEditing ? L10n.Common.cancel : L10n.iOS.Reprocess.select) {
+                                withAnimation {
+                                    editMode = editMode.isEditing ? .inactive : .active
+                                    selection = []
+                                }
                             }
-                            .accessibilityLabel(L10n.iOS.Settings.title)
                         }
                     }
-                    .sheet(isPresented: $showSettings) {
-                        ModelSettingsView()
+                    .sheet(isPresented: $showStatus) {
+                        StatusSheet()
+                            .environmentObject(appState)
                     }
                     .sheet(isPresented: $showQueue) {
                         ProcessingQueueView(queue: appState.processingQueue)
@@ -90,7 +103,33 @@
                             showRecoveryAlert = true
                         }
                     }
+                    .task(id: DocumentQuery(text: searchText, filter: filter, source: documentSource)) {
+                        await searchDocument()
+                    }
             }
+        }
+
+        private struct DocumentQuery: Equatable {
+            let text: String
+            let filter: RecordingFilter
+            let source: String
+        }
+
+        /// Only the Mac's copy: its block ids are the ones the Document tab shows.
+        private func searchDocument() async {
+            let query = searchText
+            guard filter == .all, documentSource == "synced",
+                  !DocumentSearch.normalize(query).isEmpty else {
+                documentHits = []
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            if Task.isCancelled { return }
+            let hits = await Task.detached(priority: .userInitiated) { () -> [DocumentSearch.Hit] in
+                guard let snapshot = PersonalDocumentSnapshotCache().load() else { return [] }
+                return DocumentSearch.hits(in: PersonalDocument(text: snapshot.text), query: query, limit: 5)
+            }.value
+            if !Task.isCancelled { documentHits = hits }
         }
     }
 
@@ -100,6 +139,467 @@
             appState.recordings
                 .filter { selection.contains($0.id) && $0.mediaKind == .audio }
                 .map(\.fileURL)
+        }
+    }
+
+    // MARK: - Filter
+
+    struct NoteFilterBar: View {
+        @Binding var filter: RecordingFilter
+        let showsChats: Bool
+
+        var body: some View {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(RecordingFilter.allCases.filter { $0 != .chat || showsChats }, id: \.self) { item in
+                        Button {
+                            filter = item
+                        } label: {
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .foregroundStyle(filter == item ? WimmTheme.paper : WimmTheme.graphite)
+                                .background(filter == item ? WimmTheme.graphite : WimmTheme.card, in: Capsule())
+                                .overlay(Capsule().strokeBorder(filter == item ? .clear : WimmTheme.hairline,
+                                                                lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(filter == item ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+            }
+            .background(WimmTheme.paper)
+        }
+    }
+
+    extension RecordingFilter {
+        var title: String {
+            switch self {
+            case .all: L10n.iOS.List.Filter.all
+            case .voice: L10n.iOS.List.Filter.voice
+            case .photo: L10n.iOS.List.Filter.photo
+            case .scan: L10n.iOS.List.Filter.scan
+            case .text: L10n.iOS.List.Filter.text
+            case .chat: L10n.iOS.List.Filter.chat
+            case .untranscribed: L10n.iOS.List.Filter.untranscribed
+            }
+        }
+    }
+
+    // MARK: - List
+
+    struct RecordingsList: View {
+        @EnvironmentObject var appState: AppState
+        @Environment(\.editMode) private var editMode
+        let searchText: String
+        let filter: RecordingFilter
+        let documentHits: [DocumentSearch.Hit]
+        @Binding var selection: Set<String>
+        @Binding var hasChats: Bool
+
+        @State private var groups: [RecordingDayGroup] = []
+        @State private var facets: [String: RecordingFacets] = [:]
+        @State private var isFiltered = false
+        @State private var searchIndex = RecordingSearchIndex()
+        @State private var shownRun: PhotoRunSelection?
+
+        private var isEditing: Bool { editMode?.wrappedValue.isEditing == true }
+
+        private var refreshKey: RecordingsRefreshKey {
+            RecordingsRefreshKey(
+                query: RecordingSearchIndex.normalize(searchText),
+                revision: appState.recordingsRevision,
+                filter: filter,
+                groupsPhotos: !isEditing
+            )
+        }
+
+        /// Filtering and day grouping run in the index actor, never on the
+        /// main thread; a newer keystroke cancels the older pass.
+        private func refresh(_ key: RecordingsRefreshKey) async {
+            if !key.query.isEmpty {
+                try? await Task.sleep(for: .milliseconds(150))
+                if Task.isCancelled { return }
+            }
+            let recordings = appState.recordings
+            guard let result = await searchIndex.groups(recordings: recordings, key: key),
+                  !Task.isCancelled else { return }
+            groups = result.groups
+            facets = result.facets
+            hasChats = result.hasChats
+            isFiltered = !key.query.isEmpty || key.filter != .all
+        }
+
+        private func dayLabel(_ date: Date) -> String {
+            let calendar = Calendar.current
+            if calendar.isDateInToday(date) {
+                return L10n.iOS.Day.today
+            } else if calendar.isDateInYesterday(date) {
+                return L10n.iOS.Day.yesterday
+            } else {
+                return date.formatted(.dateTime.weekday(.wide).day().month(.wide))
+            }
+        }
+
+        var body: some View {
+            List(selection: $selection) {
+                if !documentHits.isEmpty {
+                    Section {
+                        ForEach(documentHits) { hit in
+                            Button {
+                                appState.documentFocus = hit.blockID
+                                appState.rootTab = .document
+                            } label: {
+                                DocumentHitRow(hit: hit)
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(WimmTheme.card)
+                            .selectionDisabled()
+                        }
+                    } header: {
+                        sectionHeader(L10n.iOS.List.inDocument(documentHits.count))
+                    }
+                }
+                ForEach(groups) { group in
+                    Section {
+                        ForEach(group.rows) { row in
+                            rowView(row)
+                                .listRowBackground(WimmTheme.card)
+                                .listRowSeparatorTint(WimmTheme.hairline)
+                        }
+                    } header: {
+                        sectionHeader(dayLabel(group.id))
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(WimmTheme.paper)
+            .task(id: refreshKey) { await refresh(refreshKey) }
+            .sheet(item: $shownRun) { run in
+                PhotoRunSheet(recordings: run.recordings)
+                    .environmentObject(appState)
+            }
+            .overlay {
+                if isFiltered && groups.isEmpty && documentHits.isEmpty && !appState.recordings.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
+                } else if appState.recordings.isEmpty && !appState.isLoading {
+                    ContentUnavailableView(
+                        L10n.iOS.List.emptyTitle,
+                        systemImage: "mic.circle",
+                        description: Text(L10n.iOS.List.emptyDescription)
+                    )
+                }
+            }
+        }
+
+        private func sectionHeader(_ text: String) -> some View {
+            Text(text)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(WimmTheme.secondaryText)
+                .textCase(.uppercase)
+        }
+
+        @ViewBuilder
+        private func rowView(_ row: RecordingListRow) -> some View {
+            switch row {
+            case .note(let recording):
+                NavigationLink {
+                    RecordingDetailView(recording: recording)
+                } label: {
+                    NoteRow(recording: recording, facets: facets[recording.id] ?? .unknown)
+                }
+                .tag(recording.id)
+                .contextMenu {
+                    ShareLink(item: recording.fileURL)
+                    Button(role: .destructive) {
+                        delete([recording])
+                    } label: {
+                        Label(L10n.Common.delete, systemImage: "trash")
+                    }
+                }
+                .swipeActions {
+                    Button(role: .destructive) {
+                        delete([recording])
+                    } label: {
+                        Label(L10n.Common.delete, systemImage: "trash")
+                    }
+                }
+            case .photos(let run):
+                Button {
+                    shownRun = PhotoRunSelection(recordings: run)
+                } label: {
+                    PhotoRunRow(recordings: run)
+                }
+                .buttonStyle(.plain)
+                .selectionDisabled()
+            }
+        }
+
+        private func delete(_ recordings: [Recording]) {
+            let state = appState
+            Task {
+                for recording in recordings { await state.deleteRecording(recording) }
+            }
+        }
+    }
+
+    struct PhotoRunSelection: Identifiable {
+        let recordings: [Recording]
+        var id: String { recordings.first?.id ?? "" }
+    }
+
+    // MARK: - Rows
+
+    /// Decision 13: preview square on the left; time and text on the right.
+    struct NoteRow: View {
+        let recording: Recording
+        let facets: RecordingFacets
+
+        var body: some View {
+            HStack(alignment: .center, spacing: 12) {
+                NotePreviewSquare(recording: recording, facets: facets)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Text(recording.timestamp.formatted(date: .omitted, time: .shortened))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(WimmTheme.secondaryText)
+                        if facets.needsRun {
+                            Spacer(minLength: 0)
+                            Text(L10n.iOS.List.untranscribed)
+                                .font(.system(size: 11, weight: .medium))
+                                .padding(.horizontal, 8)
+                                .frame(height: 22)
+                                .foregroundStyle(WimmTheme.rgb(0x8A4B00))
+                                .background(WimmTheme.rgb(0xFFF1D6), in: Capsule())
+                        }
+                    }
+                    if let text = NoteRow.previewText(recording, facets: facets) {
+                        Text(text)
+                            .font(.system(size: 14))
+                            .lineSpacing(2)
+                            .lineLimit(3)
+                            .foregroundStyle(WimmTheme.graphite)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 4)
+        }
+
+        /// The start of the text; nothing for a photo without text (no word "Фото").
+        static func previewText(_ recording: Recording, facets: RecordingFacets) -> String? {
+            let text = recording.titlePreview.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            if facets.kind == .photo,
+               [L10n.iOS.Capture.photo, L10n.iOS.Recording.titlePhoto, "Photo", "Фото"].contains(text) {
+                return nil
+            }
+            return text
+        }
+    }
+
+    /// Photos in a row: the first in the square with the count, the rest small under the time.
+    struct PhotoRunRow: View {
+        let recordings: [Recording]
+
+        private var timeRange: String {
+            let times = recordings.map(\.timestamp).sorted()
+            let first = times.first?.formatted(date: .omitted, time: .shortened) ?? ""
+            let last = times.last?.formatted(date: .omitted, time: .shortened) ?? ""
+            return first == last ? first : "\(first)–\(last)"
+        }
+
+        var body: some View {
+            let tiles = PhotoRuns.smallTiles(count: recordings.count)
+            HStack(alignment: .center, spacing: 12) {
+                ZStack(alignment: .bottom) {
+                    NoteThumbnailView(url: recordings[0].fileURL, side: 56)
+                    Text("\(recordings.count)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 1)
+                        .background(Color.black.opacity(0.6))
+                }
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(timeRange)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(WimmTheme.secondaryText)
+                    HStack(spacing: 6) {
+                        ForEach(recordings.dropFirst().prefix(tiles.shown), id: \.id) { recording in
+                            NoteThumbnailView(url: recording.fileURL, side: 36)
+                        }
+                        if tiles.more > 0 {
+                            Text("+\(tiles.more)")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(WimmTheme.secondaryText)
+                                .padding(.horizontal, 10)
+                                .frame(height: 36)
+                                .background(WimmTheme.paper, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L10n.iOS.List.photosInRow(recordings.count, timeRange))
+        }
+    }
+
+    /// The square: a photo or a scan's page; for voice, text and chats a grey
+    /// glyph. Duration and page count stand on the square itself.
+    struct NotePreviewSquare: View {
+        let recording: Recording
+        let facets: RecordingFacets
+        @State private var pageImage: UIImage?
+        @State private var pageCount: Int?
+
+        private var glyph: String {
+            switch facets.kind {
+            case .voice: "mic"
+            case .photo: "photo"
+            case .scan: "doc.viewfinder"
+            case .text: "text.alignleft"
+            case .chat: "bubble.left"
+            }
+        }
+
+        private var kindLabel: String {
+            switch facets.kind {
+            case .voice: L10n.iOS.List.Filter.voice
+            case .photo: L10n.iOS.List.Filter.photo
+            case .scan: L10n.iOS.List.Filter.scan
+            case .text: L10n.iOS.List.Filter.text
+            case .chat: L10n.iOS.List.Filter.chat
+            }
+        }
+
+        private var caption: String? {
+            switch facets.kind {
+            case .voice:
+                guard recording.durationSeconds > 0 else { return nil }
+                return Duration.seconds(recording.durationSeconds.rounded())
+                    .formatted(.time(pattern: recording.durationSeconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+            case .scan:
+                return pageCount.map { L10n.iOS.List.pages($0) }
+            case .photo, .text, .chat:
+                return nil
+            }
+        }
+
+        var body: some View {
+            ZStack(alignment: .bottom) {
+                switch facets.kind {
+                case .photo:
+                    NoteThumbnailView(url: recording.fileURL, side: 56)
+                case .scan where pageImage != nil:
+                    Image(uiImage: pageImage!)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 56, height: 56)
+                default:
+                    VStack(spacing: 3) {
+                        Image(systemName: glyph)
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(WimmTheme.rgb(0x9AA0A6))
+                        if let caption, facets.kind != .scan {
+                            Text(caption)
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(WimmTheme.secondaryText)
+                        }
+                    }
+                    .frame(width: 56, height: 56)
+                    .background(WimmTheme.paper)
+                }
+                if facets.kind == .scan, let caption {
+                    Text(caption)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 1)
+                        .background(Color.black.opacity(0.6))
+                }
+            }
+            .frame(width: 56, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(WimmTheme.selectedTab, lineWidth: 1))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(caption.map { "\(kindLabel), \($0)" } ?? kindLabel)
+            .task(id: recording.id) {
+                guard facets.kind == .scan else { return }
+                let url = recording.fileURL
+                let side = 56 * UIScreen.main.scale
+                let (image, count) = await Task.detached(priority: .utility) { () -> (UIImage?, Int?) in
+                    guard let document = PDFDocument(url: url) else { return (nil, nil) }
+                    let image = document.page(at: 0)?.thumbnail(of: CGSize(width: side, height: side), for: .mediaBox)
+                    return (image, document.pageCount)
+                }.value
+                pageImage = image
+                pageCount = count
+            }
+        }
+    }
+
+    struct DocumentHitRow: View {
+        let hit: DocumentSearch.Hit
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 3) {
+                if !hit.path.isEmpty {
+                    Text(hit.path.joined(separator: " › "))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(WimmTheme.cobalt)
+                        .lineLimit(1)
+                }
+                (Text(hit.before)
+                    + Text(hit.match).bold().foregroundColor(WimmTheme.graphite)
+                    + Text(hit.after))
+                    .font(.system(size: 14))
+                    .foregroundStyle(WimmTheme.graphite.opacity(0.85))
+                    .lineLimit(3)
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+    }
+
+    /// All photos of one row; each opens its own note.
+    struct PhotoRunSheet: View {
+        @EnvironmentObject var appState: AppState
+        let recordings: [Recording]
+        @Environment(\.dismiss) private var dismiss
+
+        var body: some View {
+            NavigationStack {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], spacing: 6) {
+                        ForEach(recordings) { recording in
+                            NavigationLink {
+                                RecordingDetailView(recording: recording)
+                            } label: {
+                                NoteThumbnailView(url: recording.fileURL, side: 104)
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
+                .background(WimmTheme.paper)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(L10n.Common.done) { dismiss() }
+                    }
+                }
+            }
         }
     }
 
@@ -131,209 +631,6 @@
         }
     }
 
-    struct RecordingsList: View {
-        @EnvironmentObject var appState: AppState
-        let searchText: String
-        @Binding var selection: Set<String>
-
-        @State private var groups: [RecordingDayGroup] = []
-        @State private var isFiltered = false
-        @State private var searchIndex = RecordingSearchIndex()
-
-        private var refreshKey: RecordingsRefreshKey {
-            RecordingsRefreshKey(
-                query: RecordingSearchIndex.normalize(searchText),
-                revision: appState.recordingsRevision
-            )
-        }
-
-        /// Filtering and day grouping run in the index actor, never on the
-        /// main thread; a newer keystroke cancels the older pass.
-        private func refresh(_ key: RecordingsRefreshKey) async {
-            if !key.query.isEmpty {
-                try? await Task.sleep(for: .milliseconds(150))
-                if Task.isCancelled { return }
-            }
-            let recordings = appState.recordings
-            guard let result = await searchIndex.groups(
-                recordings: recordings,
-                revision: key.revision,
-                query: key.query
-            ), !Task.isCancelled else { return }
-            groups = result
-            isFiltered = !key.query.isEmpty
-        }
-
-        private func dayLabel(_ date: Date) -> String {
-            let calendar = Calendar.current
-            if calendar.isDateInToday(date) {
-                return L10n.iOS.Day.today
-            } else if calendar.isDateInYesterday(date) {
-                return L10n.iOS.Day.yesterday
-            } else {
-                return date.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
-            }
-        }
-
-        var body: some View {
-            List(selection: $selection) {
-                ForEach(groups) { group in
-                    Section {
-                        ForEach(group.recordings) { recording in
-                            NavigationLink {
-                                RecordingDetailView(recording: recording)
-                            } label: {
-                                RecordingRow(recording: recording)
-                            }
-                            .contextMenu {
-                                ShareLink(item: recording.fileURL)
-                                Button(role: .destructive) {
-                                    let state = appState
-                                    Task {
-                                        await state.deleteRecording(recording)
-                                    }
-                                } label: {
-                                    Label(L10n.Common.delete, systemImage: "trash")
-                                }
-                            }
-                        }
-                        .onDelete { indexSet in
-                            let state = appState
-                            let recs = group.recordings
-                            Task {
-                                for index in indexSet {
-                                    if index < recs.count {
-                                        await state.deleteRecording(recs[index])
-                                    }
-                                }
-                            }
-                        }
-                    } header: {
-                        Text(dayLabel(group.id))
-                            .font(.subheadline)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(.primary)
-                            .textCase(nil)
-                    }
-                }
-            }
-            .listStyle(.insetGrouped)
-            .task(id: refreshKey) { await refresh(refreshKey) }
-            .overlay {
-                if isFiltered && groups.isEmpty && !appState.recordings.isEmpty {
-                    ContentUnavailableView.search(text: searchText)
-                } else if appState.recordings.isEmpty {
-                    ContentUnavailableView(
-                        L10n.iOS.List.emptyTitle,
-                        systemImage: "mic.circle",
-                        description: Text(L10n.iOS.List.emptyDescription)
-                    )
-                }
-            }
-        }
-    }
-
-    struct RecordingRow: View {
-        let recording: Recording
-
-        private var kind: NoteMediaKind {
-            recording.mediaKind
-        }
-
-        private var iconName: String {
-            switch kind {
-            case .audio: return "waveform"
-            case .pdf: return "doc.text.fill"
-            case .image: return "photo.fill"
-            case .text: return "text.alignleft"
-            case .document: return "doc.fill"
-            }
-        }
-
-        private var iconColor: Color {
-            switch kind {
-            case .audio: return .red
-            case .pdf: return .blue
-            case .image: return .purple
-            case .text: return .indigo
-            case .document: return .gray
-            }
-        }
-
-        var body: some View {
-            HStack(alignment: .top, spacing: 12) {
-                if kind == .image {
-                    NoteThumbnailView(url: recording.fileURL, side: 40)
-                } else {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(iconColor.opacity(0.12))
-                            .frame(width: 40, height: 40)
-                        Image(systemName: iconName)
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(iconColor)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(titleText)
-                        .font(.headline)
-                        .lineLimit(2)
-
-                    if !subtitleText.isEmpty {
-                        Text(subtitleText)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-
-                    HStack(spacing: 8) {
-                        Text(recording.timestamp, style: .time)
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-
-                        if kind == .audio, recording.durationSeconds > 0 {
-                            Text(formatDurationShort(recording.durationSeconds))
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(.quaternary.opacity(0.5), in: Capsule())
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-        }
-
-        private var titleText: String {
-            recording.displayTitle
-        }
-
-        private var subtitleText: String {
-            if let note = recording.note, !note.summary.isEmpty {
-                return note.summary
-            }
-            return ""
-        }
-
-        private func formatDurationShort(_ seconds: Double) -> String {
-            let totalSeconds = max(0, Int(seconds.rounded()))
-            let hours = totalSeconds / 3600
-            let minutes = (totalSeconds % 3600) / 60
-            let secs = totalSeconds % 60
-
-            if hours > 0 {
-                return String(format: "%d:%02d:%02d", hours, minutes, secs)
-            }
-            if minutes > 0 {
-                return String(format: "%d:%02d", minutes, secs)
-            }
-            return String(format: "0:%02d", secs)
-        }
-    }
-
-    /// A compact action row that takes its own space below the note list.
     #Preview {
         ContentView()
             .environmentObject(AppState())

@@ -3,6 +3,17 @@ import WimmDomain
 @testable import WimmiOSApp
 
 final class RecordingSearchIndexTests: XCTestCase {
+    private func groups(_ index: RecordingSearchIndex, _ items: [Recording], revision: UInt64,
+                        query: String) async -> [(id: Date, recordings: [Recording])]? {
+        let key = RecordingsRefreshKey(query: query, revision: revision, filter: .all, groupsPhotos: false)
+        return await index.groups(recordings: items, key: key)?.groups.map { group in
+            (group.id, group.rows.compactMap { row -> Recording? in
+                if case .note(let recording) = row { return recording }
+                return nil
+            })
+        }
+    }
+
     private func recording(_ id: String, _ date: Date, title: String = "", summary: String = "", refined: String? = nil) -> Recording {
         var card: NoteCard?
         if !summary.isEmpty || refined != nil {
@@ -31,7 +42,7 @@ final class RecordingSearchIndexTests: XCTestCase {
         let index = RecordingSearchIndex()
 
         let query = RecordingSearchIndex.normalize("  анна ")
-        let hitsResult = await index.groups(recordings: items, revision: 1, query: query)
+        let hitsResult = await groups(index, items, revision: 1, query: query)
         let hits = try XCTUnwrap(hitsResult)
         XCTAssertEqual(hits.map { $0.recordings.map(\.id) }, [["a.m4a"], ["c.txt"]])
         XCTAssertEqual(hits.map(\.id), [calendar.startOfDay(for: today), calendar.startOfDay(for: yesterday)])
@@ -39,7 +50,7 @@ final class RecordingSearchIndexTests: XCTestCase {
         // "Ан" + "на" must not match "анна" across two fields.
         XCTAssertFalse(hits.flatMap(\.recordings).contains { $0.id == "d.m4a" })
 
-        let allResult = await index.groups(recordings: items, revision: 1, query: "")
+        let allResult = await groups(index, items, revision: 1, query: "")
         let all = try XCTUnwrap(allResult)
         XCTAssertEqual(all.map { $0.recordings.map(\.id) }, [["a.m4a", "b.m4a"], ["c.txt", "d.m4a"]])
     }
@@ -48,12 +59,12 @@ final class RecordingSearchIndexTests: XCTestCase {
         let now = Date()
         let index = RecordingSearchIndex()
         let before = [recording("a.m4a", now, title: "старое")]
-        let missResult = await index.groups(recordings: before, revision: 1, query: "новое")
+        let missResult = await groups(index, before, revision: 1, query: "новое")
         let miss = try XCTUnwrap(missResult)
         XCTAssertTrue(miss.isEmpty)
 
         let after = [recording("a.m4a", now, title: "новое")]
-        let hitResult = await index.groups(recordings: after, revision: 2, query: "новое")
+        let hitResult = await groups(index, after, revision: 2, query: "новое")
         let hit = try XCTUnwrap(hitResult)
         XCTAssertEqual(hit.flatMap(\.recordings).map(\.id), ["a.m4a"])
     }

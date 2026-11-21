@@ -1879,6 +1879,91 @@ internal enum L10n {
             internal static let emptyTitle = NSLocalizedString("ios.list.empty_title", comment: "Empty state title")
             internal static let emptyDescription = NSLocalizedString("ios.list.empty_description", comment: "Empty state description")
             internal static let searchPrompt = NSLocalizedString("ios.list.search_prompt", comment: "Search field prompt")
+            internal static let searchPromptWithDocument = NSLocalizedString("ios.list.search_prompt_doc", comment: "Search field prompt: notes and the document")
+            internal static let untranscribed = NSLocalizedString("ios.list.untranscribed", comment: "Row status: audio without a file run")
+            internal static func inDocument(_ count: Int) -> String {
+                String(format: NSLocalizedString("ios.list.in_document_fmt", comment: "Section: document matches"), locale: Locale.current, count)
+            }
+            internal static func photosInRow(_ count: Int, _ range: String) -> String {
+                String(format: NSLocalizedString("ios.list.photos_in_row_fmt", comment: "VoiceOver: photo run row"), locale: Locale.current, count, range)
+            }
+            internal static func pages(_ count: Int) -> String {
+                String(format: NSLocalizedString("ios.list.pages_fmt", comment: "Scan page count on the preview square"), locale: Locale.current, count)
+            }
+
+            internal enum Filter {
+            internal static let all = NSLocalizedString("ios.list.filter.all", comment: "Notes list kind filter")
+            internal static let voice = NSLocalizedString("ios.list.filter.voice", comment: "Notes list kind filter")
+            internal static let photo = NSLocalizedString("ios.list.filter.photo", comment: "Notes list kind filter")
+            internal static let scan = NSLocalizedString("ios.list.filter.scan", comment: "Notes list kind filter")
+            internal static let text = NSLocalizedString("ios.list.filter.text", comment: "Notes list kind filter")
+            internal static let chat = NSLocalizedString("ios.list.filter.chat", comment: "Notes list kind filter")
+            internal static let untranscribed = NSLocalizedString("ios.list.filter.untranscribed", comment: "Notes list kind filter")
+            }
+        }
+
+        internal enum Status {
+            internal static let title = NSLocalizedString("ios.status.title", comment: "Status sheet")
+            internal static let iCloud = NSLocalizedString("ios.status.icloud", comment: "Status tile")
+            internal static let synced = NSLocalizedString("ios.status.synced", comment: "Status tile detail")
+            internal static let syncFailed = NSLocalizedString("ios.status.sync_failed", comment: "Status tile detail")
+            internal static let notSyncedYet = NSLocalizedString("ios.status.not_synced_yet", comment: "Status tile detail")
+            internal static let document = NSLocalizedString("ios.status.document", comment: "Status tile")
+            internal static let documentFromMac = NSLocalizedString("ios.status.document_from_mac", comment: "Status tile detail")
+            internal static let settings = NSLocalizedString("ios.status.settings", comment: "Status sheet section")
+            internal static let modelsAndKeys = NSLocalizedString("ios.status.models_and_keys", comment: "Status sheet row")
+            internal static let privateMode = NSLocalizedString("ios.status.private_mode", comment: "Status sheet")
+            internal static let privateModeOn = NSLocalizedString("ios.status.private_mode_on", comment: "Private mode on")
+            internal static let privateModeOff = NSLocalizedString("ios.status.private_mode_off", comment: "Private mode off")
+            internal static func queueValue(_ count: Int, running: Bool) -> String {
+                String(format: NSLocalizedString(running ? "ios.status.queue_running_fmt" : "ios.status.queue_waiting_fmt",
+                                                 comment: "Queue tile"), locale: Locale.current, count)
+            }
+        }
+
+        internal enum Trash {
+            internal static let title = NSLocalizedString("ios.trash.title", comment: "Trash screen")
+            internal static let restore = NSLocalizedString("ios.trash.restore", comment: "Trash: restore button")
+            internal static let restored = NSLocalizedString("ios.trash.restored", comment: "Trash: toast")
+            internal static let restoreFailed = NSLocalizedString("ios.trash.restore_failed", comment: "Trash: alert")
+            internal static let show = NSLocalizedString("ios.trash.show", comment: "Trash: toast button")
+            internal static let empty = NSLocalizedString("ios.trash.empty", comment: "Trash: empty")
+            internal static let deletedToday = NSLocalizedString("ios.trash.deleted_today", comment: "Trash day header")
+            internal static let deletedYesterday = NSLocalizedString("ios.trash.deleted_yesterday", comment: "Trash day header")
+            internal static func deletedOn(_ day: String) -> String {
+                String(format: NSLocalizedString("ios.trash.deleted_on_fmt", comment: "Trash day header"), locale: Locale.current, day)
+            }
+        }
+
+        internal enum Note {
+            internal static let versionsHint = NSLocalizedString("ios.note.versions_hint", comment: "Note: version line hint")
+            internal static let versionLive = NSLocalizedString("ios.note.version_live", comment: "Note: version line, live text only")
+            internal static let heardWhileRecording = NSLocalizedString("ios.note.heard_while_recording", comment: "Note: live text name")
+            internal static let playFromHere = NSLocalizedString("ios.note.play_from_here", comment: "Note: turn hint")
+            internal static let textOfNote = NSLocalizedString("ios.note.text_of_note", comment: "Note: version sheet title")
+            internal static let transcribeOnIPhone = NSLocalizedString("ios.note.transcribe_on_iphone", comment: "Note: rerun")
+            internal static let transcribeOnIPhoneDetail = NSLocalizedString("ios.note.transcribe_on_iphone_detail", comment: "Note: rerun detail")
+            internal static let transcribeInCloud = NSLocalizedString("ios.note.transcribe_in_cloud", comment: "Note: rerun")
+            internal static let nearby = NSLocalizedString("ios.note.nearby", comment: "Note: nearby section")
+            internal static let about = NSLocalizedString("ios.note.about", comment: "Note: about section")
+            internal static let place = NSLocalizedString("ios.note.place", comment: "Note: about row")
+            internal static let added = NSLocalizedString("ios.note.added", comment: "Note: about row")
+            internal static let microphone = NSLocalizedString("ios.note.microphone", comment: "Note: about row")
+            internal static let scanView = NSLocalizedString("ios.note.scan_view", comment: "Scan: view picker")
+            internal static let page = NSLocalizedString("ios.note.page", comment: "Scan: page view")
+            internal static let text = NSLocalizedString("ios.note.text", comment: "Scan: text view")
+            internal static func versionLine(_ name: String) -> String {
+                String(format: NSLocalizedString("ios.note.version_line_fmt", comment: "Note: which text"), locale: Locale.current, name)
+            }
+            internal static func voiceDuration(_ duration: String) -> String {
+                String(format: NSLocalizedString("ios.note.voice_duration_fmt", comment: "Note header"), locale: Locale.current, duration)
+            }
+            internal static func voice(_ number: Int) -> String {
+                String(format: NSLocalizedString("ios.note.voice_fmt", comment: "Unnamed speaker"), locale: Locale.current, number)
+            }
+            internal static func transcribeInCloudDetail(_ model: String) -> String {
+                String(format: NSLocalizedString("ios.note.transcribe_in_cloud_detail_fmt", comment: "Note: rerun detail"), locale: Locale.current, model)
+            }
         }
         
         internal enum Day {

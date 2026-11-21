@@ -7,6 +7,9 @@ import WimmInfrastructure
 /// Mac publishes through CloudKit (`PersonalDocumentSync`); a user-selected file,
 /// including one in iCloud Drive, is the alternative. It never writes to either.
 struct IOSPersonalDocumentView: View {
+    @EnvironmentObject private var appState: AppState
+    /// The block a search match opened, shown marked for a moment.
+    @State private var focused: Int?
     @AppStorage("PersonalDocument.iOS.bookmark") private var bookmark: Data?
     /// "synced" (the Mac's copy) or "file" (the bookmark).
     @AppStorage("PersonalDocument.iOS.source") private var source = "synced"
@@ -20,6 +23,7 @@ struct IOSPersonalDocumentView: View {
     var body: some View {
         Group {
             if let document {
+                ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         if source == "synced", let syncedAt {
@@ -28,6 +32,7 @@ struct IOSPersonalDocumentView: View {
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(document.blocks) { block in
+                            Group {
                             switch block.kind {
                             case .hidden:
                                 EmptyView()
@@ -42,6 +47,10 @@ struct IOSPersonalDocumentView: View {
                                     .font(.body)
                                     .lineSpacing(5)
                             }
+                            }
+                            .id(block.id)
+                            .background(focused == block.id ? WimmTheme.cobalt.opacity(0.10) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 6))
                         }
                     }
                     .textSelection(.enabled)
@@ -50,6 +59,9 @@ struct IOSPersonalDocumentView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .refreshable { await load(refreshSynced: true) }
+                .onAppear { scrollToFocus(proxy) }
+                .onChange(of: appState.documentFocus) { _, _ in scrollToFocus(proxy) }
+                }
             } else if !isLoading {
                 ContentUnavailableView {
                     Label(L10n.PersonalDocument.title, systemImage: "doc.richtext")
@@ -94,6 +106,18 @@ struct IOSPersonalDocumentView: View {
         )) {
             Button(L10n.Common.ok, role: .cancel) { errorMessage = nil }
         } message: { Text(errorMessage ?? "") }
+    }
+
+    /// A search match on the notes list: scroll to its block and mark it briefly.
+    private func scrollToFocus(_ proxy: ScrollViewProxy) {
+        guard let block = appState.documentFocus, source == "synced" else { return }
+        appState.documentFocus = nil
+        withAnimation { proxy.scrollTo(block, anchor: .top) }
+        focused = block
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if focused == block { withAnimation { focused = nil } }
+        }
     }
 
     /// The Mac's copy: show what the library holds at once, then ask the cloud

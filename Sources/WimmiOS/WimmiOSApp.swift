@@ -113,6 +113,13 @@ class AppState: ObservableObject, ProcessingPerformer {
     @Published private(set) var splitRequest: UInt64 = 0
     /// Set when a call closed the note: the call screen shows it.
     @Published var callInterruption: CallInterruption?
+    /// The root tab; the notes list switches it to open a document match.
+    @Published var rootTab: RootTab = .notes
+    /// A document block to scroll to when the Document tab opens.
+    @Published var documentFocus: Int?
+    /// The last iCloud sync of this launch, for the status sheet.
+    @Published private(set) var lastSyncAt: Date?
+    @Published private(set) var lastSyncFailed = false
     /// Notes with a manual re-transcription in flight.
     @Published var reprocessingURLs: Set<URL> = []
     
@@ -568,8 +575,11 @@ class AppState: ObservableObject, ProcessingPerformer {
         defer { syncInFlight = false }
         do {
             try await cloudSyncService.syncNow(fullScan: fullScan)
+            lastSyncAt = Date()
+            lastSyncFailed = false
         } catch {
             print("[CloudSync] syncNow failed: \(error)")
+            lastSyncFailed = true
         }
     }
 
@@ -581,6 +591,15 @@ class AppState: ObservableObject, ProcessingPerformer {
         } catch {
             print("[CloudSync] enqueue failed for \(url.lastPathComponent): \(error)")
         }
+    }
+
+    /// Screen 6: the note's files go back and other devices get it again (`markRestored`).
+    @discardableResult
+    func restoreFromTrash(_ trashedFile: URL) async -> URL? {
+        let restored = await NoteTrash.restore(trashedFile, cloudSync: cloudSyncService)
+        await fileRepository.invalidateCache()
+        await loadRecordings()
+        return restored
     }
 
     func deleteRecording(_ recording: Recording) async {
