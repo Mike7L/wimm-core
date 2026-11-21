@@ -32,6 +32,7 @@ struct WimmStudioApp: App {
                 capture: appDelegate.capture,
                 recentNotes: appDelegate.recentNotes,
                 cloudSync: appDelegate.cloudSync,
+                onNoteSaved: { appDelegate.noteChanged([$0]) },
                 onPrivateModeChanged: { appDelegate.playCue($0 ? .lockOn : .lockOff) }
             )
             .frame(minWidth: 480, minHeight: 460) } }
@@ -217,7 +218,6 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     let panels = StudioWindowModel()
     private var hudPanel: ResponsiveHUDPanel?
     private let webLauncher = StudioWebLauncher()
-    private let notePresenter = StudioNotePresenter()
     private let saveConfirmation = StudioSaveConfirmation()
     private let eveningPresenter = EveningPresenter()
     private let friendPresenter = FriendPresenter()
@@ -401,7 +401,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A note was created or edited here: refresh the library and queue it for the iPhone.
-    private func noteChanged(_ files: [URL]) {
+    func noteChanged(_ files: [URL]) {
         recentNotes.reload(changedFiles: files)
         NotificationCenter.default.post(name: .studioNoteChanged, object: files)
         // Before sync starts, a full pass picks up never-synced notes anyway.
@@ -717,19 +717,11 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The HUD, Alyona's replies and the evening journal open a note in the main window's
+    /// note panel, like every other place (`StudioWindowModel.open`).
     private func openNote(_ note: StudioLibraryNote) {
-        notePresenter.show(note, onSave: { [weak self] file in
-            self?.noteChanged([file])
-        }, onTrash: { [weak self] file in
-            guard await StudioNoteTrash.move(file) else { return false }
-            // The file is gone from the library: only a full pass drops its entry.
-            self?.recentNotes.reload()
-            return true
-        }, onOpenURL: { [weak self] url in
-            guard let self, let entry = StudioNoteLink.resolve(url, in: self.recentNotes.notesByURLPath) else { return false }
-            self.openNote(entry)
-            return true
-        })
+        panels.open(note)
+        focusDocumentWindow()
     }
 
     func showEvening() {
@@ -778,7 +770,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
 
     func focusDocumentWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        for window in NSApp.windows where !(window is ResponsiveHUDPanel) && !notePresenter.owns(window)
+        for window in NSApp.windows where !(window is ResponsiveHUDPanel)
             && !eveningPresenter.owns(window) && !friendPresenter.owns(window) {
             window.makeKeyAndOrderFront(nil)
         }

@@ -40,34 +40,69 @@ final class StudioNoteRoutingTests: XCTestCase {
     }
 
     @MainActor
-    func testHUDPresenterJoinsFullScreenSpacesWithKeyboardFocusAndReleasesClosedNote() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let file = dir.appendingPathComponent("note.txt")
-        try "# Заметка\n\nТекст источника".write(to: file, atomically: true, encoding: .utf8)
-        let note = entry(file), presenter = StudioNotePresenter()
-        presenter.show(note, onSave: { _ in }, onOpenURL: { _ in false })
-        let window = try XCTUnwrap(NSApp.windows.first(where: presenter.owns))
-        defer { window.close() }
-        XCTAssertTrue(window.canBecomeKey)
-        XCTAssertFalse(window.canBecomeMain)
-        XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
-        XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllSpaces))
-        XCTAssertTrue(window.collectionBehavior.contains(.fullScreenAuxiliary))
-        XCTAssertEqual(window.level, .floating)
-        let panel = try XCTUnwrap(window as? NSPanel)
-        XCTAssertFalse(panel.hidesOnDeactivate)
-        // Unlike the HUD, the note panel must accept a real text editor as first responder.
-        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
-        window.contentView?.addSubview(editor)
-        XCTAssertTrue(window.makeFirstResponder(editor))
-        XCTAssertTrue(window.firstResponder === editor)
-        editor.removeFromSuperview()
-        let controller = try XCTUnwrap(window.contentViewController)
-        presenter.show(note, onSave: { _ in }, onOpenURL: { _ in false })
-        XCTAssertTrue(window.contentViewController === controller, "Reopening the same note must preserve its form state")
-        window.performClose(nil)
-        XCTAssertNil(window.contentViewController)
+    private func windowModel() -> StudioWindowModel {
+        let name = "StudioNoteRoutingTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        return StudioWindowModel(defaults: defaults)
+    }
+
+    /// Every path (rows, timeline, `[S…]`, Alyona's links, the HUD) opens a note the same
+    /// way: it becomes the selected note and the hidden note panel comes back.
+    @MainActor
+    func testOpenSelectsTheNoteAndShowsTheNotePanel() {
+        let model = windowModel()
+        model.setVisible(.note, false)
+        let note = entry(URL(fileURLWithPath: "/tmp/studio-routing/a.txt"))
+        model.open(note)
+        XCTAssertEqual(model.selectedNoteID, note.id)
+        XCTAssertTrue(model.isVisible(.note))
+        XCTAssertNil(model.noteRequest)
+        model.closeNote()
+        XCTAssertNil(model.selectedNote)
+    }
+
+    /// The old note window refused to close mid-edit; the panel keeps the rule: another
+    /// note, or hiding the panel, waits until the editor has saved its draft.
+    @MainActor
+    func testAChangeOfNoteWaitsForAnOpenEditor() throws {
+        let model = windowModel()
+        let first = entry(URL(fileURLWithPath: "/tmp/studio-routing/first.txt"))
+        let second = entry(URL(fileURLWithPath: "/tmp/studio-routing/second.txt"))
+        model.open(first)
+        model.setEditingNote(true)
+
+        model.open(second)
+        XCTAssertEqual(model.selectedNoteID, first.id, "The edited note stays until its draft is saved")
+        guard case .select(let waiting) = try XCTUnwrap(model.noteRequest).action else { return XCTFail() }
+        XCTAssertEqual(waiting?.id, second.id)
+        model.setEditingNote(false)
+        XCTAssertEqual(model.selectedNoteID, second.id)
+        XCTAssertNil(model.noteRequest)
+
+        model.setEditingNote(true)
+        model.setVisible(.note, false)
+        XCTAssertTrue(model.isVisible(.note), "The panel is not hidden under an open editor")
+        model.dropNoteRequest()
+        model.setEditingNote(false)
+        XCTAssertTrue(model.isVisible(.note), "A dropped request (failed save, keep editing) is not applied")
+
+        model.setEditingNote(true)
+        model.setVisible(.note, false)
+        model.setEditingNote(false)
+        XCTAssertFalse(model.isVisible(.note))
+        XCTAssertEqual(model.selectedNoteID, second.id)
+    }
+
+    /// Reopening the note being edited keeps the editor: no request, nothing to save.
+    @MainActor
+    func testReopeningTheEditedNoteKeepsTheEditor() {
+        let model = windowModel()
+        let note = entry(URL(fileURLWithPath: "/tmp/studio-routing/same.txt"))
+        model.open(note)
+        model.setEditingNote(true)
+        model.open(note)
+        XCTAssertNil(model.noteRequest)
+        XCTAssertEqual(model.selectedNoteID, note.id)
     }
 }

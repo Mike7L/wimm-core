@@ -7,7 +7,7 @@ import WimmDomain
 import WimmInfrastructure
 @testable import WimmStudio
 
-final class StudioNotePreviewTests: XCTestCase {
+final class StudioNotePanelTests: XCTestCase {
     private func note(_ url: URL, text: String = "Текст", refined: String? = nil) -> Note {
         Note(id: UUID(), index: 0, fileURL: url, fileCreated: Date(), start: 0, end: 0,
              text: text, refinedText: refined, isFailed: false, hasRaw: false)
@@ -191,12 +191,43 @@ final class StudioNotePreviewTests: XCTestCase {
         XCTAssertEqual(content.versions.map(\.source), [.baseline, .manual])
     }
 
+    /// The bottom of the panel names the document paragraph that cites the note, in reading
+    /// form: no source markers or heading marks.
+    func testCitationFindsTheCitingParagraphUnderItsHeading() throws {
+        func cited(_ path: String) -> StudioLibraryNote {
+            let file = URL(fileURLWithPath: path)
+            return StudioLibraryNote(Note(id: UUID(), index: 0, fileURL: file, fileCreated: Date(), start: 0, end: 0,
+                                          text: "Текст", isFailed: false,
+                                          metadataURL: FileStore.metadataURL(forRecordingURL: file), hasRaw: false))
+        }
+        let voice = cited("/tmp/studio-citation/voice.m4a")
+        let name = try XCTUnwrap(voice.metadataURL?.lastPathComponent)
+        let document = PersonalDocument(text: """
+        # 2026
+
+        ## Склад
+
+        Первый абзац без источника.
+
+        Перенесём **склад** в марте. [S7]
+
+        [S7]: Recordings/\(name)
+        """)
+        let citation = try XCTUnwrap(StudioNoteCitation.find(for: voice, in: document))
+        XCTAssertEqual(citation.heading, "Склад")
+        XCTAssertEqual(citation.excerpt, "Перенесём склад в марте.")
+        XCTAssertTrue(document.blocks[citation.blockID].markdown.contains("[S7]"))
+
+        let other = cited("/tmp/studio-citation/other.m4a")
+        XCTAssertNil(StudioNoteCitation.find(for: other, in: document))
+    }
+
     /// Opt-in native renders: no real library and no model calls. They also exercise the
     /// asynchronous note/source load rather than drawing a second implementation of the UI.
     @MainActor
     func testNativePreviewFixtures() async throws {
         guard let output = ProcessInfo.processInfo.environment["WIMM_STUDIO_PREVIEW_SNAPSHOTS"] else {
-            throw XCTSkip("Set WIMM_STUDIO_PREVIEW_SNAPSHOTS to inspect native note previews")
+            throw XCTSkip("Set WIMM_STUDIO_PREVIEW_SNAPSHOTS to inspect native note panels")
         }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -263,7 +294,16 @@ final class StudioNotePreviewTests: XCTestCase {
             }
             let loaded = await NoteBuilder.build(file: file, index: 0, metaRepo: MetadataRepository(),
                                                 transcriptRepo: TranscriptRepository(), includeSearchMetadata: false)
-            let host = NSHostingView(rootView: StudioNotePreview(entry: StudioLibraryNote(loaded), onSelectBlock: {}, onTrash: { _ in false })
+            let panels = StudioWindowModel(defaults: UserDefaults(suiteName: "StudioNotePanelTests.snapshots")!)
+            let cited = StudioLibraryNote(loaded)
+            let document = PersonalDocument(text: """
+            ## Studio
+
+            Хочу сразу возвращаться к своей мысли. [S1]
+
+            [S1]: \(cited.metadataURL?.lastPathComponent ?? file.lastPathComponent)
+            """)
+            let host = NSHostingView(rootView: StudioNotePanel(entry: cited, panels: panels, document: document, onTrash: { _ in false })
                 .environment(\.colorScheme, .light))
             let size = NSSize(width: name == "text" ? 540 : 700, height: 760)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),

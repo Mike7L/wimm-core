@@ -12,6 +12,8 @@ struct StudioMainView: View {
     let capture: CaptureSession
     let recentNotes: RecentNotes
     var cloudSync: StudioCloudSync?
+    /// A note was edited in the note panel (the delegate refreshes the library and sync).
+    var onNoteSaved: @MainActor (URL) -> Void = { _ in }
     /// The private-mode switch was flipped here (the delegate plays the cue).
     var onPrivateModeChanged: @MainActor (Bool) -> Void = { _ in }
 
@@ -39,15 +41,6 @@ struct StudioMainView: View {
             }
         }
         .toolbar { toolbar }
-        .sheet(item: $panels.openedNote) { entry in
-            StudioNotePreview(entry: entry, onSelectBlock: citingBlockAction(for: entry),
-                              onSave: { recentNotes.reload(changedFiles: [$0]) },
-                              onTrash: { file in
-                                  guard await StudioNoteTrash.move(file) else { return false }
-                                  recentNotes.reload()
-                                  return true
-                              })
-        }
         .onChange(of: documentModel.secretary.showsPanel) { _, shows in
             guard shows else { return }
             documentModel.secretary.showsPanel = false
@@ -75,7 +68,9 @@ struct StudioMainView: View {
         case .document:
             StudioDocumentView(model: documentModel, capture: capture, recentNotes: recentNotes,
                                cloudSync: cloudSync, panels: panels)
-        case .notes, .note, .alyona:
+        case .note:
+            notePanel
+        case .notes, .alyona:
             ContentUnavailableView {
                 Label(panel.title, systemImage: panel.systemImage)
             } description: {
@@ -129,10 +124,34 @@ struct StudioMainView: View {
         }
     }
 
-    private func citingBlockAction(for note: StudioLibraryNote) -> (() -> Void)? {
-        guard let document = documentModel.document,
-              let block = StudioTimeline.citingBlock(for: note, in: document) else { return nil }
-        return { [panels] in panels.reveal(blockID: block.id) }
+    @ViewBuilder
+    private var notePanel: some View {
+        if let note = panels.selectedNote {
+            StudioNotePanel(entry: note, panels: panels, document: documentModel.document,
+                            onSave: onNoteSaved,
+                            onTrash: { file in
+                                guard await StudioNoteTrash.move(file) else { return false }
+                                // The file is gone from the library: only a full pass drops its entry.
+                                recentNotes.reload()
+                                return true
+                            })
+                .id(note.id)
+                // A link to another note inside this one opens it here.
+                .environment(\.openURL, OpenURLAction { url in
+                    guard let target = StudioNoteLink.resolve(url, in: recentNotes.notesByURLPath) else {
+                        return .systemAction
+                    }
+                    panels.open(target)
+                    return .handled
+                })
+        } else {
+            ContentUnavailableView {
+                Label("Заметка не выбрана", systemImage: StudioPanel.note.systemImage)
+            } description: {
+                Text("Выберите заметку в таймлайне, в документе или в HUD.")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }
 

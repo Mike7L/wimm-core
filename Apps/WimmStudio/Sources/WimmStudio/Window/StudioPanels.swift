@@ -64,8 +64,13 @@ enum StudioPanel: String, CaseIterable, Identifiable, Sendable {
 final class StudioWindowModel {
     private(set) var visible: Set<StudioPanel>
     private(set) var widths: [StudioPanel: CGFloat]
-    /// The note shown in the note sheet (the note panel replaces it in step 2).
-    var openedNote: StudioLibraryNote?
+    /// The note shown in the note panel: the one link between the panels.
+    private(set) var selectedNote: StudioLibraryNote?
+    /// A change of note (or hiding the note panel) asked for while the note
+    /// editor is open; the panel saves the draft first, then applies it.
+    private(set) var noteRequest: NoteRequest?
+    /// The note panel has an open editor or a save in flight.
+    @ObservationIgnored private(set) var isEditingNote = false
     /// The note the timeline scrolls to; set after a yield so the same id twice still scrolls.
     private(set) var revealNoteID: UUID?
     /// A document block to scroll to; the document panel clears it once used.
@@ -107,6 +112,11 @@ final class StudioWindowModel {
 
     func setVisible(_ panel: StudioPanel, _ shown: Bool) {
         guard shown != isVisible(panel) else { return }
+        // The note panel never goes away under an open editor: the draft is saved first.
+        if panel == .note, !shown, isEditingNote {
+            noteRequest = NoteRequest(action: .hidePanel)
+            return
+        }
         if shown { visible.insert(panel) } else { visible.remove(panel) }
         defaults.set(StudioPanel.allCases.filter(visible.contains).map(\.rawValue), forKey: Self.visibleKey)
     }
@@ -132,14 +142,44 @@ final class StudioWindowModel {
         min(max(width, panel.minWidth), max(panel.minWidth, StudioPanel.maxFixedWidth))
     }
 
+    var selectedNoteID: UUID? { selectedNote?.id }
+
+    /// Every way of opening a note ends here: it becomes the selected note and
+    /// the note panel is shown. With the editor open, the switch waits for the
+    /// panel to save the draft (`noteRequest`).
     func open(_ note: StudioLibraryNote) {
         revealNoteID = nil
         Task { @MainActor in
             await Task.yield()
             revealNoteID = note.id
         }
-        openedNote = note
+        setVisible(.note, true)
+        guard note.id != selectedNote?.id else {
+            noteRequest = nil
+            selectedNote = note
+            return
+        }
+        if isEditingNote { noteRequest = NoteRequest(action: .select(note)) } else { selectedNote = note }
     }
+
+    /// Clears the note panel (after its note went to the trash).
+    func closeNote() {
+        if isEditingNote { noteRequest = NoteRequest(action: .select(nil)) } else { selectedNote = nil }
+    }
+
+    /// The note panel reports its editor; when it closes, a waiting request applies.
+    func setEditingNote(_ editing: Bool) {
+        isEditingNote = editing
+        guard !editing, let request = noteRequest else { return }
+        noteRequest = nil
+        switch request.action {
+        case .select(let note): selectedNote = note
+        case .hidePanel: setVisible(.note, false)
+        }
+    }
+
+    /// The draft could not be saved, or the user chose to keep editing.
+    func dropNoteRequest() { noteRequest = nil }
 
     /// Shows the document panel and scrolls it to `blockID`.
     func reveal(blockID: Int) {
@@ -153,4 +193,14 @@ final class StudioWindowModel {
     }
 
     func refreshPrivateMode() { privateMode = PrivateMode.isEnabled }
+
+    struct NoteRequest: Identifiable {
+        enum Action {
+            /// Nil clears the panel.
+            case select(StudioLibraryNote?)
+            case hidePanel
+        }
+        let id = UUID()
+        let action: Action
+    }
 }

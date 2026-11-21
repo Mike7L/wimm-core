@@ -4,19 +4,19 @@ import WimmDomain
 import WimmInfrastructure
 import WimmDocumentUI
 
-/// One note in three rows, each about one thing: the note (when, from where, Finder, trash),
-/// its recording, and its text (which text is shown, copy, edit).
-struct StudioNotePreview: View {
+/// The «Заметка» panel of the main window: one note in three rows, each about one thing —
+/// the note (when, from where, Finder, trash), its recording, and its text (which text is
+/// shown, copy, edit) — and, at the bottom, the document paragraph that cites it.
+/// It has no close button: the selected note changes, the panel stays.
+struct StudioNotePanel: View {
     let entry: StudioLibraryNote
-    let onSelectBlock: (() -> Void)?
+    /// Owns the selection; a change of note while the editor is open waits for the draft.
+    let panels: StudioWindowModel
+    /// The personal document, for the paragraph that cites this note.
+    var document: PersonalDocument? = nil
     var onSave: ((URL) -> Void)? = nil
-    var onClose: (() -> Void)? = nil
-    var onEditingChange: ((Bool) -> Void)? = nil
     /// Moves the note to the library trash; the button is absent without it.
     var onTrash: ((URL) async -> Bool)? = nil
-    /// The note row shares the window's title bar, so it clears the window buttons.
-    var inTitleBar = false
-    @Environment(\.dismiss) private var dismiss
     @State private var content: StudioNoteContent?
     @State private var selectedTabID = "body"
     @State private var selectedVersionID: UUID?
@@ -32,7 +32,10 @@ struct StudioNotePreview: View {
     @State private var savedDuringEdit = false
     @State private var error: String?
     @State private var isStale = false
+    @State private var citation: StudioNoteCitation?
     @State private var confirmsTrash = false
+    /// Another note was asked for while the editor holds no text.
+    @State private var confirmsEmptySave = false
     @State private var isTrashing = false
     @State private var playback = NoteAudioPlayer()
     private let history = NoteVersionStore()
@@ -78,22 +81,43 @@ struct StudioNotePreview: View {
                     }
                     .frame(maxWidth: 640, alignment: .leading)
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 28)
+                    .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 24)
+                }
+                if let citation {
+                    Divider()
+                    citationRow(citation)
                 }
             } else if let error {
                 ContentUnavailableView("Не удалось открыть заметку", systemImage: "doc.badge.ellipsis", description: Text(error))
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
-        .frame(minWidth: 540, idealWidth: 700, maxWidth: 900, minHeight: 520, idealHeight: 720)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .windowBackgroundColor))
-        .interactiveDismissDisabled(isBusy)
         .onChange(of: isEditing || isSaving) { _, busy in
-            onEditingChange?(busy)
             if !busy, isStale { Task { await load(initial: false) } }
+            // Last: with the editor closed, a waiting change of note applies and replaces this view.
+            panels.setEditingNote(busy)
+        }
+        .onChange(of: panels.noteRequest?.id) { _, id in
+            if id != nil { leaveEditorForRequest() }
         }
         .task(id: entry.id) { await load(initial: true) }
-        // The editor never loses typed text: a view torn down mid-edit still writes it.
-        .onDisappear { flushDraft() }
+        // Found off the main thread: the search reads every paragraph's sources.
+        .onChange(of: document?.text, initial: true) { _, _ in
+            let note = entry, document = document
+            Task {
+                let found = await Task.detached(priority: .utility) {
+                    document.flatMap { StudioNoteCitation.find(for: note, in: $0) }
+                }.value
+                if note.id == entry.id { citation = found }
+            }
+        }
+        // The editor never loses typed text: a view torn down mid-edit (the window closed)
+        // still writes it, and the window model stops waiting for it.
+        .onDisappear {
+            flushDraft()
+            if isEditing || isSaving { panels.setEditingNote(false) }
+        }
         // A transcript that lands while the note is open (the local run after a
         // recording) must show up without reopening it.
         .onReceive(NotificationCenter.default.publisher(for: .studioNoteChanged)) { note in
@@ -105,9 +129,15 @@ struct StudioNotePreview: View {
             Button("В корзину", role: .destructive) { trash() }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text(onSelectBlock == nil
+            Text(citation == nil
                  ? "Файлы заметки останутся в корзине библиотеки. На других устройствах заметка тоже уйдёт в корзину."
                  : "На эту заметку ссылается документ. Её файлы останутся в корзине библиотеки, на других устройствах она тоже уйдёт в корзину.")
+        }
+        .confirmationDialog("Сохранить заметку пустой?", isPresented: $confirmsEmptySave) {
+            Button("Сохранить пустой", role: .destructive) { finishEditing() }
+            Button("Продолжить правку", role: .cancel) { panels.dropNoteRequest() }
+        } message: {
+            Text("В редакторе нет текста. Прежний текст останется в истории заметки.")
         }
     }
 
@@ -120,9 +150,6 @@ struct StudioNotePreview: View {
                 Text("· \(origin)").foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            if let onSelectBlock {
-                Button("К абзацу документа") { close(); onSelectBlock() }.disabled(isBusy)
-            }
             Button { NSWorkspace.shared.activateFileViewerSelecting([entry.fileURL]) } label: {
                 Image(systemName: "folder")
             }
@@ -132,19 +159,37 @@ struct StudioNotePreview: View {
                     .buttonStyle(.borderless).help("В корзину").accessibilityLabel("В корзину")
                     .disabled(isBusy)
             }
-            if !inTitleBar {
-                Button("Закрыть") { close() }.keyboardShortcut(.cancelAction).disabled(isBusy)
-            }
         }
         .font(.callout).controlSize(.small)
-        .padding(.leading, inTitleBar ? 78 : 16).padding(.trailing, 14)
-        .frame(height: inTitleBar ? 28 : 40)
-        .background {
-            // The window's own close button is the only one there; Escape still closes.
-            if inTitleBar {
-                Button("") { close() }.keyboardShortcut(.cancelAction).disabled(isBusy).hidden()
+        .padding(.leading, 16).padding(.trailing, 14)
+        .frame(height: 40)
+    }
+
+    // MARK: In the document
+
+    /// The citing paragraph; a click scrolls the document panel to it.
+    private func citationRow(_ citation: StudioNoteCitation) -> some View {
+        Button { panels.reveal(blockID: citation.blockID) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("В документе").fontWeight(.semibold)
+                    if let heading = citation.heading {
+                        Text("· \(heading)").foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.right.circle").foregroundStyle(.secondary)
+                }
+                .font(.caption)
+                Text(citation.excerpt).font(.callout).lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
+        .help("Показать абзац в документе")
     }
 
     private func trash() {
@@ -152,7 +197,7 @@ struct StudioNotePreview: View {
         isTrashing = true; error = nil
         playback.stop()
         Task {
-            if await onTrash(entry.fileURL) { close() }
+            if await onTrash(entry.fileURL) { panels.closeNote() }
             else { error = "Не удалось переместить заметку в корзину." }
             isTrashing = false
         }
@@ -291,10 +336,6 @@ struct StudioNotePreview: View {
         if loaded == nil { error = "Файл заметки недоступен." }
     }
 
-    private func close() {
-        if let onClose { onClose() } else { dismiss() }
-    }
-
     // MARK: Content
 
     @ViewBuilder
@@ -419,11 +460,28 @@ struct StudioNotePreview: View {
         Task {
             let outcome = await persist(text)
             isSaving = false
-            guard outcome != .failed else { return }
+            // A failed save keeps the editor open, and the note asked for meanwhile is not opened.
+            guard outcome != .failed else { panels.dropNoteRequest(); return }
             isEditing = false
             saveStatus = .idle
             // The edit gives the note a text of its own, next to the transcript it came from.
             if outcome == .saved || savedDuringEdit { await load(initial: false, select: "body") }
+        }
+    }
+
+    /// Another note (or hiding the panel) was asked for: the editor closes the way «Готово»
+    /// closes it, and the window model applies the request once it has. An empty editor asks.
+    private func leaveEditorForRequest() {
+        guard isEditing, !isSaving else {
+            // Not editing: apply now. A save in flight applies it when it ends.
+            if !isSaving { panels.setEditingNote(false) }
+            return
+        }
+        let blank = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if blank, let content, !content.bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            confirmsEmptySave = true
+        } else {
+            finishEditing()
         }
     }
 
@@ -460,6 +518,37 @@ struct StudioNotePreview: View {
         }
         saveChain = task
         return await task.value
+    }
+}
+
+/// The document paragraph that cites a note, for the bottom of the note panel.
+struct StudioNoteCitation: Equatable {
+    let blockID: Int
+    /// The nearest heading above the paragraph.
+    let heading: String?
+    /// The paragraph as plain reading text, without source markers.
+    let excerpt: String
+
+    static func find(for note: StudioLibraryNote, in document: PersonalDocument) -> StudioNoteCitation? {
+        guard let block = StudioTimeline.citingBlock(for: note, in: document) else { return nil }
+        let heading = document.blocks[..<min(block.id, document.blocks.count)].last { block in
+            if case .heading = block.kind { return true }
+            return false
+        }
+        return StudioNoteCitation(blockID: block.id,
+                                  heading: heading.map { plain(document.displayMarkdown(for: $0)) },
+                                  excerpt: plain(document.displayMarkdown(for: block)))
+    }
+
+    /// Source markers are already gone (`displayMarkdown`); this drops heading and bold
+    /// marks and folds the lines into one.
+    static func plain(_ markdown: String) -> String {
+        var text = markdown
+        for pattern in ["(?m)^#+\\s*", "\\*\\*|__"] {
+            text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        }
+        return text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
