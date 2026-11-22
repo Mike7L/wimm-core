@@ -376,4 +376,74 @@ final class AttachmentSplitMigrationTests: XCTestCase {
     func testApplyWithoutBackupIsRefused() {
         XCTAssertThrowsError(try AttachmentSplitMigration.run(.init(apply: true, library: library)))
     }
+
+    /// The phone sends an already split parent back with its `attachments`; the old
+    /// files were archived since. Sync's split finds the existing notes by their id.
+    func testSyncedParentResumesItsNotesAfterTheOldFilesWent() throws {
+        let parent = try makeEvernoteParent()
+        let original = try readJSON(parent.sidecar)
+        _ = try run(apply: true)
+        let notes = try fm.contentsOfDirectory(atPath: recordings.path).sorted()
+        try fm.removeItem(at: library.appendingPathComponent("Attachments"))
+        try writeJSON(original, to: parent.sidecar)
+
+        let result = try XCTUnwrap(AttachmentSplitMigration.splitSyncedParent(sidecar: parent.sidecar, library: library))
+
+        XCTAssertEqual(result.items.prefix(2).map(\.action), ["resume", "resume"])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: recordings.path).sorted(), notes)
+        let left = try XCTUnwrap(try readJSON(parent.sidecar)["attachments"] as? [[String: Any]])
+        XCTAssertEqual(left.compactMap { $0["id"] as? String }, [missingID, zipID, outsideID])
+    }
+
+    /// A split-off note deleted since (an exact duplicate in `Trash/`) is not split
+    /// again: the entry goes, in a library run and after a sync install alike.
+    func testEntryWhoseNoteWasTrashedGoes() throws {
+        let parent = try makeEvernoteParent()
+        let original = try readJSON(parent.sidecar)
+        _ = try run(apply: true)
+        let trash = library.appendingPathComponent("Trash", isDirectory: true)
+        try fm.createDirectory(at: trash, withIntermediateDirectories: true)
+        let image = try XCTUnwrap(try fm.contentsOfDirectory(atPath: recordings.path)
+            .first { $0.hasSuffix(".jpg") })
+        let imageURL = recordings.appendingPathComponent(image)
+        for url in [imageURL, FileStore.metadataURL(forRecordingURL: imageURL)] {
+            try fm.moveItem(at: url, to: trash.appendingPathComponent(url.lastPathComponent))
+        }
+        try writeJSON(original, to: parent.sidecar)
+
+        let synced = try XCTUnwrap(AttachmentSplitMigration.splitSyncedParent(sidecar: parent.sidecar, library: library))
+        XCTAssertEqual(synced.items.prefix(2).map(\.action), ["trashed", "resume"])
+
+        try writeJSON(original, to: parent.sidecar)
+        let report = try run(apply: true)
+        XCTAssertEqual(report.parents.first?.items.prefix(2).map(\.action), ["trashed", "resume"])
+        XCTAssertFalse(fm.fileExists(atPath: imageURL.path))
+        let left = try XCTUnwrap(try readJSON(parent.sidecar)["attachments"] as? [[String: Any]])
+        XCTAssertEqual(left.count, 3)
+    }
+
+    /// On the phone the parent's old file path is another machine's and its note
+    /// arrives after the parent: the child's install settles the parent.
+    func testChildArrivingAfterItsParentSettlesTheParent() throws {
+        let parentSidecar = "Wimm_2016-05-01_10-00-00_bbbbbbbb.meta.json"
+        try write("# Note\n\n[[Wimm_x]]\n", to: recordings.appendingPathComponent("Wimm_2016-05-01_10-00-00_bbbbbbbb.txt"))
+        try writeJSON(["attachments": [["id": imageID, "type": "image",
+                                        "url": "file:///private/var/mobile/Other/photo.jpg"]]],
+                      to: recordings.appendingPathComponent(parentSidecar))
+        let identity = AttachmentSplitMigration.childIdentity(parentSidecar: parentSidecar, attachmentID: imageID,
+                                                              target: recordings.appendingPathComponent("Wimm_probe"))
+        let child = recordings.appendingPathComponent(
+            RecordingIdentity(id: identity.id, createdAt: Date(timeIntervalSince1970: 1_462_096_801)).fileName(extension: "jpg"))
+        try write("jpeg", to: child)
+        let childSidecar = FileStore.metadataURL(forRecordingURL: child)
+        try writeJSON([AttachmentSplitMigration.splitFromKey: ["parentSidecar": parentSidecar, "attachmentID": imageID,
+                                                               "file": child.lastPathComponent]],
+                      to: childSidecar)
+
+        let result = try XCTUnwrap(AttachmentSplitMigration.splitParentOfSyncedChild(sidecar: childSidecar, library: library))
+
+        XCTAssertEqual(result.items.map(\.action), ["resume"])
+        XCTAssertNil(try readJSON(recordings.appendingPathComponent(parentSidecar))["attachments"])
+        XCTAssertNil(AttachmentSplitMigration.splitParentOfSyncedChild(sidecar: childSidecar, library: library))
+    }
 }

@@ -219,6 +219,7 @@ class AppState: ObservableObject, ProcessingPerformer {
     private static func splitOldAttachFiles() async {
         await Task.detached(priority: .utility) {
             let library = StoragePaths.baseDirectory()
+            splitSidecarAttachments(library: library)
             guard AttachFileSplit.hasFiles(library: library) else { return }
             let stamp = ISO8601.string(from: Date()).replacingOccurrences(of: ":", with: "-")
             let backup = library.appendingPathComponent("repair-backups/split-attach-files-\(stamp)", isDirectory: true)
@@ -229,6 +230,29 @@ class AppState: ObservableObject, ProcessingPerformer {
                 log("[AttachFileSplit] failed: \(error.localizedDescription)")
             }
         }.value
+    }
+
+    /// Sidecar `attachments` this phone still holds: sync merges keep a local
+    /// key the Mac removed, so the phone sent its unsplit copies back. Same run
+    /// as `wimm-cli notes split-attachments`; entries whose note already exists
+    /// just go. Repeats each launch until no sidecar lists an attachment.
+    private nonisolated static let sidecarSplitSettledKey = "attachmentSplitSettled"
+    private nonisolated static func splitSidecarAttachments(library: URL) {
+        guard !UserDefaults.standard.bool(forKey: sidecarSplitSettledKey) else { return }
+        let stamp = ISO8601.string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let backup = library.appendingPathComponent("repair-backups/split-attachments-\(stamp)", isDirectory: true)
+        do {
+            let report = try AttachmentSplitMigration.run(.init(apply: true, backupDirectory: backup, library: library))
+            let totals = report.totals
+            log("[AttachmentSplit] parents \(totals.parentsWithAttachments), changed \(totals.parentsToChange), failed \(totals.parentsFailed), \(totals.byAction)")
+            // Settled only when no sidecar lists anything: until then each launch logs
+            // what is left, the evidence for removing the migration code.
+            if totals.parentsWithAttachments == 0 {
+                UserDefaults.standard.set(true, forKey: sidecarSplitSettledKey)
+            }
+        } catch {
+            log("[AttachmentSplit] failed: \(error.localizedDescription)")
+        }
     }
 
     private func setupRemoteCommands() {

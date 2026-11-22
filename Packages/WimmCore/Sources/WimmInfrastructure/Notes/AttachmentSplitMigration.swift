@@ -62,7 +62,7 @@ public enum AttachmentSplitMigration {
         public var kind: String
         public var source: String
         public var target: String?
-        /// split, promote, resume, duplicate, missing, outside-library, unsupported, invalid, conflict
+        /// split, promote, resume, duplicate, trashed, missing, outside-library, unsupported, invalid, conflict
         public var action: String
         public var micro: String?
         /// transcript, ocr, none
@@ -131,6 +131,7 @@ public enum AttachmentSplitMigration {
                             backupDirectory: options.backupDirectory?.path)
         let names = try fm.contentsOfDirectory(atPath: recordings.path).sorted()
         var context = Context(library: options.library)
+        context.indexed = true
         var parents: [(URL, [String: Any])] = []
         for name in names where name.hasSuffix(".meta.json") {
             report.totals.sidecarsScanned += 1
@@ -146,6 +147,11 @@ public enum AttachmentSplitMigration {
             if let only = options.onlyParents, !only.contains(name) { continue }
             parents.append((url, json))
         }
+        for name in ((try? fm.contentsOfDirectory(atPath: context.trash.path)) ?? []) where name.hasSuffix(".meta.json") {
+            guard let data = try? Data(contentsOf: context.trash.appendingPathComponent(name)),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            context.index(trashedSidecar: name, json: json)
+        }
         if let limit = options.limit { parents = Array(parents.prefix(limit)) }
         for (url, json) in parents {
             let parent = splitParent(sidecar: url, json: json, options: options, context: &context)
@@ -155,7 +161,7 @@ public enum AttachmentSplitMigration {
         if options.apply {
             // The secretary read these texts inside the parent; without its mark they come back as new.
             let written = Set(report.parents.flatMap(\.items)
-                .filter { changingActions.contains($0.action) && $0.error == nil }
+                .filter { notesWritten.contains($0.action) && $0.error == nil }
                 .compactMap { $0.target.map { ($0 as NSString).lastPathComponent } })
             if !written.isEmpty {
                 let inherited = try SplitMarkInheritance.run(library: options.library, apply: true, only: written,
@@ -191,12 +197,25 @@ public enum AttachmentSplitMigration {
                                                    apply: true, bases: [base])
         }
         let written = Set(parent.items
-            .filter { changingActions.contains($0.action) && $0.error == nil }
+            .filter { notesWritten.contains($0.action) && $0.error == nil }
             .compactMap { $0.target.map { ($0 as NSString).lastPathComponent } })
         if !written.isEmpty {
             _ = try? SplitMarkInheritance.run(library: library, apply: true, only: written)
         }
         return parent
+    }
+
+    /// A split-off note that sync just installed settles its parent here, when
+    /// the parent still lists it (its install came first and found no child yet).
+    @discardableResult
+    public static func splitParentOfSyncedChild(sidecar: URL, library: URL = StoragePaths.baseDirectory()) -> Parent? {
+        guard let data = try? Data(contentsOf: sidecar),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let split = json[splitFromKey] as? [String: Any],
+              let name = split["parentSidecar"] as? String,
+              name.hasSuffix(".meta.json"), name == (name as NSString).lastPathComponent else { return nil }
+        return splitSyncedParent(sidecar: sidecar.deletingLastPathComponent().appendingPathComponent(name),
+                                 library: library)
     }
 
     private static func add(_ parent: Parent, to totals: inout Totals) {
@@ -221,7 +240,9 @@ public enum AttachmentSplitMigration {
         }
     }
 
-    static let changingActions: Set<String> = ["split", "promote", "resume", "duplicate"]
+    static let changingActions: Set<String> = ["split", "promote", "resume", "duplicate", "trashed"]
+    /// Actions that leave a note in `Recordings/` (a trashed one stays deleted).
+    static let notesWritten = changingActions.subtracting(["trashed"])
 
     // MARK: - Context
 
@@ -231,8 +252,59 @@ public enum AttachmentSplitMigration {
         /// "parentSidecar|attachmentID" → child file name, from `splitFrom` of notes already written.
         var children: [String: String] = [:]
         var childrenPerParent: [String: Int] = [:]
+        /// `children` holds every split note of the library (a library run). A single
+        /// parent after a sync install has no index and finds its children by their id.
+        var indexed = false
+        /// The same for split notes deleted since (in `Trash/`, e.g. an exact duplicate).
+        var trashedChildren: [String: String] = [:]
+        var trash: URL { library.appendingPathComponent("Trash", isDirectory: true) }
+        private var sidecarNames: [URL: [String]] = [:]
 
         init(library: URL) { self.library = library }
+
+        /// The media file of this attachment's own note, from the index or, without
+        /// one, from the sidecar named by its derived id (also after sync renamed it).
+        mutating func child(parentSidecar: String, attachmentID: String) -> String? {
+            if let file = children["\(parentSidecar)|\(attachmentID)"] { return file }
+            return indexed ? nil : lookUp(parentSidecar: parentSidecar, attachmentID: attachmentID, in: recordings)
+        }
+
+        /// This attachment's note was split off and then deleted: nothing to split again.
+        mutating func trashedChild(parentSidecar: String, attachmentID: String) -> String? {
+            if let file = trashedChildren["\(parentSidecar)|\(attachmentID)"] { return file }
+            return indexed ? nil : lookUp(parentSidecar: parentSidecar, attachmentID: attachmentID, in: trash)
+        }
+
+        mutating func index(trashedSidecar name: String, json: [String: Any]) {
+            guard let split = json[AttachmentSplitMigration.splitFromKey] as? [String: Any],
+                  let parent = split["parentSidecar"] as? String,
+                  let id = split["attachmentID"] as? String,
+                  let file = split["file"] as? String else { return }
+            trashedChildren["\(parent)|\(id.uppercased())"] = file
+        }
+
+        private mutating func lookUp(parentSidecar: String, attachmentID: String, in directory: URL) -> String? {
+            if sidecarNames[directory] == nil {
+                sidecarNames[directory] = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+                    .filter { $0.hasSuffix(".meta.json") }
+            }
+            let id = AttachmentSplitMigration.childIdentity(parentSidecar: parentSidecar, attachmentID: attachmentID,
+                                                            target: recordings.appendingPathComponent("Wimm_probe")).id
+            let compact = id.uuidString.replacingOccurrences(of: "-", with: "").uppercased()
+            for name in sidecarNames[directory] ?? [] {
+                let token = String(name.dropLast(".meta.json".count).split(separator: "_").last ?? "").uppercased()
+                guard token.count >= 8, compact.hasPrefix(token) else { continue }
+                guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let split = json[AttachmentSplitMigration.splitFromKey] as? [String: Any],
+                      split["parentSidecar"] as? String == parentSidecar,
+                      (split["attachmentID"] as? String)?.uppercased() == attachmentID,
+                      let file = split["file"] as? String,
+                      FileManager.default.fileExists(atPath: directory.appendingPathComponent(file).path) else { continue }
+                return file
+            }
+            return nil
+        }
 
         mutating func index(childSidecar name: String, json: [String: Any]) {
             guard let split = json[AttachmentSplitMigration.splitFromKey] as? [String: Any],
@@ -299,6 +371,26 @@ public enum AttachmentSplitMigration {
                 plans.append(Planned(item: item, entry: entry)); continue
             }
             item.kind = kind(of: resolved)
+            // Already a note of its own (split here, or on the device that sent the note):
+            // the entry only goes, wherever its old file was or is now.
+            let isPromoted = (promoted?["attachmentID"] as? String)?.uppercased() == rawID
+            if !isPromoted, let file = context.child(parentSidecar: sidecarName, attachmentID: rawID) {
+                let local = localize(resolved, library: context.library)
+                item.action = "resume"
+                item.source = local.map { relativePath($0, library: context.library) } ?? resolved.path
+                let target = context.recordings.appendingPathComponent(file)
+                item.target = relativePath(target, library: context.library)
+                var plan = Planned(item: item, entry: entry, sourceURL: local, journalPrompt: entry["journalPrompt"] as? String,
+                                   relativeSource: local.map { relativePath($0, library: context.library) })
+                plan.targetURL = target
+                if let local { seenSources[local.path] = file }
+                plans.append(plan); continue
+            }
+            if !isPromoted, let file = context.trashedChild(parentSidecar: sidecarName, attachmentID: rawID) {
+                item.action = "trashed"
+                item.target = relativePath(context.trash.appendingPathComponent(file), library: context.library)
+                plans.append(Planned(item: item, entry: entry)); continue
+            }
             guard let local = localize(resolved, library: context.library) else {
                 item.action = "outside-library"; item.source = resolved.path
                 plans.append(Planned(item: item, entry: entry)); continue
@@ -310,9 +402,6 @@ public enum AttachmentSplitMigration {
 
             if let promoted, (promoted["attachmentID"] as? String)?.uppercased() == rawID, let file = promoted["file"] as? String {
                 plan.item.action = "promote"
-                plan.targetURL = context.recordings.appendingPathComponent(file)
-            } else if let file = context.children["\(sidecarName)|\(rawID)"] {
-                plan.item.action = "resume"
                 plan.targetURL = context.recordings.appendingPathComponent(file)
             } else if let earlier = seenSources[local.path] {
                 plan.item.action = "duplicate"
@@ -357,7 +446,9 @@ public enum AttachmentSplitMigration {
         let isTextParent = parentBody != nil
         var links: [Link] = []
         for index in plans.indices where changingActions.contains(plans[index].item.action) {
-            if plans[index].item.action == "promote" {
+            if plans[index].item.action == "trashed" {
+                plans[index].item.link = "trashed"
+            } else if plans[index].item.action == "promote" {
                 plans[index].item.link = "promoted"
             } else if !isTextParent {
                 plans[index].item.link = "non-text-parent"

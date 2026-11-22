@@ -97,10 +97,16 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   `{base}_paste_…_Text.txt` is its own note. The split migration was applied to the Mac
   library on 2026-11-21 and the `attachments` read paths were removed the
   same day (user's decision, before checking the iPhone's copies). Only the
-  split migration reads the key: `notes split-attachments` and sync install,
-  which splits a sidecar that another device still sends with `attachments`
-  (`AttachmentSplitMigration.splitSyncedParent`). No other code reads or
-  writes it, so a sidecar with the key is always split, never worked around.
+  split migration reads the key: `notes split-attachments`, the iPhone app at
+  launch (until no sidecar lists anything) and sync install, which splits a
+  sidecar that another device still sends with `attachments`
+  (`AttachmentSplitMigration.splitSyncedParent`, and
+  `splitParentOfSyncedChild` when the split-off note arrives later). An entry
+  whose own note exists (`resume`) or was deleted into `Trash/` (`trashed`) is
+  dropped before any file check. No other
+  code reads or writes it, so a sidecar with the key is always split, never
+  worked around. The whole migration is deleted once both devices report
+  nothing left (checklist in `docs/One_Note_One_Media_Decision_2026-11-09.md`).
   The other old form, `{base}_Attach_*` files no sidecar names, is read only
   by `AttachFileSplit`: the same command, sync install (files another device
   still bundles as `.attachment`) and the iPhone app once at launch. An exact

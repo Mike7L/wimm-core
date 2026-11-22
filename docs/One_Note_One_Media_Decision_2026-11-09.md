@@ -24,6 +24,33 @@ note's own OCR goes through `NoteOCRStore`. If an iPhone copy still carries
 file is missing or of an unlisted type stay and show in
 `notes split-attachments`.
 
+**Sync echo found 2026-11-22.** A sync install merges key by key and keeps
+keys only the receiver has, so the iPhone kept its `attachments` when the
+Mac's split parent arrived and sent the unsplit copy back (batches of 200,
+21–22.11). On the Mac 564 parents got `attachments` and the old `noteCard`
+again, and their fingerprint change sent settled notes back to the secretary
+(a whole paid packet of them). `splitSyncedParent` could not settle them: it
+had no library index, the old files were archived, so every entry read as
+`missing`. Fix: an entry whose own note exists (index, or the sidecar named
+by its derived id) is `resume`d before any file check, wherever its old file
+was; a split-off note installed after its parent settles that parent
+(`splitParentOfSyncedChild`); the iPhone runs the library split at launch
+until no sidecar lists anything (log `[AttachmentSplit] parents N …`).
+An entry whose note was deleted since (203 exact duplicates trashed by
+`notes dedupe-exact` the same day) goes as `trashed`, never split again.
+Mac repair 2026-11-22: 2578 `resume` + 203 `trashed`, 0 parents left.
+
+**Removal (the end of the transition).** When both hold: the Mac
+`wimm-cli notes split-attachments` dry run reports 0 parents and 0
+`_Attach_` files, and the iPhone logs `[AttachmentSplit] parents 0` and no
+`[AttachFileSplit]` work — delete `AttachmentSplitMigration`,
+`AttachFileSplit`, `SplitMarkInheritance`, `notes split-attachments`,
+`notes inherit-split-marks`, the two sync install calls, the iPhone launch
+split, the `.attachment` bundle role, `LostMediaToText`'s `_Attach_` skip,
+the unused `reader.attachment_card`/`note_view.attachments` strings, and the
+AGENTS.md paragraph. Then a sidecar with `attachments` is simply an unknown
+key nobody reads.
+
 **`Attachments/` retired 2026-11-21** (user's decision). The folder held 305
 files no note pointed to: 112 per-recording transcript sidecars (their text
 was already in the split notes), 173 originals of converted files (their

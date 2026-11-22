@@ -633,6 +633,11 @@ public actor CloudRecordingSyncService {
             sidecar: FileStore.metadataURL(forRecordingURL: primaryURL),
             library: directory.deletingLastPathComponent()
         )
+        // A split-off note arriving after its unsplit parent settles that parent.
+        AttachmentSplitMigration.splitParentOfSyncedChild(
+            sidecar: FileStore.metadataURL(forRecordingURL: primaryURL),
+            library: directory.deletingLastPathComponent()
+        )
         // The other old form: files the other device bundled as the note's
         // attachments. Each becomes a note of its own here (or goes, as a
         // byte-identical copy of a file the note keeps).
