@@ -76,6 +76,9 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   the document into it, and the queries made are saved in the reply log
   (`### web_search`). Do not add a search path that sends note or document
   text, and keep it behind `LLMTransport` (private mode refuses).
+  A request to write into the document is not refused and not acted on: the
+  spoken note that carries it reaches the secretary as it is, so she only says
+  it will be entered at the next pass. No note-writing tool for her.
 - Alyona's panel (`VikPanel`) also takes a typed question
   (`VikAssistant.ask(text:)`): same private-mode refusal; the model gets only
   the typed text (no current note, no feed or past replies); it never closes,

@@ -430,6 +430,24 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertFalse(h.calls[1].tools.contains { VikAction(rawValue: $0) != nil })
     }
 
+    /// A request to write into the document needs no second note: the spoken note that
+    /// carries it is saved by capture and reaches the secretary as it is. Alyona only says so.
+    func testDocumentRequestIsAnsweredFromTheSavedNoteWithoutAnyWriteTool() async throws {
+        XCTAssertTrue(VikAssistant.prompt.contains("# Просьба записать в документ"))
+        XCTAssertTrue(VikAssistant.prompt.contains("попадёт к секретарю как есть"))
+        let h = VikHarness(document: "# Документ\n\n## Машина\n\nПусто.")
+        defer { h.assistant.shutdown() }
+        h.send("Эй Алёна добавь в раздел про машину документы на машину")
+        await waitUntil { h.calls.count == 1 }
+        XCTAssertEqual(h.calls[0].note, "Эй Алёна добавь в раздел про машину документы на машину")
+        // Reads and the three approved actions only: nothing that writes a note or the document.
+        let allowed: Set<String> = ["previous_note", "notes_last_hour", "search_notes", "read_note", "document_outline",
+                                    "document_find", "document_section", "document_blocks", "my_recent_replies",
+                                    "secretary_questions"]
+        XCTAssertEqual(Set(h.calls[0].tools), allowed.union(VikAction.allCases.map(\.rawValue)))
+        XCTAssertEqual(h.capture.stops, 1) // The note with the request is closed and saved before she answers.
+    }
+
     func testSecretaryDeclineAnswersWithoutModel() async {
         let h = VikHarness()
         defer { h.assistant.shutdown() }
