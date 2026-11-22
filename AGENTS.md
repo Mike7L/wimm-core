@@ -69,6 +69,13 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   draft (one per exchange), `finish_recording` leaves the microphone off. No
   other action tool, no file edits, no command execution; a typed question
   gets none of them.
+  Web search (same decision): her Gemini request also declares Google Search
+  grounding (`GeminiChatStream.WebSearch`, one request, no second model call;
+  billed per query). Only the model's own wording of a general question may
+  leave in a query: the prompt forbids putting anything read from notes or
+  the document into it, and the queries made are saved in the reply log
+  (`### web_search`). Do not add a search path that sends note or document
+  text, and keep it behind `LLMTransport` (private mode refuses).
 - Alyona's panel (`VikPanel`) also takes a typed question
   (`VikAssistant.ask(text:)`): same private-mode refusal; the model gets only
   the typed text (no current note, no feed or past replies); it never closes,

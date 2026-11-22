@@ -33,6 +33,30 @@ public struct GeminiChatStream: Sendable {
         }
     }
 
+    /// Google Search grounding beside the caller's function tools, in the same
+    /// request (Gemini 3+, preview: `toolConfig.includeServerSideToolInvocations`).
+    /// The search runs on Google's side and is billed per query the model makes;
+    /// the query is written by the model, so the caller only learns it afterwards.
+    public struct WebSearch: Sendable {
+        /// The queries one model response searched for (for the caller's record).
+        public let onQueries: @Sendable ([String]) async -> Void
+
+        public init(onQueries: @escaping @Sendable ([String]) async -> Void = { _ in }) {
+            self.onQueries = onQueries
+        }
+    }
+
+    /// Models that answered 400 to a request with the search tool: asked without it
+    /// from then on (in-memory, like `accepted`).
+    private static let searchRefused = OSAllocatedUnfairLock(initialState: Set<String>())
+
+    /// The queries of the server-side search calls among a response's parts.
+    static func searchQueries(in parts: [[String: Any]]) -> [String] {
+        parts.compactMap { $0["toolCall"] as? [String: Any] }
+            .filter { ($0["toolType"] as? String ?? "").hasPrefix("GOOGLE_SEARCH") }
+            .flatMap { ($0["args"] as? [String: Any])?["queries"] as? [String] ?? [] }
+    }
+
     public let model: String
     private let operation: LLMOperation
     private let origin: String
@@ -51,13 +75,14 @@ public struct GeminiChatStream: Sendable {
     /// `thinking` nil asks for the least thinking the model accepts.
     public func stream(
         system: String, messages: [Message], temperature: Double? = nil, timeout: TimeInterval = 90,
-        thinking: Thinking? = nil, tools: [Tool] = []
+        thinking: Thinking? = nil, tools: [Tool] = [], webSearch: WebSearch? = nil
     ) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     try await run(system: system, messages: messages, temperature: temperature,
-                                  timeout: timeout, thinking: thinking ?? Self.acceptedThinking(model), tools: tools) {
+                                  timeout: timeout, thinking: thinking ?? Self.acceptedThinking(model), tools: tools,
+                                  webSearch: webSearch) {
                         continuation.yield($0)
                     }
                     continuation.finish()
@@ -120,7 +145,7 @@ public struct GeminiChatStream: Sendable {
 
     private func run(
         system: String, messages: [Message], temperature: Double?, timeout: TimeInterval,
-        thinking: Thinking, tools: [Tool], yield: (String) -> Void
+        thinking: Thinking, tools: [Tool], webSearch: WebSearch? = nil, yield: (String) -> Void
     ) async throws {
         var contents: [[String: Any]] = messages.map { ["role": $0.role.rawValue, "parts": [["text": $0.text]]] }
         let lastUser = messages.last(where: { $0.role == .user })?.text ?? ""
@@ -137,11 +162,16 @@ public struct GeminiChatStream: Sendable {
             let final = step == Self.maxRounds - 1 || calls >= Self.maxCalls
             let result = try await round(system: system, contents: contents, lastUser: lastUser,
                                          temperature: temperature, timeout: remaining,
-                                         thinking: nextThinking, tools: tools, allowCalls: !final, yield: yield)
+                                         thinking: nextThinking, tools: tools, allowCalls: !final,
+                                         webSearch: webSearch != nil, yield: yield)
             // Keep both the caller's explicit level and any provider fallback
             // for the entire exchange, including every tool continuation.
             nextThinking = result.thinking
             let parts = result.parts
+            if let webSearch {
+                let queries = Self.searchQueries(in: parts)
+                if !queries.isEmpty { await webSearch.onQueries(queries) }
+            }
             let requested = parts.compactMap { $0["functionCall"] as? [String: Any] }
             guard !requested.isEmpty else { return }
             guard !tools.isEmpty else {
@@ -194,8 +224,9 @@ public struct GeminiChatStream: Sendable {
 
     private func round(
         system: String, contents: [[String: Any]], lastUser: String, temperature: Double?, timeout: TimeInterval,
-        thinking: Thinking, tools: [Tool], allowCalls: Bool = true, yield: (String) -> Void
+        thinking: Thinking, tools: [Tool], allowCalls: Bool = true, webSearch: Bool = false, yield: (String) -> Void
     ) async throws -> RoundResult {
+        let searching = webSearch && !Self.searchRefused.withLock { $0.contains(model) }
         var request = try await transport.makeGeminiRequest(model: model, timeout: timeout, endpoint: "streamGenerateContent")
         if var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false) {
             components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "alt", value: "sse")]
@@ -209,14 +240,25 @@ public struct GeminiChatStream: Sendable {
             "contents": contents,
             "generationConfig": generation,
         ]
+        var declared: [[String: Any]] = []
+        var toolConfig: [String: Any] = [:]
+        if searching {
+            // Declared in every round of the exchange: the history may hold its toolCall parts.
+            declared.append(["googleSearch": [String: Any]()])
+            toolConfig["includeServerSideToolInvocations"] = true
+        }
         if !tools.isEmpty {
-            body["tools"] = [["functionDeclarations": try tools.map { tool in
+            declared.append(["functionDeclarations": try tools.map { tool in
                 ["name": tool.name, "description": tool.description,
                  "parameters": try JSONSerialization.jsonObject(with: Data(tool.parametersJSON.utf8))] as [String: Any]
-            }]]
+            }])
             // The history holds function calls, so the declarations stay; NONE forbids new ones.
-            if !allowCalls { body["toolConfig"] = ["functionCallingConfig": ["mode": "NONE"]] }
+            // Beside a server-side tool the API accepts VALIDATED, not the default AUTO.
+            if !allowCalls { toolConfig["functionCallingConfig"] = ["mode": "NONE"] }
+            else if searching { toolConfig["functionCallingConfig"] = ["mode": "VALIDATED"] }
         }
+        if !declared.isEmpty { body["tools"] = declared }
+        if !toolConfig.isEmpty { body["toolConfig"] = toolConfig }
         try Task.checkCancellation()
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let loggedUser = tools.isEmpty ? lastUser : String(decoding: try JSONSerialization.data(withJSONObject: contents), as: UTF8.self)
@@ -239,7 +281,19 @@ public struct GeminiChatStream: Sendable {
                                                  response: nil, error: "HTTP 400 (\(thinking) not accepted)", isStreaming: true, correlationId: cid)
                     if thinking.isLeast { Self.accepted.withLock { $0[model] = fallback } }
                     return try await round(system: system, contents: contents, lastUser: lastUser, temperature: temperature,
-                                           timeout: timeout, thinking: fallback, tools: tools, yield: yield)
+                                           timeout: timeout, thinking: fallback, tools: tools, allowCalls: allowCalls,
+                                           webSearch: webSearch, yield: yield)
+                }
+                if searching, http.statusCode == 400 {
+                    // The combination is a preview: a model that refuses it still answers without search.
+                    LLMLogger.shared.logResponse(model: model, provider: "gemini", origin: origin,
+                                                 attributes: ["operation": operation.rawValue], system: system, user: loggedUser,
+                                                 response: nil, error: "HTTP 400 (web search not accepted): \(body.prefix(300))",
+                                                 isStreaming: true, correlationId: cid)
+                    Self.searchRefused.withLock { _ = $0.insert(model) }
+                    return try await round(system: system, contents: contents, lastUser: lastUser, temperature: temperature,
+                                           timeout: timeout, thinking: thinking, tools: tools, allowCalls: allowCalls,
+                                           webSearch: false, yield: yield)
                 }
                 throw NSError(domain: ErrorDomain.badStatus, code: http.statusCode,
                               userInfo: [NSLocalizedDescriptionKey: "Gemini HTTP \(http.statusCode): \(body.prefix(400))"])
@@ -273,6 +327,9 @@ public struct GeminiChatStream: Sendable {
         var attributes = ["tool_calls": String(parts.filter { $0["functionCall"] != nil }.count), "operation": operation.rawValue, "thinking": "\(thinking)",
                           "total_ms": String(Int(Date().timeIntervalSince(started) * 1000))]
         // Time to the first text is what a listener waits for.
+        // Billed per query on top of tokens; not a token counter.
+        let searched = Self.searchQueries(in: parts).count
+        if searched > 0 { attributes["web_search_queries"] = String(searched) }
         if let firstPiece { attributes["first_text_ms"] = String(Int(firstPiece.timeIntervalSince(started) * 1000)) }
         if let usage { attributes.merge(usage.logAttributes) { _, new in new } }
         LLMLogger.shared.logResponse(model: model, provider: "gemini", origin: origin, attributes: attributes,

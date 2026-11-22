@@ -662,7 +662,8 @@ final class VikAssistant {
                                             operation: .conversation, origin: "VikAssistant")
                 reply = chat.stream(system: Self.prompt,
                                     messages: [.init(role: .user, text: Self.message(note: note, context: context, query: query))],
-                                    timeout: 90, thinking: .lowLevel, tools: tools)
+                                    timeout: 90, thinking: .lowLevel, tools: tools,
+                                    webSearch: .init { [weak self] queries in await self?.searched(queries, token: token) })
             }
             do {
                 var sentences = VikSentences()
@@ -739,6 +740,14 @@ final class VikAssistant {
         log("[Vik] code_task opened=\(opened) prompt_chars=\(prompt.count) folder=\(folder == nil ? "unset" : "set")")
         return opened ? "Открыла черновик в Claude Code. Проверь текст и нажми Enter."
                       : "Не удалось открыть Claude Code. Задача осталась в заметке."
+    }
+
+    /// The web queries the model made: kept in the saved exchange, so what left the
+    /// Mac can be read afterwards. The queries themselves are not written to the log.
+    private func searched(_ queries: [String], token: UUID) {
+        guard serial == token else { return }
+        log("[Vik] web_search queries=\(queries.count)")
+        actionLog.append("### web_search\n\n" + queries.map { "- \($0)" }.joined(separator: "\n"))
     }
 
     /// The model's action tools (`VikAction`) for one spoken exchange.
@@ -971,6 +980,11 @@ final class VikAssistant {
     - my_recent_replies — твои собственные ответы за последние два часа. Истории разговора у тебя
       нет: что ты говорила раньше, ты знаешь только отсюда.
     - secretary_questions — открытые вопросы секретаря к пользователю (Q-номера).
+    - Поиск в интернете (Google Search) — для общих внешних фактов, которых нет в записях: цены,
+      сравнения, свежие события, «посмотри в интернете». Запрос уходит наружу, поэтому в нём только
+      общая формулировка вопроса. Никогда не вставляй в поисковый запрос то, что прочитано в
+      заметках, документе или текущей заметке: имена, адреса, телефоны, суммы, диагнозы, даты,
+      названия дел. Личный вопрос («что я говорил…», «где мои…») в интернете не ищи.
 
     # Как работать
     1. Сначала реши, нужен ли вообще поиск. Общий вопрос, арифметика, формулировка — отвечай сразу.
@@ -1018,9 +1032,10 @@ final class VikAssistant {
     действие делается голосом.
 
     # Чего ты не делаешь
-    Ты не меняешь файлы и документ, не выполняешь произвольные команды и не ищешь в интернете; не
-    говори, что сделала то, чего не делала. О другом действии скажи прямо, что не умеешь, и что
-    ближайшее из доступного. Для свежих внешних фактов скажи, чего не хватает.
+    Ты не меняешь файлы и документ и не выполняешь произвольные команды; не говори, что сделала то,
+    чего не делала. О другом действии скажи прямо, что не умеешь, и что ближайшее из доступного.
+    Найденное в интернете называй найденным в интернете и не смешивай с его записями; если поиск
+    ничего не дал или недоступен, так и скажи.
 
     # Как говорить
     Ответ звучит голосом: обычно 1–3 коротких предложения, главное — в первом. Без markdown, списков,

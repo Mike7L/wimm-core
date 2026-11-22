@@ -81,7 +81,84 @@ final class VikAgentLoopTests: XCTestCase {
     }
 }
 
+extension VikAgentLoopTests {
+    /// Search and function tools in one request; the server-side search parts go back verbatim.
+    func testWebSearchSharesTheRequestWithFunctionToolsAndReportsItsQueries() async throws {
+        let source = StoragePaths.baseDirectory().appendingPathComponent("Wimm_2026-11-06_19-00-00_CURRENT.aac")
+        let tools = VikContextTools(document: "", source: source, isAllowed: { true }, files: { [] })
+        let step = OSAllocatedUnfairLock(initialState: 0)
+        let searchParts: [[String: Any]] = [
+            ["toolCall": ["toolType": "GOOGLE_SEARCH_WEB", "args": ["queries": ["spotify web player vs desktop app battery"]], "id": "t1"],
+             "thoughtSignature": "sig-1"],
+            ["toolResponse": ["toolType": "GOOGLE_SEARCH_WEB", "response": ["search_suggestions": "x"], "id": "t1"],
+             "thoughtSignature": "sig-2"],
+        ]
+        ScriptedGemini.handler = { request in
+            let body = try ScriptedGemini.body(request)
+            let declared = try XCTUnwrap(body["tools"] as? [[String: Any]])
+            XCTAssertNotNil(declared.first?["googleSearch"])
+            XCTAssertNotNil(declared.last?["functionDeclarations"])
+            let config = try XCTUnwrap(body["toolConfig"] as? [String: Any])
+            XCTAssertEqual(config["includeServerSideToolInvocations"] as? Bool, true)
+            XCTAssertEqual((config["functionCallingConfig"] as? [String: String])?["mode"], "VALIDATED")
+            if step.withLock({ $0 += 1; return $0 }) == 1 {
+                return try ScriptedGemini.sse(searchParts + [["functionCall": ["name": "my_recent_replies", "args": [:], "id": "f1"]]])
+            }
+            let contents = try XCTUnwrap(body["contents"] as? [[String: Any]])
+            let echoed = try XCTUnwrap(contents[1]["parts"] as? [[String: Any]])
+            XCTAssertEqual(echoed.first?["thoughtSignature"] as? String, "sig-1")
+            XCTAssertNotNil(echoed[1]["toolResponse"])
+            return try ScriptedGemini.sse([["text": "В интернете пишут, что приложение экономичнее."]])
+        }
+        let queries = OSAllocatedUnfairLock(initialState: [String]())
+        let chat = GeminiChatStream(model: "gemini-3.8-flash-search-ok", operation: .conversation, origin: "VikAgentLoopTests",
+                                    transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
+        var answer = ""
+        for try await piece in chat.stream(system: VikAssistant.prompt, messages: [.init(role: .user, text: "что экономичнее?")],
+                                           thinking: .lowLevel, tools: tools.tools,
+                                           webSearch: .init { found in queries.withLock { $0 += found } }) { answer += piece }
+        XCTAssertEqual(answer, "В интернете пишут, что приложение экономичнее.")
+        XCTAssertEqual(queries.withLock { $0 }, ["spotify web player vs desktop app battery"])
+        XCTAssertTrue(VikAssistant.prompt.contains("Никогда не вставляй в поисковый запрос"))
+    }
+
+    /// A model that refuses the preview combination still answers, without search, and is not asked again.
+    func testRefusedWebSearchFallsBackToTheSameRequestWithoutIt() async throws {
+        let seen = OSAllocatedUnfairLock(initialState: [Bool]())
+        ScriptedGemini.handler = { request in
+            let body = try ScriptedGemini.body(request)
+            let searching = (body["tools"] as? [[String: Any]])?.contains { $0["googleSearch"] != nil } ?? false
+            seen.withLock { $0.append(searching) }
+            if searching { throw ScriptedGemini.Refusal() }
+            XCTAssertNil(body["toolConfig"])
+            return try ScriptedGemini.sse([["text": "Отвечаю без поиска."]])
+        }
+        let chat = GeminiChatStream(model: "gemini-3.8-flash-search-refused", operation: .conversation, origin: "VikAgentLoopTests",
+                                    transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
+        for _ in 0..<2 {
+            var answer = ""
+            for try await piece in chat.stream(system: "s", messages: [.init(role: .user, text: "q")], thinking: .lowLevel,
+                                               webSearch: .init()) { answer += piece }
+            XCTAssertEqual(answer, "Отвечаю без поиска.")
+        }
+        XCTAssertEqual(seen.withLock { $0 }, [true, false, false])
+    }
+
+    func testWebSearchIsRefusedInPrivateModeBeforeAnyRequest() async {
+        setenv("WIMM_PRIVATE_MODE", "1", 1)
+        ScriptedGemini.handler = { _ in XCTFail("No request in private mode"); throw ScriptedGemini.Refusal() }
+        let chat = GeminiChatStream(model: "gemini-3.8-flash", operation: .conversation, origin: "VikAgentLoopTests",
+                                    transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
+        do {
+            for try await _ in chat.stream(system: "s", messages: [.init(role: .user, text: "q")], webSearch: .init()) {}
+            XCTFail("Private mode must refuse")
+        } catch { XCTAssertTrue(PrivateMode.isRefusal(error), "\(error)") }
+    }
+}
+
 private final class ScriptedGemini: URLProtocol {
+    /// Thrown by a handler to answer HTTP 400.
+    struct Refusal: Error {}
     private static let state = OSAllocatedUnfairLock<(@Sendable (URLRequest) throws -> Data)?>(initialState: nil)
     static var handler: (@Sendable (URLRequest) throws -> Data)? {
         get { state.withLock { $0 } }
@@ -96,6 +173,11 @@ private final class ScriptedGemini: URLProtocol {
                                                         headerFields: ["Content-Type": "text/event-stream"]))
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data); client?.urlProtocolDidFinishLoading(self)
+        } catch is Refusal {
+            let response = HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data("{\"error\":{\"message\":\"Tool combination is not supported\"}}".utf8))
+            client?.urlProtocolDidFinishLoading(self)
         } catch { client?.urlProtocol(self, didFailWithError: error) }
     }
     override func stopLoading() {}
