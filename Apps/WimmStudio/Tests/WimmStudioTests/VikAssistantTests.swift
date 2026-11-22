@@ -815,6 +815,23 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertTrue(message.contains("<typed>") && message.contains("<question>\nгде ключи?\n</question>"))
     }
 
+    func testTypingReadsAheadOnlyBrieflyAndNeverAsksTheModel() async {
+        let now = Date()
+        XCTAssertTrue(VikAssistant.typedPrefetchIsFresh(made: now.addingTimeInterval(-59), now: now))
+        XCTAssertFalse(VikAssistant.typedPrefetchIsFresh(made: now.addingTimeInterval(-61), now: now))
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.assistant.typingStarted()
+        h.privateMode = true
+        h.assistant.typingStarted()
+        h.privateMode = false
+        XCTAssertEqual(h.assistant.phase, .idle)
+        XCTAssertEqual(h.calls.count, 0) // Typing alone never reaches the model.
+        XCTAssertTrue(h.assistant.ask(text: "что вчера?"))
+        await waitUntil { h.calls.count == 1 }
+        XCTAssertTrue(h.capture.isRecording)
+    }
+
     func testTypedQuestionIsRefusedInPrivateMode() async {
         let h = VikHarness()
         defer { h.assistant.shutdown() }

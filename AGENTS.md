@@ -82,7 +82,8 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   sends or reopens capture, and commands (secretary, code task) stay spoken or
   on buttons. Its reply is spoken only while `userIsQuiet` (otherwise text
   only) and is saved in `VikReplyLog` with `Источник: текст`. The panel's feed
-  only displays today's `VikReplyLog` files.
+  only displays today's `VikReplyLog` files. Typing may start the question's
+  own local reads early (`typingStarted`, kept 60 s); it never calls a model.
 - Alyona never interrupts the user on her own: unprompted speech waits for a
   pause (`VikAssistant.userIsQuiet`: mic off, or headphones with ≥ 5 s quiet;
   never while recording without headphones). An emergency exception needs a

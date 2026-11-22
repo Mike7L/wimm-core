@@ -181,6 +181,7 @@ struct VikPanel: View {
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(1...5)
                 .focused($fieldFocused)
+                .onChange(of: draft) { _, text in if !text.isEmpty { vik.typingStarted() } }
                 .onSubmit(send)
             Button(action: send) { Image(systemName: "paperplane.fill") }
                 .buttonStyle(.borderless)

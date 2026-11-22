@@ -370,7 +370,9 @@ final class VikAssistant {
         guard enabled, !query.isEmpty, phase != .listening, !isResponding || isTextExchange else { return false }
         if isResponding { cancel(reason: "new_text") }
         invalidate()
-        dropPrefetch()
+        // The reads started while typing are kept for this question (`typingStarted`).
+        if prefetch?.typed != true { dropPrefetch() }
+        if stream == nil { library?.prewarm() }
         isTextExchange = true
         sourceFile = nil
         request = query; answer = ""; errorMessage = nil; savedReply = nil
@@ -381,6 +383,26 @@ final class VikAssistant {
         guard query.utf8.count <= 64_000 else { fail("Вопрос слишком длинный для одного запроса."); return true }
         runReply(note: nil)
         return true
+    }
+
+    /// The first keystroke of a typed question: the same local reads the question will
+    /// need (outline, the hour's notes) and the library load start now instead of at
+    /// Enter, where they cost 2.4–2.8 s and 1.6–3.2 s of silence (2026-11-22). No
+    /// model call; nothing is read that the question itself would not read.
+    func typingStarted() {
+        guard enabled, stream == nil, !isPrivate(), phase == .idle || phase == .failed else { return }
+        let source = capture.recordingURL ?? Self.typedSource
+        if let prefetch, prefetch.typed, prefetch.file == source,
+           Self.typedPrefetchIsFresh(made: prefetch.made) { return }
+        startPrefetch(file: source, typed: true)
+        library?.prewarm()
+    }
+
+    /// A typed question's early reads are frozen when typing began: older than this
+    /// they could miss a note recorded meanwhile, so the question reads again.
+    nonisolated static let typedPrefetchLifetime: TimeInterval = 60
+    nonisolated static func typedPrefetchIsFresh(made: Date, now: Date = Date()) -> Bool {
+        now.timeIntervalSince(made) <= typedPrefetchLifetime
     }
 
     /// Where a typed question stands when nothing is recording: no file, so the
@@ -630,7 +652,10 @@ final class VikAssistant {
             guard let source = self.sourceFile ?? (note == nil ? self.capture.recordingURL ?? Self.typedSource : nil)
             else { return }
             // The reads started at the address are reused when they cover this note and document.
-            let early = self.prefetch.flatMap { $0.file == source && $0.document == doc ? $0 : nil }
+            let early = self.prefetch.flatMap {
+                $0.file == source && $0.document == doc && $0.typed == (note == nil) &&
+                    (!$0.typed || Self.typedPrefetchIsFresh(made: $0.made)) ? $0 : nil
+            }
             if early == nil { self.dropPrefetch() }
             let reader = early?.reader ?? self.contextTools(document: doc, source: source, isAllowed: { [weak self] in
                 await self?.allowsContext(token) ?? false
@@ -818,22 +843,26 @@ final class VikAssistant {
         let document: String
         let reader: VikContextTools
         let context: Task<String, Error>
+        /// Started by typing in the panel, not by a spoken address.
+        var typed = false
+        var made = Date()
     }
 
-    private func startPrefetch(file: URL) {
-        guard stream == nil, prefetch?.file != file, !isPrivate() else { return }
+    private func startPrefetch(file: URL, typed: Bool = false) {
+        guard stream == nil, prefetch?.file != file || prefetch?.typed != typed || typed, !isPrivate() else { return }
         dropPrefetch()
         let id = UUID(), doc = document()
         let reader = contextTools(document: doc, source: file, isAllowed: { [weak self] in
             await self?.allowsPrefetch(id) ?? false
         })
         prefetch = Prefetch(id: id, file: file, document: doc, reader: reader,
-                            context: Task { try await reader.preloaded() })
+                            context: Task { try await reader.preloaded() }, typed: typed)
     }
 
     /// Same limits as a turn's reads: the draft that asked, or the exchange that owns it.
     private func allowsPrefetch(_ id: UUID) -> Bool {
         guard let prefetch, prefetch.id == id, !isPrivate() else { return false }
+        if prefetch.typed { return isTextExchange ? isResponding : phase == .idle || phase == .failed }
         if phase == .listening { return draftFile == prefetch.file }
         return isResponding && sourceFile == prefetch.file && ownsCapture
     }
@@ -883,6 +912,10 @@ final class VikAssistant {
             GeminiChatStream.Tool(name: tool.name, description: tool.description,
                                   parametersJSON: tool.parametersJSON) { [weak self] args in
                 await self?.latency("tool_\(tool.name)")
+                // `tool_x_ms` is when the model asked, counted from the exchange's start;
+                // `took_ms` is the read itself (the first was once read as the second).
+                let began = Date()
+                defer { log("[Vik] tool_\(tool.name)_took_ms=\(Int(Date().timeIntervalSince(began) * 1000))") }
                 return try await tool.call(args)
             }
         }
@@ -991,7 +1024,9 @@ final class VikAssistant {
     2. Для личного вопроса ищи сам, не переспрашивай: найди кандидатов (search_notes, document_find,
        список за час), затем прочитай нужное целиком (read_note, document_section/blocks). Превью и
        заголовок не заменяют чтение.
-    3. Независимые чтения запрашивай одним ходом, параллельно. Ищи редкими словами — имена, места,
+    3. Независимые чтения запрашивай одним ходом, параллельно: каждый лишний ход — две-три секунды
+       тишины. Нужны и заметки, и документ — search_notes и document_find вместе в первом же ходе,
+       а не по одному чтению за ход. Ищи редкими словами — имена, места,
        суммы, — а не целыми фразами; при пустом результате попробуй синонимы или другую форму слова
        один-два раза, потом честно скажи, что не нашла.
     4. Ссылка на «предыдущую запись», «это», «они» — сначала previous_note и текущая заметка. Если
