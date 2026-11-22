@@ -226,6 +226,13 @@ bookkeeping.
   filters. An oversize source is reported in `blocked_sources`, never
   truncated to fit; in format 2 a labeled head/tail preview may only yield
   `noise` "partial view".
+- Packet wire format (`SecretaryPacketFormat`, Studio «Формат пакета»): JSON
+  (default) or text (`SecretaryPacketText`). Text is only what the model is
+  sent; the host keeps, validates and applies the JSON packet
+  (`packet-N/input.json`, sent text in `input.txt`). The one approved
+  exception to "no filtering" (2026-11-22): the text form drops `[[Wimm_…]]`
+  links and fallback copies under 20% new words. The old L0–L5 context
+  levels are removed; do not re-add source filtering.
 - Imported agent chat logs (`SessionJournal`: Claude, Codex, Cursor,
   Antigravity) are offered to the secretary like any other note; do not
   filter them out of passes. One exception: a journal rewritten less than an

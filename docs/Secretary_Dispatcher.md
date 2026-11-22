@@ -647,7 +647,8 @@ transcription provenance, ASR diagnostics, all distinct text variants and image
 extraction/history blocks remain. Literal metadata-like lines in a note are
 untouched. Coverage receipts are generated from the actual evidence blocks,
 not reused after a string filter. Standard MCP reads remain unchanged;
-experimental L1–L5 guards and the default 512 KB budget remain in force.
+the default 512 KB budget remains in force. (The experimental L1–L5 levels were removed on
+2026-11-22; see «Packet wire format» below.)
 
 See `Secretary_Controlled_Ablation_2026-10-30.md`: 20 synthetic Sonnet calls,
 about 26% input savings for this candidate on constructed fixtures; 12.8% local
@@ -661,3 +662,21 @@ without an executor/provider. It reuses packet verification and host bookkeeping
 external editor cost stays unknown. See [Secretary file workflow](Secretary_File_Workflow.md)
 for the complete command and recovery contract. `apply` commits by default;
 `--dry-run` validates only.
+
+### Packet wire format (2026-11-22)
+
+`SecretaryDispatcher.packetFormat` (`SecretaryPacketFormat`, Studio «Формат пакета», defaults key
+`Secretary.packetFormat`) picks what a packet request sends: `json` (default) or `text`. The text form
+(`SecretaryPacketText.render`) lists the outline, `§b<id>` document blocks, the review queue, voice cards
+and `§S<id> <date> [kind]` sources with their service lines and labelled `~ <label>:` evidence blocks. It
+drops the JSON wrapper, host-only fields (`previous`, `mark`, update stamps), `[[Wimm_…]]` links and
+`refined (fallback copy)` blocks with under 20% new words. A read round continuing the session gets
+`renderContinuation` (only the added blocks). The system prompt gets a short format note before the policy;
+the reply contract is unchanged JSON. The host still writes `packet-N/input.json` and validates against it;
+the sent text is `input.txt` / `continuation.txt`.
+
+Measured on four real packets (Sonnet, one run per variant, 2026-11-22): 8–43% fewer input tokens, more
+thinking, 1.2–23× more sources decided by edits, same or lower cost per packet; all final replies passed
+`resolveEdits`. A read-only audit found far fewer missed sources and more misplaced entries; the workspace
+policy (`secretary/protocol/packet-edits.md`) was tightened for placement, duplicates and `unfinished`.
+

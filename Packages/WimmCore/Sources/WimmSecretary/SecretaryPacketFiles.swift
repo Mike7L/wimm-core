@@ -219,7 +219,7 @@ public enum SecretaryPacketFiles {
         let packet = try SecretaryPacket.prepare(task: task, library: packetLibrary, marks: marks,
                                                sourceByteLimit: sourceKB * 1000,
                                                documentByteLimit: secretaryBundle ? 64_000 : documentBudget,
-                                               optimizationLevel: .l0, secretaryBundle: secretaryBundle, sampleSourceIDs: selectedIDs, requireAllSamples: !unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources)
+                                               secretaryBundle: secretaryBundle, sampleSourceIDs: selectedIDs, requireAllSamples: !unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources)
         try packet.requireValidatedProjection()
         timing.checkpoint("packet_build")
         let workspacePolicy = try policyData(workspace, format: packet.responseFormat)

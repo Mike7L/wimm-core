@@ -78,6 +78,8 @@ struct StudioDocumentView: View {
     private var inbox: StudioInboxModel { panels.inbox }
     @State private var expandedChangeBlocks: Set<Int> = []
     @State private var expandedQuestionBlocks: Set<Int> = []
+    /// The kind of pass edit to scroll to once the comparison with the pass's copy is ready.
+    @State private var passReveal: StudioInbox.Change.Kind?
     @State private var changedHeadings: Set<Int> = []
 
     @State private var speech = PersonalDocumentSpeech()
@@ -145,14 +147,22 @@ struct StudioDocumentView: View {
             expandedQuestionBlocks = []
             updateInbox()
         }
-        .onChange(of: inbox.diff) { _, _ in refreshChangedHeadings() }
+        .onChange(of: inbox.diff) { _, _ in
+            refreshChangedHeadings()
+            revealPassEdit()
+        }
         .onChange(of: inbox.seen) { _, _ in refreshChangedHeadings() }
+        .onChange(of: inbox.isComputing) { _, computing in if !computing { revealPassEdit() } }
     }
 
     private var mainColumn: some View {
         VStack(spacing: 0) {
             toolbar
             DocumentCaptureStatus(capture: capture)
+            if let pass = inbox.unreadPass, let document = model.document {
+                Divider()
+                passLine(pass, document: document)
+            }
             Divider()
 
             if let document = model.document {
@@ -385,6 +395,62 @@ struct StudioDocumentView: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .help("Правки с прошлого чтения: 📝 у абзацев. «Всё прочитано» запоминает текущий текст.")
+    }
+
+    /// The latest pass on one line while its work is unread: each number opens
+    /// what is behind it, «Прочитано» is the changes menu's «Всё прочитано».
+    private func passLine(_ pass: StudioInboxModel.UnreadPass, document: PersonalDocument) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+            Text(SecretaryPassText.title(pass.run)).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            SecretaryPassStrip(digest: pass.digest, style: .line) { pick($0, of: pass, document: document) }
+            Spacer(minLength: 0)
+            Button("Прочитано") { inbox.markAllRead(document); inbox.markRepliesSeen() }
+                .controlSize(.small)
+                .help("Запомнить текущий текст прочитанным и убрать эту строку")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.accentColor.opacity(0.07))
+    }
+
+    private func pick(_ part: SecretaryPassPart, of pass: StudioInboxModel.UnreadPass, document: PersonalDocument) {
+        if let selection = SecretaryPassText.selection(part, of: pass.run, digest: pass.digest) {
+            panels.showNotes(selection)
+            return
+        }
+        switch part {
+        case .questions:
+            // A question with a place opens beside its paragraph; the rest are in the secretary window.
+            if let block = pass.digest.questions.lazy.compactMap({ inbox.questionBlocks[$0] }).first {
+                expandedQuestionBlocks.insert(block)
+                revealBlockID = block
+            } else {
+                model.secretary.showsPanel = true
+            }
+        case .changed, .added:
+            passReveal = part == .changed ? .edited : .added
+            if inbox.baseline != pass.backup {
+                inbox.select(pass.backup, document: document)
+            } else if !inbox.isComputing {
+                revealPassEdit()
+            }
+        case .leftOut, .unfinished, .returned:
+            break
+        }
+    }
+
+    /// Scrolls to the first paragraph of the asked kind; a removal stands in
+    /// for an edit when the pass only deleted text.
+    private func revealPassEdit() {
+        guard let kind = passReveal, !inbox.isComputing else { return }
+        passReveal = nil
+        if let change = inbox.diff.changes.first(where: { $0.kind == kind }) {
+            expandedChangeBlocks.insert(change.blockID)
+            revealBlockID = change.blockID
+        } else if kind == .edited, let block = inbox.diff.removals.lazy.compactMap(\.nearBlockID).first {
+            revealBlockID = block
+        }
     }
 
     private static func label(_ baseline: StudioInbox.Baseline) -> String {

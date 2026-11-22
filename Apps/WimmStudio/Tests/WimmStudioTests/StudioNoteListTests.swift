@@ -104,6 +104,19 @@ final class StudioNoteListTests: XCTestCase {
         XCTAssertFalse(trash.isLoading)
     }
 
+    func testANamedSetReplacesTheKindAndMarkFilters() {
+        let notes = [
+            entry("voice.m4a", at: date(20, 9)),
+            entry("typed.md", at: date(20, 10)),
+            entry("photo.heic", at: date(21, 9)),
+        ]
+        let list = StudioNoteList(notes: notes, filter: .audio, mark: .applied, only: ["typed.md", "photo.heic", "gone.m4a"],
+                                  calendar: calendar)
+        XCTAssertEqual(list.days.flatMap(\.notes).map(\.fileURL.lastPathComponent), ["photo.heic", "typed.md"],
+                       "a pass's notes are shown whole, whatever the list was filtered to; a deleted note is simply absent")
+        XCTAssertEqual(StudioNoteList(notes: notes, filter: .all, only: [], calendar: calendar).count, 0)
+    }
+
     func testDayRequestFindsThatDayOrTheNearestOlderOne() {
         let list = StudioNoteList(notes: [entry("a.m4a", at: date(10, 9)), entry("b.m4a", at: date(20, 9))],
                                   filter: .all, calendar: calendar)

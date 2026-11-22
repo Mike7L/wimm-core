@@ -23,6 +23,8 @@ struct SecretaryWindowActions {
     var revealBlock: @MainActor (Int) -> Void = { _ in }
     /// An answer note was saved.
     var answerSaved: @MainActor (URL) -> Void = { _ in }
+    /// Narrows the note list to a pass's notes (left out, unfinished, back in the queue).
+    var showNotes: @MainActor (StudioWindowModel.NoteSelection) -> Void = { _ in }
 
     init(document: @escaping @MainActor () -> URL?, pendingThreads: @escaping @MainActor () -> Int,
                 canStart: @escaping @MainActor () -> Bool, answerComments: @escaping @MainActor () -> Void,
@@ -86,6 +88,8 @@ struct SecretaryWindowView: View {
     @State private var settingsError: String?
     @State private var showsLog = true
     @State private var expandedPasses: Set<String> = []
+    /// The number of the selected run that is opened below its tiles.
+    @State private var openPart: SecretaryPassPart?
     @AppStorage("Secretary.budgetUSD") private var budget: Double = 2
 
     private var workspace: SecretaryWorkspace? { actions.document().flatMap(SecretaryWorkspace.init(document:)) }
@@ -129,6 +133,7 @@ struct SecretaryWindowView: View {
             if phase == .running { showsLog = true }
             if phase == .finished { reload(); selectedRunID = history.first?.id }
         }
+        .onChange(of: selectedRun?.id) { _, _ in openPart = nil }
     }
 
     // MARK: Header
@@ -222,7 +227,7 @@ struct SecretaryWindowView: View {
                 SecretaryPacketSizeControl(value: Bindable(secretary).packetSourceKB, label: "Размер пакета",
                                            hint: "Объём заметок за один проход. Крупная заметка может идти отдельно, до двойного лимита.",
                                            unit: "КБ")
-                SecretaryOptimizationLevelControl(level: Bindable(secretary).optimizationLevel)
+                SecretaryPacketFormatControl(format: Bindable(secretary).packetFormat)
             }
 
             if let settingsError {
@@ -286,7 +291,7 @@ struct SecretaryWindowView: View {
         if let run = selectedRun {
             card(run.id == history.first?.id ? "Последний запуск" : "Запуск") {
                 runHeader(run)
-                if let edits = run.edits { editsView(edits) }
+                if let digest = run.digest { passView(run, digest: digest) }
                 if let record = run.record {
                     if let summary = record.result?.summary ?? record.finalText, !summary.isEmpty {
                         Text(summary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -339,35 +344,118 @@ struct SecretaryWindowView: View {
         }
     }
 
-    private func editsView(_ edits: SecretaryRunSummary.Edits) -> some View {
+    /// The pass as numbers; a number opens what is behind it. Notes go to the
+    /// note list, questions and document edits open below the tiles.
+    private func passView(_ run: SecretaryRunSummary, digest: SecretaryPassDigest) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                tile(edits.count("used"), "внесено")
-                tile(edits.count("reviewed"), "без добавлений")
-                tile(edits.count("unfinished"), "не доделано")
-                tile(edits.count("unmentioned"), "не упомянуто")
-                tile(edits.count("rejected"), "отклонено")
-            }
-            if !edits.accepted {
-                Label("Ответ отклонён целиком" + (edits.rejection.map { ": \($0)" } ?? ""), systemImage: "xmark.octagon")
-                    .font(.callout).foregroundStyle(.orange).textSelection(.enabled)
-            } else {
-                note("Правок применено: \(edits.editCount)")
-            }
-            if edits.lazyReply {
-                note("Ответ без правок со слишком длинными списками: источники остались в очереди.")
-            }
-            if !edits.unfinished.isEmpty {
-                DisclosureGroup("Не доделано (\(edits.unfinished.count))") {
-                    entries(edits.unfinished)
+            note(SecretaryPassText.notes(digest))
+            SecretaryPassStrip(digest: digest, selected: openPart) { pick($0, run: run, digest: digest) }
+            if let edits = run.edits {
+                if !edits.accepted {
+                    Label("Ответ отклонён целиком" + (edits.rejection.map { ": \($0)" } ?? ""), systemImage: "xmark.octagon")
+                        .font(.callout).foregroundStyle(.orange).textSelection(.enabled)
+                }
+                if edits.lazyReply {
+                    note("Ответ без правок со слишком длинными списками: источники остались в очереди.")
                 }
             }
-            if !edits.deleted.isEmpty {
-                DisclosureGroup("Удалённый текст (\(edits.deleted.count))") {
-                    entries(edits.deleted)
+            if let part = openPart {
+                Divider()
+                switch part {
+                case .questions: passQuestions(digest)
+                case .changed, .added: passChanges(part, run: run)
+                case .leftOut, .unfinished, .returned: EmptyView()
                 }
             }
         }
+    }
+
+    private func pick(_ part: SecretaryPassPart, run: SecretaryRunSummary, digest: SecretaryPassDigest) {
+        if let selection = SecretaryPassText.selection(part, of: run, digest: digest) {
+            actions.showNotes(selection)
+            return
+        }
+        openPart = openPart == part ? nil : part
+        if openPart == .changed || openPart == .added, let backup = inbox.runBackups[run.id], inbox.baseline != backup {
+            inbox.select(backup, document: actions.loadedDocument())
+        }
+    }
+
+    /// The pass's new questions as the same cards the document shows.
+    @ViewBuilder private func passQuestions(_ digest: SecretaryPassDigest) -> some View {
+        ForEach(digest.questions, id: \.self) { number in
+            if let question = inbox.openQuestions.first(where: { $0.number == number }) {
+                StudioQuestionCard(inbox: inbox, question: question,
+                                   onOpenSource: actions.openSource, onAnswered: actions.answerSaved,
+                                   onReveal: inbox.questionBlocks[number].map { block in { actions.revealBlock(block) } })
+            } else if let question = inbox.answeredQuestions.first(where: { $0.number == number }) {
+                StudioQuestionCard(inbox: inbox, question: question, answered: true,
+                                   onOpenSource: actions.openSource, onAnswered: actions.answerSaved,
+                                   onReveal: inbox.questionBlocks[number].map { block in { actions.revealBlock(block) } })
+            } else {
+                note("Q\(number) — в открытых вопросах его уже нет.")
+            }
+        }
+    }
+
+    /// The document against its copy from before the pass (the comparison the
+    /// 📝 markers use): the paragraphs of one kind, each a jump to its place.
+    @ViewBuilder private func passChanges(_ part: SecretaryPassPart, run: SecretaryRunSummary) -> some View {
+        if let backup = inbox.runBackups[run.id] {
+            if inbox.baseline != backup || inbox.isComputing {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); note("Сравниваю документ с копией до прохода…") }
+            } else {
+                let kind: StudioInbox.Change.Kind = part == .changed ? .edited : .added
+                let changes = inbox.diff.changes.filter { $0.kind == kind }
+                let removals = part == .changed ? inbox.diff.removals : []
+                if run.id != history.first?.id {
+                    note("Сравнение идёт с текущим документом: здесь и правки более поздних проходов.")
+                }
+                if changes.isEmpty && removals.isEmpty {
+                    note("Таких абзацев в сравнении нет.")
+                }
+                ForEach(changes.prefix(Self.changeRows)) { change in
+                    changeRow(section: change.section, previous: change.previous, text: change.text) { actions.revealBlock(change.blockID) }
+                }
+                ForEach(removals.prefix(max(0, Self.changeRows - changes.count))) { removal in
+                    changeRow(section: removal.section, previous: removal.text, text: nil,
+                              reveal: removal.nearBlockID.map { block in { actions.revealBlock(block) } })
+                }
+                if changes.count + removals.count > Self.changeRows {
+                    note("И ещё \(changes.count + removals.count - Self.changeRows): они помечены 📝 в документе.")
+                }
+            }
+        } else {
+            note("Копии документа до этого прохода нет: правки не с чем сравнить.")
+        }
+        if part == .changed, let deleted = run.edits?.deleted, !deleted.isEmpty {
+            DisclosureGroup("Удалённый текст этого прохода (\(deleted.count))") { entries(deleted) }
+        }
+    }
+
+    private static let changeRows = 40
+
+    private func changeRow(section: String?, previous: String?, text: String?, reveal: (() -> Void)?) -> some View {
+        Button { reveal?() } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                if let section, !section.isEmpty {
+                    Text(section).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if let previous, !previous.isEmpty {
+                    Text(previous).font(.caption).strikethrough().foregroundStyle(.secondary).lineLimit(3)
+                }
+                if let text {
+                    Text(text).font(.callout).lineLimit(3)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(reveal == nil)
+        .help(reveal == nil ? "" : "Показать абзац в документе")
     }
 
     private func entries(_ list: [SecretaryRunSummary.Edits.Entry]) -> some View {
@@ -433,8 +521,8 @@ struct SecretaryWindowView: View {
                 Text(Self.kindTitle(record?.kind)).frame(width: 90, alignment: .leading)
                 Text(Self.shortModel(record?.model)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                if let edits = run.edits {
-                    Text("внесено \(edits.count("used"))").foregroundStyle(.secondary)
+                if let digest = run.digest {
+                    Text(SecretaryPassText.brief(digest)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Text(record?.costUSD.map { String(format: "$%.2f", $0) } ?? "—")
                     .monospacedDigit().frame(width: 56, alignment: .trailing)

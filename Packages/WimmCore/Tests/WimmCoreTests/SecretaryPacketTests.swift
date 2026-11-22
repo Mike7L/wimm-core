@@ -142,27 +142,7 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertTrue(packet.projectedSourceIDs.isEmpty)
         XCTAssertNoThrow(try packet.requireValidatedProjection())
 
-        let filtered = try SecretaryPacket.prepare(task: task, library: library, marks: store, optimizationLevel: .l1)
-        let filteredText = try XCTUnwrap(filtered.fullSourcesByID["S1"])
-        XCTAssertTrue(server.readNote(library[0], full: true).text.hasPrefix("id: \(library[0].id)\n"))
-        XCTAssertFalse(filteredText.contains("id: \(library[0].id)\n"))
-        XCTAssertEqual(filtered.receipts[0].noteID, library[0].id)
     }
-    func testFilteredProjectionCannotReuseFullReceiptOrApplyChanges() throws {
-        let body = "IMPORTANT BEGINNING: я не согласился. " + String(repeating: "Обычный текст. ", count: 200)
-        try body.write(to: media, atomically: true, encoding: .utf8)
-        let before = try Data(contentsOf: document)
-        let packet = try SecretaryPacket.prepare(task: task, library: library, marks: store, optimizationLevel: .l5)
-        XCTAssertEqual(packet.projectedSourceIDs, ["S1"])
-        XCTAssertFalse(packet.receipts[0].allAvailableTextSupplied)
-        XCTAssertNil(packet.receipts[0].suppliedText)
-        XCTAssertEqual(packet.payload["source_text_truncated"] as? Bool, true)
-        XCTAssertThrowsError(try packet.apply(plan(packet, status: "applied"), prompt: packet.prompt(), marks: store))
-        XCTAssertEqual(try Data(contentsOf: document), before)
-        XCTAssertTrue(store.marks().isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: SecretaryReadReceipt.logURL(runID: task.id, store: store).path))
-    }
-
     func testCompactImageReadOmitsOnlyHostRosterFromCoverage() throws {
         let image = root.appendingPathComponent("recordings/photo.jpg")
         try Data("fixture; no raster decoding needed".utf8).write(to: image)
@@ -181,18 +161,6 @@ final class SecretaryPacketTests: XCTestCase {
         let expected = coverage.filter { !$0.label.hasPrefix("visual source roster") }
         XCTAssertEqual(try Self.canonicalJSONEncoder.encode(expected), try Self.canonicalJSONEncoder.encode(compact.receipt?.suppliedText))
         XCTAssertTrue(try XCTUnwrap(compact.receipt).allAvailableTextSupplied)
-    }
-
-    func testProjectedPassRefusesBeforeExecutorOrResultWrite() async throws {
-        var dispatcher = SecretaryDispatcher(executor: PacketFakeExecutor(body: "must not be called", cost: 0.01),
-                                             wimmCLI: URL(fileURLWithPath: "/cli"))
-        dispatcher.optimizationLevel = .l1
-        do {
-            _ = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
-            XCTFail("Projected sources cannot be acknowledged by an original full-read receipt")
-        } catch { XCTAssertTrue(error.localizedDescription.contains("Preview/offline benchmarks only")) }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("packet-execution.json").path))
-        XCTAssertTrue(store.marks().isEmpty)
     }
 
     func testPacketKeepsStructuredImageEvidenceAndEarlierDescription() throws {
@@ -804,6 +772,26 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertNotNil(merged["sources"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: run.appendingPathComponent("packet-2/continuation.json").path))
         XCTAssertEqual(execution.costUSD ?? -1, 0.04, accuracy: 1e-9, "first round once, plus the continuation")
+    }
+    func testTextFormatSendsTextButKeepsTheJSONPacketForValidation() async throws {
+        let read = "{\"summary\":\"Нужен контекст\",\"read_sections\":[\"b2\"]}"
+        let executor = PacketContinuationExecutor(bodies: [read, "not JSON"])
+        var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
+        dispatcher.packetFormat = .text
+        _ = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        let sent = await executor.requests
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertNil(try? JSONSerialization.jsonObject(with: Data(sent[0].prompt.utf8)), "the wire form is text")
+        XCTAssertTrue(sent[0].prompt.contains("=== ЗАМЕТКИ\n\n§S1 "))
+        XCTAssertTrue(try XCTUnwrap(sent[0].systemPrompt).hasPrefix("Input format: plain text"))
+        XCTAssertEqual(sent[1].resumeSessionID, PacketContinuationExecutor.sessionID)
+        XCTAssertTrue(sent[1].prompt.contains("read_sections_supplied: [\"b2\"]"), sent[1].prompt)
+        XCTAssertFalse(sent[1].prompt.contains("§S1 "), "the packet itself is the cached prefix, not resent")
+        let run = task.workspace.runDirectory(task.id)
+        let first = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: run.appendingPathComponent("packet-1/input.json"))) as? [String: Any])
+        XCTAssertNotNil(first["sources"], "validation keeps the JSON packet")
+        XCTAssertEqual(try String(contentsOf: run.appendingPathComponent("packet-1/input.txt"), encoding: .utf8), sent[0].prompt)
+        XCTAssertEqual(try String(contentsOf: run.appendingPathComponent("packet-2/continuation.txt"), encoding: .utf8), sent[1].prompt)
     }
     func testReadRoundSendsTheWholePacketWhenTheSessionCannotBeContinued() async throws {
         let read = "{\"summary\":\"Нужен контекст\",\"read_sections\":[\"b2\"]}"

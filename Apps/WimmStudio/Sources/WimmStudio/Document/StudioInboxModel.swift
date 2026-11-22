@@ -30,6 +30,23 @@ final class StudioInboxModel {
 
     private(set) var passes: [StudioInbox.Pass] = []
     private(set) var runBackups: [String: StudioInbox.Baseline] = [:]
+    /// The newest run of the workspace, reread with the pass journal.
+    private(set) var lastRun: SecretaryRunSummary?
+
+    /// The latest pass while its work is unread: it was applied after the last
+    /// «Всё прочитано». The line above the document shows it.
+    var unreadPass: UnreadPass? {
+        guard let run = lastRun, let digest = run.digest, digest.accepted, let backup = runBackups[run.id] else { return nil }
+        if let seen = baselines.first(where: { $0.kind == .seen }), seen.date >= backup.date { return nil }
+        return UnreadPass(run: run, digest: digest, backup: backup)
+    }
+
+    struct UnreadPass: Equatable {
+        let run: SecretaryRunSummary
+        let digest: SecretaryPassDigest
+        /// The document as it was before the pass.
+        let backup: StudioInbox.Baseline
+    }
     private(set) var seen = StudioInboxSeen()
     private(set) var isComputing = false
     var errorMessage: String?
@@ -97,6 +114,7 @@ final class StudioInboxModel {
         errorMessage = nil
         passes = []
         runBackups = [:]
+        lastRun = nil
         questions = []
         seen = StudioInboxSeen()
         answerDrafts = [:]
@@ -146,6 +164,7 @@ final class StudioInboxModel {
                 guard let id = pass.runID, let backup = backup(ofRun: id) else { return nil }
                 return (id, backup)
             }, uniquingKeysWith: { a, _ in a })
+            lastRun = workspace.flatMap { SecretaryRunHistory.recent($0, limit: 1).first }
         }
     }
 

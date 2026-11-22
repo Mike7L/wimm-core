@@ -93,6 +93,14 @@ public enum SecretaryReviewQueue {
         }.sorted { $0.number > $1.number }
     }
 
+    /// The highest `Q…` number anywhere in the queue file, resolved questions included; 0 for none.
+    /// A new question takes the next one, and the pass summary reads the same count back.
+    public static func lastNumber(in markdown: String) -> Int {
+        let ns = markdown as NSString
+        return anyNumber.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
+            .compactMap { Int(ns.substring(with: $0.range(at: 1))) }.max() ?? 0
+    }
+
     public static func sourceIDs(in text: String) -> [String] {
         let ns = text as NSString
         var seen: Set<String> = []
@@ -175,6 +183,7 @@ public enum SecretaryReviewQueue {
 
     private static let sourceID = regex(#"\bS\d+\b"#)
     private static let questionStart = regex(#"^Q\d+\."#)
+    private static let anyNumber = regex(#"\bQ([0-9]+)\b"#)
     private static let optionLine = regex(#"^([\p{L}\p{N}]{1,3})\)\s+(.+)$"#)
     private static let recommendLine = regex(#"^(?:рекомендую|рекомендация|recommend)\s*:\s*([\p{L}\p{N}]{1,3})\)?(?:\s*[—–:.,-]\s*|\s+|$)(.*)$"#)
     private static let whyLine = regex(#"^(?:почему|причина|why)\s*:\s*(.+)$"#)

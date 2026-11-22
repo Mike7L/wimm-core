@@ -26,12 +26,12 @@ public final class PersonalDocumentSecretary {
             UserDefaults.standard.set(value, forKey: SecretaryPacketSettings.defaultsKey)
         }
     }
-    private var storedOptimizationLevel = SecretaryOptimizationLevel.preferred()
-    public var optimizationLevel: SecretaryOptimizationLevel {
-        get { storedOptimizationLevel }
+    private var storedPacketFormat = SecretaryPacketFormat.preferred()
+    public var packetFormat: SecretaryPacketFormat {
+        get { storedPacketFormat }
         set {
-            storedOptimizationLevel = newValue
-            UserDefaults.standard.set(newValue.rawValue, forKey: SecretaryOptimizationLevel.defaultsKey)
+            storedPacketFormat = newValue
+            UserDefaults.standard.set(newValue.rawValue, forKey: SecretaryPacketFormat.defaultsKey)
         }
     }
     private var storedEffort = SecretaryEffortSetting.preferred()
@@ -75,7 +75,7 @@ public final class PersonalDocumentSecretary {
             MainActor.assumeIsolated {
                 guard let self, !self.isRunning else { return }
                 self.storedPacketSourceKB = SecretaryPacketSettings.preferredKB()
-                self.storedOptimizationLevel = SecretaryOptimizationLevel.preferred()
+                self.storedPacketFormat = SecretaryPacketFormat.preferred()
                 self.storedEffort = SecretaryEffortSetting.preferred()
                 let preferredAgent = SecretaryAgent.preferred
                 if self.agent != preferredAgent { self.agent = preferredAgent }
@@ -114,7 +114,7 @@ public final class PersonalDocumentSecretary {
         let model = resolvedModel.isEmpty ? nil : resolvedModel
         let agent = agent
         let packetSourceKB = SecretaryPacketSettings.preferredKB(defaults: defaults)
-        let optimizationLevel = SecretaryOptimizationLevel.preferred(defaults: defaults)
+        let packetFormat = SecretaryPacketFormat.preferred(defaults: defaults)
         let effort = SecretaryEffortSetting.preferred(defaults: defaults)
         let (events, continuation) = AsyncStream.makeStream(of: SecretaryEvent.self)
         let consumer = Task { for await event in events { append(event) } }
@@ -123,7 +123,7 @@ public final class PersonalDocumentSecretary {
             do {
                 var dispatcher = try makeDispatcher(agent, budget, model)
                 dispatcher.packetSourceKB = packetSourceKB
-                dispatcher.optimizationLevel = optimizationLevel
+                dispatcher.packetFormat = packetFormat
                 if !effort.isEmpty { dispatcher.effort = effort }
                 let task = kind == .pass
                     ? try await dispatcher.preparePass(document: document)

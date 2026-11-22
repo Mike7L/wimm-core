@@ -70,7 +70,6 @@ struct SecretaryPacket {
 
     static func prepare(task: SecretaryTask, library: RecallLibrary, marks: AgentMarkStore = AgentMarkStore(),
                         sourceByteLimit: Int = SecretaryPacketSettings.defaultKB * 1000, documentByteLimit: Int = SecretaryPacket.documentBudget,
-                        optimizationLevel: SecretaryOptimizationLevel = .l0,
                         secretaryBundle: Bool = false, sampleSourceIDs: Set<String> = [], requireAllSamples: Bool = true, retryUnfinished: Bool = false, maxSources: Int? = nil, soloPath: String? = nil) throws -> SecretaryPacket {
         guard maxSources == nil || maxSources! > 0 else { throw Failure("Source count limit must be positive.") }
         guard sourceByteLimit > 0 else { throw Failure("Packet source budget must be positive.") }
@@ -137,7 +136,9 @@ struct SecretaryPacket {
         let server = MCPRecallServer(marks: marks, library: { library })
         var noteObjects: [[String: Any]] = [], receipts: [SecretaryReadReceipt] = [], newSources: [[String: Any]] = []
         var fullSourcesByID: [String: String] = [:]
-        var selected: [String] = [], projectedSourceIDs: [String] = [], bytes = 0
+        var selected: [String] = [], bytes = 0
+        // Sources are always supplied whole; the field remains for packets built elsewhere (benchmarks).
+        let projectedSourceIDs: [String] = []
         var selectedFiles = Set<String>()
         var blockedSources: [[String: String]] = []
         var heldSources: [[String: String]] = []
@@ -175,7 +176,7 @@ struct SecretaryPacket {
                 continue
             }
             var evidenceHeader = "", evidenceBlocks: [MCPRecallServer.EvidenceBlock] = []
-            let readFormat: MCPRecallServer.NoteReadFormat = optimizationLevel == .l0 ? .secretaryPacket : .secretaryPacketWithMetadata
+            let readFormat: MCPRecallServer.NoteReadFormat = .secretaryPacket
             let read = server.readNote(note, full: true, format: readFormat,
                 evidence: secretaryBundle ? { header, blocks in evidenceHeader = header; evidenceBlocks = blocks } : nil)
             guard let receipt = read.receipt else { continue } // Cannot attest cached fallback or missing typed text.
@@ -258,7 +259,7 @@ struct SecretaryPacket {
                     // still mostly empty, it takes this packet; the few newer notes stay queued.
                     if soloPath == nil, sampleSourceIDs.isEmpty, read.text.utf8.count > sourceByteLimit, bytes < sourceByteLimit / 2 {
                         return try prepare(task: task, library: library, marks: marks, sourceByteLimit: sourceByteLimit,
-                                           documentByteLimit: documentByteLimit, optimizationLevel: optimizationLevel, secretaryBundle: secretaryBundle,
+                                           documentByteLimit: documentByteLimit, secretaryBundle: secretaryBundle,
                                            retryUnfinished: retryUnfinished, maxSources: maxSources, soloPath: note.filePath)
                     }
                     continue
@@ -294,10 +295,9 @@ struct SecretaryPacket {
             for key in ["status", "reason", "read_scope", "primary_text_read", "audio_listened", "original_image_viewed", "reviewed_on", "duplicate_of", "merged_with"] {
                 if let value = row[key] { previous[key] = value }
             }
-            let suppliedText = SecretaryOptimization.filter(read.text, level: optimizationLevel)
+            let suppliedText = read.text
             var renderedReceipt = receipt
             if secretaryBundle {
-                guard optimizationLevel == .l0 else { throw Failure("Secretary bundles require full L0 evidence.") }
                 renderedReceipt = try pool.append(source: id, header: evidenceHeader, blocks: evidenceBlocks, receipt: receipt)
                 let speech = evidenceBlocks.filter(\.isTranscript).map(\.text).joined(separator: "\n")
                 let placementContext = evidenceBlocks
@@ -308,12 +308,6 @@ struct SecretaryPacket {
                 routing.append(speech.isEmpty && note.kind == "text" ? note.text : speech)
                 if !placementContext.isEmpty { routing.append(placementContext) }
                 routing.append(note.title ?? "")
-            }
-            if !suppliedText.utf8.elementsEqual(read.text.utf8) {
-                // The original receipt covers read.text, not this later projection.
-                // Until the projection has block-level coverage, scope is unknown.
-                renderedReceipt.suppliedText = nil
-                projectedSourceIDs.append(id)
             }
             noteObjects.append(["source": id, "previous": previous, "full_text": suppliedText])
             fullSourcesByID[id] = suppliedText
@@ -1159,7 +1153,7 @@ struct SecretaryPacket {
         if !FileManager.default.fileExists(atPath: directory.appendingPathComponent(SecretaryRegistryRevision.snapshotName).path) {
             try SecretaryRegistryRevision.snapshot(registryData, directory: directory)
         }
-        try queueData.write(to: directory.appendingPathComponent("packet-queue-before.md"), options: .atomic)
+        try queueData.write(to: directory.appendingPathComponent(Self.queueBeforeName), options: .atomic)
         if !newSources.isEmpty {
             try Self.addingSources(newSources, data: registryData).write(to: registryURL, options: .atomic)
         }
@@ -1168,9 +1162,7 @@ struct SecretaryPacket {
         }
         if !plan.questions.isEmpty {
             let queue = String(decoding: queueData, as: UTF8.self)
-            let regex = try NSRegularExpression(pattern: #"\bQ([0-9]+)\b"#)
-            let ns = queue as NSString
-            var number = regex.matches(in: queue, range: NSRange(location: 0, length: ns.length)).compactMap { Int(ns.substring(with: $0.range(at: 1))) }.max() ?? 0
+            var number = SecretaryReviewQueue.lastNumber(in: queue)
             let questions = plan.questions.map { question -> String in number += 1; return SecretaryReviewQueue.item(number: number, question: question) }.joined(separator: "\n")
             let marker = "## Открытые вопросы"
             let revised: String

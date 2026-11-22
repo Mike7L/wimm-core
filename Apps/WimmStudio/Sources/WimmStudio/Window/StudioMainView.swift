@@ -75,6 +75,7 @@ struct StudioMainView: View {
                 panels.revealBlockID = block
             }
             actions.answerSaved = { recentNotes.reload(changedFiles: [$0]) }
+            actions.showNotes = { panels.showNotes($0) }
             SecretaryWindow.show(model.secretary, inbox: inbox, actions: actions)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

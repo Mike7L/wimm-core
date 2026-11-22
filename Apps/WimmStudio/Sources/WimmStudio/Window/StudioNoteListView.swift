@@ -98,13 +98,15 @@ struct StudioNoteList: Sendable, Equatable {
     let days: [Day]
     var count: Int { days.reduce(0) { $0 + $1.notes.count } }
 
-    /// `notes` in `RecentNotes.allNotes` order (oldest first).
+    /// `notes` in `RecentNotes.allNotes` order (oldest first). `only` (note
+    /// file names) replaces the kind and mark filters: a named set is shown whole.
     init(notes: [StudioLibraryNote], filter: Filter, mark: Mark = .all,
          marks: [String: AgentMarkStore.Mark.Status] = [:], cited: Set<String> = [],
-         calendar: Calendar = .current) {
+         only: Set<String>? = nil, calendar: Calendar = .current) {
         var days: [Day] = []
         var current: (start: Date, notes: [StudioLibraryNote])?
-        for note in notes.reversed() where filter.includes(note) && mark.includes(note, marks: marks, cited: cited) {
+        for note in notes.reversed() where only.map({ $0.contains(note.fileURL.lastPathComponent) })
+            ?? (filter.includes(note) && mark.includes(note, marks: marks, cited: cited)) {
             let start = calendar.startOfDay(for: note.absoluteDate)
             if current?.start == start {
                 current?.notes.append(note)
@@ -195,8 +197,11 @@ struct StudioNoteListView: View {
 
     private var filter: StudioNoteList.Filter { .init(rawValue: filterRaw) ?? .all }
     private var mark: StudioNoteList.Mark { .init(rawValue: markRaw) ?? .all }
-    private var source: [StudioLibraryNote] { showsTrash ? trash.notes : notes }
-    private var sourceIsLoading: Bool { showsTrash ? trash.isLoading : isLoading }
+    /// A secretary pass's notes (`StudioWindowModel.showNotes`): shown instead of
+    /// the filters and the Trash until dismissed.
+    private var selection: StudioWindowModel.NoteSelection? { panels.noteSelection }
+    private var source: [StudioLibraryNote] { showsTrash && selection == nil ? trash.notes : notes }
+    private var sourceIsLoading: Bool { showsTrash && selection == nil ? trash.isLoading : isLoading }
     private var isNarrowed: Bool { mark != .all || showsTrash }
 
     private struct BuildKey: Equatable {
@@ -208,6 +213,7 @@ struct StudioNoteListView: View {
         let trash: Bool
         let marksStamp: Date?
         let citedCount: Int
+        let selection: StudioWindowModel.NoteSelection?
     }
 
     var body: some View {
@@ -217,21 +223,22 @@ struct StudioNoteListView: View {
             content
         }
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.6))
-        .task(id: BuildKey(revision: showsTrash ? trash.revision : revision, count: source.count,
+        .task(id: BuildKey(revision: showsTrash && selection == nil ? trash.revision : revision, count: source.count,
                            newest: source.last?.id, filter: filter, mark: mark, trash: showsTrash,
-                           marksStamp: marksStamp, citedCount: citedNames.count)) {
+                           marksStamp: marksStamp, citedCount: citedNames.count, selection: selection)) {
             let notes = source, filter = filter, mark = mark, cited = citedNames
+            let only = selection.map { Set($0.lines.keys) }
             let built = await Task.detached(priority: .userInitiated) {
-                let marks = mark.needsMarks ? AgentMarkStore().marks().mapValues(\.status) : [:]
-                return StudioNoteList(notes: notes, filter: filter, mark: mark, marks: marks, cited: cited)
+                let marks = only == nil && mark.needsMarks ? AgentMarkStore().marks().mapValues(\.status) : [:]
+                return StudioNoteList(notes: notes, filter: filter, mark: mark, marks: marks, cited: cited, only: only)
             }.value
             guard !Task.isCancelled else { return }
             if built != list { list = built }
         }
         // The Trash is read only while it is shown; a library change (a note just
         // trashed) rereads it.
-        .task(id: showsTrash ? revision : nil) {
-            guard showsTrash else { return }
+        .task(id: showsTrash && selection == nil ? revision : nil) {
+            guard showsTrash, selection == nil else { return }
             await trash.reload()
         }
         .task(id: mark.needsMarks) {
@@ -248,7 +255,35 @@ struct StudioNoteListView: View {
         }
     }
 
-    private var header: some View {
+    @ViewBuilder private var header: some View {
+        if let selection { selectionHeader(selection) } else { filterHeader }
+    }
+
+    /// The named set in place of the filters, with the way back to the library.
+    private func selectionHeader(_ selection: StudioWindowModel.NoteSelection) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal.decrease.circle.fill").foregroundStyle(Color.accentColor)
+            Text(selection.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 0)
+            if let list {
+                Text("\(list.count)")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.accentColor)
+                    .help(list.count == selection.lines.count ? "Заметки прохода"
+                          : "В библиотеке найдено \(list.count) из \(selection.lines.count): остальные удалены или переименованы")
+            }
+            Button { panels.showNotes(nil) } label: { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Вернуться ко всем заметкам")
+                .accessibilityLabel("Вернуться ко всем заметкам")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+    }
+
+    private var filterHeader: some View {
         HStack(spacing: 8) {
             Picker("Вид", selection: Binding(get: { filter }, set: { filterRaw = $0.rawValue })) {
                 ForEach(StudioNoteList.Filter.allCases) { option in
@@ -326,7 +361,8 @@ struct StudioNoteListView: View {
                     ForEach(list.days.prefix(shown)) { day in
                         Section {
                             ForEach(day.notes) { note in
-                                StudioNoteListRow(note: note, isCited: isCited(note))
+                                StudioNoteListRow(note: note, isCited: isCited(note),
+                                                  line: selection?.lines[note.fileURL.lastPathComponent])
                                     .tag(note.id)
                             }
                         } header: {
@@ -358,15 +394,17 @@ struct StudioNoteListView: View {
             Spacer()
         } else {
             ContentUnavailableView {
-                Label(emptyTitle, systemImage: showsTrash ? "trash" : filter.systemImage)
+                Label(emptyTitle, systemImage: selection != nil ? "tray" : showsTrash ? "trash" : filter.systemImage)
             } description: {
-                if isNarrowed { Text(narrowingTitle) }
+                if selection != nil { Text("Заметок этого прохода в библиотеке нет.") }
+                else if isNarrowed { Text(narrowingTitle) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     private var emptyTitle: String {
+        if selection != nil { return "Нет таких заметок" }
         if showsTrash && filter == .all && mark == .all { return "Корзина пуста" }
         return filter == .all && !isNarrowed ? "Заметок нет" : "Нет таких заметок"
     }
@@ -399,6 +437,8 @@ struct StudioNoteListView: View {
 struct StudioNoteListRow: View, Equatable {
     let note: StudioLibraryNote
     let isCited: Bool
+    /// A line under the label (a pass's reason for the note); nil or empty shows none.
+    var line: String?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -407,11 +447,20 @@ struct StudioNoteListRow: View, Equatable {
                 .foregroundStyle(.secondary)
                 .frame(width: 12)
                 .accessibilityHidden(true)
-            Text(note.studioTitle)
-                .font(.system(size: 12))
-                .lineLimit(2)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(note.studioTitle)
+                    .font(.system(size: 12))
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                if let line, !line.isEmpty {
+                    Text(line)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .help(line)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if isCited {
                 Image(systemName: "doc.text.fill")
                     .font(.system(size: 9))

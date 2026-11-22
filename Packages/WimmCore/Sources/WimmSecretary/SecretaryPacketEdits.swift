@@ -28,6 +28,8 @@ public struct SecretaryHostQueues: Codable, Sendable, Equatable {
 extension SecretaryPacket {
     static let editsPolicyPath = "secretary/protocol/packet-edits.md"
     static let editsReportName = "packet-edit-report.json"
+    /// The review queue as it was before the pass wrote its questions.
+    static let queueBeforeName = "packet-queue-before.md"
     /// Two passes in a row without a mention or with a rejected reply move a source to the
     /// visible skipped list until its text changes.
     static let skipAfterPasses = 2

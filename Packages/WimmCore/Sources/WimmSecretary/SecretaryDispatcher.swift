@@ -17,7 +17,8 @@ public struct SecretaryDispatcher: Sendable {
     /// nil: workspace opt-in for Claude/ChatGPT full passes; false retains the agent workflow.
     public var packetMode: Bool? = nil
     public var packetSourceKB: Int = SecretaryPacketSettings.preferredKB()
-    public var optimizationLevel: SecretaryOptimizationLevel = SecretaryOptimizationLevel.preferred()
+    /// What a packet request sends (`SecretaryPacketFormat`); validation always uses the JSON packet.
+    public var packetFormat: SecretaryPacketFormat = SecretaryPacketFormat.preferred()
     private var packetSourceBytes: Int { SecretaryPacketSettings.normalize(packetSourceKB) * 1000 }
     /// Prices for the estimate before each packet request (`SecretaryPacketCostEstimate`); tests replace it.
     public var priceTable: @Sendable () -> PriceTable? = { ModelPricing.loadTable() }
@@ -104,11 +105,11 @@ public struct SecretaryDispatcher: Sendable {
     /// Read-only local estimate; no prompt, receipt, mark or model call is written.
     public func packetPreview(_ task: SecretaryTask) async throws -> String {
         let library = await loadLibrary(marks: AgentMarkStore())
-        let packet = try SecretaryPacket.prepare(task: task, library: library, sourceByteLimit: packetSourceBytes, optimizationLevel: optimizationLevel)
-        let prompt = try packet.prompt()
+        let packet = try SecretaryPacket.prepare(task: task, library: library, sourceByteLimit: packetSourceBytes)
+        let prompt = try packetFormat.wire(packet.prompt())
         let solo = packet.payload["solo_large_source"] as? Bool == true ? " Solo packet for a complete long source." : ""
         let scope = packet.projectedSourceIDs.isEmpty ? "complete sources" : "experimental projected sources (coverage unvalidated; preview only)"
-        return "Packet: \(packet.selected.count) \(scope) (\(packet.selected.joined(separator: ", "))); \(prompt.utf8.count) input bytes + \(packet.system.utf8.count) policy bytes; \(packet.payload["remaining"] ?? "?") left.\(solo) No model call or workspace changes."
+        return "Packet: \(packet.selected.count) \(scope) (\(packet.selected.joined(separator: ", "))); \(prompt.utf8.count) input bytes (\(packetFormat.rawValue)) + \(packetFormat.system(packet.system).utf8.count) policy bytes; \(packet.payload["remaining"] ?? "?") left.\(solo) No model call or workspace changes."
     }
 
     /// Runs a prepared task. Throws only before the agent starts (private
@@ -244,9 +245,10 @@ public struct SecretaryDispatcher: Sendable {
         else { loaded = await loadLibrary(marks: marks) }
         clock.mark("library_load")
         defer { clock.mark("packet_apply") } // Whatever follows the last model reply: decode, validate, apply.
-        var packet = try SecretaryPacket.prepare(task: task, library: loaded, marks: marks, sourceByteLimit: packetSourceBytes, optimizationLevel: optimizationLevel)
+        var packet = try SecretaryPacket.prepare(task: task, library: loaded, marks: marks, sourceByteLimit: packetSourceBytes)
         try packet.requireValidatedProjection() // Refuse before spending on an unacknowledgeable projection.
         var prompt = try packet.prompt(), aggregate = SecretaryExecution(exitStatus: 0, costUSD: 0)
+        let system = packetFormat.system(packet.system)
         clock.mark("packet_prepare")
         let queues = packet.hostQueues, runDirectory = task.workspace.runDirectory(task.id)
         try FileManager.default.createDirectory(at: runDirectory, withIntermediateDirectories: true)
@@ -275,9 +277,11 @@ public struct SecretaryDispatcher: Sendable {
                 aggregate.isError = true; aggregate.error = "Packet budget exhausted before context expansion."
                 return aggregate
             }
+            // The JSON prompt is the validation record; the wire form is what the model is sent.
+            let wire = try packetFormat.wire(prompt)
             // Refused before anything is written: not a paid attempt.
             if executor.name != "codex", let refusal = SecretaryPacketCostEstimate.refusal(
-                inputBytes: prompt.utf8.count + packet.system.utf8.count, model: model, executor: executor.name,
+                inputBytes: wire.utf8.count + system.utf8.count, model: model, executor: executor.name,
                 table: priceTable(), remainingUSD: budgetUSD - spent) {
                 onEvent(.init(.error, refusal))
                 aggregate.isError = true; aggregate.error = refusal
@@ -286,13 +290,14 @@ public struct SecretaryDispatcher: Sendable {
             let roundDirectory = directory.appendingPathComponent("packet-\(round)")
             try FileManager.default.createDirectory(at: roundDirectory, withIntermediateDirectories: true)
             try Data(prompt.utf8).write(to: roundDirectory.appendingPathComponent("input.json"), options: .atomic)
-            onEvent(.init(.info, "packet \(round): \(packet.selected.count) sources, \(prompt.utf8.count) input bytes"))
+            if packetFormat == .text { try Data(wire.utf8).write(to: roundDirectory.appendingPathComponent("input.txt"), options: .atomic) }
+            onEvent(.init(.info, "packet \(round): \(packet.selected.count) sources, \(wire.utf8.count) input bytes (\(packetFormat.rawValue))"))
             func request(_ text: String, resume: (session: String, directory: URL)?) -> SecretaryExecutionRequest {
                 // A continued Claude Code session is found by the directory it was started in.
                 var request = SecretaryExecutionRequest(workspaceRoot: resume?.directory ?? roundDirectory, runDirectory: roundDirectory,
                     prompt: text, kind: .pass, wimmCLI: wimmCLI.path, budgetUSD: budgetUSD - spent, model: model,
                     timeout: timeout(for: .pass), maxTurns: 1, effort: packetEffort())
-                request.systemPrompt = packet.system
+                request.systemPrompt = system
                 request.packetSession = resume != nil
                 request.resumeSessionID = resume?.session
                 return request
@@ -301,11 +306,15 @@ public struct SecretaryDispatcher: Sendable {
             // request is then a cached prefix instead of a second full-price packet.
             var continuation: String?
             if round > 1, let first = firstRound { continuation = try? SecretaryPacket.continuation(previous: first.prompt, expanded: prompt) }
-            if let continuation {
-                try Data(continuation.utf8).write(to: roundDirectory.appendingPathComponent("continuation.json"), options: .atomic)
+            if let json = continuation {
+                try Data(json.utf8).write(to: roundDirectory.appendingPathComponent("continuation.json"), options: .atomic)
+                continuation = try packetFormat.wireContinuation(json)
+                if packetFormat == .text, let text = continuation {
+                    try Data(text.utf8).write(to: roundDirectory.appendingPathComponent("continuation.txt"), options: .atomic)
+                }
             }
             try packetAudit(directory, stage: "packet_request",
-                detail: "round=\(round); input_bytes=\(prompt.utf8.count)" + (continuation.map { "; continued_bytes=\($0.utf8.count)" } ?? ""))
+                detail: "round=\(round); format=\(packetFormat.rawValue); input_bytes=\(wire.utf8.count)" + (continuation.map { "; continued_bytes=\($0.utf8.count)" } ?? ""))
             clock.mark("packet_apply")
             var execution: SecretaryExecution
             if let continuation, let first = firstRound {
@@ -322,13 +331,13 @@ public struct SecretaryDispatcher: Sendable {
                     try JSONEncoder().encode(execution).write(to: roundDirectory.appendingPathComponent("continuation-execution.json"), options: .atomic)
                     try packetAudit(directory, stage: "continuation_failed", detail: execution.error ?? "exit \(execution.exitStatus)")
                     onEvent(.init(.info, "could not continue the first round's session; sending the whole packet"))
-                    execution = try await executor.run(request(prompt, resume: nil), onEvent: onEvent)
+                    execution = try await executor.run(request(wire, resume: nil), onEvent: onEvent)
                     latestSession = PacketSession(started: execution, in: roundDirectory, executor: executor.name)
                 } else {
                     latestSession = PacketSession(continued: execution, total: total, of: first.session, in: first.directory)
                 }
             } else {
-                execution = try await executor.run(request(prompt, resume: nil), onEvent: onEvent)
+                execution = try await executor.run(request(wire, resume: nil), onEvent: onEvent)
                 latestSession = PacketSession(started: execution, in: roundDirectory, executor: executor.name)
             }
             if round == 1, executor.name == "claude-code", let session = execution.sessionID, UUID(uuidString: session) != nil {
@@ -497,8 +506,9 @@ public struct SecretaryDispatcher: Sendable {
               let spent = aggregate.costUSD, budgetUSD - spent >= 0.01 else { return nil }
         do {
             let prompt = try SecretaryPacket.completionPrompt(undecided: undecided)
+            let packetBytes = try packetFormat.wire(validationPrompt).utf8.count
             if let refusal = SecretaryPacketCostEstimate.refusal(
-                inputBytes: validationPrompt.utf8.count + prompt.utf8.count + packet.system.utf8.count, model: model,
+                inputBytes: packetBytes + prompt.utf8.count + packetFormat.system(packet.system).utf8.count, model: model,
                 executor: executor.name, table: priceTable(), remainingUSD: budgetUSD - spent) {
                 throw SecretaryPacket.Failure(refusal)
             }
@@ -508,7 +518,7 @@ public struct SecretaryDispatcher: Sendable {
             var request = SecretaryExecutionRequest(workspaceRoot: session.directory, runDirectory: completionDirectory,
                 prompt: prompt, kind: .pass, wimmCLI: wimmCLI.path, budgetUSD: budgetUSD - spent, model: model,
                 timeout: timeout(for: .pass), maxTurns: 1, effort: packetEffort())
-            request.systemPrompt = packet.system
+            request.systemPrompt = packetFormat.system(packet.system)
             request.packetSession = true
             request.resumeSessionID = session.id
             try packetAudit(directory, stage: "completion_request",

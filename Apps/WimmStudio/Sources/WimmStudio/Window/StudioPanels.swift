@@ -78,6 +78,9 @@ final class StudioWindowModel {
     private(set) var revealDay: DayRequest?
     /// A document block to scroll to; the document panel clears it once used.
     var revealBlockID: Int?
+    /// A named set of notes the note list narrows to (a secretary pass's
+    /// sources); nil shows the library under the list's own filters.
+    private(set) var noteSelection: NoteSelection?
     /// Mirror of `PrivateMode.isEnabled`, which is not observable itself.
     private(set) var privateMode: Bool
     /// The secretary's questions and the unread paragraph changes, one model
@@ -200,12 +203,24 @@ final class StudioWindowModel {
         revealDay = DayRequest(day: date)
     }
 
+    /// Shows the note list narrowed to `selection`; nil returns it to the library.
+    func showNotes(_ selection: NoteSelection?) {
+        noteSelection = selection
+        if selection != nil { setVisible(.notes, true) }
+    }
+
     func setPrivateMode(_ enabled: Bool) {
         PrivateMode.setStored(enabled)
         privateMode = PrivateMode.isEnabled
     }
 
     func refreshPrivateMode() { privateMode = PrivateMode.isEnabled }
+
+    struct NoteSelection: Equatable, Sendable {
+        let title: String
+        /// Note file name → the line shown under the note (why the pass left it out); may be empty.
+        let lines: [String: String]
+    }
 
     struct DayRequest: Identifiable, Equatable {
         let id = UUID()
