@@ -328,6 +328,108 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertEqual(h.calls.count, 0)
     }
 
+    func testModelSecretaryToolOnlyShowsTheQuestionAndYesStartsThePass() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.send("Эй Алёна сделай секретарский проход по заметкам")
+        await waitUntil { h.calls.count == 1 } // Free wording: not a fixed phrase, the model decides.
+        let result = try await XCTUnwrap(h.tool("offer_secretary_pass")).call("{}")
+        XCTAssertTrue(result.contains("NOT started"), result)
+        XCTAssertEqual(h.secretaryRuns, 0)
+        XCTAssertEqual(h.assistant.secretaryOffer?.question, "Запустить проход секретаря?")
+        XCTAssertNil(h.assistant.banner?.actions.first) // The buttons wait for the reply to end.
+        h.reply?.yield("Показала кнопки запуска.")
+        h.reply?.finish()
+        await waitUntil { h.assistant.savedReply != nil }
+        let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
+        XCTAssertTrue(saved.contains("### offer_secretary_pass"))
+        h.voice.onIdle?()
+        await waitUntil { h.capture.starts == 1 }
+        XCTAssertEqual(h.voice.lines.count, 1) // Her reply said it; the question is not spoken again.
+        XCTAssertEqual(h.assistant.banner?.actions.map(\.title), ["Запустить", "Не сейчас"])
+        XCTAssertEqual(h.secretaryRuns, 0)
+
+        h.send("Эй Алёна да")
+        await waitUntil { h.secretaryRuns == 1 }
+        XCTAssertEqual(h.calls.count, 1)
+        XCTAssertNil(h.assistant.secretaryOffer)
+    }
+
+    func testModelCodeDraftToolOpensOneDraftAndNeverSubmits() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.send("Отступ в HUD съехал. Эй, Алёна, попроси код починить отступ.")
+        await waitUntil { h.calls.count == 1 }
+        let tool = try XCTUnwrap(h.tool("open_code_draft"))
+        let missing = try await tool.call("{}")
+        XCTAssertTrue(missing.hasPrefix("error:"))
+        let opened = try await tool.call(#"{"task":"почини отступ в HUD","kind":"idea"}"#)
+        XCTAssertTrue(opened.contains("Открыла черновик"))
+        let again = try await tool.call(#"{"task":"ещё одна"}"#)
+        XCTAssertTrue(again.hasPrefix("error:"))
+        XCTAssertEqual(h.opened.count, 1)
+        let link = try XCTUnwrap(URLComponents(url: h.opened[0], resolvingAgainstBaseURL: false))
+        XCTAssertEqual(link.path, "/new") // A draft: the link has no send or run parameter.
+        XCTAssertEqual(Set(link.queryItems?.map(\.name) ?? []), ["q", "source"])
+        let query = try XCTUnwrap(link.queryItems?.first { $0.name == "q" }?.value)
+        XCTAssertTrue(query.contains("Проработай идею: почини отступ в HUD") && query.contains("Отступ в HUD съехал."))
+    }
+
+    func testModelFinishRecordingToolKeepsTheMicrophoneOff() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.send("Эй Алёна на этом всё выключай запись")
+        await waitUntil { h.calls.count == 1 }
+        let result = try await XCTUnwrap(h.tool("finish_recording")).call("{}")
+        XCTAssertTrue(result.hasPrefix("done:"))
+        h.reply?.yield("Запись закончена."); h.reply?.finish()
+        await waitUntil { h.assistant.savedReply != nil }
+        h.voice.onIdle?()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(h.assistant.phase, .idle)
+        XCTAssertEqual(h.capture.starts, 0)
+        XCTAssertFalse(h.capture.isRecording)
+
+        // Headphones: the note with the request rolled over; the tool closes the one recording now.
+        let open = VikHarness()
+        defer { open.assistant.shutdown() }
+        open.assistant.keepMicOpen = true
+        open.send("Эй Алёна закончи запись")
+        await waitUntil { open.calls.count == 1 }
+        XCTAssertTrue(open.capture.isRecording)
+        let closed = try await XCTUnwrap(open.tool("finish_recording")).call("{}")
+        XCTAssertTrue(closed.hasPrefix("done:"))
+        XCTAssertFalse(open.capture.isRecording)
+        XCTAssertEqual(open.capture.stops, 1)
+    }
+
+    func testActionToolsRefuseInPrivateModeAfterTheExchangeAndForTypedQuestions() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.send("Эй Алёна скажи коду про отступ")
+        await waitUntil { h.calls.count == 1 }
+        let tools = h.tools
+        h.privateMode = true
+        for tool in tools where VikAction(rawValue: tool.name) != nil {
+            let result = try await tool.call(#"{"task":"x"}"#)
+            XCTAssertTrue(result.hasPrefix("error:"), tool.name)
+        }
+        h.privateMode = false
+        h.assistant.cancel()
+        for tool in tools where VikAction(rawValue: tool.name) != nil {
+            let result = try await tool.call(#"{"task":"x"}"#)
+            XCTAssertTrue(result.hasPrefix("error:"), tool.name)
+        }
+        XCTAssertTrue(h.opened.isEmpty)
+        XCTAssertNil(h.assistant.secretaryOffer)
+        XCTAssertEqual(h.secretaryRuns, 0)
+
+        XCTAssertTrue(h.assistant.ask(text: "сделай секретарский проход"))
+        await waitUntil { h.calls.count == 2 }
+        XCTAssertTrue(h.calls[1].tools.contains("search_notes"))
+        XCTAssertFalse(h.calls[1].tools.contains { VikAction(rawValue: $0) != nil })
+    }
+
     func testSecretaryDeclineAnswersWithoutModel() async {
         let h = VikHarness()
         defer { h.assistant.shutdown() }
@@ -888,6 +990,8 @@ private final class VikHarness {
     var assistant: VikAssistant!
     var privateMode = false
     var calls: [(query: String, note: String, tools: [String])] = []
+    var tools: [GeminiChatStream.Tool] = []
+    func tool(_ name: String) -> GeminiChatStream.Tool? { tools.first { $0.name == name } }
     var reply: AsyncThrowingStream<String, Error>.Continuation?
     var opened: [URL] = []
     var secretaryRuns = 0
@@ -907,6 +1011,7 @@ private final class VikHarness {
         },
                                  stream: { [weak self] query, note, tools in
             self?.calls.append((query, note, tools.map(\.name)))
+            self?.tools = tools
             return AsyncThrowingStream { self?.reply = $0 }
         })
         capture.onAction = { [weak self] in self?.assistant.captureWillAct($0) }

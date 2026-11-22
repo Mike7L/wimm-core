@@ -61,6 +61,14 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   ≥ packet size), she asks once per packet whether to start a pass: a banner
   with «Запустить»/«Не сейчас» buttons; only a button, a spoken yes or
   «запусти секретаря» starts it (`VikSecretaryOffer`), never code alone.
+  Free wording (user's decision 2026-11-22): in a spoken exchange the model
+  also gets three action tools (`VikAction`) for a request it understood
+  without the fixed phrase; the fixed phrases still work with no model call.
+  `offer_secretary_pass` only shows that same banner (the pass still needs the
+  button or a spoken yes), `open_code_draft` opens the same never-submitted
+  draft (one per exchange), `finish_recording` leaves the microphone off. No
+  other action tool, no file edits, no command execution; a typed question
+  gets none of them.
 - Alyona's panel (`VikPanel`) also takes a typed question
   (`VikAssistant.ask(text:)`): same private-mode refusal; the model gets only
   the typed text (no current note, no feed or past replies); it never closes,

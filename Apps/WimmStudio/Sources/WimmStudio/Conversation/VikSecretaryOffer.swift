@@ -14,8 +14,10 @@ struct VikSecretaryOffer: Equatable {
     /// Unprompted speech waits for at least this much quiet after the user's last word.
     static let quietBeforeSpeaking: Double = 5
 
+    /// `pending` 0: the user asked for a pass themself, so there is no backlog to name.
     var question: String {
-        "Накопился пакет для секретаря: \(pending) \(Self.notes(pending)), около \(max(1, bytes / 1000)) КБ. Запустить?"
+        guard pending > 0 else { return "Запустить проход секретаря?" }
+        return "Накопился пакет для секретаря: \(pending) \(Self.notes(pending)), около \(max(1, bytes / 1000)) КБ. Запустить?"
     }
 
     func isFresh(now: Date = Date()) -> Bool { now.timeIntervalSince(at) <= Self.answerWindow }
