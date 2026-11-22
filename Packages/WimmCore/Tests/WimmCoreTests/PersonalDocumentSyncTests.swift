@@ -139,6 +139,34 @@ final class PersonalDocumentSyncTests: XCTestCase {
         XCTAssertEqual(publishes, 0)
     }
 
+    func testReviewQueueTravelsOnItsOwnChannel() async throws {
+        let cloud = FakeCloud()
+        let queue = root.appendingPathComponent("review_queue.md")
+        try Data("## Открытые вопросы\n\n- Q1. Да?\n".utf8).write(to: queue)
+        let cache = PersonalDocumentSnapshotCache(directory: root.appendingPathComponent("shared"), name: "review_queue")
+        let mac = PersonalDocumentSync(transport: cloud, role: .publisher(source: { queue }), channel: .reviewQueue,
+                                       cache: cache, deviceID: "mac-test")
+        let published = try await mac.publishIfChanged()
+        XCTAssertTrue(published)
+        let info = await cloud.info
+        XCTAssertEqual(info?.kind, "reviewQueue")
+
+        // A document reader on the same record refuses a queue copy.
+        let documentReader = reader(cloud)
+        let tookIt = try await documentReader.refresh()
+        XCTAssertFalse(tookIt)
+
+        let phoneDir = root.appendingPathComponent("phone-queue")
+        let phone = PersonalDocumentSync(transport: cloud, role: .reader, channel: .reviewQueue,
+                                         cache: PersonalDocumentSnapshotCache(directory: phoneDir, name: "review_queue"),
+                                         deviceID: "phone-test")
+        let fetched = try await phone.refresh()
+        XCTAssertTrue(fetched)
+        XCTAssertEqual(phone.cache.load()?.text, "## Открытые вопросы\n\n- Q1. Да?\n")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: phoneDir.appendingPathComponent("review_queue.md").path))
+        XCTAssertNil(PersonalDocumentSnapshotCache(directory: phoneDir).load(), "the document cache stays separate")
+    }
+
     func testInfoRoundTripsThroughTheSyncCoders() throws {
         let info = PersonalDocumentSnapshotInfo(
             sha256: "abc", byteCount: 3, fileName: "me.md",

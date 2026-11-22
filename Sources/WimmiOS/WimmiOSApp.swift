@@ -2,6 +2,7 @@
 import SwiftUI
 import AVFoundation
 import MediaPlayer
+import WimmDocumentUI
 import WimmDomain
 import WimmInfrastructure
 import WimmTranscription
@@ -122,6 +123,11 @@ class AppState: ObservableObject, ProcessingPerformer {
     @Published private(set) var lastSyncFailed = false
     /// Notes with a manual re-transcription in flight.
     @Published var reprocessingURLs: Set<URL> = []
+    /// Screen 10, "Ответить голосом": the paragraph or question the recording
+    /// answers. Stamped on the first note the recording closes, then cleared.
+    @Published var replyAnchor: DocumentReplyAnchor?
+    /// The document, the secretary's questions and the unread changes (tabs 8, 9).
+    let documentFeed = DocumentFeedModel()
     
     let audioRecorder: ReliableRecorder
     let processingQueue: ProcessingQueue
@@ -385,6 +391,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         restartAfterInterruption = false
         callInterruption = nil
         guard !isFinishingRecording else { return }
+        if !audioRecorder.isRecording { replyAnchor = nil }
         log("[IOSRecorder] start from shortcut, recording: \(audioRecorder.isRecording)")
         showCapture = true
         guard !audioRecorder.isRecording else { return }
@@ -401,6 +408,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         defer { isFinishingRecording = false }
 
         await audioRecorder.stopRecording()
+        stampReplyAnchor(on: url)
         await publishRecording(at: url)
         showCapture = false
         scheduleRecordingSync(for: url)
@@ -601,6 +609,8 @@ class AppState: ObservableObject, ProcessingPerformer {
             try await cloudSyncService.syncNow(fullScan: fullScan)
             lastSyncAt = Date()
             lastSyncFailed = false
+            // The sync fetched the Mac's document and queue: refresh the feed's counter.
+            await documentFeed.reload(refresh: false)
         } catch {
             print("[CloudSync] syncNow failed: \(error)")
             lastSyncFailed = true
@@ -615,6 +625,23 @@ class AppState: ObservableObject, ProcessingPerformer {
         } catch {
             print("[CloudSync] enqueue failed for \(url.lastPathComponent): \(error)")
         }
+    }
+
+    /// A voice reply (screen 10): the recording screen opens with the anchor's line on top.
+    func startVoiceReply(_ anchor: DocumentReplyAnchor) {
+        guard !audioRecorder.isRecording else {
+            showCapture = true
+            return
+        }
+        replyAnchor = anchor
+        showCapture = true
+    }
+
+    /// The first note a reply recording closes carries the anchor; later ones do not.
+    func stampReplyAnchor(on url: URL) {
+        guard let anchor = replyAnchor else { return }
+        replyAnchor = nil
+        do { try anchor.stamp(url) } catch { log("[Reply] anchor not stamped: \(error)") }
     }
 
     /// Screen 6: the note's files go back and other devices get it again (`markRestored`).

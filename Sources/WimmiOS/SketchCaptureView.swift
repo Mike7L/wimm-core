@@ -42,6 +42,15 @@ struct SketchCaptureView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
 
+            if let anchor = appState.replyAnchor {
+                Text(anchor.question.map(L10n.iOS.Reply.toQuestion) ?? L10n.iOS.Reply.to(anchor.heading ?? ""))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(C.pastText)
+                    .lineLimit(1)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
+
             feed
                 .padding(.top, 14)
 

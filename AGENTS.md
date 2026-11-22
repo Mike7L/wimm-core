@@ -321,6 +321,13 @@ still apply.
   paused AAC through the call) and shows the call screen; after the call a new
   note starts only if iOS allows and the user did not tap «Не начинать» there
   (`AudioInterruptionPolicy`). The recording screen has no pause.
+- iPhone document, feed and replies (screens 8–10): the phone only reads the
+  document and `secretary/review_queue.md`, each published by the Mac as its
+  own fixed-name `RecordingBundle` record (`PersonalDocumentChannel`). A
+  reply or reaction is an ordinary note whose sidecar `origin` carries the
+  anchor (`DocumentReplyAnchor`); the phone never writes `threads.jsonl` or
+  the document. Read marks stay on the phone. `StudioInbox` lives in
+  `WimmDocumentUI`, shared by Studio and the phone.
 - iOS-only shared files (`L10n.swift`, localized
   resources) live in `Sources/WimmiOSShared`; `project.yml` lists them.
 

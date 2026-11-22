@@ -1346,3 +1346,27 @@
 "ios.note.scan_view" = "Вид";
 "ios.note.page" = "Страница";
 "ios.note.text" = "Текст";
+
+/* iPhone new UI, build 3 */
+"ios.tabs.feed" = "Лента";
+"ios.feed.questions" = "Вопросы секретаря";
+"ios.feed.changes" = "Изменения в документе";
+"ios.feed.mark_read" = "Прочитано";
+"ios.feed.was" = "Было";
+"ios.feed.added" = "новое";
+"ios.feed.edited" = "изменено";
+"ios.feed.recommended" = "рекомендую";
+"ios.feed.undo" = "Отменить";
+"ios.feed.empty" = "Новых вопросов и изменений нет";
+"ios.feed.no_document" = "Документ ещё не пришёл с Mac";
+"ios.feed.answered" = "Ответ на Q%d сохранён";
+"ios.reply.voice" = "Ответить голосом";
+"ios.reply.saved" = "Реакция сохранена";
+"ios.reply.to" = "Ответ к · %@";
+"ios.reply.to_question" = "Ответ на Q%d";
+"ios.reply.reaction.agree" = "Верно";
+"ios.reply.reaction.wrong" = "Неверно";
+"ios.reply.reaction.unclear" = "Непонятно";
+"ios.reply.reaction.expand" = "Подробнее";
+"ios.reply.reaction.trim" = "Лишнее";
+"ios.reply.reaction.important" = "Важно";

@@ -22,7 +22,9 @@ public struct PersonalDocumentSnapshotInfo: Codable, Equatable, Sendable {
     public let publishedAt: Date
     public let originDeviceId: String
 
-    public init(sha256: String, byteCount: Int, fileName: String, publishedAt: Date, originDeviceId: String) {
+    public init(kind: String = Self.kind, sha256: String, byteCount: Int, fileName: String,
+                publishedAt: Date, originDeviceId: String) {
+        self.kind = kind
         self.sha256 = sha256
         self.byteCount = byteCount
         self.fileName = fileName
@@ -33,6 +35,22 @@ public struct PersonalDocumentSnapshotInfo: Codable, Equatable, Sendable {
     static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
+}
+
+/// One file the Mac publishes for the phone to read: the document itself, or
+/// a workspace file beside it (`secretary/review_queue.md`). Each travels as
+/// its own fixed-name record and lands in its own pair of cache files.
+public struct PersonalDocumentChannel: Sendable, Equatable {
+    public let kind: String
+    public let recordName: String
+    /// Base name of the reader's cache files (`<name>.md`, `<name>.json`).
+    public let cacheName: String
+
+    public static let document = PersonalDocumentChannel(
+        kind: PersonalDocumentSnapshotInfo.kind, recordName: "wimm-personal-document", cacheName: "snapshot")
+    /// The secretary's open questions (screen 9 on the iPhone).
+    public static let reviewQueue = PersonalDocumentChannel(
+        kind: "reviewQueue", recordName: "wimm-review-queue", cacheName: "review_queue")
 }
 
 public protocol PersonalDocumentSnapshotTransport: Sendable {
@@ -46,14 +64,24 @@ public protocol PersonalDocumentSnapshotTransport: Sendable {
 /// and the publisher's record of what it last sent (`published.json`).
 public struct PersonalDocumentSnapshotCache: Sendable {
     public let directory: URL
+    public let name: String
 
-    public init(directory: URL = StoragePaths.baseDirectory().appendingPathComponent("PersonalDocument", isDirectory: true)) {
+    public init(directory: URL = StoragePaths.baseDirectory().appendingPathComponent("PersonalDocument", isDirectory: true),
+                name: String = PersonalDocumentChannel.document.cacheName) {
         self.directory = directory
+        self.name = name
     }
 
-    private var textURL: URL { directory.appendingPathComponent("snapshot.md") }
-    private var infoURL: URL { directory.appendingPathComponent("snapshot.json") }
-    private var publishedURL: URL { directory.appendingPathComponent("published.json") }
+    public init(channel: PersonalDocumentChannel) {
+        self.init(name: channel.cacheName)
+    }
+
+    private var textURL: URL { directory.appendingPathComponent("\(name).md") }
+    private var infoURL: URL { directory.appendingPathComponent("\(name).json") }
+    private var publishedURL: URL {
+        directory.appendingPathComponent(name == PersonalDocumentChannel.document.cacheName
+                                          ? "published.json" : "\(name).published.json")
+    }
 
     public func load() -> (info: PersonalDocumentSnapshotInfo, text: String)? {
         guard let info = Self.read(infoURL),
@@ -94,6 +122,7 @@ public actor PersonalDocumentSync {
 
     private let transport: any PersonalDocumentSnapshotTransport
     private let role: Role
+    public nonisolated let channel: PersonalDocumentChannel
     public nonisolated let cache: PersonalDocumentSnapshotCache
     private let deviceID: String
     private let now: @Sendable () -> Date
@@ -101,13 +130,15 @@ public actor PersonalDocumentSync {
     public init(
         transport: any PersonalDocumentSnapshotTransport,
         role: Role,
-        cache: PersonalDocumentSnapshotCache = PersonalDocumentSnapshotCache(),
+        channel: PersonalDocumentChannel = .document,
+        cache: PersonalDocumentSnapshotCache? = nil,
         deviceID: String = RecordingSyncDeviceIdentity.currentDeviceID(),
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.transport = transport
         self.role = role
-        self.cache = cache
+        self.channel = channel
+        self.cache = cache ?? PersonalDocumentSnapshotCache(channel: channel)
         self.deviceID = deviceID
         self.now = now
     }
@@ -138,7 +169,7 @@ public actor PersonalDocumentSync {
             return false
         }
         let info = PersonalDocumentSnapshotInfo(
-            sha256: sha, byteCount: data.count, fileName: url.lastPathComponent,
+            kind: channel.kind, sha256: sha, byteCount: data.count, fileName: url.lastPathComponent,
             publishedAt: now(), originDeviceId: deviceID
         )
         try await transport.publish(info, text: data)
@@ -150,7 +181,7 @@ public actor PersonalDocumentSync {
     /// Returns whether the local copy changed. Unchanged costs one small fetch.
     @discardableResult
     public func refresh() async throws -> Bool {
-        guard let remote = try await transport.fetchInfo() else { return false }
+        guard let remote = try await transport.fetchInfo(), remote.kind == channel.kind else { return false }
         if cache.info?.sha256 == remote.sha256, cache.load() != nil { return false }
         guard let (info, data) = try await transport.fetchSnapshot() else { return false }
         guard PersonalDocumentSnapshotInfo.digest(data) == info.sha256 else {
@@ -175,14 +206,19 @@ public actor PersonalDocumentSync {
     /// One per app, built by `CloudRecordingSyncService.live()` beside the
     /// recording sync. The Mac publishes, every other platform reads.
     public static func live() -> PersonalDocumentSync? { CloudRecordingSyncService.live()?.documentSync }
+    public static func liveReviewQueue() -> PersonalDocumentSync? { CloudRecordingSyncService.live()?.reviewQueueSync }
 
-    static func makeLive(containerIdentifier: String) -> PersonalDocumentSync? {
+    static func makeLive(containerIdentifier: String, channel: PersonalDocumentChannel = .document) -> PersonalDocumentSync? {
         #if canImport(CloudKit)
-        let transport = CloudKitPersonalDocumentTransport(containerIdentifier: containerIdentifier)
+        let transport = CloudKitPersonalDocumentTransport(containerIdentifier: containerIdentifier, channel: channel)
         #if os(macOS)
-        return PersonalDocumentSync(transport: transport, role: .publisher(source: { PersonalDocumentLocation.current() }))
+        let isQueue = channel == .reviewQueue
+        let source: @Sendable () -> URL? = {
+            isQueue ? PersonalDocumentLocation.reviewQueue() : PersonalDocumentLocation.current()
+        }
+        return PersonalDocumentSync(transport: transport, role: .publisher(source: source), channel: channel)
         #else
-        return PersonalDocumentSync(transport: transport, role: .reader)
+        return PersonalDocumentSync(transport: transport, role: .reader, channel: channel)
         #endif
         #else
         return nil
@@ -209,6 +245,15 @@ public enum PersonalDocumentLocation {
             .appendingPathComponent("Projects/_ME/docs/me_structured.md")
         return FileManager.default.fileExists(atPath: conventional.path) ? conventional : nil
     }
+
+    /// `secretary/review_queue.md` of the workspace that holds the document
+    /// (`<workspace>/docs/<doc>.md`); nil when the workspace has none.
+    public static func reviewQueue(defaults: UserDefaults = .standard) -> URL? {
+        guard let document = current(defaults: defaults) else { return nil }
+        let queue = document.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("secretary/review_queue.md")
+        return FileManager.default.fileExists(atPath: queue.path) ? queue : nil
+    }
 }
 #endif
 
@@ -221,10 +266,13 @@ public enum PersonalDocumentLocation {
 /// `updatedAt > …` queries (and drops a result without it), so old and new
 /// builds alike never see this record as a note. Fetched only by its name.
 final class CloudKitPersonalDocumentTransport: PersonalDocumentSnapshotTransport, @unchecked Sendable {
-    static let recordID = CKRecord.ID(recordName: "wimm-personal-document")
+    private let recordID: CKRecord.ID
+    private let channel: PersonalDocumentChannel
     private let database: CKDatabase
 
-    init(containerIdentifier: String) {
+    init(containerIdentifier: String, channel: PersonalDocumentChannel = .document) {
+        self.channel = channel
+        recordID = CKRecord.ID(recordName: channel.recordName)
         database = CKContainer(identifier: containerIdentifier).privateCloudDatabase
     }
 
@@ -234,8 +282,8 @@ final class CloudKitPersonalDocumentTransport: PersonalDocumentSnapshotTransport
         try text.write(to: file, options: .atomic)
         defer { try? FileManager.default.removeItem(at: file) }
 
-        let record = CKRecord(recordType: "RecordingBundle", recordID: Self.recordID)
-        record["prefix"] = "personal-document" as CKRecordValue
+        let record = CKRecord(recordType: "RecordingBundle", recordID: recordID)
+        record["prefix"] = (channel == .document ? "personal-document" : channel.recordName) as CKRecordValue
         record["createdAt"] = info.publishedAt as NSDate
         record["originDeviceId"] = info.originDeviceId as CKRecordValue
         record["schemaVersion"] = info.version as CKRecordValue
@@ -245,12 +293,12 @@ final class CloudKitPersonalDocumentTransport: PersonalDocumentSnapshotTransport
         record["asset0Name"] = info.fileName as CKRecordValue
         // .changedKeys: one writer, so no change-tag round trip is needed.
         let (results, _) = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .changedKeys)
-        _ = try results[Self.recordID]?.get()
+        _ = try results[recordID]?.get()
     }
 
     func fetchInfo() async throws -> PersonalDocumentSnapshotInfo? {
         guard let record = try await fetch(keys: ["manifestJSON"]) else { return nil }
-        return try Self.info(of: record)
+        return try info(of: record)
     }
 
     func fetchSnapshot() async throws -> (PersonalDocumentSnapshotInfo, Data)? {
@@ -258,22 +306,22 @@ final class CloudKitPersonalDocumentTransport: PersonalDocumentSnapshotTransport
         guard let asset = record["asset0"] as? CKAsset, let url = asset.fileURL else {
             throw RecordingSyncError.invalidCloudPayload("personal document without text")
         }
-        return (try Self.info(of: record), try Data(contentsOf: url))
+        return (try info(of: record), try Data(contentsOf: url))
     }
 
     private func fetch(keys: [CKRecord.FieldKey]) async throws -> CKRecord? {
         do {
-            let results = try await database.records(for: [Self.recordID], desiredKeys: keys)
-            return try results[Self.recordID]?.get()
+            let results = try await database.records(for: [recordID], desiredKeys: keys)
+            return try results[recordID]?.get()
         } catch let error as CKError where error.code == .unknownItem {
             return nil
         }
     }
 
-    private static func info(of record: CKRecord) throws -> PersonalDocumentSnapshotInfo {
+    private func info(of record: CKRecord) throws -> PersonalDocumentSnapshotInfo {
         guard let json = record["manifestJSON"] as? String,
               let info = try? JSONDecoder.wimmSyncDecoder.decode(PersonalDocumentSnapshotInfo.self, from: Data(json.utf8)),
-              info.kind == PersonalDocumentSnapshotInfo.kind else {
+              info.kind == channel.kind else {
             throw RecordingSyncError.invalidCloudPayload("personal document record without its info")
         }
         return info

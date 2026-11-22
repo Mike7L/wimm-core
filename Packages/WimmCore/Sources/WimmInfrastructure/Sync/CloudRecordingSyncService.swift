@@ -41,6 +41,8 @@ public actor CloudRecordingSyncService {
     /// The personal document's snapshot, carried along by every sync; only
     /// the live service has one, so tests never reach a real document.
     public nonisolated let documentSync: PersonalDocumentSync?
+    /// `secretary/review_queue.md`, published beside the document.
+    public nonisolated let reviewQueueSync: PersonalDocumentSync?
     /// The iPhone's event logs on their way to the Mac; live service only.
     public nonisolated let logSync: DeviceLogSync?
 
@@ -49,12 +51,14 @@ public actor CloudRecordingSyncService {
         stateStore: SyncStateStore = SyncStateStore(),
         transport: any CloudRecordingSyncTransport,
         documentSync: PersonalDocumentSync? = nil,
+        reviewQueueSync: PersonalDocumentSync? = nil,
         logSync: DeviceLogSync? = nil
     ) {
         self.builder = builder
         self.stateStore = stateStore
         self.transport = transport
         self.documentSync = documentSync
+        self.reviewQueueSync = reviewQueueSync
         self.logSync = logSync
     }
 
@@ -83,6 +87,7 @@ public actor CloudRecordingSyncService {
         return CloudRecordingSyncService(
             transport: CloudKitRecordingSyncTransport(containerIdentifier: containerIdentifier),
             documentSync: PersonalDocumentSync.makeLive(containerIdentifier: containerIdentifier),
+            reviewQueueSync: PersonalDocumentSync.makeLive(containerIdentifier: containerIdentifier, channel: .reviewQueue),
             logSync: DeviceLogSync.makeLive(containerIdentifier: containerIdentifier)
         )
         #else
@@ -168,6 +173,7 @@ public actor CloudRecordingSyncService {
 
         try await uploadPending()
         await documentSync?.syncNow()
+        await reviewQueueSync?.syncNow()
 
         if let downloadError {
             throw downloadError

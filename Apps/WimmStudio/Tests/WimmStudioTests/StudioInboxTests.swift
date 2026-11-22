@@ -1,4 +1,5 @@
 import XCTest
+import WimmDocumentUI
 import WimmInfrastructure
 @testable import WimmStudio
 

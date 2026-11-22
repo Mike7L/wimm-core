@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import ImageIO
+import WimmDocumentUI
 import WimmDomain
 import WimmInfrastructure
 
@@ -16,9 +17,11 @@ extension AppState {
 
     /// Saves a written entry as the same .txt anchor and note card used by
     /// imported text, then publishes it locally before starting cloud sync.
-    func createTextNote(_ text: String) async throws {
+    /// `anchor`: a reply from the document or the feed (screens 9, 10).
+    @discardableResult
+    func createTextNote(_ text: String, anchor: DocumentReplyAnchor? = nil) async throws -> URL? {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return }
+        guard !body.isEmpty else { return nil }
 
         try FileStore.ensureDirectoryExists()
         let allocation = Self.uniqueImportURL(fileExtension: "txt")
@@ -35,6 +38,7 @@ extension AppState {
                 isComplete: true
             ).save()
             NoteOrigin.stamp(url)
+            try anchor?.stamp(url)
             DeviceLocation.stampCurrent(for: url)
             let card = NoteCard(
                 note_file: url.lastPathComponent,
@@ -47,6 +51,7 @@ extension AppState {
             NoteMeta.upsertNoteCard(for: url, card: card, lang: nil)
             await publishRecording(at: url)
             scheduleRecordingSync(for: url)
+            return url
         } catch {
             await TrashRepository().moveToTrash(file: url)
             throw error

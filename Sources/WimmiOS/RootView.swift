@@ -17,6 +17,11 @@ struct ContentView: View {
             }
             .rootBar(tab: $appState.rootTab, showNewTextNote: $showNewTextNote)
             .tag(RootTab.document)
+            NavigationStack {
+                FeedView(feed: appState.documentFeed)
+            }
+            .rootBar(tab: $appState.rootTab, showNewTextNote: $showNewTextNote)
+            .tag(RootTab.feed)
         }
         .tint(WimmTheme.graphite)
         .fullScreenCover(isPresented: $appState.showCapture) {
@@ -29,6 +34,7 @@ struct ContentView: View {
                     .environmentObject(appState)
             }
         }
+        .task { await appState.documentFeed.reload(refresh: false) }
         .sheet(isPresented: $showNewTextNote) {
             NewTextNoteView()
                 .environmentObject(appState)
@@ -39,12 +45,13 @@ struct ContentView: View {
 enum RootTab: Hashable, CaseIterable {
     case notes
     case document
-    // `.feed` ("Лента") arrives with build 3, when the Mac publishes the review queue.
+    case feed
 
     var title: String {
         switch self {
         case .notes: L10n.iOS.Tabs.notes
         case .document: L10n.iOS.Tabs.document
+        case .feed: L10n.iOS.Tabs.feed
         }
     }
 
@@ -52,6 +59,7 @@ enum RootTab: Hashable, CaseIterable {
         switch self {
         case .notes: "list.bullet"
         case .document: "doc.text"
+        case .feed: "tray"
         }
     }
 }
@@ -82,10 +90,15 @@ struct RootBar: View {
                         VStack(spacing: 3) {
                             Image(systemName: item.systemImage)
                                 .font(.system(size: 19, weight: .medium))
+                                .overlay(alignment: .topTrailing) {
+                                    if item == .feed { FeedBadge(feed: appState.documentFeed) }
+                                }
                             Text(item.title)
                                 .font(.system(size: 10, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
-                        .frame(width: 84, height: 52)
+                        .frame(width: 60, height: 52)
                         .foregroundStyle(tab == item ? WimmTheme.graphite : WimmTheme.secondaryText)
                         .background(tab == item ? WimmTheme.selectedTab : .clear, in: Capsule())
                         .contentShape(Capsule())
@@ -112,12 +125,31 @@ struct RootBar: View {
             }
 
             RecordButton(recorder: appState.audioRecorder) {
+                if !appState.audioRecorder.isRecording { appState.replyAnchor = nil }
                 appState.showCapture = true
             }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 4)
+    }
+}
+
+/// Questions plus unread changes on the "Лента" tab (decision 18).
+private struct FeedBadge: View {
+    @ObservedObject var feed: DocumentFeedModel
+
+    var body: some View {
+        if feed.badgeCount > 0 {
+            Text(feed.badgeCount > 99 ? "99+" : "\(feed.badgeCount)")
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4)
+                .frame(minWidth: 16, minHeight: 16)
+                .background(WimmTheme.cobalt, in: Capsule())
+                .offset(x: 12, y: -6)
+                .accessibilityLabel("\(feed.badgeCount)")
+        }
     }
 }
 

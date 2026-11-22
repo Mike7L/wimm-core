@@ -1,4 +1,5 @@
 import SwiftUI
+import WimmDocumentUI
 import WimmDomain
 import WimmInfrastructure
 import WimmSecretary

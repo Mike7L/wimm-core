@@ -1,11 +1,16 @@
 #if os(iOS)
 import SwiftUI
 import UniformTypeIdentifiers
+import WimmDocumentUI
 import WimmInfrastructure
 
 /// A small reader over the personal document. By default it shows the copy the
 /// Mac publishes through CloudKit (`PersonalDocumentSync`); a user-selected file,
 /// including one in iCloud Drive, is the alternative. It never writes to either.
+///
+/// Screen 8: the text alone, section after section, in a large size — no
+/// cards, question markers or change marks. A tap on a paragraph opens the
+/// reply sheet (screen 10).
 struct IOSPersonalDocumentView: View {
     @EnvironmentObject private var appState: AppState
     /// The block a search match opened, shown marked for a moment.
@@ -19,13 +24,15 @@ struct IOSPersonalDocumentView: View {
     @State private var choosingFile = false
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var replyTarget: ReplyTarget?
+    @State private var docName = "me_structured.md"
 
     var body: some View {
         Group {
             if let document {
                 ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         if source == "synced", let syncedAt {
                             Text(L10n.PersonalDocument.syncedFromMac(syncedAt.formatted(.relative(presentation: .named))))
                                 .font(.footnote)
@@ -38,14 +45,17 @@ struct IOSPersonalDocumentView: View {
                                 EmptyView()
                             case .heading(let level):
                                 Text(block.markdown.drop(while: { $0 == "#" || $0.isWhitespace }))
-                                    .font(level == 1 ? .title.bold() : .title2.bold())
-                                    .padding(.top, 8)
+                                    .font(.system(size: level == 1 ? 28 : (level == 2 ? 23 : 20), weight: .bold))
+                                    .foregroundStyle(WimmTheme.graphite)
+                                    .padding(.top, level <= 2 ? 14 : 6)
                             case .body:
-                                Text((try? AttributedString(markdown: block.markdown,
-                                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                                     ?? AttributedString(block.markdown))
-                                    .font(.body)
-                                    .lineSpacing(5)
+                                Text(DocumentText.attributed(DocumentFeed.readingMarkdown(block.markdown)))
+                                    .font(.system(size: 18))
+                                    .lineSpacing(6)
+                                    .foregroundStyle(WimmTheme.graphite)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { replyTarget = ReplyTarget(block: block, document: document) }
                             }
                             }
                             .id(block.id)
@@ -53,7 +63,6 @@ struct IOSPersonalDocumentView: View {
                                         in: RoundedRectangle(cornerRadius: 6))
                         }
                     }
-                    .textSelection(.enabled)
                     .frame(maxWidth: 680, alignment: .leading)
                     .padding(20)
                     .frame(maxWidth: .infinity)
@@ -72,8 +81,14 @@ struct IOSPersonalDocumentView: View {
                 }
             }
         }
+        .background(WimmTheme.paper)
         .navigationTitle(L10n.PersonalDocument.title)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $replyTarget) { target in
+            ParagraphReplySheet(target: target, docName: docName,
+                                path: DocumentFeed.headingPaths(in: target.document)[target.block.id] ?? [])
+                .environmentObject(appState)
+        }
         .overlay { if isLoading { ProgressView() } }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -144,6 +159,7 @@ struct IOSPersonalDocumentView: View {
         guard let snapshot else { return }
         document = PersonalDocument(text: snapshot.text)
         syncedAt = snapshot.info.publishedAt
+        docName = snapshot.info.fileName
     }
 
     @MainActor

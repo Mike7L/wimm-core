@@ -1814,6 +1814,39 @@ internal enum L10n {
         internal enum Tabs {
             internal static let notes = NSLocalizedString("ios.tabs.notes", comment: "Root tab")
             internal static let document = NSLocalizedString("ios.tabs.document", comment: "Root tab")
+            internal static let feed = NSLocalizedString("ios.tabs.feed", comment: "Root tab")
+        }
+
+        /// Screen 9, "Лента".
+        internal enum Feed {
+            internal static let questions = NSLocalizedString("ios.feed.questions", comment: "Feed section")
+            internal static let changes = NSLocalizedString("ios.feed.changes", comment: "Feed section")
+            internal static let markRead = NSLocalizedString("ios.feed.mark_read", comment: "Feed card button")
+            internal static let was = NSLocalizedString("ios.feed.was", comment: "Feed card: show old text")
+            internal static let added = NSLocalizedString("ios.feed.added", comment: "Feed card stripe")
+            internal static let edited = NSLocalizedString("ios.feed.edited", comment: "Feed card stripe")
+            internal static let recommended = NSLocalizedString("ios.feed.recommended", comment: "Option badge")
+            internal static let undo = NSLocalizedString("ios.feed.undo", comment: "Toast button")
+            internal static let empty = NSLocalizedString("ios.feed.empty", comment: "Empty feed")
+            internal static let noDocument = NSLocalizedString("ios.feed.no_document", comment: "Empty feed")
+            internal static func answered(_ number: Int) -> String {
+                String(format: NSLocalizedString("ios.feed.answered", comment: "Toast"), number)
+            }
+        }
+
+        /// Screen 10, the reply sheet.
+        internal enum Reply {
+            internal static let voice = NSLocalizedString("ios.reply.voice", comment: "Reply sheet button")
+            internal static let saved = NSLocalizedString("ios.reply.saved", comment: "Toast")
+            internal static func to(_ heading: String) -> String {
+                String(format: NSLocalizedString("ios.reply.to", comment: "Capture line"), heading)
+            }
+            internal static func toQuestion(_ number: Int) -> String {
+                String(format: NSLocalizedString("ios.reply.to_question", comment: "Capture line"), number)
+            }
+            internal static func reaction(_ key: String) -> String {
+                NSLocalizedString("ios.reply.reaction.\(key)", comment: "Reaction label")
+            }
         }
 
         internal enum Call {

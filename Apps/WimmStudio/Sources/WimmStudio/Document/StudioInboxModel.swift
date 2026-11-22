@@ -1,4 +1,5 @@
 import Foundation
+import WimmDocumentUI
 import Observation
 import WimmDomain
 import WimmInfrastructure

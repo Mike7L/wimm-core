@@ -1347,3 +1347,27 @@
 "ios.note.scan_view" = "Ansicht";
 "ios.note.page" = "Seite";
 "ios.note.text" = "Text";
+
+/* iPhone new UI, build 3 */
+"ios.tabs.feed" = "Feed";
+"ios.feed.questions" = "Fragen der Sekretärin";
+"ios.feed.changes" = "Änderungen im Dokument";
+"ios.feed.mark_read" = "Gelesen";
+"ios.feed.was" = "Vorher";
+"ios.feed.added" = "neu";
+"ios.feed.edited" = "geändert";
+"ios.feed.recommended" = "empfohlen";
+"ios.feed.undo" = "Widerrufen";
+"ios.feed.empty" = "Keine neuen Fragen oder Änderungen";
+"ios.feed.no_document" = "Das Dokument ist noch nicht vom Mac gekommen";
+"ios.feed.answered" = "Antwort auf Q%d gespeichert";
+"ios.reply.voice" = "Per Sprache antworten";
+"ios.reply.saved" = "Reaktion gespeichert";
+"ios.reply.to" = "Antwort zu · %@";
+"ios.reply.to_question" = "Antwort auf Q%d";
+"ios.reply.reaction.agree" = "Stimmt";
+"ios.reply.reaction.wrong" = "Falsch";
+"ios.reply.reaction.unclear" = "Unklar";
+"ios.reply.reaction.expand" = "Mehr";
+"ios.reply.reaction.trim" = "Unnötig";
+"ios.reply.reaction.important" = "Wichtig";

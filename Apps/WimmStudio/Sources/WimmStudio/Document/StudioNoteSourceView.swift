@@ -119,7 +119,10 @@ private struct StudioNoteQuickLook: NSViewRepresentable {
     func updateNSView(_ view: QLPreviewView, context: Context) {
         if (view.previewItem as? NSURL) != url as NSURL { view.previewItem = url as NSURL }
     }
-    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { view.close() }
+    /// `close()` here aborts in `-[QLPreviewView deactivate]` when the view is not
+    /// active at teardown (QuickLook asserts). Dropping the item releases the
+    /// preview; the window still closes the view itself (`shouldCloseWithWindow`).
+    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { view.previewItem = nil }
 }
 
 struct StudioNoteAudioPlayer: View {

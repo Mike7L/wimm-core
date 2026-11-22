@@ -16,6 +16,7 @@ extension SketchCaptureView {
         let segmentStart = currentSegmentStart
 
         if let finalizedURL = await audioRecorder.splitRecording() {
+            appState.stampReplyAnchor(on: finalizedURL)
             let segment: IOSRecordingSegment
             if let meta = try? RecordingMetadata.load(for: finalizedURL) {
                 segment = IOSRecordingSegment(
