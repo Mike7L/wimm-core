@@ -63,6 +63,11 @@ struct WimmStudioApp: App {
                 .keyboardShortcut("x", modifiers: [.option])
                 .disabled(!appDelegate.capture.isRecording || appDelegate.capture.isSending)
 
+                Toggle("Записывать звук компьютера", isOn: Binding(
+                    get: { appDelegate.capture.recordsSystemAudio },
+                    set: { appDelegate.capture.setRecordsSystemAudio($0) }
+                ))
+
                 Button("Save Screenshot as Note") {
                     appDelegate.saveQuickNote { [try await QuickNotes.screenshot()] }
                 }

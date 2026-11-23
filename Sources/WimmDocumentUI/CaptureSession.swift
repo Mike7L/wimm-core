@@ -115,6 +115,7 @@ public final class CaptureSession {
         self.systemDefaultUIDProvider = systemDefaultUIDProvider
         self.preferences = preferences
         self.inputPreference = preferences.map { AudioInputPreference.load(from: $0) } ?? .systemDefault
+        self.recordsSystemAudio = preferences?.bool(forKey: Self.systemAudioDefaultsKey) ?? false
         refreshAvailableInputs()
         refreshMicrophoneModes()
         #if os(macOS)
@@ -163,6 +164,9 @@ public final class CaptureSession {
     public private(set) var activeMicrophoneMode: CaptureMicrophoneMode = .standard
     public private(set) var preferredMicrophoneMode: CaptureMicrophoneMode = .standard
     public private(set) var isSwitchingInput = false
+    /// The sound the Mac is playing is mixed into the note's audio (macOS only).
+    public private(set) var recordsSystemAudio: Bool
+    static let systemAudioDefaultsKey = "captureSystemAudio"
 
     public var displayedInputDevice: AudioInputOption? {
         if phase == .recording || phase == .finishing {
@@ -229,6 +233,10 @@ public final class CaptureSession {
     @ObservationIgnored private var levelLoop: Task<Void, Never>?
     @ObservationIgnored private let reader = ParakeetTranscriptionAdapter()
     @ObservationIgnored private let levelMeter = LevelMeter()
+    @ObservationIgnored private let systemMixer = SystemAudioMixer()
+    #if os(macOS)
+    @ObservationIgnored private var systemAudio: SystemAudioCapture?
+    #endif
 
     public var isRecording: Bool { phase == .recording }
     /// Quiet in the current note since its last speech (nil before any speech).
@@ -303,6 +311,7 @@ public final class CaptureSession {
             startLive()
             startLevel()
             startGateLoop(gate)
+            startSystemAudio()
             onRecordingChanged?(true)
         } catch {
             // No audio was opened: drop the identity sidecar so no empty note remains.
@@ -433,6 +442,7 @@ public final class CaptureSession {
         phase = .finishing
         input?.close()
         input = nil
+        stopSystemAudio()
         activeInputDevice = nil
         activeInputOption = nil
         inputChanges = []
@@ -479,6 +489,7 @@ public final class CaptureSession {
         guard phase == .recording else { return }
         phase = .finishing
         closeAudio()
+        stopSystemAudio()
         activeInputDevice = nil
         activeInputOption = nil
         inputChanges = []
@@ -491,8 +502,11 @@ public final class CaptureSession {
     private func startAudio(_ input: CaptureAudioInput) async throws -> AVAudioFormat {
         guard let gate else { throw CaptureSessionError.missingGate }
         let meter = levelMeter
+        let mixer = systemMixer
         return try await input.open(timeout: microphoneStartTimeout) { buffer in
+            // The meter stays on the microphone alone: it decides whether the input is dead.
             meter.update(buffer)
+            mixer.mix(into: buffer)
             gate.process(buffer)
         }
     }
@@ -838,6 +852,44 @@ public final class CaptureSession {
         if phase == .recording && !isSwitchingInput {
             Task { await self.switchActiveInput() }
         }
+    }
+
+    /// Takes effect at once, also in the middle of a recording.
+    public func setRecordsSystemAudio(_ on: Bool) {
+        guard recordsSystemAudio != on else { return }
+        recordsSystemAudio = on
+        preferences?.set(on, forKey: Self.systemAudioDefaultsKey)
+        if on { startSystemAudio() } else { stopSystemAudio() }
+    }
+
+    /// Never holds the microphone back: the system sound joins when its stream
+    /// is up, and a refusal leaves an ordinary microphone note.
+    private func startSystemAudio() {
+        #if os(macOS)
+        guard recordsSystemAudio, phase == .recording, systemAudio == nil else { return }
+        let capture = SystemAudioCapture(mixer: systemMixer)
+        systemAudio = capture
+        Task { [weak self] in
+            do {
+                try await capture.start()
+                // Stopped or replaced while the stream was starting.
+                if self?.systemAudio !== capture { capture.stop() }
+            } catch {
+                log("[Capture] system audio did not start: \(Self.describe(error))")
+                guard let self, self.systemAudio === capture else { return }
+                self.systemAudio = nil
+                self.errorMessage = "Звук компьютера не записывается: нужно разрешение «Запись экрана и системного звука»."
+            }
+        }
+        #endif
+    }
+
+    private func stopSystemAudio() {
+        #if os(macOS)
+        systemAudio?.stop()
+        systemAudio = nil
+        #endif
+        systemMixer.reset()
     }
 
     public func showSystemMicrophoneModes() {

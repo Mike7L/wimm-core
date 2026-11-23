@@ -37,6 +37,19 @@ enum AudioInterruptionPolicy {
         case startNewRecording
     }
 
+    /// Seconds before each attempt to start the new note: iOS can refuse the
+    /// microphone for a moment after the call lets go of it.
+    static let restartRetryDelays: [TimeInterval] = [0, 1, 3]
+
+    /// A restart iOS refused in the background is tried again when the app is
+    /// opened this soon after the call. Later, a recording that starts by
+    /// itself would be a surprise.
+    static let foregroundRetryWindow: TimeInterval = 120
+
+    static func retriesOnForeground(failedAt: Date, now: Date) -> Bool {
+        now.timeIntervalSince(failedAt) <= foregroundRetryWindow
+    }
+
     static func action(
         for event: AudioInterruptionEvent, isRecording: Bool, restartPending: Bool, userDeclinedRestart: Bool
     ) -> Action {

@@ -249,8 +249,11 @@ class ReliableRecorder: ObservableObject {
         return finalizedURL
     }
     
-    /// Stops recording, saves final metadata with isComplete=true, and cleans up
-    func stopRecording() async {
+    /// Stops recording, saves final metadata with isComplete=true, and cleans up.
+    /// `keepingSessionActive`: a call stopped the note. Deactivating the
+    /// session then gives up the right to take the microphone back in the
+    /// background when the call ends.
+    func stopRecording(keepingSessionActive: Bool = false) async {
         guard isRecording else { return }
         
         // Stop auto-save timer first
@@ -266,8 +269,8 @@ class ReliableRecorder: ObservableObject {
         isTransitioning = true
         defer { isTransitioning = false }
         if baseRecorder.isRecording {
-            await baseRecorder.stopRecording()
-        } else {
+            await baseRecorder.stopRecording(keepingSessionActive: keepingSessionActive)
+        } else if !keepingSessionActive {
             baseRecorder.releaseSession()   // it ended on its own and kept the session
         }
         BatteryProbe.shared.recordingStopped()
@@ -280,6 +283,12 @@ class ReliableRecorder: ObservableObject {
         await saveMetadataSnapshot(isComplete: true, duration: finalDuration)
         
         endSession()
+    }
+
+    /// Let go of a session kept through a call once no new note will start.
+    func releaseSession() {
+        guard !isRecording else { return }
+        baseRecorder.releaseSession()
     }
 
     private func endSession() {

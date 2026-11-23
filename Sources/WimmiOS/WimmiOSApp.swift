@@ -67,6 +67,7 @@ struct WimmiOSApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
+                Task { await appState.retryRestartAfterInterruption() }
                 appState.processingQueue.resumeIfNeeded()
                 SpeakerSplitCatchUp.runOnceIfNeeded()
                 Task {
@@ -290,6 +291,10 @@ class AppState: ObservableObject, ProcessingPerformer {
 
     /// Set when a call closed a note that should continue in a new one.
     private(set) var restartAfterInterruption = false
+    /// When iOS refused the microphone for the new note after a call.
+    private(set) var restartFailedAt: Date?
+    private var isRestartingAfterInterruption = false
+    var interruptionRestartDelays = AudioInterruptionPolicy.restartRetryDelays
 
     private func setupInterruptionHandling() {
         NotificationCenter.default.addObserver(
@@ -303,6 +308,8 @@ class AppState: ObservableObject, ProcessingPerformer {
     }
 
     func handleAudioInterruption(_ event: AudioInterruptionEvent) async {
+        // A second "ended" while the new note is still being started.
+        if isRestartingAfterInterruption, case .ended = event { return }
         let action = AudioInterruptionPolicy.action(
             for: event, isRecording: audioRecorder.isRecording,
             restartPending: restartAfterInterruption,
@@ -310,6 +317,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         switch action {
         case .none:
             if case .ended = event {
+                if restartAfterInterruption { audioRecorder.releaseSession() }
                 restartAfterInterruption = false
                 callInterruption?.callEnded = true
             }
@@ -318,21 +326,65 @@ class AppState: ObservableObject, ProcessingPerformer {
             let url = audioRecorder.recordingURL
             let preview = audioRecorder.transcribedText
             let captureWasUp = showCapture
-            await finishRecording()
+            restartFailedAt = nil
+            // The session is not deactivated here: an app that gave it up may
+            // not take the microphone back from the background, and every
+            // restart after a call failed with '!pla' (iPhone logs, 19–23.11).
+            await finishRecording(keepingSession: restartAfter)
             restartAfterInterruption = restartAfter
             // One full-screen cover at a time: let the recording screen go first.
             if captureWasUp { try? await Task.sleep(nanoseconds: 450_000_000) }
             if let url { showCallScreen(for: url, preview: preview) }
         case .startNewRecording:
-            restartAfterInterruption = false
             log("[IOSRecorder] interruption ended; starting a new note")
-            let screenWasUp = callInterruption != nil
-            callInterruption = nil
-            await audioRecorder.startRecording()
-            // One full-screen cover at a time: let the call screen go first.
-            if screenWasUp { try? await Task.sleep(nanoseconds: 450_000_000) }
-            showCapture = true
+            let started = await startNoteAfterCall()
+            // The user took over meanwhile (record button, shortcut).
+            guard restartAfterInterruption else { return }
+            guard started else {
+                // Stays pending: opening the app soon tries once more.
+                log("[IOSRecorder] no new note after the call: iOS refused the microphone")
+                restartFailedAt = Date()
+                audioRecorder.releaseSession()
+                callInterruption?.callEnded = true
+                return
+            }
+            restartAfterInterruption = false
+            await showCaptureAfterCall()
         }
+    }
+
+    private func startNoteAfterCall() async -> Bool {
+        isRestartingAfterInterruption = true
+        defer { isRestartingAfterInterruption = false }
+        for delay in interruptionRestartDelays {
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            guard restartAfterInterruption, callInterruption?.declinesRestart != true else { break }
+            await audioRecorder.startRecording()
+            if audioRecorder.isRecording { return true }
+        }
+        return audioRecorder.isRecording
+    }
+
+    private func showCaptureAfterCall() async {
+        let screenWasUp = callInterruption != nil
+        callInterruption = nil
+        // One full-screen cover at a time: let the call screen go first.
+        if screenWasUp { try? await Task.sleep(nanoseconds: 450_000_000) }
+        showCapture = true
+    }
+
+    /// The app came forward: a new note iOS refused in the background right
+    /// after a call starts now, when that was a moment ago.
+    func retryRestartAfterInterruption(now: Date = Date()) async {
+        guard restartAfterInterruption, let failedAt = restartFailedAt else { return }
+        restartFailedAt = nil
+        restartAfterInterruption = false
+        guard AudioInterruptionPolicy.retriesOnForeground(failedAt: failedAt, now: now),
+              callInterruption?.declinesRestart != true, !audioRecorder.isRecording else { return }
+        log("[IOSRecorder] app opened after the call; starting the new note")
+        await audioRecorder.startRecording()
+        guard audioRecorder.isRecording else { return }
+        await showCaptureAfterCall()
     }
 
     private func showCallScreen(for url: URL, preview: String) {
@@ -401,13 +453,13 @@ class AppState: ObservableObject, ProcessingPerformer {
 
     /// Only local finalization belongs on the capture screen. Cloud uploads can
     /// take minutes (or fail offline) and must never hold the recorder or cover open.
-    func finishRecording() async {
+    func finishRecording(keepingSession: Bool = false) async {
         guard !isFinishingRecording, audioRecorder.isRecording,
               let url = audioRecorder.recordingURL else { return }
         isFinishingRecording = true
         defer { isFinishingRecording = false }
 
-        await audioRecorder.stopRecording()
+        await audioRecorder.stopRecording(keepingSessionActive: keepingSession)
         stampReplyAnchor(on: url)
         await publishRecording(at: url)
         showCapture = false
