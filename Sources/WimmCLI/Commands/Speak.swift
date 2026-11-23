@@ -19,6 +19,9 @@ struct Speak: AsyncParsableCommand {
     @Option(name: .long, help: "Speech speed (e.g. 1.15 for Angel, 1.21 for Demon)")
     var speed: Float = 1.15
 
+    @Option(name: .long, help: "Denoising steps (default 4; 8 matches upstream)")
+    var steps: Int = NeuralSpeech.defaultSteps
+
     @Option(name: .long, help: "Output WAV file path")
     var out: String
 
@@ -40,7 +43,7 @@ struct Speak: AsyncParsableCommand {
         let normalizedVoice = voice.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let v = NeuralSpeech.Voice(normalizedVoice)
         try await NeuralSpeech.shared.prepare(voices: [v])
-        let samples = try await NeuralSpeech.shared.synthesize(text, voice: v, speed: speed)
+        let samples = try await NeuralSpeech.shared.synthesize(text, voice: v, speed: speed, totalSteps: steps)
 
         let outURL = URL(fileURLWithPath: (out as NSString).expandingTildeInPath).standardizedFileURL
         try Self.writeWAV(samples: samples, sampleRate: Int(NeuralSpeech.sampleRate), to: outURL)

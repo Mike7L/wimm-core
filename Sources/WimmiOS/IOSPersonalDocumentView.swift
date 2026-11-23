@@ -26,6 +26,7 @@ struct IOSPersonalDocumentView: View {
     @State private var errorMessage: String?
     @State private var replyTarget: ReplyTarget?
     @State private var docName = "me_structured.md"
+    @State private var speech = PersonalDocumentSpeech(synthesizer: NeuralPersonalDocumentSpeechSynthesizer())
 
     var body: some View {
         Group {
@@ -59,8 +60,15 @@ struct IOSPersonalDocumentView: View {
                             }
                             }
                             .id(block.id)
-                            .background(focused == block.id ? WimmTheme.cobalt.opacity(0.10) : .clear,
+                            .background((focused == block.id || speech.speakingBlockID == block.id) ? WimmTheme.cobalt.opacity(0.10) : .clear,
                                         in: RoundedRectangle(cornerRadius: 6))
+                            .contextMenu {
+                                if PersonalDocumentSpeech.spokenText(for: block, in: document) != nil {
+                                    Button(L10n.PersonalDocument.Speech.readFromHere, systemImage: "speaker.wave.2") {
+                                        speech.start(from: block.id, in: document)
+                                    }
+                                }
+                            }
                         }
                     }
                     .frame(maxWidth: 680, alignment: .leading)
@@ -70,6 +78,9 @@ struct IOSPersonalDocumentView: View {
                 .refreshable { await load(refreshSynced: true) }
                 .onAppear { scrollToFocus(proxy) }
                 .onChange(of: appState.documentFocus) { _, _ in scrollToFocus(proxy) }
+                .onChange(of: speech.speakingBlockID) { _, id in
+                    if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                }
                 }
             } else if !isLoading {
                 ContentUnavailableView {
@@ -90,8 +101,20 @@ struct IOSPersonalDocumentView: View {
                 .environmentObject(appState)
         }
         .overlay { if isLoading { ProgressView() } }
+        .onDisappear { speech.stop() }
+        .onChange(of: document?.text) { _, _ in
+            if let document { speech.align(to: document) } else { speech.stop() }
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let document {
+                    Button {
+                        if speech.isSpeaking { speech.stop() } else { speech.startFromBeginning(in: document) }
+                    } label: {
+                        Image(systemName: speech.isSpeaking ? "stop.fill" : "speaker.wave.2")
+                    }
+                    .accessibilityLabel(speech.isSpeaking ? L10n.PersonalDocument.Speech.stop : L10n.PersonalDocument.Speech.readDocument)
+                }
                 Menu(L10n.PersonalDocument.title, systemImage: "ellipsis.circle") {
                     Button(L10n.PersonalDocument.fromMac, systemImage: source == "synced" ? "checkmark" : "laptopcomputer") {
                         guard source != "synced" else { return }

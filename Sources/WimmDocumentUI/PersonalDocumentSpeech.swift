@@ -1,7 +1,8 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 import NaturalLanguage
 import Observation
+import WimmDomain
 import WimmInfrastructure
 
 @MainActor
@@ -296,6 +297,8 @@ public final class AVPersonalDocumentSpeechSynthesizer: NSObject, PersonalDocume
     public override init() { super.init() }
     public var speechRate: Float = AVSpeechUtteranceDefaultSpeechRate
     public var voiceIdentifier: String?
+    /// Reused across utterances: allocating a fresh `AVSpeechSynthesizer` per paragraph
+    /// adds ~220–270 ms of daemon warm-up on every block (measured 2026-11-23 on Mac M1).
     private var synthesizer: AVSpeechSynthesizer?
     private var activeUtteranceID: ObjectIdentifier?
     private var onFinish: (@MainActor () -> Void)?
@@ -311,18 +314,22 @@ public final class AVPersonalDocumentSpeechSynthesizer: NSObject, PersonalDocume
         }
         activeUtteranceID = ObjectIdentifier(utterance)
         self.onFinish = onFinish
-        let synth = AVSpeechSynthesizer()
-        synth.delegate = self
-        synthesizer = synth
+        let synth = sharedSynthesizer()
         synth.speak(utterance)
     }
 
     public func stop() {
         activeUtteranceID = nil
         onFinish = nil
-        synthesizer?.delegate = nil
         synthesizer?.stopSpeaking(at: .immediate)
-        synthesizer = nil
+    }
+
+    private func sharedSynthesizer() -> AVSpeechSynthesizer {
+        if let synthesizer { return synthesizer }
+        let synth = AVSpeechSynthesizer()
+        synth.delegate = self
+        synthesizer = synth
+        return synth
     }
 
     public nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
@@ -333,6 +340,15 @@ public final class AVPersonalDocumentSpeechSynthesizer: NSObject, PersonalDocume
             let callback = self.onFinish
             self.onFinish = nil
             callback?()
+        }
+    }
+
+    public nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let canceledID = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in
+            guard let self, self.activeUtteranceID == canceledID else { return }
+            self.activeUtteranceID = nil
+            self.onFinish = nil
         }
     }
 
@@ -389,5 +405,234 @@ public final class AVPersonalDocumentSpeechSynthesizer: NSObject, PersonalDocume
             return "ru-RU"
         }
         return AVSpeechSynthesisVoice.currentLanguageCode()
+    }
+}
+
+/// Document reader synthesizer that uses on-device Supertonic-3 (Core ML, 4 steps)
+/// for Russian text on iOS 18+ / macOS 15+, falling back immediately to a reused
+/// `AVPersonalDocumentSpeechSynthesizer` on iOS 17, while the model warms up, on
+/// non-Russian text, when an explicit system voice is selected, or on any error.
+///
+/// Plays synthesized PCM via `AVAudioPlayer(data:)` and never touches `AVAudioSession`
+/// (iOS audio session configuration belongs solely to `RecordingAudioSession`).
+@MainActor
+public final class NeuralPersonalDocumentSpeechSynthesizer: NSObject, PersonalDocumentSpeechSynthesizing, AVAudioPlayerDelegate {
+    public static let neuralVoiceIdentifier = "wimm.neural.supertonic3.F4"
+    public static let defaultVoice = NeuralSpeech.Voice("F4")
+    public static var isNeuralSupported: Bool { NeuralSpeech.isSupportedOnCurrentOS }
+
+    public var speechRate: Float = AVSpeechUtteranceDefaultSpeechRate
+    public var voiceIdentifier: String?
+
+    private let voice: NeuralSpeech.Voice
+    private let fallback: PersonalDocumentSpeechSynthesizing
+    private let isSupported: @Sendable () -> Bool
+    private let isReady: @Sendable (NeuralSpeech.Voice) async -> Bool
+    private let prepareNeural: @Sendable (NeuralSpeech.Voice) async throws -> Void
+    private let synthesizeNeural: @Sendable (String, NeuralSpeech.Voice, Float) async throws -> [Float]
+    private let playSamplesHook: (@MainActor ([Float], @escaping @MainActor () -> Void) throws -> Void)?
+    private let stopSamplesHook: (@MainActor () -> Void)?
+
+    private var generation = 0
+    private var speakTask: Task<Void, Never>?
+    private var prepareTask: Task<Void, Never>?
+    private var didAttemptPrepare = false
+    private var player: AVAudioPlayer?
+    private var activePlayerID: ObjectIdentifier?
+    private var onFinish: (@MainActor () -> Void)?
+
+    public init(
+        voice: NeuralSpeech.Voice = NeuralPersonalDocumentSpeechSynthesizer.defaultVoice,
+        fallback: PersonalDocumentSpeechSynthesizing = AVPersonalDocumentSpeechSynthesizer(),
+        isSupported: @escaping @Sendable () -> Bool = { NeuralSpeech.isSupportedOnCurrentOS },
+        isReady: @escaping @Sendable (NeuralSpeech.Voice) async -> Bool = { await NeuralSpeech.shared.isReady(for: $0) },
+        prepareNeural: @escaping @Sendable (NeuralSpeech.Voice) async throws -> Void = { try await NeuralSpeech.shared.prepare(voices: [$0]) },
+        synthesizeNeural: @escaping @Sendable (String, NeuralSpeech.Voice, Float) async throws -> [Float] = { try await NeuralSpeech.shared.synthesize($0, voice: $1, speed: $2) },
+        playSamples: (@MainActor ([Float], @escaping @MainActor () -> Void) throws -> Void)? = nil,
+        stopSamples: (@MainActor () -> Void)? = nil
+    ) {
+        self.voice = voice
+        self.fallback = fallback
+        self.isSupported = isSupported
+        self.isReady = isReady
+        self.prepareNeural = prepareNeural
+        self.synthesizeNeural = synthesizeNeural
+        self.playSamplesHook = playSamples
+        self.stopSamplesHook = stopSamples
+        super.init()
+    }
+
+    public func speak(_ text: String, onFinish: @escaping @MainActor () -> Void) {
+        stop()
+        let currentGeneration = generation
+        guard shouldUseNeural(for: text) else {
+            speakWithFallback(text, onFinish: onFinish)
+            return
+        }
+
+        let speed = Self.neuralSpeed(forUtteranceRate: speechRate)
+        let targetVoice = voice
+        let checkReady = isReady
+        let synthesize = synthesizeNeural
+
+        speakTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ready = await checkReady(targetVoice)
+            guard !Task.isCancelled, self.generation == currentGeneration else { return }
+            guard ready else {
+                self.startBackgroundPrepareIfNeeded()
+                self.speakWithFallback(text, onFinish: onFinish)
+                return
+            }
+
+            do {
+                let samples = try await synthesize(text, targetVoice, speed)
+                guard !Task.isCancelled, self.generation == currentGeneration else { return }
+                guard !samples.isEmpty else {
+                    self.speakWithFallback(text, onFinish: onFinish)
+                    return
+                }
+                try self.play(samples: samples, generation: currentGeneration, onFinish: onFinish)
+            } catch {
+                guard !Task.isCancelled, self.generation == currentGeneration else { return }
+                self.stopLocalPlayback()
+                self.speakWithFallback(text, onFinish: onFinish)
+            }
+        }
+    }
+
+    public func stop() {
+        generation += 1
+        speakTask?.cancel()
+        speakTask = nil
+        stopLocalPlayback()
+        fallback.stop()
+    }
+
+    private func shouldUseNeural(for text: String) -> Bool {
+        guard isSupported() else { return false }
+        if let voiceIdentifier, voiceIdentifier != Self.neuralVoiceIdentifier {
+            return false
+        }
+        return AVPersonalDocumentSpeechSynthesizer.preferredLanguageTag(for: text)
+            .lowercased()
+            .hasPrefix("ru")
+    }
+
+    private func speakWithFallback(_ text: String, onFinish: @escaping @MainActor () -> Void) {
+        fallback.speechRate = speechRate
+        fallback.voiceIdentifier = (voiceIdentifier == Self.neuralVoiceIdentifier) ? nil : voiceIdentifier
+        fallback.speak(text, onFinish: onFinish)
+    }
+
+    private func startBackgroundPrepareIfNeeded() {
+        guard !didAttemptPrepare, prepareTask == nil else { return }
+        didAttemptPrepare = true
+        let targetVoice = voice
+        let prepare = prepareNeural
+        prepareTask = Task(priority: .utility) { [weak self] in
+            do {
+                try await prepare(targetVoice)
+            } catch {
+                log("[DocumentSpeech] neural prepare failed, keeping system voice: \(error.localizedDescription)")
+            }
+            await MainActor.run { [weak self] in
+                self?.prepareTask = nil
+            }
+        }
+    }
+
+    private func play(samples: [Float], generation expectedGeneration: Int, onFinish: @escaping @MainActor () -> Void) throws {
+        if let playSamplesHook {
+            try playSamplesHook(samples) { [weak self] in
+                guard let self, self.generation == expectedGeneration else { return }
+                onFinish()
+            }
+            return
+        }
+        let wavData = Self.pcm16WAVData(samples: samples)
+        let audioPlayer = try AVAudioPlayer(data: wavData)
+        audioPlayer.delegate = self
+        activePlayerID = ObjectIdentifier(audioPlayer)
+        player = audioPlayer
+        self.onFinish = onFinish
+        guard audioPlayer.play() else {
+            activePlayerID = nil
+            player = nil
+            self.onFinish = nil
+            throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+
+    private func stopLocalPlayback() {
+        activePlayerID = nil
+        onFinish = nil
+        player?.stop()
+        player = nil
+        stopSamplesHook?()
+    }
+
+    public nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let finishedID = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self, self.activePlayerID == finishedID else { return }
+            self.activePlayerID = nil
+            self.player = nil
+            let callback = self.onFinish
+            self.onFinish = nil
+            callback?()
+        }
+    }
+
+    public nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+        let failedID = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self, self.activePlayerID == failedID else { return }
+            self.activePlayerID = nil
+            self.player = nil
+            self.onFinish = nil
+        }
+    }
+
+    public static func neuralSpeed(forUtteranceRate rate: Float) -> Float {
+        let base = max(AVSpeechUtteranceDefaultSpeechRate, 0.01)
+        let multiplier = Double(rate / base)
+        return Float(min(2.0, max(0.75, multiplier * 1.05)))
+    }
+
+    public static func pcm16WAVData(samples: [Float], sampleRate: Int = Int(NeuralSpeech.sampleRate)) -> Data {
+        let dataSize = samples.count * MemoryLayout<Int16>.size
+        var data = Data(capacity: 44 + dataSize)
+
+        func appendLE<T: FixedWidthInteger>(_ value: T) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+
+        data.append(contentsOf: "RIFF".utf8)
+        appendLE(UInt32(36 + dataSize))
+        data.append(contentsOf: "WAVE".utf8)
+        data.append(contentsOf: "fmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1)) // PCM
+        appendLE(UInt16(1)) // mono
+        appendLE(UInt32(sampleRate))
+        appendLE(UInt32(sampleRate * 2))
+        appendLE(UInt16(2))
+        appendLE(UInt16(16))
+        data.append(contentsOf: "data".utf8)
+        appendLE(UInt32(dataSize))
+
+        for sample in samples {
+            let clamped: Float
+            if sample.isFinite {
+                clamped = min(1, max(-1, sample))
+            } else {
+                clamped = 0
+            }
+            let intSample = Int16((clamped * Float(Int16.max)).rounded())
+            appendLE(intSample)
+        }
+        return data
     }
 }

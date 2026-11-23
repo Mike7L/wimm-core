@@ -19,6 +19,19 @@ public actor NeuralSpeech {
     }
 
     public static let sampleRate: Double = 44_100
+    /// 4 flow-matching steps cut Mac M1 synthesis nearly in half vs upstream 8 (50/155 ms vs 89/279 ms)
+    /// without the >1.0 amplitude overshoot seen at 2 steps (measured 2026-11-21).
+    public static let defaultSteps: Int = 4
+
+    /// FluidAudio's Core ML Supertonic-3 weights target iOS 18 / macOS 15 (`main<ios18>`).
+    public static var isSupportedOnCurrentOS: Bool {
+        #if canImport(FluidAudio)
+        if #available(iOS 18.0, macOS 15.0, *) { return true }
+        return false
+        #else
+        return false
+        #endif
+    }
 
     #if canImport(FluidAudio)
     private var manager: Supertonic3Manager?
@@ -48,6 +61,9 @@ public actor NeuralSpeech {
     /// the model twice in parallel, and each logged its own line).
     public func prepare(voices: [Voice]) async throws {
         #if canImport(FluidAudio)
+        guard Self.isSupportedOnCurrentOS else {
+            throw CocoaError(.featureUnsupported)
+        }
         let gate = startGate.current
         // Utility, not the caller's priority: the voice is never more urgent than capture.
         try await modelLoad.run(priority: .utility) {
@@ -132,6 +148,14 @@ public actor NeuralSpeech {
         #endif
     }
 
+    public func isReady(for voice: Voice) -> Bool {
+        #if canImport(FluidAudio)
+        warmed && manager != nil && styles[voice] != nil
+        #else
+        false
+        #endif
+    }
+
     /// Holds the gate set by `loadAfter`. Set synchronously at launch, before any player
     /// asks for the voice, so no actor hop can reorder the two.
     final class StartGate: @unchecked Sendable {
@@ -148,13 +172,24 @@ public actor NeuralSpeech {
     }
 
     /// 44.1 kHz mono samples of `text` read in Russian by `voice`.
-    public func synthesize(_ text: String, voice: Voice, speed: Float = 1.05) async throws -> [Float] {
+    public func synthesize(
+        _ text: String,
+        voice: Voice,
+        speed: Float = 1.05,
+        totalSteps: Int = NeuralSpeech.defaultSteps
+    ) async throws -> [Float] {
         #if canImport(FluidAudio)
         guard let manager, let style = styles[voice] else {
             throw NSError(domain: "NeuralSpeech", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Voice \(voice.name) is not loaded"])
         }
-        return try await manager.synthesize(text: text, language: "ru", style: style, speed: speed).samples
+        return try await manager.synthesize(
+            text: text,
+            language: "ru",
+            style: style,
+            totalSteps: max(1, totalSteps),
+            speed: speed
+        ).samples
         #else
         throw CocoaError(.featureUnsupported)
         #endif

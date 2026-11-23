@@ -208,6 +208,17 @@ struct StudioParagraphReader: View {
         }
     }
 
+    private var isRussianSample: Bool {
+        let sample = speech.currentParagraph?.text ?? ""
+        return AVPersonalDocumentSpeechSynthesizer.preferredLanguageTag(for: sample)
+            .lowercased()
+            .hasPrefix("ru")
+    }
+
+    private var neuralAvailableForCurrentText: Bool {
+        NeuralPersonalDocumentSpeechSynthesizer.isNeuralSupported && isRussianSample
+    }
+
     private var voiceChoices: [DocumentSpeechVoiceChoice] {
         let sample = speech.currentParagraph?.text ?? ""
         let tag = AVPersonalDocumentSpeechSynthesizer.preferredLanguageTag(for: sample)
@@ -215,7 +226,13 @@ struct StudioParagraphReader: View {
     }
 
     private var selectedVoiceIsCompact: Bool {
-        if voiceID.isEmpty { return !voiceChoices.isEmpty && voiceChoices.allSatisfy(\.isCompact) }
+        if voiceID == NeuralPersonalDocumentSpeechSynthesizer.neuralVoiceIdentifier {
+            return !neuralAvailableForCurrentText && !voiceChoices.isEmpty && voiceChoices.allSatisfy(\.isCompact)
+        }
+        if voiceID.isEmpty {
+            if neuralAvailableForCurrentText { return false }
+            return !voiceChoices.isEmpty && voiceChoices.allSatisfy(\.isCompact)
+        }
         return voiceChoices.first { $0.id == voiceID }?.isCompact ?? true
     }
 
@@ -223,6 +240,9 @@ struct StudioParagraphReader: View {
         HStack(spacing: 10) {
             Picker("Голос", selection: $voiceID) {
                 Text("Лучший установленный").tag("")
+                if NeuralPersonalDocumentSpeechSynthesizer.isNeuralSupported {
+                    Text("Supertonic F4 · нейросеть").tag(NeuralPersonalDocumentSpeechSynthesizer.neuralVoiceIdentifier)
+                }
                 ForEach(voiceChoices) { voice in
                     Text("\(voice.name) · \(qualityTitle(voice))").tag(voice.id)
                 }

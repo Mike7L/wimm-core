@@ -1,4 +1,5 @@
 """Benchmark Wimm's offline MLX server and buffered WAV API on an isolated loopback port."""
+import argparse
 import array
 import csv
 import io
@@ -14,6 +15,11 @@ import urllib.error
 import urllib.request
 import wave
 
+parser = argparse.ArgumentParser()
+parser.add_argument('--export-samples', action='store_true', help='Render both benchmark texts once and save the WAVs.')
+parser.add_argument('--sample-voices', nargs='+', metavar='NAME', help='Export the two test phrases for each named catalog voice.')
+options = parser.parse_args()
+sample_dir = pathlib.Path(__file__).resolve().parent / 'samples'
 runtime = pathlib.Path('Apps/WimmStudioWeb/.cache/zonos3').resolve()
 models = runtime/'servers/ggml/gguf'
 with socket.socket() as probe:
@@ -43,11 +49,25 @@ with open('/tmp/wimm-zonos-benchmark-server.log','w') as log:
             raise RuntimeError('server did not become ready, see /tmp/wimm-zonos-benchmark-server.log')
         print('startup_ms,'+str((clock()-start)*1000),flush=True)
         voice = voices[0]['id']  # Same first-catalog-voice default as the Wimm angel.
-        print('voice,'+voice,flush=True)
+        export = options.export_samples or bool(options.sample_voices)
+        requests = [(voice, '', i) for i in range(6)]
+        if export:
+            catalog = (models / 'voices' / 'README.md').read_text()
+            requests = []
+            for name in options.sample_voices or ['Ananya']:
+                rows = [line for line in catalog.splitlines() if line.startswith(f'| {name} |')]
+                if len(rows) != 1:
+                    raise ValueError(f'Unknown or ambiguous catalog voice: {name}')
+                speaker_id = rows[0].split('`')[1]
+                if not any(speaker['id'] == speaker_id for speaker in voices):
+                    raise ValueError(f'Unavailable voice: {name}')
+                requests.append((speaker_id, name.lower(), 0))
+        else:
+            print('voice,'+voice,flush=True)
         writer=csv.writer(sys.stdout)
         writer.writerow(['round','text','full_ms','audio_s','peak_pcm16'])
-        for i in range(6):
-            for key, phrase in (texts if i else texts[:1]):
+        for voice, name, i in requests:
+            for key, phrase in (texts if i or export else texts[:1]):
                 begin=clock()
                 data=api('generate',{'text':phrase,'language':'ru','speaker_embedding_id':voice,'stream':False,'format':'wav'})
                 elapsed=(clock()-begin)*1000
@@ -58,6 +78,8 @@ with open('/tmp/wimm-zonos-benchmark-server.log','w') as log:
                     samples=array.array('h',w.readframes(frames))
                     peak=max(map(abs,samples))
                     assert peak>0
+                if export:
+                    (sample_dir / f'zonos-{name}-{key}.wav').write_bytes(data)
                 writer.writerow([i,key,elapsed,seconds,peak])
                 sys.stdout.flush()
     finally:

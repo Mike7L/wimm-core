@@ -82,7 +82,7 @@ struct StudioDocumentView: View {
     @State private var passReveal: StudioInbox.Change.Kind?
     @State private var changedHeadings: Set<Int> = []
 
-    @State private var speech = PersonalDocumentSpeech()
+    @State private var speech = PersonalDocumentSpeech(synthesizer: NeuralPersonalDocumentSpeechSynthesizer())
     @State private var showsReader = false
     @GestureState private var pinch: CGFloat = 1
     @State private var expanded: Set<Int> = []

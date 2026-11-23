@@ -13,6 +13,7 @@ parser.add_argument("directory", type=Path)
 parser.add_argument("--threads", type=int, default=2)
 parser.add_argument("--weights", default="int8")
 parser.add_argument("--sample", type=Path, help="Export the long test phrase to WAV instead of timing.")
+parser.add_argument("--first-sentence", action="store_true", help="Time just the first sentence of the long input.")
 args = parser.parse_args()
 engine = args.engine
 
@@ -103,7 +104,12 @@ if args.sample:
         out.writeframes(waveform.tobytes())
     raise SystemExit
 
-for iteration, key in enumerate(["short"] + ["long", "short"] * 7):
+if args.first_sentence:
+    texts["first_sentence"] = texts["long"].split(".", 1)[0] + "."
+    requests = ["first_sentence"] * 8
+else:
+    requests = ["short"] + ["long", "short"] * 7
+for iteration, key in enumerate(requests):
     first_time = []
     def observe(samples):
         callback_time = perf_counter()
