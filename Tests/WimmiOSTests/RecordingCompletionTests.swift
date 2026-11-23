@@ -78,7 +78,7 @@ private final class StubRecorder: ReliableRecorder {
         isRecording = true
     }
 
-    override func stopRecording() async {
+    override func stopRecording(keepingSessionActive: Bool = false) async {
         guard let url else { return }
         try! RecordingMetadata(
             recordingURL: url,

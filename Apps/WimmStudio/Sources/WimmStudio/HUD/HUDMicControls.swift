@@ -20,6 +20,11 @@ enum HUDMicIcon {
         return "Микрофон: \(current.name)"
     }
 
+    static func systemAudioTooltip(isOn: Bool) -> String {
+        isOn ? "Звук компьютера записывается — нажать, чтобы выключить"
+             : "Звук компьютера не записывается — нажать, чтобы включить"
+    }
+
     static func micModeTooltip(
         active: CaptureMicrophoneMode,
         preferred: CaptureMicrophoneMode,
@@ -86,6 +91,10 @@ struct HUDMicControls: View {
                         }
                     }
                     Divider()
+                    Toggle("Записывать звук компьютера", isOn: Binding(
+                        get: { capture.recordsSystemAudio },
+                        set: { capture.setRecordsSystemAudio($0) }
+                    ))
                     Button("Режим микрофона…") {
                         capture.showSystemMicrophoneModes()
                     }
@@ -94,6 +103,21 @@ struct HUDMicControls: View {
             }
 
             if showsMode {
+                let systemAudio = capture.recordsSystemAudio
+                Button {
+                    capture.setRecordsSystemAudio(!systemAudio)
+                } label: {
+                    Image(systemName: systemAudio ? "speaker.wave.2.fill" : "speaker.slash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 22, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .foregroundStyle(systemAudio ? Color.green : Color.secondary)
+                .help(HUDMicIcon.systemAudioTooltip(isOn: systemAudio))
+                .accessibilityLabel(HUDMicIcon.systemAudioTooltip(isOn: systemAudio))
+
                 Button {
                     capture.showSystemMicrophoneModes()
                 } label: {

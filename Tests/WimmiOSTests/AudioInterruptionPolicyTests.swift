@@ -65,6 +65,7 @@ final class CallInterruptionFlowTests: XCTestCase {
         for _ in 0..<50 where state.syncedURLs.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(state.syncedURLs, [url], "Uploaded like a note stopped by hand")
         XCTAssertTrue(state.restartAfterInterruption)
+        XCTAssertEqual(recorder.keptSession, [true], "The session is kept so the restart may take the mic in the background")
 
         XCTAssertEqual(state.callInterruption?.noteURL, url, "The call screen shows the closed note")
 
@@ -90,6 +91,64 @@ final class CallInterruptionFlowTests: XCTestCase {
         XCTAssertFalse(state.restartAfterInterruption)
     }
 
+    func testRefusedMicrophoneIsRetriedAfterTheCall() async throws {
+        let (state, recorder, directory) = try await interruptedState()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        recorder.refusals = 2
+        state.interruptionRestartDelays = [0, 0, 0]
+
+        await state.handleAudioInterruption(.ended(shouldResume: true))
+        XCTAssertEqual(recorder.startCount, 3)
+        XCTAssertTrue(recorder.isRecording)
+        XCTAssertTrue(state.showCapture)
+        XCTAssertNil(state.restartFailedAt)
+    }
+
+    func testRestartRefusedInBackgroundStartsWhenTheAppIsOpenedSoon() async throws {
+        let (state, recorder, directory) = try await interruptedState()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        recorder.refusals = 2
+        state.interruptionRestartDelays = [0, 0]
+
+        await state.handleAudioInterruption(.ended(shouldResume: true))
+        XCTAssertFalse(recorder.isRecording)
+        XCTAssertFalse(state.showCapture, "No recording screen without a recording")
+        XCTAssertEqual(state.callInterruption?.callEnded, true)
+        let failedAt = try XCTUnwrap(state.restartFailedAt)
+
+        await state.retryRestartAfterInterruption(now: failedAt.addingTimeInterval(30))
+        XCTAssertTrue(recorder.isRecording)
+        XCTAssertTrue(state.showCapture)
+        XCTAssertNil(state.callInterruption)
+        XCTAssertFalse(state.restartAfterInterruption)
+    }
+
+    func testRestartRefusedInBackgroundIsDroppedWhenTheAppIsOpenedLate() async throws {
+        let (state, recorder, directory) = try await interruptedState()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        recorder.refusals = 1
+        state.interruptionRestartDelays = [0]
+
+        await state.handleAudioInterruption(.ended(shouldResume: true))
+        let failedAt = try XCTUnwrap(state.restartFailedAt)
+        await state.retryRestartAfterInterruption(
+            now: failedAt.addingTimeInterval(AudioInterruptionPolicy.foregroundRetryWindow + 1))
+        XCTAssertEqual(recorder.startCount, 1)
+        XCTAssertFalse(recorder.isRecording)
+        XCTAssertFalse(state.restartAfterInterruption)
+    }
+
+    /// A note closed by a call, with the restart pending.
+    private func interruptedState() async throws -> (NoSyncAppState, CallStubRecorder, URL) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let recorder = CallStubRecorder()
+        let state = NoSyncAppState(audioRecorder: recorder, startServices: false)
+        recorder.begin(at: directory.appendingPathComponent("a.m4a"))
+        await state.handleAudioInterruption(.began)
+        return (state, recorder, directory)
+    }
+
     func testCallEndWithoutPermissionStartsNothing() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -108,6 +167,9 @@ final class CallInterruptionFlowTests: XCTestCase {
 private final class CallStubRecorder: ReliableRecorder {
     private var url: URL?
     private(set) var startCount = 0
+    private(set) var keptSession: [Bool] = []
+    /// Starts that iOS refuses before one works.
+    var refusals = 0
     override var recordingURL: URL? { url }
 
     func begin(at url: URL) {
@@ -117,10 +179,11 @@ private final class CallStubRecorder: ReliableRecorder {
 
     override func startRecording() async {
         startCount += 1
-        isRecording = true
+        isRecording = startCount > refusals
     }
 
-    override func stopRecording() async {
+    override func stopRecording(keepingSessionActive: Bool = false) async {
+        keptSession.append(keepingSessionActive)
         guard let url else { return }
         try! RecordingMetadata(recordingURL: url, transcription: "", duration: 5, isComplete: true).save()
         isRecording = false

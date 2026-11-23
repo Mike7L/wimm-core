@@ -346,7 +346,9 @@ still apply.
 - iOS phone call: interruption start closes the note like stop (never a
   paused AAC through the call) and shows the call screen; after the call a new
   note starts only if iOS allows and the user did not tap «Не начинать» there
-  (`AudioInterruptionPolicy`). The recording screen has no pause.
+  (`AudioInterruptionPolicy`). That stop keeps the audio session (no
+  `setActive(false)`): an app that gave it up cannot take the microphone back
+  from the background. The recording screen has no pause.
 - iPhone document, feed and replies (screens 8–10): the phone only reads the
   document and `secretary/review_queue.md`, each published by the Mac as its
   own fixed-name `RecordingBundle` record (`PersonalDocumentChannel`). A
