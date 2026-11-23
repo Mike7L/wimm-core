@@ -65,6 +65,17 @@ struct StudioReactionBar: View {
                 }
                 .buttonStyle(.plain)
                 .help("Edit paragraph Markdown")
+
+                Button {
+                    onCancel()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 26)
+                }
+                .buttonStyle(.plain)
+                .help("Close (Esc)")
             }
 
             if isWritingCustom {

@@ -111,7 +111,7 @@ final class ShouldersChat {
         let remembered = memory.map { "\n\n" + ShouldersMemory.promptBlock(memory: $0, today: openedAt) } ?? ""
         let pieces = chat.stream(system: style.prompt + "\n\n# Досье\n\n" + (dossier ?? "") + remembered,
                                  messages: history, timeout: 60,
-                                 thinking: ShouldersThinking.current.config)
+                                 thinking: ChatThinking.current(for: .shoulders).config)
         return AsyncThrowingStream { continuation in
             let task = Task { @MainActor in
                 var buffer = "", previous: ShoulderSpeaker?
@@ -311,38 +311,4 @@ enum ShouldersStyle: String, CaseIterable, Identifiable {
     Если ему тяжело, оба сбавляют тон, Демон тоже. Не каждый ход обязан кончаться вопросом: иногда \
     лучше одна точная фраза. Если он говорит, что хватит, попрощайтесь без вопроса.
     """
-}
-
-/// How much the model may think before the characters speak. Read every turn,
-/// so it can be changed mid-conversation; the prompt prefix stays cached.
-/// 2026-11-03 on `gemini-flash-latest`: none ≈ 2 s to the first line, low 2–6 s.
-enum ShouldersThinking: String, CaseIterable, Identifiable {
-    case off, low, medium, model
-
-    static let defaultsKey = "WimmStudio.shouldersThinking"
-
-    static var current: ShouldersThinking {
-        get { UserDefaults.standard.string(forKey: defaultsKey).flatMap(Self.init(rawValue:)) ?? .off }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey) }
-    }
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .off: return "No Thinking (fastest)"
-        case .low: return "Low"
-        case .medium: return "Medium"
-        case .model: return "Model Default (slowest)"
-        }
-    }
-
-    var config: GeminiChatStream.Thinking? {
-        switch self {
-        case .off: return nil
-        case .low: return .lowLevel
-        case .medium: return .mediumLevel
-        case .model: return .modelDefault
-        }
-    }
 }

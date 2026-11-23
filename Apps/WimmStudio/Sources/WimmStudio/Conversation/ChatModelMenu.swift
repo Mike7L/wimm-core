@@ -1,0 +1,181 @@
+import SwiftUI
+import WimmInfrastructure
+
+/// How much the model may think before a conversation answers. Read on every
+/// request, so a change applies to the next question or turn.
+/// 2026-11-03 on `gemini-flash-latest`: none ≈ 2 s to the first line, low 2–6 s.
+/// Raw values are stored in defaults and read by the web server
+/// (`resolveDefaultThinking`), so they stay as they are.
+enum ChatThinking: String, CaseIterable, Identifiable {
+    case off, low, medium, model
+
+    /// Each conversation keeps its own level; the model itself is shared
+    /// (`ModelSelection.conversationModel`).
+    enum Role {
+        case vik, shoulders
+
+        var defaultsKey: String {
+            switch self {
+            case .vik: return "WimmStudio.vikThinking"
+            case .shoulders: return "WimmStudio.shouldersThinking"
+            }
+        }
+
+        /// Alyona keeps the level she had fixed before the setting existed.
+        var fallback: ChatThinking {
+            switch self {
+            case .vik: return .low
+            case .shoulders: return .off
+            }
+        }
+    }
+
+    static func current(for role: Role) -> ChatThinking {
+        UserDefaults.standard.string(forKey: role.defaultsKey).flatMap(Self.init(rawValue:)) ?? role.fallback
+    }
+
+    static func set(_ level: ChatThinking, for role: Role) {
+        UserDefaults.standard.set(level.rawValue, forKey: role.defaultsKey)
+    }
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: return "Без размышлений (быстрее всего)"
+        case .low: return "Низкое"
+        case .medium: return "Среднее"
+        case .model: return "Высокое (как задумано моделью, медленнее всего)"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .off: return "Без размышлений"
+        case .low: return "Низкое"
+        case .medium: return "Среднее"
+        case .model: return "Высокое"
+        }
+    }
+
+    /// nil asks for the least thinking the model accepts.
+    var config: GeminiChatStream.Thinking? {
+        switch self {
+        case .off: return nil
+        case .low: return .lowLevel
+        case .medium: return .mediumLevel
+        case .model: return .modelDefault
+        }
+    }
+}
+
+/// Human names for Gemini ids in a chat-style picker. Pure, so it is testable.
+enum ChatModelName {
+    /// `gemini-3.8-flash` → «Gemini 3.8 Flash», `gemini-flash-latest` → «Gemini Flash (последняя)».
+    static func display(_ id: String) -> String {
+        var parts = id.split(separator: "-").map(String.init)
+        guard parts.first?.lowercased() == "gemini" else { return id }
+        var suffix = ""
+        if parts.last?.lowercased() == "latest" { parts.removeLast(); suffix = " (последняя)" }
+        else if parts.last?.lowercased() == "preview" { parts.removeLast(); suffix = " (preview)" }
+        let words = parts.map { word -> String in
+            word.first.map { $0.isNumber } == true ? word : word.prefix(1).uppercased() + word.dropFirst()
+        }
+        return words.joined(separator: " ") + suffix
+    }
+
+    /// The short list a chat picker shows first: the current model, the
+    /// built-in default and Google's moving aliases (always callable).
+    static func quickList(current: String) -> [String] {
+        StudioModelOptions.list(catalog: ["gemini-flash-latest", "gemini-pro-latest", "gemini-flash-lite-latest"],
+                                current: current,
+                                defaults: [ModelSelection.defaultConversationModel])
+    }
+}
+
+/// A chat-app model chip («Gemini 3.8 Flash · Низкое ⌄»): models with a check,
+/// an «Усилие» submenu, the rest of the catalog under «Другие модели».
+/// The model is the shared conversation model (Alyona and «Ангел и Демон»);
+/// the effort belongs to `role` only.
+struct ChatModelMenu: View {
+    let role: ChatThinking.Role
+    let openModelsWindow: @MainActor () -> Void
+
+    @State private var model = ModelSelection.conversationModel
+    @State private var thinking: ChatThinking
+    @State private var catalog = StudioModelOptions.cachedCatalog
+
+    init(role: ChatThinking.Role, openModelsWindow: @escaping @MainActor () -> Void) {
+        self.role = role
+        self.openModelsWindow = openModelsWindow
+        _thinking = State(initialValue: ChatThinking.current(for: role))
+    }
+
+    var body: some View {
+        Menu {
+            Section("Модель") {
+                Picker("Модель", selection: modelBinding) {
+                    ForEach(quick, id: \.self) { Text(ChatModelName.display($0)).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            Divider()
+            Picker("Усилие: \(thinking.shortTitle)", selection: thinkingBinding) {
+                ForEach(ChatThinking.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+            if !more.isEmpty {
+                Menu("Другие модели") {
+                    ForEach(more, id: \.self) { id in
+                        Button(ChatModelName.display(id)) { choose(id) }
+                    }
+                }
+            }
+            Divider()
+            Button("Модели…", action: openModelsWindow)
+        } label: {
+            Text("\(ChatModelName.display(model)) · \(thinking.shortTitle)")
+                .font(.system(size: 11, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Модель и усилие для ответа. Модель общая с «Ангелом и Демоном», усилие — только для этого разговора.")
+        .onAppear {
+            model = ModelSelection.conversationModel
+            thinking = ChatThinking.current(for: role)
+        }
+        .task { await loadCatalog() }
+    }
+
+    private var quick: [String] { ChatModelName.quickList(current: model) }
+
+    private var more: [String] {
+        let shown = Set(quick)
+        return catalog.filter { !shown.contains($0) }
+    }
+
+    private var modelBinding: Binding<String> {
+        Binding(get: { model }, set: { choose($0) })
+    }
+
+    private var thinkingBinding: Binding<ChatThinking> {
+        Binding(get: { thinking }, set: { level in
+            ChatThinking.set(level, for: role)
+            thinking = level
+        })
+    }
+
+    private func choose(_ id: String) {
+        if ModelSelection.setConversationModel(id) { model = ModelSelection.conversationModel }
+    }
+
+    /// The catalog request carries only the key, but private mode means no cloud calls at all.
+    private func loadCatalog() async {
+        guard catalog.isEmpty, !PrivateMode.isEnabled else { return }
+        guard let fetched = try? await GeminiModelsAPI.fetch() else { return }
+        let ids = StudioModelOptions.textModels(in: fetched)
+        StudioModelOptions.cachedCatalog = ids
+        catalog = ids
+    }
+}

@@ -171,6 +171,10 @@ struct StudioBlockTextView: NSViewRepresentable {
         apply(to: view)
     }
 
+    static func dismantleNSView(_ view: CanvasTextView, coordinator: Coordinator) {
+        view.closePopovers()
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: CanvasTextView, context: Context) -> CGSize? {
         view.blockSize(for: proposal)
     }
@@ -216,6 +220,28 @@ struct StudioBlockTextView: NSViewRepresentable {
         private var hoverTimer: Timer?
         private var closeTimer: Timer?
         private var hoverArea: NSTrackingArea?
+
+        /// One reaction bar and one thread popover for the whole app: a new one
+        /// closes the previous, even when it belongs to another block.
+        private static weak var openReactionBar: NSPopover?
+        private static weak var openThreadPopover: NSPopover?
+
+        /// The document is a lazy list: a block scrolled away (or rebuilt on a
+        /// document reload) loses its view, and a popover left open on it would
+        /// float with no anchor and no way to close it.
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { closePopovers() }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        func closePopovers() {
+            hoverTimer?.invalidate(); hoverTimer = nil
+            closeTimer?.invalidate(); closeTimer = nil
+            reactionPopover?.close(); reactionPopover = nil
+            threadPopover?.close(); threadPopover = nil
+            threadPopoverID = nil
+            threadPopoverIsPinned = false
+        }
 
         override func layout() {
             super.layout()
@@ -363,6 +389,7 @@ struct StudioBlockTextView: NSViewRepresentable {
                 return
             }
             threadPopover?.close()
+            Self.openThreadPopover?.close()
             let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             var rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
             rect.origin.x += textContainerOrigin.x
@@ -384,6 +411,7 @@ struct StudioBlockTextView: NSViewRepresentable {
             pop.contentViewController = host
             pop.show(relativeTo: rect, of: self, preferredEdge: .maxY)
             threadPopover = pop
+            Self.openThreadPopover = pop
             threadPopoverID = thread.id
             threadPopoverIsPinned = pinned
         }
@@ -443,6 +471,8 @@ struct StudioBlockTextView: NSViewRepresentable {
             rect.origin.x += textContainerOrigin.x
             rect.origin.y += textContainerOrigin.y
             reactionPopover?.close()
+            Self.openReactionBar?.close()
+            Self.openThreadPopover?.close()
 
             let pop = NSPopover()
             pop.behavior = .transient
@@ -459,6 +489,7 @@ struct StudioBlockTextView: NSViewRepresentable {
             pop.contentViewController = host
             pop.show(relativeTo: rect, of: self, preferredEdge: .minY)
             reactionPopover = pop
+            Self.openReactionBar = pop
         }
     }
 }

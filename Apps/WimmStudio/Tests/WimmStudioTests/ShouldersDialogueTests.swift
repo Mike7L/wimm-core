@@ -45,7 +45,7 @@ final class ShouldersDialogueTests: XCTestCase {
     }
 
     func testThinkingOffAsksForTheLeastTheModelAccepts() {
-        XCTAssertNil(ShouldersThinking.off.config)
-        XCTAssertNotNil(ShouldersThinking.model.config)
+        XCTAssertNil(ChatThinking.off.config)
+        XCTAssertNotNil(ChatThinking.model.config)
     }
 }

@@ -7,6 +7,10 @@ import WimmSecretary
 /// Which model ids a role's picker offers. Pure, so the rules are testable
 /// without a window or a network call.
 enum StudioModelOptions {
+    /// The last Gemini catalog fetched in this process, shared by the Models
+    /// window and the chat model menu (in-memory; a relaunch fetches it again).
+    @MainActor static var cachedCatalog: [String] = []
+
     /// Catalog entries a text role can call: Gemini chat models, without the
     /// speech, image, live and embedding variants that share the prefix.
     static func textModels(in catalog: [GeminiModel]) -> [String] {
@@ -72,6 +76,8 @@ struct ModelsWindowView: View {
     @State private var catalog: [String] = []
     @State private var catalogNote: String?
     @State private var conversation = ModelSelection.conversationModel
+    @State private var vikThinking = ChatThinking.current(for: .vik)
+    @State private var shouldersThinking = ChatThinking.current(for: .shoulders)
     @State private var analysis = ModelSelection.model(for: .think)
     @State private var cloud = ModelsWindowView.cloudModel()
 
@@ -105,6 +111,16 @@ struct ModelsWindowView: View {
                                                                 defaults: [ModelSelection.defaultConversationModel]),
                                accepts: ModelSelection.isGeminiModel) { id in
                         if ModelSelection.setConversationModel(id) { conversation = ModelSelection.conversationModel }
+                    }
+                    Picker("Усилие Алёны", selection: Binding(get: { vikThinking }, set: {
+                        ChatThinking.set($0, for: .vik); vikThinking = $0
+                    })) {
+                        ForEach(ChatThinking.allCases) { Text($0.title).tag($0) }
+                    }
+                    Picker("Усилие «Ангела и Демона»", selection: Binding(get: { shouldersThinking }, set: {
+                        ChatThinking.set($0, for: .shoulders); shouldersThinking = $0
+                    })) {
+                        ForEach(ChatThinking.allCases) { Text($0.title).tag($0) }
                     }
                 }
 
@@ -156,6 +172,7 @@ struct ModelsWindowView: View {
         }
         do {
             catalog = StudioModelOptions.textModels(in: try await GeminiModelsAPI.fetch())
+            StudioModelOptions.cachedCatalog = catalog
             catalogNote = nil
         } catch {
             catalogNote = "Список моделей Gemini не загружен (\(error.localizedDescription)). Id можно ввести вручную."

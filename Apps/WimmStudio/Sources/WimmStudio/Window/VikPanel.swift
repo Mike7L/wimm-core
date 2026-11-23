@@ -12,6 +12,7 @@ struct VikPanel: View {
     let capture: CaptureSession
     let recentNotes: RecentNotes
     let panels: StudioWindowModel
+    let openModelsWindow: @MainActor () -> Void
 
     @State private var feed: [VikReplyLog.Saved] = []
     @State private var draft = ""
@@ -176,19 +177,23 @@ struct VikPanel: View {
     // MARK: Input
 
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 6) {
-            TextField("Спросить Алёну текстом…", text: $draft, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(1...5)
-                .focused($fieldFocused)
-                .onChange(of: draft) { _, text in if !text.isEmpty { vik.typingStarted() } }
-                .onSubmit(send)
-            Button(action: send) { Image(systemName: "paperplane.fill") }
-                .buttonStyle(.borderless)
-                .disabled(!canSend)
-                .help("Отправить вопрос (↩). Микрофон и запись не трогаются.")
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(alignment: .bottom, spacing: 6) {
+                TextField("Спросить Алёну текстом…", text: $draft, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...5)
+                    .focused($fieldFocused)
+                    .onChange(of: draft) { _, text in if !text.isEmpty { vik.typingStarted() } }
+                    .onSubmit(send)
+                Button(action: send) { Image(systemName: "paperplane.fill") }
+                    .buttonStyle(.borderless)
+                    .disabled(!canSend)
+                    .help("Отправить вопрос (↩). Микрофон и запись не трогаются.")
+            }
+            .disabled(!vik.enabled)
+            ChatModelMenu(role: .vik, openModelsWindow: openModelsWindow)
+                .foregroundStyle(.secondary)
         }
-        .disabled(!vik.enabled)
         .padding(10)
     }
 

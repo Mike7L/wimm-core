@@ -687,7 +687,7 @@ final class VikAssistant {
                                             operation: .conversation, origin: "VikAssistant")
                 reply = chat.stream(system: Self.prompt,
                                     messages: [.init(role: .user, text: Self.message(note: note, context: context, query: query))],
-                                    timeout: 90, thinking: .lowLevel, tools: tools,
+                                    timeout: 90, thinking: ChatThinking.current(for: .vik).config, tools: tools,
                                     webSearch: .init { [weak self] queries in await self?.searched(queries, token: token) })
             }
             do {

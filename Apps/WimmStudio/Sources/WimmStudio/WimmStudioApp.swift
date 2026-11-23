@@ -115,10 +115,10 @@ struct WimmStudioApp: App {
                 }
 
                 Picker("Angel and Demon Thinking", selection: Binding(
-                    get: { ShouldersThinking.current },
-                    set: { ShouldersThinking.current = $0 }
+                    get: { ChatThinking.current(for: .shoulders) },
+                    set: { ChatThinking.set($0, for: .shoulders) }
                 )) {
-                    ForEach(ShouldersThinking.allCases) { Text($0.title).tag($0) }
+                    ForEach(ChatThinking.allCases) { Text($0.title).tag($0) }
                 }
 
                 Menu("Angel and Demon Voices") {
