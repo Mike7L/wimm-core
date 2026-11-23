@@ -199,6 +199,9 @@ public actor CloudRecordingSyncService {
                 let changeTag = try await transport.upload(bundle: bundle)
                 try await stateStore.markUploaded(entry.syncId, changeTag: changeTag, updatedAt: Date(), localModifiedAt: version)
             } catch {
+                // Without this line a note that never left the device is
+                // invisible in both devices' logs.
+                log("[CloudSync] upload failed \(localURL.lastPathComponent) (retry \(entry.retryCount)): \(error)")
                 try await stateStore.validatePersistence()
                 try? await stateStore.markFailed(entry.syncId, error: error)
             }
