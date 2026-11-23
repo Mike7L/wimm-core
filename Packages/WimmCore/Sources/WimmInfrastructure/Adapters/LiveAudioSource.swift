@@ -78,10 +78,13 @@ extension MicrophoneAudioSource: LiveAudioSource {
             }
         }
         #endif
-        let format = inputNode.outputFormat(forBus: 0)
+        // The device's own format. The node's `outputFormat` is cached from the
+        // device the engine first saw: with a headset as the system input it
+        // keeps the other device's rate (24 kHz against 48 kHz) for as long as
+        // the engine lives, and a tap in that format is refused.
+        let format = inputNode.inputFormat(forBus: 0)
 
-        guard format.sampleRate > 0, format.channelCount > 0,
-              format.sampleRate == inputNode.inputFormat(forBus: 0).sampleRate else {
+        guard format.sampleRate > 0, format.channelCount > 0 else {
             throw NSError(domain: "MicrophoneAudioSource", code: 2003,
                           userInfo: [NSLocalizedDescriptionKey: "Microphone input format unavailable"])
         }
