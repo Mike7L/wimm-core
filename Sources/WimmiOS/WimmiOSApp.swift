@@ -203,12 +203,15 @@ class AppState: ObservableObject, ProcessingPerformer {
         QuickRecord.register { [weak self] in await self?.startRecordingFromShortcut() }
         
         Task {
-            // One note = one media: `{base}_Attach_*` files an older build
-            // kept become notes of their own before the list or sync sees them.
-            await Self.splitOldAttachFiles()
             // Local notes must be visible even while CloudKit is offline or
-            // reconciling thousands of remote records after an update.
+            // reconciling thousands of remote records after an update — and
+            // before the split below, which reads every sidecar (9–13 s per
+            // launch while the phone's leftover `missing` entries keep it unsettled).
             await loadRecordings()
+            // One note = one media: `{base}_Attach_*` files an older build
+            // kept become notes of their own before sync sees them; the
+            // reload at the end shows what it split.
+            await Self.splitOldAttachFiles()
             // First, attempt to recover any incomplete recordings from crashes
             await recoverIncompleteRecordings()
             // Pick up files the share extension dropped while we were dead.
