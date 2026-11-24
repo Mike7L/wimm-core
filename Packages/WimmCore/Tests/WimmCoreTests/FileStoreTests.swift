@@ -211,8 +211,9 @@ final class FileStoreTests: XCTestCase {
             FileStore.previewImageSessionBase(dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.png")),
             "Wimm_2026-02-10_23-43-41"
         )
-        // Only heic/png are ever written as previews; a JPEG import is content.
-        XCTAssertNil(FileStore.previewImageSessionBase(dir.appendingPathComponent("photo.jpg")))
+        // A JPEG is preview-shaped like heic/png (2026-11-24); alone it is still its own note.
+        XCTAssertEqual(FileStore.previewImageSessionBase(dir.appendingPathComponent("photo.jpg")), "photo")
+        XCTAssertNil(FileStore.previewImageSessionBase(dir.appendingPathComponent("photo.gif")))
         XCTAssertNil(FileStore.previewImageSessionBase(dir.appendingPathComponent("Scan_20150518_111223.pdf")))
         // "_screen" without an index is part of the name, not a screen suffix.
         XCTAssertEqual(

@@ -134,7 +134,6 @@ public enum RecordingTrashSupport {
 
         var candidates = [
             FileStore.screenshotURL(forRecordingURL: standardFile),
-            FileStore.legacyPNGScreenshotURL(forRecordingURL: standardFile),
             metadataURL,
             FileStore.miniURL(forRecordingURL: standardFile),
             FileStore.metadataURL(forRecordingURL: FileStore.miniURL(forRecordingURL: standardFile)),
@@ -144,6 +143,7 @@ public enum RecordingTrashSupport {
             FileStore.metadataURL(forRecordingURL: FileStore.microURL(forRecordingURL: standardFile))
         ]
 
+        candidates.append(contentsOf: FileStore.legacyScreenshotURLs(forRecordingURL: standardFile))
         candidates.append(contentsOf: FileStore.allScreenshotURLs(forRecordingURL: standardFile))
 
         for candidate in candidates {

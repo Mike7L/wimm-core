@@ -521,6 +521,33 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(pdfEntry?.localRelativePath, FileStore.relativePath(for: pdf))
     }
 
+    /// A JPEG screenshot is a preview like `.heic`/`.png`: the ledger left
+    /// on it moves to the audio, and the JPEG travels as the screenshot.
+    func testJPEGScreenshotBesideAudioTravelsWithTheAudio() async throws {
+        let base = try makeEnvIsolatedBase()
+        defer { tearDownBase(base) }
+
+        let recordings = FileStore.recordingsDirectory()
+        let audio = recordings.appendingPathComponent("Wimm_jpeg.m4a")
+        let shot = recordings.appendingPathComponent("Wimm_jpeg.jpeg")
+        try Data("audio".utf8).write(to: audio)
+        try Data("image".utf8).write(to: shot)
+        XCTAssertTrue(FileStore.isDerivedPreviewImage(shot, sessionBase: "Wimm_jpeg"))
+
+        let store = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
+        let transport = FakeCloudTransport()
+        let service = CloudRecordingSyncService(stateStore: store, transport: transport)
+        let id = try RecordingSyncMetadata.ensureSyncID(for: audio)
+        try await store.enqueueUpload(syncId: id, localURL: shot)
+        try await store.markUploaded(id, changeTag: "old", updatedAt: Date(), localModifiedAt: Date().addingTimeInterval(60))
+
+        try await service.syncNow()
+        XCTAssertEqual(transport.uploadedPrimaries, [audio.lastPathComponent])
+        XCTAssertEqual(transport.uploadedScreenshots, [[shot.lastPathComponent]])
+        let entry = await store.entry(for: id)
+        XCTAssertEqual(entry?.localRelativePath, FileStore.relativePath(for: audio))
+    }
+
     func testLegacyDownloadedEntryIsBaselinedNotUploaded() async throws {
         let base = try makeEnvIsolatedBase()
         defer { tearDownBase(base) }
@@ -921,6 +948,7 @@ private final class FakeCloudTransport: CloudRecordingSyncTransport, @unchecked 
     private let remote: [RemoteRecordingBundle]
     private(set) var uploaded: [SyncRecordingID] = []
     private(set) var uploadedPrimaries: [String] = []
+    private(set) var uploadedScreenshots: [[String]] = []
     private(set) var fetchedBundles: [SyncRecordingID] = []
     private(set) var skippedFiles = 0
 
@@ -931,6 +959,7 @@ private final class FakeCloudTransport: CloudRecordingSyncTransport, @unchecked 
     func upload(bundle: LocalRecordingBundle) async throws -> String? {
         uploaded.append(bundle.manifest.syncId)
         uploadedPrimaries.append(bundle.manifest.files.first { $0.role == .primary }?.fileName ?? "")
+        uploadedScreenshots.append(bundle.manifest.files.filter { $0.role == .screenshot }.map(\.fileName))
         return "fake-change-tag"
     }
 

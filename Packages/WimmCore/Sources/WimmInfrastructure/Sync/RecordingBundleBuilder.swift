@@ -106,7 +106,9 @@ public struct RecordingBundleBuilder: Sendable {
         // Derived audio (_micro; formerly _mini) is intentionally NOT bundled: it is
         // regenerated locally on demand, and syncing it doubled audio bytes per bundle.
         // The `.mini` role stays in the enum so legacy bundles still decode.
-        append(FileStore.legacyPNGScreenshotURL(forRecordingURL: recordingURL), role: .screenshot)
+        for screenshot in FileStore.legacyScreenshotURLs(forRecordingURL: recordingURL) {
+            append(screenshot, role: .screenshot)
+        }
         for screenshot in directoryIndex.allScreenshotURLs(forRecordingURL: recordingURL) {
             append(screenshot, role: .screenshot)
         }

@@ -45,7 +45,7 @@ final class RecordingBundleSnapshotTests: XCTestCase {
         append(recording, .primary)
         let meta = FileStore.metadataURL(forRecordingURL: recording)
         append(meta, .metadata)
-        append(FileStore.legacyPNGScreenshotURL(forRecordingURL: recording), .screenshot)
+        for url in FileStore.legacyScreenshotURLs(forRecordingURL: recording) { append(url, .screenshot) }
         let main = FileStore.screenshotURL(forRecordingURL: recording)
         let screen = recording.deletingPathExtension().lastPathComponent + "_screen1.heic"
         if !FileManager.default.fileExists(atPath: main.path),

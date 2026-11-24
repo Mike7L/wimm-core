@@ -96,7 +96,13 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
         return base.hasSuffix("_mini") || base.hasSuffix("_micro")
     }
 
-    /// Preview-image shapes written next to a capture: `{base}.heic`/`{base}.png`
+    /// Image types that, named `{base}.<ext>` beside another media of the same base,
+    /// are its preview or screenshot. A `.jpg`/`.jpeg` counts like `.heic`/`.png`
+    /// (user's decision 2026-11-24: a JPEG screenshot beside audio went to iCloud
+    /// instead of the audio).
+    public let previewImageExtensions: Set<String> = ["heic", "png", "jpg", "jpeg"]
+
+    /// Preview-image shapes written next to a capture: `{base}.heic`/`.png`/`.jpg`/`.jpeg`
     /// (PDF first page, legacy screenshot) and `{base}_screenN.heic` (HUD screen grabs).
     ///
     /// These are renders *of* another file in the session, so a listing that groups files
@@ -112,7 +118,7 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
     /// not preview-shaped. Says nothing about whether that session has a primary file —
     /// see `isDerivedPreviewImage(_:sessionBase:)`.
     public func previewImageSessionBase(_ url: URL) -> String? {
-        guard ["heic", "png"].contains(url.pathExtension.lowercased()) else { return nil }
+        guard previewImageExtensions.contains(url.pathExtension.lowercased()) else { return nil }
         let name = url.deletingPathExtension().lastPathComponent
         if let range = name.range(of: "_screen", options: .backwards) {
             let index = name[range.upperBound...]
@@ -220,9 +226,15 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
         return urls
     }
 
-    public func legacyPNGScreenshotURL(forRecordingURL recording: URL) -> URL {
+    /// `{base}.png`, `{base}.jpg`, `{base}.jpeg`: the preview shapes besides
+    /// `{base}.heic` (`allScreenshotURLs`). Not checked for existence; never the
+    /// recording itself.
+    public func legacyScreenshotURLs(forRecordingURL recording: URL) -> [URL] {
         let base = recording.deletingPathExtension().lastPathComponent
-        return recording.deletingLastPathComponent().appendingPathComponent("\(base).png")
+        let dir = recording.deletingLastPathComponent()
+        return previewImageExtensions.subtracting(["heic"]).sorted()
+            .map { dir.appendingPathComponent("\(base).\($0)") }
+            .filter { $0.lastPathComponent != recording.lastPathComponent }
     }
     
     public func metadataURL(forRecordingURL recording: URL) -> URL {
@@ -344,7 +356,7 @@ public enum FileStore {
 
     public static func screenshotURL(forRecordingURL recording: URL) -> URL { DefaultFileStore.shared.screenshotURL(forRecordingURL: recording) }
     public static func allScreenshotURLs(forRecordingURL recording: URL) -> [URL] { DefaultFileStore.shared.allScreenshotURLs(forRecordingURL: recording) }
-    public static func legacyPNGScreenshotURL(forRecordingURL recording: URL) -> URL { DefaultFileStore.shared.legacyPNGScreenshotURL(forRecordingURL: recording) }
+    public static func legacyScreenshotURLs(forRecordingURL recording: URL) -> [URL] { DefaultFileStore.shared.legacyScreenshotURLs(forRecordingURL: recording) }
     public static func metadataURL(forRecordingURL recording: URL) -> URL { DefaultFileStore.shared.metadataURL(forRecordingURL: recording) }
     public static func miniURL(forRecordingURL recording: URL) -> URL { DefaultFileStore.shared.miniURL(forRecordingURL: recording) }
     public static func microURL(forRecordingURL recording: URL) -> URL { DefaultFileStore.shared.microURL(forRecordingURL: recording) }

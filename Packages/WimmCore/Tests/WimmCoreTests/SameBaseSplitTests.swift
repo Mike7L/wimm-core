@@ -81,11 +81,12 @@ final class SameBaseSplitTests: XCTestCase {
         try sidecar("Resume", ["syncId": "22222222-2222-4222-8222-222222222222",
                                "document": ["text": "CV text from the docx"]])
         try ledger(["22222222-2222-4222-8222-222222222222": "Resume.docx"])
-        // A JPEG also saved under a .pdf name: the same bytes.
-        try write("JFIF photo", "Photo 01.jpeg")
-        try write("JFIF photo", "Photo 01.pdf")
-        try sidecar("Photo 01", ["sourcePath": "/Users/test/Downloads/Photo 01.jpeg"])
-        // A recording with a legacy JPEG screenshot: one note, left alone.
+        // A text file also saved under a .md name: the same bytes.
+        try write("list of things", "Photo 01.txt")
+        try write("list of things", "Photo 01.md")
+        try sidecar("Photo 01", ["sourcePath": "/Users/test/Downloads/Photo 01.txt"])
+        // A recording with a legacy JPEG screenshot: one note, a preview like
+        // `.heic`/`.png`, so not a pair at all.
         try write("aac", "Wimm_2026-01-02_03-04-05.m4a")
         try write("aac small", "Wimm_2026-01-02_03-04-05_micro.m4a")
         try write("JFIF screen", "Wimm_2026-01-02_03-04-05.jpeg")
@@ -110,8 +111,8 @@ final class SameBaseSplitTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: recordings.appendingPathComponent("Offer.meta.json")), sidecarBefore)
         XCTAssertNotNil(marks.marks()["Offer.docx"])
         XCTAssertEqual(Set(report.items.map(\.file)),
-                       ["Offer.docx", "Resume.doc", "Photo 01.pdf", "Wimm_2026-01-02_03-04-05.jpeg"])
-        XCTAssertEqual(report.byAction, ["split": 2, "duplicate": 1, "left": 1])
+                       ["Offer.docx", "Resume.doc", "Photo 01.md"])
+        XCTAssertEqual(report.byAction, ["split": 2, "duplicate": 1])
 
         let offer = try item(report, "Offer.docx")
         XCTAssertEqual(offer.action, "split")
@@ -127,11 +128,7 @@ final class SameBaseSplitTests: XCTestCase {
         XCTAssertEqual(resume.ownerBy, "ledger")
         XCTAssertEqual(resume.target, "Resume_doc.doc")
 
-        XCTAssertEqual(try item(report, "Photo 01.pdf").action, "duplicate")
-        let screen = try item(report, "Wimm_2026-01-02_03-04-05.jpeg")
-        XCTAssertEqual(screen.action, "left")
-        XCTAssertEqual(screen.reason, "screenshot")
-        XCTAssertEqual(screen.ownerBy, "recording")
+        XCTAssertEqual(try item(report, "Photo 01.md").action, "duplicate")
     }
 
     func testApplyGivesEachFileItsOwnNote() async throws {
@@ -146,17 +143,17 @@ final class SameBaseSplitTests: XCTestCase {
 
         XCTAssertEqual(report.failed, 0, "\(report.items)")
         let listed = await shown()
-        for name in ["Offer.pdf", "Offer_docx.docx", "Resume.docx", "Resume_doc.doc", "Photo 01.jpeg",
+        for name in ["Offer.pdf", "Offer_docx.docx", "Resume.docx", "Resume_doc.doc", "Photo 01.txt",
                      "Wimm_2026-01-02_03-04-05.m4a", "Bill.pdf"] {
             XCTAssertTrue(listed.contains(name), "\(name) not in \(listed)")
         }
-        XCTAssertFalse(listed.contains("Photo 01.pdf"))
+        XCTAssertFalse(listed.contains("Photo 01.md"))
         // The parent sidecar is untouched and backed up.
         XCTAssertEqual(try Data(contentsOf: recordings.appendingPathComponent("Offer.meta.json")), parentBefore)
         XCTAssertTrue(fm.fileExists(atPath: backup.appendingPathComponent("Offer.meta.json").path))
         // The duplicate went into the backup, not away.
-        XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("duplicates/Photo 01.pdf"), encoding: .utf8),
-                       "JFIF photo")
+        XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("duplicates/Photo 01.md"), encoding: .utf8),
+                       "list of things")
         // The screenshot stays with its recording.
         XCTAssertTrue(fm.fileExists(atPath: recordings.appendingPathComponent("Wimm_2026-01-02_03-04-05.jpeg").path))
 
