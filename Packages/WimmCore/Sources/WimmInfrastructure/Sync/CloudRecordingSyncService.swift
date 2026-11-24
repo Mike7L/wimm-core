@@ -199,13 +199,32 @@ public actor CloudRecordingSyncService {
                 let changeTag = try await transport.upload(bundle: bundle)
                 try await stateStore.markUploaded(entry.syncId, changeTag: changeTag, updatedAt: Date(), localModifiedAt: version)
             } catch {
-                // Without this line a note that never left the device is
-                // invisible in both devices' logs.
-                log("[CloudSync] upload failed \(localURL.lastPathComponent) (retry \(entry.retryCount)): \(error)")
                 try await stateStore.validatePersistence()
                 try? await stateStore.markFailed(entry.syncId, error: error)
+                // Full iCloud refuses every upload alike: say it once, stop.
+                if Self.isQuotaExceeded(error) {
+                    log("[CloudSync] iCloud storage is full (Quota Exceeded): \(pending.count) note(s) wait, first \(localURL.lastPathComponent)")
+                    return
+                }
+                // Without this line a note that never left the device is
+                // invisible in both devices' logs. A failure that repeats on
+                // every sync is logged on retries 0, 1, 2, 4, 8, …
+                if Self.shouldLogFailure(retryCount: entry.retryCount) {
+                    log("[CloudSync] upload failed \(localURL.lastPathComponent) (retry \(entry.retryCount)): \(error)")
+                }
             }
         }
+    }
+
+    /// CKError.quotaExceeded (25), matched by domain so this file needs no
+    /// CloudKit import.
+    static func isQuotaExceeded(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == "CKErrorDomain" && ns.code == 25
+    }
+
+    static func shouldLogFailure(retryCount: Int) -> Bool {
+        retryCount <= 0 || retryCount & (retryCount - 1) == 0
     }
 
     /// The note just made goes first: fresh changes before retries of

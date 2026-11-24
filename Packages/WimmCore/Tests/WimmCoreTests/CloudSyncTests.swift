@@ -3,6 +3,14 @@ import WimmDomain
 @testable import WimmInfrastructure
 
 final class CloudSyncTests: XCTestCase {
+    func testQuotaExceededIsRecognizedAndRepeatedFailuresAreThinned() {
+        XCTAssertTrue(CloudRecordingSyncService.isQuotaExceeded(NSError(domain: "CKErrorDomain", code: 25)))
+        XCTAssertFalse(CloudRecordingSyncService.isQuotaExceeded(NSError(domain: "CKErrorDomain", code: 3)))
+        XCTAssertFalse(CloudRecordingSyncService.isQuotaExceeded(NSError(domain: "Other", code: 25)))
+        let logged = (0...20).filter { CloudRecordingSyncService.shouldLogFailure(retryCount: $0) }
+        XCTAssertEqual(logged, [0, 1, 2, 4, 8, 16])
+    }
+
     private func makeEnvIsolatedBase() throws -> URL {
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("wimm-sync-tests-" + UUID().uuidString, isDirectory: true)
