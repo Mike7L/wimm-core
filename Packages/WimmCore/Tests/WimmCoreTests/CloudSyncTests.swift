@@ -474,6 +474,53 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: trashed.path))
     }
 
+    /// Old backfills queued an audio note's screenshot as its primary, so
+    /// the cloud record carried the `.heic` and no audio.
+    func testLedgerOnScreenshotIsMovedToTheNotesAudio() async throws {
+        let base = try makeEnvIsolatedBase()
+        defer { tearDownBase(base) }
+
+        let recordings = FileStore.recordingsDirectory()
+        let audio = recordings.appendingPathComponent("Wimm_shot.m4a")
+        let shot = recordings.appendingPathComponent("Wimm_shot.heic")
+        try Data("audio".utf8).write(to: audio)
+        try Data("image".utf8).write(to: shot)
+        let lone = recordings.appendingPathComponent("Wimm_photo.heic")
+        try Data("photo".utf8).write(to: lone)
+        let notes = FileRepository.noteFiles(in: try FileManager.default.contentsOfDirectory(at: recordings, includingPropertiesForKeys: nil))
+        XCTAssertEqual(FileRepository.noteFile(for: shot, in: notes)?.lastPathComponent, audio.lastPathComponent)
+        XCTAssertEqual(FileRepository.noteFile(for: recordings.appendingPathComponent("Wimm_shot_screen1.heic"), in: notes)?.lastPathComponent, audio.lastPathComponent)
+        XCTAssertEqual(FileRepository.noteFile(for: lone, in: notes)?.lastPathComponent, lone.lastPathComponent, "a standalone image is its own note")
+
+        let store = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
+        let transport = FakeCloudTransport()
+        let service = CloudRecordingSyncService(stateStore: store, transport: transport)
+        let id = try RecordingSyncMetadata.ensureSyncID(for: audio)
+        try await store.enqueueUpload(syncId: id, localURL: shot)
+        try await store.markUploaded(id, changeTag: "old", updatedAt: Date(), localModifiedAt: Date().addingTimeInterval(60))
+
+        try await service.syncNow()
+        XCTAssertEqual(transport.uploadedPrimaries, [audio.lastPathComponent])
+        let entry = await store.entry(for: id)
+        XCTAssertEqual(entry?.localRelativePath, FileStore.relativePath(for: audio))
+        XCTAssertEqual(entry?.status, .uploaded)
+
+        try await service.syncNow()
+        XCTAssertEqual(transport.uploadedPrimaries.count, 1, "moved once, then an ordinary note")
+
+        // Two media under one base: each stays what it is.
+        let pdf = recordings.appendingPathComponent("Angebot.pdf")
+        let docx = recordings.appendingPathComponent("Angebot.docx")
+        try Data("pdf".utf8).write(to: pdf)
+        try Data("docx".utf8).write(to: docx)
+        let pdfID = try RecordingSyncMetadata.ensureSyncID(for: pdf)
+        try await store.enqueueUpload(syncId: pdfID, localURL: pdf)
+        try await service.uploadPending()
+        XCTAssertEqual(transport.uploadedPrimaries.last, pdf.lastPathComponent)
+        let pdfEntry = await store.entry(for: pdfID)
+        XCTAssertEqual(pdfEntry?.localRelativePath, FileStore.relativePath(for: pdf))
+    }
+
     func testLegacyDownloadedEntryIsBaselinedNotUploaded() async throws {
         let base = try makeEnvIsolatedBase()
         defer { tearDownBase(base) }
@@ -873,6 +920,7 @@ final class CloudSyncTests: XCTestCase {
 private final class FakeCloudTransport: CloudRecordingSyncTransport, @unchecked Sendable {
     private let remote: [RemoteRecordingBundle]
     private(set) var uploaded: [SyncRecordingID] = []
+    private(set) var uploadedPrimaries: [String] = []
     private(set) var fetchedBundles: [SyncRecordingID] = []
     private(set) var skippedFiles = 0
 
@@ -882,6 +930,7 @@ private final class FakeCloudTransport: CloudRecordingSyncTransport, @unchecked 
 
     func upload(bundle: LocalRecordingBundle) async throws -> String? {
         uploaded.append(bundle.manifest.syncId)
+        uploadedPrimaries.append(bundle.manifest.files.first { $0.role == .primary }?.fileName ?? "")
         return "fake-change-tag"
     }
 

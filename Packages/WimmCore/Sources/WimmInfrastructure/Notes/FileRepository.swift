@@ -87,58 +87,50 @@ public actor FileRepository: FileRepositoryProtocol {
         }
 
         let unique = Array(byName.values)
-        // Sort by filename ascending — Wimm_YYYY-MM-DD_HH-mm-ss embeds date in name.
-        // Pure string compare, no stat syscalls.
-        // The name is taken once per file, not in every comparison (names are unique here).
-        let sorted = unique.map { (name: $0.lastPathComponent, url: $0) }.sorted { $0.name < $1.name }.map(\.url)
-        
-        // ATOMIC GROUPING: 
-        // We group all files by their "Session ID" (base name).
-        // 1. Identify the Session ID from the filename.
-        //    Rules:
-        //    - Standard: "Wimm_2024-01-21_12-00-00.m4a" -> "Wimm_2024-01-21_12-00-00"
-        //    - Screenshot: "Wimm_2024-01-21_12-00-00_screen1.heic" -> "Wimm_2024-01-21_12-00-00"
-        //    - Legacy: "Wimm_2024-01-21_12-00-00_mini.m4a" -> "Wimm_2024-01-21_12-00-00"
-        //    - Derived: "Wimm_2024-01-21_12-00-00_micro.m4a" -> "Wimm_2024-01-21_12-00-00"
-        
-        var groups: [String: [URL]] = [:]
-        for url in sorted {
-            let base = Self.canonicalSessionID(for: url)
-            groups[base, default: []].append(url)
-        }
-        
-        // For each group, pick the "Anchor" file.
-        // Priority:
-        // 1. .m4a (Primary Audio)
-        // 2. Any file that is not a derived preview image — an imported PDF sorts after
-        //    its rendered "{base}.heic" first page, so preferring the preview would show
-        //    the document as an image note.
-        // 3. Any other file (First one, if no audio exists)
+        let result = Self.sessionGroups(unique).compactMap { Self.anchor(in: $0.files, base: $0.base) }
 
-        var result: [URL] = []
-        
-        // We iterate the original sorted list to maintain creation time order roughly.
-        // We keep track of processed Session IDs.
-        var processedSessions = Set<String>()
-        
-        for url in sorted {
-            let base = Self.canonicalSessionID(for: url)
-            
-            if processedSessions.contains(base) { continue }
-            
-            // This is a new session we haven't emitted yet.
-            // Find the best anchor in the group.
-            if let group = groups[base] {
-                if let anchor = Self.anchor(in: group, base: base) { result.append(anchor) }
-                processedSessions.insert(base)
-            }
-        }
-        
         // Update cache
         cachedRecordings = result
         cacheTimestamp = Date()
         
         return result
+    }
+
+    /// One note per session base (the file name without derived suffixes,
+    /// `canonicalSessionID`): its media and the files derived from it, in
+    /// name order (Wimm_YYYY-MM-DD_HH-mm-ss embeds the date), groups ordered
+    /// by their first file. Hidden and unlisted files are left out.
+    static func sessionGroups(_ files: [URL]) -> [(base: String, files: [URL])] {
+        let sorted = files
+            .filter { !$0.lastPathComponent.hasPrefix(".") && isListed($0) }
+            .map { (name: $0.lastPathComponent, url: $0) }
+            .sorted { $0.name < $1.name }
+            .map(\.url)
+        var order: [String] = []
+        var groups: [String: [URL]] = [:]
+        for url in sorted {
+            let base = canonicalSessionID(for: url)
+            if groups[base] == nil { order.append(base) }
+            groups[base, default: []].append(url)
+        }
+        return order.map { ($0, groups[$0] ?? []) }
+    }
+
+    /// Session base → the file that is the note, by the listing's own rule.
+    /// Sync and its backfill ask this instead of deciding for themselves: a
+    /// rule of their own once sent 84 audio notes up as their screenshots.
+    public static func noteFiles(in files: [URL]) -> [String: URL] {
+        var result: [String: URL] = [:]
+        for group in sessionGroups(files) {
+            if let note = anchor(in: group.files, base: group.base) { result[group.base] = note }
+        }
+        return result
+    }
+
+    /// The note `file` belongs to (itself, or the media its preview, derived
+    /// audio or old name stands beside), given its directory's files.
+    public static func noteFile(for file: URL, in index: [String: URL]) -> URL? {
+        index[canonicalSessionID(for: file)]
     }
 
     /// Files a listing considers at all: audio (not the derived copies) and documents.

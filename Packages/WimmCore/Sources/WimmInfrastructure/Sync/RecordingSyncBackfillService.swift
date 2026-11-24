@@ -153,25 +153,12 @@ public actor RecordingSyncBackfillService {
         let contents = ((try? directorySnapshot.fileURLs(in: dir)) ?? [])
             .filter { !$0.lastPathComponent.hasPrefix(".") }
 
-        let supported = contents
-            .filter { FileStore.isSupportedRecordingFile($0) }
-            .filter { !FileStore.isDerivedAudioFile($0) }
+        // Exactly the files the library lists as notes. A PDF's rendered first
+        // page ("{base}.heic") or a HUD screen grab offered on its own would go
+        // up as a primary under the owner's syncId (the sidecar is shared):
+        // the record then carried the screenshot without the audio.
+        let primaries = FileRepository.noteFiles(in: contents).values
             .filter { (try? $0.resourceValues(forKeys: [.isHiddenKey]).isHidden) != true }
-
-        // A PDF's rendered first page ("{base}.heic") and HUD screen grabs already travel
-        // inside their owner's bundle as `.screenshot` files. Offered as candidates they
-        // would upload a second time as a primary of their own — under the *same* syncId,
-        // since the sidecar is shared — and the note would race itself between devices.
-        let ownerBases = Set(
-            supported
-                .filter { FileStore.previewImageSessionBase($0) == nil }
-                .map { $0.deletingPathExtension().lastPathComponent }
-        )
-
-        let primaries = supported.filter { url in
-            guard let base = FileStore.previewImageSessionBase(url) else { return true }
-            return !ownerBases.contains(base)
-        }
         let dated: [(url: URL, modified: Date)] = primaries.map {
             (url: $0, modified: FileStore.fileModificationDate($0))
         }

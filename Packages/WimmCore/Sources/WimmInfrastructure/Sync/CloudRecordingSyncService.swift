@@ -186,14 +186,16 @@ public actor CloudRecordingSyncService {
         _ = try await flushPendingDeletes()
         let pending = Self.uploadOrder(await stateStore.entries(with: [.pendingUpload, .failed]))
         let directorySnapshot = RecordingBundleDirectorySnapshot()
+        var noteFiles = NoteFileIndex(snapshot: directorySnapshot)
         for entry in pending {
             var localURL = FileStore.resolveRelativePath(entry.localRelativePath)
             if Self.isInTrash(localURL) { continue }
-            switch Self.resolveMissingFile(entry, at: localURL) {
+            switch Self.resolveLedgerFile(entry, at: localURL, note: noteFiles.note(for: localURL)) {
             case .present:
                 break
-            case .renamed(let url):
-                // Same note, primary under another extension: follow it.
+            case .moved(let url):
+                // The file the library shows as this note, not its preview
+                // or an old name.
                 try await stateStore.enqueueUpload(syncId: entry.syncId, localURL: url, updatedAt: entry.updatedAt)
                 localURL = url
             case .settled:
@@ -234,34 +236,61 @@ public actor CloudRecordingSyncService {
         }
     }
 
-    enum MissingFile: Equatable {
+    enum LedgerFile: Equatable {
         case present
-        /// The note's sidecar (same base, same sync id) sits beside another
-        /// primary: the ledger kept an old extension (`.heic` of a note whose
-        /// media is now `.m4a`).
-        case renamed(URL)
+        /// The ledger names another file of the note than the one the
+        /// library shows as the note (`FileRepository.noteFiles`): its
+        /// screenshot (`{base}.heic` beside `{base}.m4a`) or an old name.
+        case moved(URL)
         /// No file, but the record reached iCloud: retrying can only fail.
         case settled
         /// No file and never uploaded: stays failed (`sync prune-failed`).
         case lost
     }
 
-    /// Without this, a queued note whose file left Recordings failed with
-    /// `missingPrimaryFile` on every sync, forever (2026-11-24: 9 such
-    /// entries, ~11 600 retries each).
-    static func resolveMissingFile(_ entry: RecordingSyncEntry, at localURL: URL) -> MissingFile {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: localURL.path) { return .present }
-        let base = localURL.deletingPathExtension().lastPathComponent
-        let directory = localURL.deletingLastPathComponent()
-        if !base.isEmpty,
-           RecordingSyncMetadata.readSyncID(for: localURL) == entry.syncId,
-           let primary = AttachmentSplitMigration.primaryFile(base: base, in: directory),
-           primary.standardizedFileURL != localURL.standardizedFileURL,
-           !isOwnedByAnotherRecord(primary, syncId: entry.syncId) {
-            return .renamed(primary)
+    /// `note` is the file the library lists for this entry's session base.
+    /// Before this, a queued note whose file left Recordings failed with
+    /// `missingPrimaryFile` on every sync, forever (2026-11-24: 9 entries,
+    /// ~11 600 retries each), and a ledger left on a screenshot by an old
+    /// backfill sent the screenshot up without the audio (84 notes).
+    static func resolveLedgerFile(_ entry: RecordingSyncEntry, at localURL: URL, note: URL?) -> LedgerFile {
+        let exists = FileManager.default.fileExists(atPath: localURL.path)
+        // Only a file derived from the note (or one that is gone) is left for
+        // the note. Two media under one base (`Angebot.pdf` + `Angebot.docx`)
+        // are each what they are; sync never swaps one for the other.
+        if let note, note.lastPathComponent != localURL.lastPathComponent,
+           !exists || FileStore.isDerivedPreviewImage(localURL, sessionBase: FileRepository.canonicalSessionID(for: localURL)),
+           !isOwnedByAnotherRecord(note, syncId: entry.syncId) {
+            return .moved(note)
         }
+        if exists { return .present }
         return entry.cloudChangeTag != nil ? .settled : .lost
+    }
+
+    /// The library's own answer to "which file is the note", per directory,
+    /// listed once per pass.
+    struct NoteFileIndex {
+        var snapshot: RecordingBundleDirectorySnapshot?
+        private var byDirectory: [String: [String: URL]] = [:]
+
+        init(snapshot: RecordingBundleDirectorySnapshot? = nil) { self.snapshot = snapshot }
+
+        mutating func note(for file: URL) -> URL? {
+            let directory = file.deletingLastPathComponent()
+            let key = directory.standardizedFileURL.path
+            if byDirectory[key] == nil {
+                let files = (try? snapshot?.fileURLs(in: directory))
+                    ?? (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil))
+                    ?? []
+                byDirectory[key] = FileRepository.noteFiles(in: files)
+            }
+            // Rebuilt on the ledger's own directory: a listing may come back
+            // with symlinks resolved (/private/var), which the ledger cannot
+            // store as a library-relative path.
+            return byDirectory[key]
+                .flatMap { FileRepository.noteFile(for: file, in: $0) }
+                .map { directory.appendingPathComponent($0.lastPathComponent) }
+        }
     }
 
     /// CKError.quotaExceeded (25), matched by domain so this file needs no
@@ -320,10 +349,17 @@ public actor CloudRecordingSyncService {
         let entries = await stateStore.entries(with: [.uploaded, .downloaded])
         var baselines: [SyncRecordingID: Date] = [:]
         var uploads: [(syncId: SyncRecordingID, localURL: URL, updatedAt: Date)] = []
+        var noteFiles = NoteFileIndex()
         for entry in entries where uploads.count < limit {
             let url = FileStore.resolveRelativePath(entry.localRelativePath)
             if Self.isInTrash(url) { continue }
             if Self.isOwnedByAnotherRecord(url, syncId: entry.syncId) { continue }
+            // Sent up as another file of the note (its screenshot): send
+            // the file the library shows as the note this time.
+            if case .moved(let note) = Self.resolveLedgerFile(entry, at: url, note: noteFiles.note(for: url)) {
+                uploads.append((entry.syncId, note, Date()))
+                continue
+            }
             guard let version = Self.localVersion(of: url) else { continue }
             let changed: Bool
             if let known = entry.localModifiedAt {
@@ -511,8 +547,8 @@ public actor CloudRecordingSyncService {
             includingPropertiesForKeys: nil
         )) ?? []
         var index: [String: URL] = [:]
-        for url in files where !url.lastPathComponent.hasSuffix(".json")
-            && !FileStore.isDerivedAudioFile(url) {
+        let notes = FileRepository.noteFiles(in: files).values.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for url in notes {
             if let syncId = RecordingSyncMetadata.readSyncID(for: url), index[syncId.rawValue] == nil {
                 index[syncId.rawValue] = url
             }

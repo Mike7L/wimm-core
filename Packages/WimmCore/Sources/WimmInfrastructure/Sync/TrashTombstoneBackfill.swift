@@ -44,18 +44,10 @@ public enum TrashTombstoneBackfill {
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         )) ?? []
-        let notes = items.filter { url in
-            let ext = url.pathExtension.lowercased()
-            if FileStore.supportedAudioExtensions.contains(ext) { return !FileStore.isDerivedAudioFile(url) }
-            return FileStore.supportedDocumentExtensions.contains(ext)
-        }
-        // A PDF's first-page render `{base}.heic` is not a note of its own.
-        let primaryBases = Set(notes.filter { FileStore.previewImageSessionBase($0) == nil }
-            .map { $0.deletingPathExtension().lastPathComponent })
-        return notes.filter { url in
-            guard let base = FileStore.previewImageSessionBase(url) else { return true }
-            return !primaryBases.contains(base)
-        }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        // The library's own rule: a PDF's first-page render `{base}.heic`
+        // or a screenshot is not a note of its own.
+        return FileRepository.noteFiles(in: items).values
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
     /// File names from a trash move log: a JSON list of `[from, to]` pairs.
