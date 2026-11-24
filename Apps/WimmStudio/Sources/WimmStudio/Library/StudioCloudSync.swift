@@ -11,6 +11,7 @@ protocol StudioSyncService: Sendable {
     func enqueueNewRecording(_ recordingURL: URL) async throws -> SyncRecordingID
     func uploadPending() async throws
     func drainFreshlyDownloaded() async -> [URL]
+    func noteCloudStates() async -> NoteCloudStates
 }
 
 extension CloudRecordingSyncService: StudioSyncService {}
@@ -35,6 +36,9 @@ final class StudioCloudSync {
     private(set) var isSyncing = false
     private(set) var lastSyncAt: Date?
     private(set) var lastError: String?
+    /// Whether each note reached iCloud (the note list's badge); nil until
+    /// first read and while sync is off. Reread after every pass and upload.
+    private(set) var cloudStates: NoteCloudStates?
     var isAvailable: Bool { service != nil }
 
     @ObservationIgnored private let service: (any StudioSyncService)?
@@ -72,6 +76,8 @@ final class StudioCloudSync {
             Task { @MainActor [weak self] in await self?.activate() }
         }
         pollTask = Task { [weak self] in
+            // The badges need not wait for the first full pass.
+            await self?.refreshCloudStates()
             await self?.sync(fullScan: true)
             var lastFullScan = Date()
             var lastIncrementalScan = Date()
@@ -170,6 +176,7 @@ final class StudioCloudSync {
         // Drained every pass, failed ones too, so the hand-off list cannot grow.
         let downloaded = await service.drainFreshlyDownloaded()
         if !downloaded.isEmpty { onDownloaded(downloaded) }
+        await refreshCloudStates()
         if applied {
             log("[CloudSync] remote changes applied")
             onRemoteChanges()
@@ -208,5 +215,12 @@ final class StudioCloudSync {
         }
         do { try await service.uploadPending() }
         catch { log("[CloudSync] upload failed: \(error)") }
+        await refreshCloudStates()
+    }
+
+    func refreshCloudStates() async {
+        guard let service else { return }
+        let states = await service.noteCloudStates()
+        if states != cloudStates { cloudStates = states }
     }
 }

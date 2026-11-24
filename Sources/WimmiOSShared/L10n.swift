@@ -1914,6 +1914,10 @@ internal enum L10n {
             internal static let searchPrompt = NSLocalizedString("ios.list.search_prompt", comment: "Search field prompt")
             internal static let searchPromptWithDocument = NSLocalizedString("ios.list.search_prompt_doc", comment: "Search field prompt: notes and the document")
             internal static let untranscribed = NSLocalizedString("ios.list.untranscribed", comment: "Row status: audio without a file run")
+            internal static let cloudInCloud = NSLocalizedString("ios.list.cloud.in_cloud", comment: "Row glyph: the note reached iCloud")
+            internal static let cloudWaiting = NSLocalizedString("ios.list.cloud.waiting", comment: "Row glyph: queued for iCloud, not uploaded yet")
+            internal static let cloudFailed = NSLocalizedString("ios.list.cloud.failed", comment: "Row glyph: the upload to iCloud failed")
+            internal static let cloudNotQueued = NSLocalizedString("ios.list.cloud.not_queued", comment: "Row glyph: never queued for iCloud")
             internal static func inDocument(_ count: Int) -> String {
                 String(format: NSLocalizedString("ios.list.in_document_fmt", comment: "Section: document matches"), locale: Locale.current, count)
             }

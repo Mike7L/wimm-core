@@ -1303,6 +1303,10 @@
 "ios.list.filter.untranscribed" = "Not transcribed";
 "ios.list.in_document_fmt" = "In the document · %d";
 "ios.list.untranscribed" = "not transcribed";
+"ios.list.cloud.in_cloud" = "In iCloud";
+"ios.list.cloud.waiting" = "Waiting for iCloud";
+"ios.list.cloud.failed" = "Not sent to iCloud";
+"ios.list.cloud.not_queued" = "Not queued for iCloud";
 "ios.list.photos_in_row_fmt" = "Photos in a row: %1$d, %2$@";
 "ios.list.pages_fmt" = "%d p.";
 "ios.status.title" = "Status";

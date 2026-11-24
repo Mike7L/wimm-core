@@ -105,7 +105,7 @@ struct StudioMainView: View {
         case .notes:
             StudioNoteListView(notes: recentNotes.allNotes, revision: recentNotes.revision,
                                isLoading: recentNotes.isLoading, document: documentModel.document,
-                               panels: panels)
+                               panels: panels, cloudStates: cloudSync?.cloudStates)
         case .alyona:
             VikPanel(vik: vik, capture: capture, recentNotes: recentNotes, panels: panels) { [documentModel, vik] in
                 ModelsWindow.show(secretary: documentModel.secretary, vik: vik, tab: .alyona)

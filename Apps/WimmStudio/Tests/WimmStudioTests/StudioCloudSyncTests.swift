@@ -33,6 +33,7 @@ private actor FakeSyncService: StudioSyncService {
     var downloaded: [URL] = []
     func setDownloaded(_ files: [URL]) { downloaded = files }
     func drainFreshlyDownloaded() async -> [URL] { defer { downloaded = [] }; return downloaded }
+    func noteCloudStates() async -> NoteCloudStates { .empty }
 }
 
 private struct Boom: LocalizedError { var errorDescription: String? { "boom" } }

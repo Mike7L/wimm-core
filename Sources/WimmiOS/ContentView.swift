@@ -310,7 +310,8 @@
                 NavigationLink {
                     RecordingDetailView(recording: recording)
                 } label: {
-                    NoteRow(recording: recording, facets: facets[recording.id] ?? .unknown)
+                    NoteRow(recording: recording, facets: facets[recording.id] ?? .unknown,
+                            cloud: appState.cloudStates?.state(of: recording.fileURL))
                 }
                 .tag(recording.id)
                 .contextMenu {
@@ -332,7 +333,9 @@
                 Button {
                     shownRun = PhotoRunSelection(recordings: run)
                 } label: {
-                    PhotoRunRow(recordings: run)
+                    PhotoRunRow(recordings: run, cloud: appState.cloudStates.map { states in
+                        NoteCloudState.worst(run.map { states.state(of: $0.fileURL) })
+                    })
                 }
                 .buttonStyle(.plain)
                 .selectionDisabled()
@@ -358,6 +361,8 @@
     struct NoteRow: View {
         let recording: Recording
         let facets: RecordingFacets
+        /// Nil shows no cloud glyph (no sync on this device).
+        var cloud: NoteCloudState?
 
         var body: some View {
             HStack(alignment: .center, spacing: 12) {
@@ -367,6 +372,7 @@
                         Text(recording.timestamp.formatted(date: .omitted, time: .shortened))
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(WimmTheme.secondaryText)
+                        if let cloud { NoteCloudGlyph(state: cloud) }
                         if facets.needsRun {
                             Spacer(minLength: 0)
                             Text(L10n.iOS.List.untranscribed)
@@ -405,6 +411,8 @@
     /// Photos in a row: the first in the square with the count, the rest small under the time.
     struct PhotoRunRow: View {
         let recordings: [Recording]
+        /// The run's least settled photo; nil shows no cloud glyph.
+        var cloud: NoteCloudState?
 
         private var timeRange: String {
             let times = recordings.map(\.timestamp).sorted()
@@ -428,9 +436,12 @@
                 .frame(width: 56, height: 56)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(timeRange)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(WimmTheme.secondaryText)
+                    HStack(spacing: 6) {
+                        Text(timeRange)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(WimmTheme.secondaryText)
+                        if let cloud { NoteCloudGlyph(state: cloud) }
+                    }
                     HStack(spacing: 6) {
                         ForEach(recordings.dropFirst().prefix(tiles.shown), id: \.id) { recording in
                             NoteThumbnailView(url: recording.fileURL, side: 36)
@@ -451,6 +462,35 @@
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L10n.iOS.List.photosInRow(recordings.count, timeRange))
+        }
+    }
+
+    /// Beside the time: whether the note reached iCloud. Quiet when it did.
+    struct NoteCloudGlyph: View {
+        let state: NoteCloudState
+
+        var body: some View {
+            Image(systemName: state.systemImage)
+                .font(.system(size: 11))
+                .foregroundStyle(color)
+                .accessibilityLabel(label)
+        }
+
+        private var color: Color {
+            switch state {
+            case .inCloud: WimmTheme.secondaryText.opacity(0.5)
+            case .waiting, .notQueued: WimmTheme.secondaryText
+            case .failed: WimmTheme.rgb(0x8A4B00)
+            }
+        }
+
+        private var label: String {
+            switch state {
+            case .inCloud: L10n.iOS.List.cloudInCloud
+            case .waiting: L10n.iOS.List.cloudWaiting
+            case .failed: L10n.iOS.List.cloudFailed
+            case .notQueued: L10n.iOS.List.cloudNotQueued
+            }
         }
     }
 

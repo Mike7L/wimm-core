@@ -563,6 +563,11 @@ public actor CloudRecordingSyncService {
         return freshlyDownloaded
     }
 
+    /// Per-note iCloud state for the note lists, from this engine's ledger.
+    public func noteCloudStates() async -> NoteCloudStates {
+        await stateStore.noteCloudStates()
+    }
+
     /// The note was just moved to Trash. The syncId is read from the trashed
     /// sidecar (it travels with the note); the ledger keeps `originalURL`.
     /// Returns false for a note that never had a sync id — nothing to tell.

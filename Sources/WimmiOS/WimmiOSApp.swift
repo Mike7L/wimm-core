@@ -122,6 +122,9 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// The last iCloud sync of this launch, for the status sheet.
     @Published private(set) var lastSyncAt: Date?
     @Published private(set) var lastSyncFailed = false
+    /// Whether each note reached iCloud (the list's glyph); nil until first
+    /// read and without sync. Reread after every sync and upload.
+    @Published private(set) var cloudStates: NoteCloudStates?
     /// Notes with a manual re-transcription in flight.
     @Published var reprocessingURLs: Set<URL> = []
     /// Screen 10, "Ответить голосом": the paragraph or question the recording
@@ -208,6 +211,7 @@ class AppState: ObservableObject, ProcessingPerformer {
             // before the split below, which reads every sidecar (9–13 s per
             // launch while the phone's leftover `missing` entries keep it unsettled).
             await loadRecordings()
+            await refreshCloudStates()
             // One note = one media: `{base}_Attach_*` files an older build
             // kept become notes of their own before sync sees them; the
             // reload at the end shows what it split.
@@ -670,6 +674,13 @@ class AppState: ObservableObject, ProcessingPerformer {
             print("[CloudSync] syncNow failed: \(error)")
             lastSyncFailed = true
         }
+        await refreshCloudStates()
+    }
+
+    func refreshCloudStates() async {
+        guard let cloudSyncService else { return }
+        let states = await cloudSyncService.noteCloudStates()
+        if states != cloudStates { cloudStates = states }
     }
 
     func enqueueSync(for url: URL) async {
@@ -680,6 +691,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         } catch {
             print("[CloudSync] enqueue failed for \(url.lastPathComponent): \(error)")
         }
+        await refreshCloudStates()
     }
 
     /// A voice reply (screen 10): the recording screen opens with the anchor's line on top.

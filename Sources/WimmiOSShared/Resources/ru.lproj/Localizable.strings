@@ -1301,6 +1301,10 @@
 "ios.list.filter.untranscribed" = "Без расшифровки";
 "ios.list.in_document_fmt" = "В документе · %d";
 "ios.list.untranscribed" = "нет расшифровки";
+"ios.list.cloud.in_cloud" = "В iCloud";
+"ios.list.cloud.waiting" = "Ждёт отправки в iCloud";
+"ios.list.cloud.failed" = "Не ушла в iCloud";
+"ios.list.cloud.not_queued" = "Не в очереди iCloud";
 "ios.list.photos_in_row_fmt" = "Фото подряд: %1$d, %2$@";
 "ios.list.pages_fmt" = "%d стр.";
 "ios.status.title" = "Состояние";

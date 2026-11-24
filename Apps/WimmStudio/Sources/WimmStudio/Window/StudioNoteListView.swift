@@ -178,6 +178,8 @@ struct StudioNoteListView: View {
     let isLoading: Bool
     let document: PersonalDocument?
     let panels: StudioWindowModel
+    /// This Mac's sync ledger per note (`StudioCloudSync`); nil while sync is off.
+    var cloudStates: NoteCloudStates? = nil
 
     @AppStorage("WimmStudio.notes.filter") private var filterRaw = StudioNoteList.Filter.all.rawValue
     @AppStorage("WimmStudio.notes.mark") private var markRaw = StudioNoteList.Mark.all.rawValue
@@ -362,7 +364,8 @@ struct StudioNoteListView: View {
                         Section {
                             ForEach(day.notes) { note in
                                 StudioNoteListRow(note: note, isCited: isCited(note),
-                                                  line: selection?.lines[note.fileURL.lastPathComponent])
+                                                  line: selection?.lines[note.fileURL.lastPathComponent],
+                                                  cloud: cloudState(of: note))
                                     .tag(note.id)
                             }
                         } header: {
@@ -426,19 +429,27 @@ struct StudioNoteListView: View {
         }
     }
 
+    /// None in the Trash: its notes are deletes on their way, not uploads.
+    private func cloudState(of note: StudioLibraryNote) -> NoteCloudState? {
+        guard let cloudStates, !(showsTrash && selection == nil) else { return nil }
+        return cloudStates.state(of: note.fileURL)
+    }
+
     private func isCited(_ note: StudioLibraryNote) -> Bool {
         guard !citedNames.isEmpty, let name = note.metadataURL?.lastPathComponent else { return false }
         return citedNames.contains(name)
     }
 }
 
-/// One note: kind glyph, the shared label (`StudioNoteLabel`), the time, and a
-/// mark when the document cites it.
+/// One note: kind glyph, the shared label (`StudioNoteLabel`), a mark when the
+/// document cites it, whether it reached iCloud, and the time.
 struct StudioNoteListRow: View, Equatable {
     let note: StudioLibraryNote
     let isCited: Bool
     /// A line under the label (a pass's reason for the note); nil or empty shows none.
     var line: String?
+    /// Nil shows no cloud glyph (sync off, the Trash).
+    var cloud: NoteCloudState?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -468,6 +479,7 @@ struct StudioNoteListRow: View, Equatable {
                     .help("В документе")
                     .accessibilityLabel("В документе")
             }
+            if let cloud { cloudGlyph(cloud) }
             Text(note.absoluteDate.formatted(date: .omitted, time: .shortened))
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.secondary)
@@ -475,6 +487,27 @@ struct StudioNoteListRow: View, Equatable {
         .padding(.vertical, 1)
         .contextMenu {
             Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([note.fileURL]) }
+        }
+    }
+}
+
+extension StudioNoteListRow {
+    /// Quiet when the note is in iCloud; stronger the more it needs a look.
+    func cloudGlyph(_ cloud: NoteCloudState) -> some View {
+        Image(systemName: cloud.systemImage)
+            .font(.system(size: 9))
+            .foregroundStyle(cloud.studioStyle)
+            .help(cloud.title)
+            .accessibilityLabel(cloud.title)
+    }
+}
+
+extension NoteCloudState {
+    var studioStyle: AnyShapeStyle {
+        switch self {
+        case .inCloud: AnyShapeStyle(.tertiary)
+        case .waiting, .notQueued: AnyShapeStyle(.secondary)
+        case .failed: AnyShapeStyle(Color.orange)
         }
     }
 }
