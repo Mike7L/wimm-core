@@ -55,6 +55,11 @@ struct VikPanel: View {
                     .buttonStyle(.borderless)
                     .help("Остановить Алёну")
             }
+            Button(action: openModelsWindow) {
+                Image(systemName: "gearshape")
+            }
+            .buttonStyle(.borderless)
+            .help("Настройки Алёны (⌘,)")
             Button { capture.toggle() } label: {
                 Image(systemName: capture.isRecording ? "stop.circle.fill" : "mic.fill")
                     .foregroundStyle(.red)

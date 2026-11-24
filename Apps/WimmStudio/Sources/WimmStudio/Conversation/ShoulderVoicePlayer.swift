@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import WimmDocumentUI
 import WimmDomain
 import WimmInfrastructure
 
@@ -9,19 +10,30 @@ extension ShoulderSpeaker {
     static let speedMultiplierKey = "WimmStudio.shouldersSpeedMultiplier"
     static let autoRecordAfterTurnKey = "WimmStudio.shouldersAutoRecordAfterTurn"
 
-    static let availableFemaleVoices = ["F1", "F2", "F3", "F4", "F5"]
-    static let availableMaleVoices = ["M1", "M2", "M3", "M4", "M5"]
+    static let availableFemaleVoices = TTSVoiceChoice.supertonicFemaleVoices
+    static let availableMaleVoices = TTSVoiceChoice.supertonicMaleVoices
 
-    /// Supertonic-3 voices (default picked by ear on 2026-11-03: light female angel F4, low male demon M5),
-    /// configurable in UserDefaults (`WimmStudio.shouldersAngelVoice` / `WimmStudio.shouldersDemonVoice`).
+    var defaultVoiceChoice: TTSVoiceChoice {
+        self == .angel ? .supertonic("F4") : .supertonic("M5")
+    }
+
+    /// Unified TTS choice stored in UserDefaults (`WimmStudio.shouldersAngelVoice` /
+    /// `WimmStudio.shouldersDemonVoice`). Supports TeraTTSv2, Supertonic-3, and system voices.
+    var voiceChoice: TTSVoiceChoice {
+        let key = self == .angel ? Self.angelVoiceKey : Self.demonVoiceKey
+        return TTSVoiceChoice.parse(UserDefaults.standard.string(forKey: key), default: defaultVoiceChoice)
+    }
+
+    var selectedVoiceID: String {
+        voiceChoice.rawID
+    }
+
+    /// Supertonic-3 voice used when Supertonic is active (or as default fallback voice id).
     var neuralVoice: NeuralSpeech.Voice {
-        if self == .angel {
-            let v = UserDefaults.standard.string(forKey: Self.angelVoiceKey) ?? "F4"
-            return .init(Self.availableFemaleVoices.contains(v) ? v : "F4")
-        } else {
-            let v = UserDefaults.standard.string(forKey: Self.demonVoiceKey) ?? "M5"
-            return .init(Self.availableMaleVoices.contains(v) ? v : "M5")
+        if case .supertonic(let name) = voiceChoice {
+            return .init(name)
         }
+        return self == .angel ? .init("F4") : .init("M5")
     }
 
     /// +10% quicker than before (was 1.05 / 1.10 -> 1.16 / 1.21), scaled by optional multiplier.
@@ -46,11 +58,14 @@ final class ShoulderVoicePlayer {
     var onFailure: (() -> Void)?
     /// The model and both voices are loaded; until then the system voice reads.
     private(set) var isReady = false
+    /// TeraTTSv2 (`ru_f2`) is loaded and warmed; until then the system voice reads.
+    private(set) var isTeraReady = false
 
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate: NeuralSpeech.sampleRate, channels: 1)!
     private var preparing: Task<Void, Never>?
+    private var preparingTera: Task<Void, Never>?
     /// Bumped by `stop()`; work from an older generation is dropped.
     private var generation = 0
     /// The last line's synthesis, which the next one waits for to keep the order.
@@ -115,8 +130,53 @@ final class ShoulderVoicePlayer {
         }
     }
 
+    /// Loads TeraTTSv2 (`ru_f2`) in the background (downloads once if needed, never in private mode).
+    func prepareTera() {
+        guard !isTeraReady, preparingTera == nil, TeraSpeech.canPrepare else { return }
+        preparingTera = Task { [weak self] in
+            do {
+                try await TeraSpeech.shared.prepare()
+                self?.isTeraReady = true
+                self?.lastSynthesis = Date()
+            } catch {
+                log("[ShoulderVoice] TeraSpeech unavailable, system voice stays: \(error.localizedDescription)")
+                self?.preparingTera = nil
+            }
+        }
+    }
+
+    func warmUpTera() {
+        guard isTeraReady, synthesizing == 0, Date().timeIntervalSince(lastSynthesis) > Self.coldAfter else { return }
+        lastSynthesis = Date()
+        let serial = generation
+        let previous = chain
+        chain = Task { [weak self] in
+            await previous?.value
+            let started = Date()
+            _ = try? await TeraSpeech.shared.synthesize("Проверка голоса.", speed: TeraSpeech.defaultSpeed)
+            log(String(format: "[ShoulderVoice] TeraSpeech warm-up after quiet: %.2fs", Date().timeIntervalSince(started)))
+            guard let self, self.generation == serial else { return }
+            self.lastSynthesis = Date()
+        }
+    }
+
     func enqueue(_ text: String, speaker: ShoulderSpeaker, index: Int,
                  voice: NeuralSpeech.Voice? = nil, speed: Float? = nil) {
+        let resolvedVoice = voice ?? speaker.neuralVoice
+        let resolvedSpeed = speed ?? speaker.neuralSpeed
+        enqueueSamples(index: index, label: "Supertonic") {
+            try await NeuralSpeech.shared.synthesize(text, voice: resolvedVoice, speed: resolvedSpeed)
+        }
+    }
+
+    func enqueueTera(_ text: String, voice: TeraSpeech.Voice = .defaultVoice, index: Int, speed: Float) {
+        enqueueSamples(index: index, label: "TeraSpeech(\(voice.rawValue))") {
+            try await TeraSpeech.shared.synthesize(text, voice: voice, speed: speed)
+        }
+    }
+
+    private func enqueueSamples(index: Int, label: String,
+                                synthesize: @escaping @Sendable () async throws -> [Float]) {
         let serial = generation
         let previous = chain
         synthesizing += 1
@@ -126,14 +186,14 @@ final class ShoulderVoicePlayer {
             let started = Date()
             var samples: [Float] = []
             do {
-                samples = try await NeuralSpeech.shared.synthesize(text, voice: voice ?? speaker.neuralVoice, speed: speed ?? speaker.neuralSpeed)
+                samples = try await synthesize()
             } catch {
-                log("[ShoulderVoice] line \(index) not synthesized: \(error.localizedDescription)")
+                log("[ShoulderVoice] \(label) line \(index) not synthesized: \(error.localizedDescription)")
             }
             guard self.generation == serial, !Task.isCancelled else { return }
             self.synthesizing -= 1
             self.lastSynthesis = Date()
-            log(String(format: "[ShoulderVoice] line %d: %.2fs for %.1fs of audio", index,
+            log(String(format: "[ShoulderVoice] %@ line %d: %.2fs for %.1fs of audio", label, index,
                        Date().timeIntervalSince(started), Double(samples.count) / NeuralSpeech.sampleRate))
             if samples.isEmpty { self.onFailure?(); self.finishIfIdle() }
             else { self.play(samples, index: index) }

@@ -26,6 +26,7 @@ struct IOSPersonalDocumentView: View {
     @State private var errorMessage: String?
     @State private var replyTarget: ReplyTarget?
     @State private var docName = "me_structured.md"
+    @AppStorage(TTSVoiceChoice.iOSDocumentVoiceKey) private var ttsVoice = TTSVoiceChoice.autoID
     @State private var speech = PersonalDocumentSpeech(synthesizer: NeuralPersonalDocumentSpeechSynthesizer())
 
     var body: some View {
@@ -101,6 +102,12 @@ struct IOSPersonalDocumentView: View {
                 .environmentObject(appState)
         }
         .overlay { if isLoading { ProgressView() } }
+        .onAppear {
+            speech.setVoiceIdentifier(ttsVoice.isEmpty ? nil : ttsVoice, restartIfSpeaking: false)
+        }
+        .onChange(of: ttsVoice) { _, id in
+            speech.setVoiceIdentifier(id.isEmpty ? nil : id)
+        }
         .onDisappear { speech.stop() }
         .onChange(of: document?.text) { _, _ in
             if let document { speech.align(to: document) } else { speech.stop() }

@@ -188,6 +188,7 @@ extension AppState {
                 try? fm.removeItem(at: source)
                 continue
             }
+            Self.repairArchivedText(at: source)
             let allocation = Self.uniqueImportURL(fileExtension: ext, createdAt: await MediaOrigin.shotAt(fileAt: source))
             let destination = allocation.url
             do {
@@ -351,6 +352,21 @@ extension AppState {
             return ""
         }
         return String(raw.prefix(Self.textPayloadLimit))
+    }
+
+    /// Older share-extension builds saved a chat app's shared text (WhatsApp,
+    /// Telegram) as its file representation: a keyed-archived NSString in a
+    /// `.txt`. Turn such an inbox file back into UTF-8 text before it becomes
+    /// a note. Mirrors `SharedText.decode` in the extension.
+    static func repairArchivedText(at url: URL) {
+        guard AttachmentTypeHelper.textExtensions.contains(url.pathExtension.lowercased()),
+              let data = try? Data(contentsOf: url),
+              data.starts(with: Array("bplist00".utf8))
+        else { return }
+        let classes: [AnyClass] = [NSString.self, NSAttributedString.self]
+        let object = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: data)
+        guard let text = (object as? String) ?? (object as? NSAttributedString)?.string else { return }
+        try? Data(text.utf8).write(to: url, options: .atomic)
     }
 
     /// Long logs would otherwise be duplicated wholesale into the note card.

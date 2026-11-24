@@ -33,6 +33,26 @@ public enum ModelSelection {
         return true
     }
 
+    /// Alyona's own Gemini model; falls back to ``conversationModel`` when unset.
+    public static var vikModel: String {
+        for store in [SharedUserDefaults.store, UserDefaults.standard] {
+            if let saved = store.string(forKey: DefaultsKey.vikModel), isGeminiModel(saved) {
+                return trimModelPrefix(saved.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+        return conversationModel
+    }
+
+    /// Stores Alyona's model; false (and nothing stored) for a non-Gemini id.
+    @discardableResult
+    public static func setVikModel(_ modelId: String) -> Bool {
+        guard isGeminiModel(modelId) else { return false }
+        let trimmed = trimModelPrefix(modelId.trimmingCharacters(in: .whitespacesAndNewlines))
+        SharedUserDefaults.store.set(trimmed, forKey: DefaultsKey.vikModel)
+        UserDefaults.standard.set(trimmed, forKey: DefaultsKey.vikModel)
+        return true
+    }
+
     public static func model(for capability: ModelCapability) -> String {
         switch capability {
         case .think:

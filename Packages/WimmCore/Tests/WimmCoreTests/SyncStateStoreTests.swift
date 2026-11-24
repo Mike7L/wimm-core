@@ -47,6 +47,48 @@ final class SyncStateStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), try JSONEncoder.wimmSyncEncoder.encode(legacy))
     }
 
+    func testRemovedEntriesStayGoneAfterReopenAndLaterWrites() async throws {
+        let url = try temporaryState()
+        let gone = SyncRecordingID(), kept = SyncRecordingID()
+        let store = SyncStateStore(stateURL: url)
+        try await store.enqueueUpload(syncId: gone, localURL: url, updatedAt: stamp)
+        try await store.markFailed(gone, error: Failure.offline, updatedAt: stamp)
+        try await store.enqueueUpload(syncId: kept, localURL: url, updatedAt: stamp)
+        let removed = try await store.removeEntries([gone, SyncRecordingID()])
+        XCTAssertEqual(removed, 1)
+        // The journal still held the entry; the numbered snapshot overrides it.
+        var reopened = await SyncStateStore(stateURL: url).snapshot()
+        XCTAssertNil(reopened.entries[gone.rawValue])
+        XCTAssertEqual(reopened.entries[kept.rawValue]?.status, .pendingUpload)
+        try await store.markUploaded(kept, changeTag: "tag", updatedAt: stamp)
+        reopened = await SyncStateStore(stateURL: url).snapshot()
+        XCTAssertNil(reopened.entries[gone.rawValue])
+        XCTAssertEqual(reopened.entries[kept.rawValue]?.status, .uploaded)
+    }
+
+    func testPruneRemovesOnlyFailedEntriesThatNeverReachedCloudAndHaveNoFile() {
+        func entry(_ path: String, _ status: RecordingSyncStatus, tag: String? = nil) -> RecordingSyncEntry {
+            RecordingSyncEntry(syncId: SyncRecordingID(), localRelativePath: path, status: status,
+                               updatedAt: stamp, cloudChangeTag: tag)
+        }
+        let lost = entry("Recordings/lost.m4a", .failed)
+        let present = entry("Recordings/present.m4a", .failed)
+        let inCloud = entry("Recordings/cloud.m4a", .failed, tag: "tag")
+        let renamed = entry("Recordings/renamed.m4a", .failed)
+        let uploaded = entry("Recordings/trashed.m4a", .uploaded, tag: "tag")
+        let all = [lost, present, inCloud, renamed, uploaded]
+        let ledger = RecordingSyncState(entries: Dictionary(uniqueKeysWithValues: all.map { ($0.syncId.rawValue, $0) }))
+        let plan = SyncLedgerPrune.plan(
+            ledger: ledger,
+            localSyncIDs: [renamed.syncId.rawValue],
+            fileExists: { $0 == present.localRelativePath }
+        )
+        XCTAssertEqual(plan.failed, 4)
+        XCTAssertEqual(plan.remove, [lost])
+        XCTAssertEqual(plan.kept[.reachedCloud], [inCloud])
+        XCTAssertEqual(plan.kept[.renamed], [renamed])
+    }
+
     func testInterruptedFinalAppendIsDiscardedBeforeNextWrite() async throws {
         let url = try temporaryState()
         let store = SyncStateStore(stateURL: url)

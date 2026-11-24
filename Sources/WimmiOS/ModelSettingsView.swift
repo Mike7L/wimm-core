@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import WimmDocumentUI
 import WimmDomain
 import WimmInfrastructure
 
@@ -47,6 +48,7 @@ struct ModelSettingsView: View {
     @State private var microphone = RecordingMicrophonePreference.load()
     @State private var heartRate = RecordingHeartRateSetting.isEnabled()
     @State private var voiceIsolation = RecordingVoiceIsolationSetting.isEnabled()
+    @AppStorage(TTSVoiceChoice.iOSDocumentVoiceKey) private var ttsVoice = TTSVoiceChoice.autoID
 
     private static let geminiKeyName = "GEMINI_API_KEY"
     private static let openRouterKeyName = "OPENROUTER_API_KEY"
@@ -71,6 +73,14 @@ struct ModelSettingsView: View {
                     Text(L10n.iOS.Settings.modelsHeader)
                 } footer: {
                     Text(L10n.iOS.Settings.modelsFooter)
+                }
+
+                Section {
+                    TTSVoicePicker("Голос", selection: $ttsVoice, includeAuto: true)
+                } header: {
+                    Text("Озвучка документа")
+                } footer: {
+                    Text("TeraTTSv2 и Supertonic-3 работают локально на устройстве (пока нейросеть загружается, звучит системный голос).")
                 }
 
                 Section {

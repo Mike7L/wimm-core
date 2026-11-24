@@ -41,8 +41,10 @@ public enum DefaultsKey {
     public static let capabilityUnderstandModel = "capabilityUnderstandModel"
     public static let capabilityHearModel = "capabilityHearModel"
     public static let capabilitySeeModel = "capabilitySeeModel"
-    /// Streamed spoken conversations in Studio (Алёна, «Ангел и Демон»); Gemini ids only.
+    /// Streamed spoken conversations in Studio («Ангел и Демон», fallback for Алёна); Gemini ids only.
     public static let conversationModel = "conversationModel"
+    /// Alyona's own Gemini model; falls back to `conversationModel` when unset.
+    public static let vikModel = "vikModel"
     
     public static let agentMaxRetries = "agentMaxRetries"
     

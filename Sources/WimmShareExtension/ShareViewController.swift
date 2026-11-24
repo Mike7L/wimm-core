@@ -120,6 +120,16 @@ final class ShareViewController: UIViewController {
     ) {
         if let identifier = registeredIdentifier(of: provider, conformingTo: fileTypeIdentifiers) {
             let title = itemTitle(of: item)
+            // Chat apps (WhatsApp, Telegram) share text as an in-memory string;
+            // its "file representation" is a keyed-archived NSString, not text.
+            // Load the item itself: a string becomes a text note, a file URL
+            // (a shared .txt/.md file) is copied as before.
+            if UTType(identifier)?.conforms(to: .text) == true {
+                provider.loadItem(forTypeIdentifier: identifier) { value, _ in
+                    completion(ingestText(value, identifier: identifier, title: title, sink: sink))
+                }
+                return
+            }
             provider.loadFileRepresentation(forTypeIdentifier: identifier) { url, _ in
                 guard let url else { completion(false); return }
                 completion(sink.ingest(fileAt: url, preferredType: identifier, title: title))
@@ -154,6 +164,31 @@ final class ShareViewController: UIViewController {
         }
 
         completion(false)
+    }
+
+    private static func ingestText(
+        _ value: NSSecureCoding?,
+        identifier: String,
+        title: String?,
+        sink: InboxSink
+    ) -> Bool {
+        let text: String?
+        switch value {
+        case let url as URL where url.isFileURL:
+            return sink.ingest(fileAt: url, preferredType: identifier, title: title)
+        case let string as String:
+            text = string
+        case let attributed as NSAttributedString:
+            text = attributed.string
+        case let data as Data:
+            text = SharedText.decode(data)
+        default:
+            text = nil
+        }
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        return sink.ingest(text: text, fileName: title ?? "Text", provenance: ShareProvenance(text: title))
     }
 
     /// `loadItem`/`loadFileRepresentation` want an identifier the provider
@@ -327,8 +362,29 @@ private struct ShareProvenance {
         json["sharedAt"] = Self.iso(Date())
     }
 
+    init(text title: String?) {
+        if let title { json["title"] = title }
+        json["sharedAt"] = Self.iso(Date())
+    }
+
     private static func iso(_ date: Date) -> String {
         ISO8601DateFormatter().string(from: date)
+    }
+}
+
+/// Text that arrived as bytes: plain UTF-8/UTF-16, or a keyed-archived
+/// NSString/NSAttributedString (what iOS writes for an in-memory string).
+/// Duplicated in the app's share-inbox drain (`AppState.repairArchivedText`).
+enum SharedText {
+    static func decode(_ data: Data) -> String? {
+        if data.starts(with: Array("bplist00".utf8)) {
+            let classes: [AnyClass] = [NSString.self, NSAttributedString.self]
+            let object = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: data)
+            if let string = object as? String { return string }
+            if let attributed = object as? NSAttributedString { return attributed.string }
+            return nil
+        }
+        return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16)
     }
 }
 

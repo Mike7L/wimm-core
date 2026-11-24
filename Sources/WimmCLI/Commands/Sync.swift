@@ -10,6 +10,7 @@ struct Sync: AsyncParsableCommand {
         subcommands: [
             Backfill.self,
             TombstoneTrash.self,
+            PruneFailed.self,
         ]
     )
 
@@ -165,6 +166,52 @@ struct Sync: AsyncParsableCommand {
             }
             let result = try await service.markDeleted(plan.items.map { ($0.syncId, $0.originalURL) })
             print("Queued \(plan.items.count); sent \(result.sent), failed \(result.failed) (failed ones stay queued for the next sync)")
+        }
+    }
+    /// Drops failed uploads whose file is gone and that never reached iCloud.
+    struct PruneFailed: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "prune-failed",
+            abstract: "Remove failed ledger entries whose file is gone (dry-run unless --apply)"
+        )
+
+        @Flag(name: .long, help: "Remove the entries from the sync ledger")
+        var apply: Bool = false
+
+        @Flag(name: .long, help: "List every entry that would be removed")
+        var verbose: Bool = false
+
+        mutating func run() async throws {
+            let store = SyncStateStore()
+            try await store.validatePersistence()
+            let ledger = await store.snapshot()
+            let plan = SyncLedgerPrune.plan(ledger: ledger)
+
+            print("Ledger prune \(apply ? "APPLY" : "dry-run")")
+            print("Ledger entries: \(ledger.entries.count), failed: \(plan.failed)")
+            print("Would remove (file gone, never reached iCloud): \(plan.remove.count)")
+            if verbose {
+                for entry in plan.remove { print("  \(entry.syncId.rawValue)  \(entry.localRelativePath)") }
+            }
+            for reason in SyncLedgerPrune.KeepReason.allCases {
+                let entries = plan.kept[reason] ?? []
+                guard !entries.isEmpty else { continue }
+                print("Kept, \(reason.rawValue): \(entries.count)")
+                for entry in entries { print("  \(entry.syncId.rawValue)  \(entry.localRelativePath)") }
+            }
+
+            guard apply else {
+                print("Nothing written. Re-run with --apply to remove \(plan.remove.count) entries.")
+                return
+            }
+            guard !plan.remove.isEmpty else { return }
+            // The ledger has one writer at a time: run with Wimm and Studio quit.
+            if isLibraryAppRunning() {
+                print("Quit Wimm / Wimm Studio first: they write the same sync ledger.")
+                throw ExitCode.failure
+            }
+            let removed = try await store.removeEntries(plan.remove.map(\.syncId))
+            print("Removed \(removed) entries; \(ledger.entries.count - removed) left.")
         }
     }
 }

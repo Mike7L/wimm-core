@@ -105,9 +105,20 @@ struct WimmStudioApp: App {
                 ))
                 Picker("Голос Алёны", selection: Binding(
                     get: { VikVoice.selectedVoice },
-                    set: { VikVoice.selectedVoice = $0 }
+                    set: {
+                        VikVoice.selectedVoice = $0
+                        appDelegate.vik.prepareVoice()
+                    }
                 )) {
-                    ForEach(VikVoice.voices, id: \.self) { Text("Supertonic \($0)").tag($0) }
+                    if TeraSpeech.isInstalled || TeraSpeech.canPrepare || VikVoice.selectedVoice == VikVoiceKind.teraID {
+                        Text(VikVoice.displayName(for: VikVoiceKind.teraID)).tag(VikVoiceKind.teraID)
+                    }
+                    ForEach(VikVoice.supertonicVoices, id: \.self) { Text(VikVoice.displayName(for: $0)).tag($0) }
+                    Divider()
+                    Text(VikVoice.displayName(for: VikVoiceKind.systemAutoID)).tag(VikVoiceKind.systemAutoID)
+                    ForEach(VikVoice.systemVoiceChoices()) { voice in
+                        Text(VikVoice.systemVoiceLabel(voice)).tag(VikVoiceKind.systemPrefix + voice.id)
+                    }
                 }
                 Button("Остановить ответ Алёны") { appDelegate.vik.cancel() }
                     .disabled(!appDelegate.vik.isResponding && appDelegate.vik.phase != .listening)
@@ -157,8 +168,8 @@ struct WimmStudioApp: App {
                     appDelegate.rebuildShouldersDossier()
                 }
 
-                Button("Модели…") {
-                    ModelsWindow.show(secretary: appDelegate.documentModel.secretary)
+                Button("Настройки…") {
+                    ModelsWindow.show(secretary: appDelegate.documentModel.secretary, vik: appDelegate.vik)
                 }
                 .keyboardShortcut(",", modifiers: [.command])
 
@@ -530,6 +541,10 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             // During non-stop capture the preload waits behind live sessions; the model the
             // live transcriber loaded is just as good a signal.
             NeuralSpeech.shared.loadAfter {
+                await WarmupOrder.wait(for: { await parakeetPreload.value },
+                                       orUntil: { await ParakeetTranscriptionAdapter.isLoaded() })
+            }
+            TeraSpeech.shared.loadAfter {
                 await WarmupOrder.wait(for: { await parakeetPreload.value },
                                        orUntil: { await ParakeetTranscriptionAdapter.isLoaded() })
             }

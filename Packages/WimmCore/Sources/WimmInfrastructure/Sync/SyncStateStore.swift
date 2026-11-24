@@ -253,6 +253,28 @@ public actor SyncStateStore {
         try commit(entries: [entry])
     }
 
+    /// Drops entries for good. The journal can only add or change an entry,
+    /// so a removal is written as a numbered snapshot at once: older journal
+    /// records carry a lower number and are skipped on replay. Returns how
+    /// many were there to remove.
+    @discardableResult
+    public func removeEntries(_ ids: [SyncRecordingID]) throws -> Int {
+        try validatePersistence()
+        let before = state
+        for id in ids { state.entries[id.rawValue] = nil }
+        let removed = before.entries.count - state.entries.count
+        guard removed > 0 else { return 0 }
+        state.journalSequence = (before.journalSequence ?? 0) + 1
+        do { try checkpoint() }
+        catch {
+            // The snapshot on disk may be either version; reopen before writing.
+            state = before
+            persistenceError = error
+            throw error
+        }
+        return removed
+    }
+
     public func updateLastSyncAt(_ date: Date) throws {
         try commit(entries: [], lastSyncAt: date)
     }

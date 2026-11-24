@@ -408,18 +408,33 @@ public final class AVPersonalDocumentSpeechSynthesizer: NSObject, PersonalDocume
     }
 }
 
-/// Document reader synthesizer that uses on-device Supertonic-3 (Core ML, 4 steps)
-/// for Russian text on iOS 18+ / macOS 15+, falling back immediately to a reused
-/// `AVPersonalDocumentSpeechSynthesizer` on iOS 17, while the model warms up, on
-/// non-Russian text, when an explicit system voice is selected, or on any error.
+/// Document reader synthesizer that uses on-device Core ML Russian speech:
+/// 1. `TeraSpeech` (`TeraTTSv2 ru_f2` INT8 + SQLite/Core ML Russian stress, iOS 17+ / macOS 14+) when installed or auto-downloadable.
+/// 2. `NeuralSpeech` (`Supertonic-3 F4`, 4 steps, iOS 18+ / macOS 15+) otherwise.
+/// 3. Falls back immediately to a reused `AVPersonalDocumentSpeechSynthesizer` while models
+///    download/warm up, on iOS 17 without TeraTTSv2, on non-Russian text, when an explicit system
+///    voice is selected, or on any synthesis/playback error.
 ///
 /// Plays synthesized PCM via `AVAudioPlayer(data:)` and never touches `AVAudioSession`
 /// (iOS audio session configuration belongs solely to `RecordingAudioSession`).
 @MainActor
 public final class NeuralPersonalDocumentSpeechSynthesizer: NSObject, PersonalDocumentSpeechSynthesizing, AVAudioPlayerDelegate {
     public static let neuralVoiceIdentifier = "wimm.neural.supertonic3.F4"
+    public static let teraVoiceIdentifierPrefix = "wimm.neural.teratts2."
+    public static let teraVoiceIdentifier = teraVoiceIdentifier(for: .ruF2)
     public static let defaultVoice = NeuralSpeech.Voice("F4")
     public static var isNeuralSupported: Bool { NeuralSpeech.isSupportedOnCurrentOS }
+    public static var isTeraInstalled: Bool { TeraSpeech.isInstalled }
+    public static var canPrepareTera: Bool { TeraSpeech.canPrepare }
+
+    public static func teraVoiceIdentifier(for voice: TeraSpeech.Voice) -> String {
+        teraVoiceIdentifierPrefix + voice.rawValue
+    }
+
+    public static func teraVoice(forIdentifier id: String?) -> TeraSpeech.Voice? {
+        guard let id, id.hasPrefix(teraVoiceIdentifierPrefix) else { return nil }
+        return TeraSpeech.Voice(rawValue: String(id.dropFirst(teraVoiceIdentifierPrefix.count)))
+    }
 
     public var speechRate: Float = AVSpeechUtteranceDefaultSpeechRate
     public var voiceIdentifier: String?
@@ -430,13 +445,20 @@ public final class NeuralPersonalDocumentSpeechSynthesizer: NSObject, PersonalDo
     private let isReady: @Sendable (NeuralSpeech.Voice) async -> Bool
     private let prepareNeural: @Sendable (NeuralSpeech.Voice) async throws -> Void
     private let synthesizeNeural: @Sendable (String, NeuralSpeech.Voice, Float) async throws -> [Float]
+    private let isTeraAvailable: @Sendable () -> Bool
+    private let isTeraReady: @Sendable () async -> Bool
+    private let prepareTera: @Sendable () async throws -> Void
+    private let synthesizeTera: @Sendable (String, TeraSpeech.Voice, Float) async throws -> [Float]
     private let playSamplesHook: (@MainActor ([Float], @escaping @MainActor () -> Void) throws -> Void)?
     private let stopSamplesHook: (@MainActor () -> Void)?
 
     private var generation = 0
     private var speakTask: Task<Void, Never>?
     private var prepareTask: Task<Void, Never>?
-    private var didAttemptPrepare = false
+    private var attemptedPrepareVoices: Set<NeuralSpeech.Voice> = []
+    private var teraPrepareTask: Task<Void, Never>?
+    private var didAttemptTeraPrepare = false
+    private var didFailTeraPrepare = false
     private var player: AVAudioPlayer?
     private var activePlayerID: ObjectIdentifier?
     private var onFinish: (@MainActor () -> Void)?
@@ -448,6 +470,10 @@ public final class NeuralPersonalDocumentSpeechSynthesizer: NSObject, PersonalDo
         isReady: @escaping @Sendable (NeuralSpeech.Voice) async -> Bool = { await NeuralSpeech.shared.isReady(for: $0) },
         prepareNeural: @escaping @Sendable (NeuralSpeech.Voice) async throws -> Void = { try await NeuralSpeech.shared.prepare(voices: [$0]) },
         synthesizeNeural: @escaping @Sendable (String, NeuralSpeech.Voice, Float) async throws -> [Float] = { try await NeuralSpeech.shared.synthesize($0, voice: $1, speed: $2) },
+        isTeraAvailable: @escaping @Sendable () -> Bool = { TeraSpeech.canPrepare },
+        isTeraReady: @escaping @Sendable () async -> Bool = { await TeraSpeech.shared.isReady },
+        prepareTera: @escaping @Sendable () async throws -> Void = { try await TeraSpeech.shared.prepare() },
+        synthesizeTera: @escaping @Sendable (String, TeraSpeech.Voice, Float) async throws -> [Float] = { try await TeraSpeech.shared.synthesize($0, voice: $1, speed: $2) },
         playSamples: (@MainActor ([Float], @escaping @MainActor () -> Void) throws -> Void)? = nil,
         stopSamples: (@MainActor () -> Void)? = nil
     ) {
@@ -457,6 +483,10 @@ public final class NeuralPersonalDocumentSpeechSynthesizer: NSObject, PersonalDo
         self.isReady = isReady
         self.prepareNeural = prepareNeural
         self.synthesizeNeural = synthesizeNeural
+        self.isTeraAvailable = isTeraAvailable
+        self.isTeraReady = isTeraReady
+        self.prepareTera = prepareTera
+        self.synthesizeTera = synthesizeTera
         self.playSamplesHook = playSamples
         self.stopSamplesHook = stopSamples
         super.init()
@@ -465,39 +495,112 @@ public final class NeuralPersonalDocumentSpeechSynthesizer: NSObject, PersonalDo
     public func speak(_ text: String, onFinish: @escaping @MainActor () -> Void) {
         stop()
         let currentGeneration = generation
-        guard shouldUseNeural(for: text) else {
-            speakWithFallback(text, onFinish: onFinish)
+        let parsedChoice = TTSVoiceChoice.parse(voiceIdentifier, default: .auto)
+
+        let isRussian = AVPersonalDocumentSpeechSynthesizer.preferredLanguageTag(for: text)
+            .lowercased()
+            .hasPrefix("ru")
+        guard isRussian else {
+            speakWithFallback(text, choice: parsedChoice, onFinish: onFinish)
+            return
+        }
+
+        let explicitTeraVoice: TeraSpeech.Voice?
+        let explicitSupertonicVoice: NeuralSpeech.Voice?
+        let autoBest: Bool
+        switch parsedChoice {
+        case .auto:
+            explicitTeraVoice = nil
+            explicitSupertonicVoice = nil
+            autoBest = true
+        case .tera(let v):
+            explicitTeraVoice = v
+            explicitSupertonicVoice = nil
+            autoBest = false
+        case .supertonic(let name):
+            explicitTeraVoice = nil
+            explicitSupertonicVoice = NeuralSpeech.Voice(name)
+            autoBest = false
+        case .system:
+            speakWithFallback(text, choice: parsedChoice, onFinish: onFinish)
+            return
+        }
+
+        let explicitTera = explicitTeraVoice != nil
+        let explicitSupertonic = explicitSupertonicVoice != nil
+        let allowTera = (explicitTera || autoBest) && isTeraAvailable() && !didFailTeraPrepare
+        let allowSupertonic = (explicitSupertonic || autoBest || explicitTera) && isSupported()
+        guard allowTera || allowSupertonic else {
+            speakWithFallback(text, choice: parsedChoice, onFinish: onFinish)
             return
         }
 
         let speed = Self.neuralSpeed(forUtteranceRate: speechRate)
-        let targetVoice = voice
-        let checkReady = isReady
-        let synthesize = synthesizeNeural
+        let targetSupertonicVoice = explicitSupertonicVoice ?? voice
+        let targetTeraVoice = explicitTeraVoice ?? .defaultVoice
+        let checkTera = isTeraReady
+        let synthTera = synthesizeTera
+        let checkSupertonic = isReady
+        let synthSupertonic = synthesizeNeural
 
         speakTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let ready = await checkReady(targetVoice)
-            guard !Task.isCancelled, self.generation == currentGeneration else { return }
-            guard ready else {
-                self.startBackgroundPrepareIfNeeded()
-                self.speakWithFallback(text, onFinish: onFinish)
-                return
+
+            if allowTera {
+                let teraReady = await checkTera()
+                guard !Task.isCancelled, self.generation == currentGeneration else { return }
+                if teraReady {
+                    do {
+                        let samples = try await synthTera(text, targetTeraVoice, speed)
+                        guard !Task.isCancelled, self.generation == currentGeneration else { return }
+                        if !samples.isEmpty {
+                            try self.play(samples: samples, generation: currentGeneration, onFinish: onFinish)
+                            return
+                        }
+                    } catch {
+                        guard !Task.isCancelled, self.generation == currentGeneration else { return }
+                        self.stopLocalPlayback()
+                        log("[DocumentSpeech] TeraSpeech failed, falling back: \(error.localizedDescription)")
+                    }
+                } else {
+                    self.startBackgroundTeraPrepareIfNeeded()
+                }
             }
 
-            do {
-                let samples = try await synthesize(text, targetVoice, speed)
+            if allowSupertonic && !explicitTera {
+                let ready = await checkSupertonic(targetSupertonicVoice)
                 guard !Task.isCancelled, self.generation == currentGeneration else { return }
-                guard !samples.isEmpty else {
-                    self.speakWithFallback(text, onFinish: onFinish)
-                    return
+                if ready {
+                    do {
+                        let samples = try await synthSupertonic(text, targetSupertonicVoice, speed)
+                        guard !Task.isCancelled, self.generation == currentGeneration else { return }
+                        if !samples.isEmpty {
+                            try self.play(samples: samples, generation: currentGeneration, onFinish: onFinish)
+                            return
+                        }
+                    } catch {
+                        guard !Task.isCancelled, self.generation == currentGeneration else { return }
+                        self.stopLocalPlayback()
+                    }
+                } else if !allowTera {
+                    // Only warm Supertonic when TeraTTSv2 is not active.
+                    self.startBackgroundPrepareIfNeeded(for: targetSupertonicVoice)
                 }
-                try self.play(samples: samples, generation: currentGeneration, onFinish: onFinish)
-            } catch {
+            } else if explicitTera && allowSupertonic {
+                // If user explicitly picked Tera and it's warming up, use Supertonic ONLY if already ready.
+                let ready = await checkSupertonic(targetSupertonicVoice)
                 guard !Task.isCancelled, self.generation == currentGeneration else { return }
-                self.stopLocalPlayback()
-                self.speakWithFallback(text, onFinish: onFinish)
+                if ready, let samples = try? await synthSupertonic(text, targetSupertonicVoice, speed), !samples.isEmpty {
+                    guard !Task.isCancelled, self.generation == currentGeneration else { return }
+                    if (try? self.play(samples: samples, generation: currentGeneration, onFinish: onFinish)) != nil {
+                        return
+                    }
+                    self.stopLocalPlayback()
+                }
             }
+
+            guard !Task.isCancelled, self.generation == currentGeneration else { return }
+            self.speakWithFallback(text, choice: parsedChoice, onFinish: onFinish)
         }
     }
 
@@ -509,30 +612,45 @@ public final class NeuralPersonalDocumentSpeechSynthesizer: NSObject, PersonalDo
         fallback.stop()
     }
 
-    private func shouldUseNeural(for text: String) -> Bool {
-        guard isSupported() else { return false }
-        if let voiceIdentifier, voiceIdentifier != Self.neuralVoiceIdentifier {
-            return false
-        }
-        return AVPersonalDocumentSpeechSynthesizer.preferredLanguageTag(for: text)
-            .lowercased()
-            .hasPrefix("ru")
-    }
-
-    private func speakWithFallback(_ text: String, onFinish: @escaping @MainActor () -> Void) {
+    private func speakWithFallback(_ text: String, choice: TTSVoiceChoice, onFinish: @escaping @MainActor () -> Void) {
         fallback.speechRate = speechRate
-        fallback.voiceIdentifier = (voiceIdentifier == Self.neuralVoiceIdentifier) ? nil : voiceIdentifier
+        switch choice {
+        case .system(let id):
+            fallback.voiceIdentifier = id
+        case .auto, .tera, .supertonic:
+            fallback.voiceIdentifier = nil
+        }
         fallback.speak(text, onFinish: onFinish)
     }
 
-    private func startBackgroundPrepareIfNeeded() {
-        guard !didAttemptPrepare, prepareTask == nil else { return }
-        didAttemptPrepare = true
-        let targetVoice = voice
+    private func startBackgroundTeraPrepareIfNeeded() {
+        guard !didAttemptTeraPrepare, teraPrepareTask == nil else { return }
+        didAttemptTeraPrepare = true
+        let prepare = prepareTera
+        teraPrepareTask = Task(priority: .utility) { [weak self] in
+            var failed = false
+            do {
+                try await prepare()
+            } catch {
+                failed = true
+                log("[DocumentSpeech] TeraSpeech prepare failed, keeping fallback voice: \(error.localizedDescription)")
+            }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if failed { self.didFailTeraPrepare = true }
+                self.teraPrepareTask = nil
+            }
+        }
+    }
+
+    private func startBackgroundPrepareIfNeeded(for targetVoice: NeuralSpeech.Voice? = nil) {
+        let resolvedVoice = targetVoice ?? voice
+        guard !attemptedPrepareVoices.contains(resolvedVoice), prepareTask == nil else { return }
+        attemptedPrepareVoices.insert(resolvedVoice)
         let prepare = prepareNeural
         prepareTask = Task(priority: .utility) { [weak self] in
             do {
-                try await prepare(targetVoice)
+                try await prepare(resolvedVoice)
             } catch {
                 log("[DocumentSpeech] neural prepare failed, keeping system voice: \(error.localizedDescription)")
             }

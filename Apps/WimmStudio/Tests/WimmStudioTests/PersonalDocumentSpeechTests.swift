@@ -1,7 +1,10 @@
 import AVFoundation
+import CryptoKit
+import SQLite3
 import XCTest
 import WimmDocumentUI
 import WimmInfrastructure
+import zlib
 
 @MainActor
 final class PersonalDocumentSpeechTests: XCTestCase {
@@ -284,5 +287,373 @@ final class PersonalDocumentSpeechTests: XCTestCase {
             return Int16(bitPattern: lo | hi)
         }
         XCTAssertEqual(decoded, [0, 32767, -32767, 32767, -32767, 0])
+    }
+
+    func testTeraSpeechPreferredWhenInstalledAndReady() async {
+        let fallback = MockFallbackSynthesizer()
+        let supertonicCalls = CallCounter()
+        var teraCalls: [(String, TeraSpeech.Voice, Float)] = []
+        let played = expectation(description: "tera audio played")
+
+        let synth = NeuralPersonalDocumentSpeechSynthesizer(
+            fallback: fallback,
+            isSupported: { true },
+            isReady: { _ in true },
+            synthesizeNeural: { _, _, _ in
+                await supertonicCalls.increment()
+                return [0.1]
+            },
+            isTeraAvailable: { true },
+            isTeraReady: { true },
+            synthesizeTera: { text, voice, speed in
+                await MainActor.run { teraCalls.append((text, voice, speed)) }
+                return [0.2, -0.2]
+            },
+            playSamples: { samples, onFinish in
+                XCTAssertEqual(samples, [0.2, -0.2])
+                onFinish()
+                played.fulfill()
+            }
+        )
+
+        synth.speak("Привет, проверяем TeraTTSv2 в приоритете.") {}
+        await fulfillment(of: [played], timeout: 1)
+
+        let st = await supertonicCalls.count
+        XCTAssertEqual(st, 0)
+        XCTAssertEqual(teraCalls.count, 1)
+        XCTAssertEqual(teraCalls[0].0, "Привет, проверяем TeraTTSv2 в приоритете.")
+        XCTAssertEqual(teraCalls[0].1, .ruF2)
+        XCTAssertTrue(fallback.spokenTexts.isEmpty)
+    }
+
+    func testTeraExplicitVoiceRoutesRequestedVoiceAndStripsOnFallback() async {
+        let fallback = MockFallbackSynthesizer()
+        var recordedVoice: TeraSpeech.Voice?
+        let played = expectation(description: "male tera voice played")
+
+        let synth = NeuralPersonalDocumentSpeechSynthesizer(
+            fallback: fallback,
+            isSupported: { false },
+            isTeraAvailable: { true },
+            isTeraReady: { true },
+            synthesizeTera: { _, voice, _ in
+                await MainActor.run { recordedVoice = voice }
+                return [0.2, -0.2]
+            },
+            playSamples: { _, onFinish in
+                onFinish()
+                played.fulfill()
+            }
+        )
+        synth.voiceIdentifier = NeuralPersonalDocumentSpeechSynthesizer.teraVoiceIdentifier(for: .ruM1)
+        synth.speak("Проверка мужского голоса TeraTTSv2.") {}
+        await fulfillment(of: [played], timeout: 1)
+        XCTAssertEqual(recordedVoice, .ruM1)
+
+        // When falling back (cold start), custom Tera voice id must be stripped to nil.
+        let coldSynth = NeuralPersonalDocumentSpeechSynthesizer(
+            fallback: fallback,
+            isSupported: { false },
+            isTeraAvailable: { true },
+            isTeraReady: { false },
+            prepareTera: {}
+        )
+        coldSynth.voiceIdentifier = NeuralPersonalDocumentSpeechSynthesizer.teraVoiceIdentifier(for: .ruM5)
+        let fellBack = expectation(description: "fallback ran")
+        coldSynth.speak("Холодный старт мужского голоса.") { fellBack.fulfill() }
+        await fulfillment(of: [fellBack], timeout: 1)
+        XCTAssertEqual(fallback.recordedVoiceIdentifiers, [nil])
+    }
+
+    func testTeraColdStartTriggersPrepareAndFallsBackToReadySupertonic() async {
+        let fallback = MockFallbackSynthesizer()
+        let teraPrepareCalls = CallCounter()
+        let supertonicCalls = CallCounter()
+        let played = expectation(description: "supertonic fallback played")
+
+        let synth = NeuralPersonalDocumentSpeechSynthesizer(
+            fallback: fallback,
+            isSupported: { true },
+            isReady: { _ in true },
+            synthesizeNeural: { _, _, _ in
+                await supertonicCalls.increment()
+                return [0.3, -0.3]
+            },
+            isTeraAvailable: { true },
+            isTeraReady: { false },
+            prepareTera: { await teraPrepareCalls.increment() },
+            playSamples: { _, onFinish in
+                onFinish()
+                played.fulfill()
+            }
+        )
+
+        synth.speak("Пока TeraTTSv2 греется, озвучит Supertonic.") {}
+        await fulfillment(of: [played], timeout: 1)
+        try? await Task.sleep(for: .milliseconds(40))
+
+        let tp = await teraPrepareCalls.count
+        let st = await supertonicCalls.count
+        XCTAssertEqual(tp, 1)
+        XCTAssertEqual(st, 1)
+        XCTAssertTrue(fallback.spokenTexts.isEmpty)
+    }
+
+    func testRussianAccentorSQLiteDictionaryHomographsAndOOV() throws {
+        let dbURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wimm-accent-test-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: dbURL) }
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { if let db { sqlite3_close(db) } }
+
+        let schema = """
+        CREATE TABLE accents (word TEXT PRIMARY KEY, pos INTEGER NOT NULL) WITHOUT ROWID;
+        CREATE TABLE omographs (word TEXT PRIMARY KEY, variants TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE yo_words (word TEXT PRIMARY KEY, yo TEXT NOT NULL) WITHOUT ROWID;
+        INSERT INTO accents(word, pos) VALUES ('сохранила', 6), ('заметку', 3);
+        INSERT INTO omographs(word, variants) VALUES ('дома', 'д+ома' || char(10) || 'дом+а');
+        INSERT INTO yo_words(word, yo) VALUES ('ежик', 'ёжик');
+        """
+        XCTAssertEqual(sqlite3_exec(db, schema, nil, nil, nil), SQLITE_OK)
+
+        let accentor = try RussianAccentor(
+            sqliteURL: dbURL,
+            omographResolver: { sentence, variants in
+                sentence.lowercased().contains("новые") ? variants[1] : variants[0]
+            },
+            oovAccentor: { word in
+                word.lowercased() == "вайбкодинг" ? "вайбк+одинг" : word
+            }
+        )
+
+        let out = accentor.accent("Ежик сохранила заметку дома, вайбкодинг.")
+        XCTAssertEqual(out, "Ёжик сохран+ила зам+етку д+ома, вайбк+одинг.")
+
+        let out2 = accentor.accent("Новые дома.")
+        XCTAssertEqual(out2, "Новые дом+а.")
+    }
+
+    func testRussianNumberExpanderAndChunking() {
+        XCTAssertEqual(RussianNumberExpander.expand(in: "В 2026 году 14 встреч и 3.5 часа."),
+                       "В две тысячи двадцать шесть году четырнадцать встреч и три целых пять десятых часа.")
+        XCTAssertEqual(RussianNumberExpander.spellOut("-7"), "минус семь")
+
+        let longSentence = String(repeating: "Очень длинное предложение про заметки, ", count: 8)
+        let chunks = TeraSpeech.chunkText(longSentence, maxCharacters: 120)
+        XCTAssertGreaterThan(chunks.count, 1)
+        XCTAssertTrue(chunks.allSatisfy { $0.count <= 120 })
+    }
+
+    func testTeraArchiveExtractionNestedFilesTraversalAndSHA256() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wimm-tera-extract-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // 1. Nested directories + files + valid SHA-256
+        let validArchive = root.appendingPathComponent("valid.tar.gz")
+        let payloadA = Data("hello neural tts\n".utf8)
+        let payloadB = Data(repeating: 0xAB, count: 1500)
+        try Self.writeTarGz(
+            entries: [
+                .directory("nested/sub/"),
+                .file("nested/sub/greeting.txt", payloadA),
+                .file("weights.bin", payloadB),
+                .file("empty.txt", Data()),
+            ],
+            to: validArchive
+        )
+        let expectedDigest = try TeraSpeech.sha256Hex(ofFileAt: validArchive)
+
+        let outDir = root.appendingPathComponent("extracted", isDirectory: true)
+        try TeraSpeech.extractTarGz(archiveURL: validArchive, to: outDir, expectedSHA256: expectedDigest)
+
+        XCTAssertEqual(try Data(contentsOf: outDir.appendingPathComponent("nested/sub/greeting.txt")), payloadA)
+        XCTAssertEqual(try Data(contentsOf: outDir.appendingPathComponent("weights.bin")), payloadB)
+        XCTAssertEqual(try Data(contentsOf: outDir.appendingPathComponent("empty.txt")), Data())
+
+        // 2. SHA-256 mismatch rejection
+        let mismatchOut = root.appendingPathComponent("mismatch", isDirectory: true)
+        XCTAssertThrowsError(
+            try TeraSpeech.extractTarGz(
+                archiveURL: validArchive,
+                to: mismatchOut,
+                expectedSHA256: String(repeating: "0", count: 64)
+            )
+        ) { error in
+            guard case TeraSpeechArchiveError.sha256Mismatch = error else {
+                XCTFail("Expected sha256Mismatch, got \(error)")
+                return
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mismatchOut.appendingPathComponent("weights.bin").path))
+
+        // 3. Path traversal rejection (.. and absolute /)
+        let traversalArchive = root.appendingPathComponent("traversal.tar.gz")
+        try Self.writeTarGz(
+            entries: [.file("../escape.txt", Data("bad".utf8))],
+            to: traversalArchive
+        )
+        let traversalOut = root.appendingPathComponent("traversal_out", isDirectory: true)
+        XCTAssertThrowsError(try TeraSpeech.extractTarGz(archiveURL: traversalArchive, to: traversalOut)) { error in
+            guard case TeraSpeechArchiveError.unsafeTarPath = error else {
+                XCTFail("Expected unsafeTarPath for .., got \(error)")
+                return
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("escape.txt").path))
+
+        let absoluteArchive = root.appendingPathComponent("absolute.tar.gz")
+        try Self.writeTarGz(
+            entries: [.file("/tmp/abs_escape.txt", Data("bad".utf8))],
+            to: absoluteArchive
+        )
+        let absoluteOut = root.appendingPathComponent("absolute_out", isDirectory: true)
+        XCTAssertThrowsError(try TeraSpeech.extractTarGz(archiveURL: absoluteArchive, to: absoluteOut)) { error in
+            guard case TeraSpeechArchiveError.unsafeTarPath = error else {
+                XCTFail("Expected unsafeTarPath for /, got \(error)")
+                return
+            }
+        }
+    }
+
+    func testTeraSpeechPrivateModeRefusesDownload() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wimm-tera-private-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let requiredNames = [
+            "duration_predictor.mlpackage/Manifest.json",
+            "text_encoder.mlpackage/Manifest.json",
+            "sampler_step_int8.mlpackage/Manifest.json",
+            "vocoder.mlpackage/Manifest.json",
+            "nn_accent.mlpackage/Manifest.json",
+            "nn_omograph_int8.mlpackage/Manifest.json",
+            "ruaccent.sqlite",
+            "unicode_indexer.bin",
+            "nn_accent_vocab.txt",
+            "nn_accent_config.json",
+            "nn_omograph_vocab.json",
+            "nn_omograph_merges.txt",
+            "nn_omograph_added.json",
+        ] + TeraSpeech.Voice.allCases.flatMap { ["\($0.rawValue)_style_dp.bin", "\($0.rawValue)_style_ttl.bin"] }
+        let bundleArchive = root.appendingPathComponent("bundle.tar.gz")
+        try Self.writeTarGz(
+            entries: requiredNames.map { .file($0, Data("ok".utf8)) },
+            to: bundleArchive
+        )
+        let bundleSHA = try TeraSpeech.sha256Hex(ofFileAt: bundleArchive)
+
+        let wasPrivate = PrivateMode.isEnabled
+        PrivateMode.setStored(true)
+        defer { PrivateMode.setStored(wasPrivate) }
+
+        let destDir = root.appendingPathComponent("teratts-v2-coreml-v1", isDirectory: true)
+        let tera = TeraSpeech()
+
+        do {
+            try await tera.ensureInstalled(to: destDir, downloadURL: bundleArchive, expectedSHA256: bundleSHA)
+            XCTFail("Expected PrivateMode refusal when downloading TeraSpeech assets")
+        } catch {
+            XCTAssertTrue(PrivateMode.isRefusal(error), "Expected PrivateModeError, got \(error)")
+        }
+        XCTAssertFalse(TeraSpeech.isInstalled(at: destDir))
+
+        // Disable private mode -> download + atomic install succeeds
+        PrivateMode.setStored(false)
+        try await tera.ensureInstalled(to: destDir, downloadURL: bundleArchive, expectedSHA256: bundleSHA)
+        XCTAssertTrue(TeraSpeech.isInstalled(at: destDir))
+
+        // Once installed locally, private mode must not block ensureInstalled (or offline use)
+        PrivateMode.setStored(true)
+        try await tera.ensureInstalled(to: destDir, downloadURL: bundleArchive, expectedSHA256: bundleSHA)
+    }
+
+    // MARK: - Pure-Swift ustar + gzip test fixture builder
+
+    private enum TarFixtureEntry {
+        case directory(String)
+        case file(String, Data)
+    }
+
+    private static func writeTarGz(entries: [TarFixtureEntry], to url: URL) throws {
+        var tarData = Data()
+        for entry in entries {
+            switch entry {
+            case .directory(let path):
+                tarData.append(ustarHeader(path: path, size: 0, typeFlag: UInt8(ascii: "5")))
+            case .file(let path, let content):
+                tarData.append(ustarHeader(path: path, size: content.count, typeFlag: UInt8(ascii: "0")))
+                tarData.append(content)
+                let rem = content.count % 512
+                if rem != 0 {
+                    tarData.append(Data(count: 512 - rem))
+                }
+            }
+        }
+        tarData.append(Data(count: 1024)) // two zero blocks end of archive
+
+        var stream = z_stream()
+        let rc = deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+        XCTAssertEqual(rc, Z_OK)
+        defer { deflateEnd(&stream) }
+
+        var gzData = Data()
+        var outChunk = Data(count: 16 * 1024)
+        try tarData.withUnsafeBytes { rawIn in
+            stream.next_in = UnsafeMutablePointer(mutating: rawIn.bindMemory(to: Bytef.self).baseAddress)
+            stream.avail_in = uInt(tarData.count)
+            while true {
+                var produced = 0
+                let status: Int32 = outChunk.withUnsafeMutableBytes { rawOut in
+                    stream.next_out = rawOut.bindMemory(to: Bytef.self).baseAddress
+                    stream.avail_out = uInt(rawOut.count)
+                    let res = deflate(&stream, Z_FINISH)
+                    produced = rawOut.count - Int(stream.avail_out)
+                    return res
+                }
+                if produced > 0 { gzData.append(outChunk.prefix(produced)) }
+                if status == Z_STREAM_END { break }
+                XCTAssertEqual(status, Z_OK)
+            }
+        }
+        try gzData.write(to: url)
+    }
+
+    private static func ustarHeader(path: String, size: Int, typeFlag: UInt8) -> Data {
+        var header = Data(count: 512)
+        let nameBytes = Array(path.utf8.prefix(100))
+        header.replaceSubrange(0..<nameBytes.count, with: nameBytes)
+
+        func putOctal(_ value: Int, range: Range<Int>, width: Int) {
+            let formatted = String(format: "%0\(width)o", value)
+            let bytes = Array(formatted.utf8.prefix(range.count - 1))
+            header.replaceSubrange(range.lowerBound..<(range.lowerBound + bytes.count), with: bytes)
+        }
+
+        putOctal(typeFlag == UInt8(ascii: "5") ? 0o755 : 0o644, range: 100..<108, width: 7)
+        putOctal(0, range: 108..<116, width: 7)
+        putOctal(0, range: 116..<124, width: 7)
+        putOctal(size, range: 124..<136, width: 11)
+        putOctal(0, range: 136..<148, width: 11)
+
+        // Checksum field filled with spaces during computation
+        header.replaceSubrange(148..<156, with: Array(repeating: UInt8(ascii: " "), count: 8))
+        header[156] = typeFlag
+        let magic = Array("ustar\0".utf8)
+        header.replaceSubrange(257..<263, with: magic)
+        header.replaceSubrange(263..<265, with: Array("00".utf8))
+
+        let sum = header.reduce(0) { $0 + Int($1) }
+        let chk = String(format: "%06o", sum)
+        let chkBytes = Array(chk.utf8)
+        header.replaceSubrange(148..<(148 + chkBytes.count), with: chkBytes)
+        header[154] = 0
+        header[155] = UInt8(ascii: " ")
+        return header
     }
 }

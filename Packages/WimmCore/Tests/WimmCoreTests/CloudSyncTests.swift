@@ -425,6 +425,55 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(transport.uploaded.count, 2)
     }
 
+    /// A queued note whose file left Recordings used to fail on every sync.
+    func testQueuedNoteWithMissingFileIsFollowedOrSettled() async throws {
+        let base = try makeEnvIsolatedBase()
+        defer { tearDownBase(base) }
+
+        let recordings = FileStore.recordingsDirectory()
+        let store = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
+        let transport = FakeCloudTransport()
+        let service = CloudRecordingSyncService(stateStore: store, transport: transport)
+
+        // Reached iCloud, then trashed without a tombstone.
+        let gone = recordings.appendingPathComponent("Wimm_trashed.aac")
+        try Data("a".utf8).write(to: gone)
+        let goneID = try await service.enqueueNewRecording(gone)
+        try await service.uploadPending()
+        XCTAssertEqual(transport.uploaded, [goneID])
+        let trashed = try XCTUnwrap(RecordingTrashSupport.moveToTrash(file: gone))
+        try await store.enqueueUpload(syncId: goneID, localURL: gone)
+
+        // Ledger names `.heic`, the note's media is now `.m4a`.
+        let audio = recordings.appendingPathComponent("Wimm_renamed.m4a")
+        try Data("audio".utf8).write(to: audio)
+        let renamedID = try await service.enqueueNewRecording(audio)
+        let oldName = recordings.appendingPathComponent("Wimm_renamed.heic")
+        try await store.enqueueUpload(syncId: renamedID, localURL: oldName)
+        try await store.markFailed(renamedID, error: RecordingSyncError.missingPrimaryFile(oldName))
+
+        // Never uploaded and gone: stays for `sync prune-failed`.
+        let lost = recordings.appendingPathComponent("Wimm_lost.aac")
+        let lostID = SyncRecordingID()
+        try await store.enqueueUpload(syncId: lostID, localURL: lost)
+
+        try await service.uploadPending()
+        try await service.uploadPending()
+
+        let renamed = await store.entry(for: renamedID)
+        XCTAssertEqual(renamed?.status, .uploaded)
+        XCTAssertEqual(renamed?.localRelativePath, FileStore.relativePath(for: audio))
+        let settled = await store.entry(for: goneID)
+        XCTAssertEqual(settled?.status, .uploaded)
+        XCTAssertEqual(settled?.cloudChangeTag, "fake-change-tag")
+        XCTAssertEqual(settled?.localRelativePath, FileStore.relativePath(for: gone), "the ledger never points into Trash")
+        XCTAssertEqual(transport.uploaded.filter { $0 == goneID }.count, 1, "a trashed note is not sent again")
+        XCTAssertEqual(transport.uploaded.filter { $0 == renamedID }.count, 1)
+        let lostEntry = await store.entry(for: lostID)
+        XCTAssertEqual(lostEntry?.status, .failed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trashed.path))
+    }
+
     func testLegacyDownloadedEntryIsBaselinedNotUploaded() async throws {
         let base = try makeEnvIsolatedBase()
         defer { tearDownBase(base) }

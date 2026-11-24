@@ -187,8 +187,26 @@ public actor CloudRecordingSyncService {
         let pending = Self.uploadOrder(await stateStore.entries(with: [.pendingUpload, .failed]))
         let directorySnapshot = RecordingBundleDirectorySnapshot()
         for entry in pending {
-            let localURL = FileStore.resolveRelativePath(entry.localRelativePath)
+            var localURL = FileStore.resolveRelativePath(entry.localRelativePath)
             if Self.isInTrash(localURL) { continue }
+            switch Self.resolveMissingFile(entry, at: localURL) {
+            case .present:
+                break
+            case .renamed(let url):
+                // Same note, primary under another extension: follow it.
+                try await stateStore.enqueueUpload(syncId: entry.syncId, localURL: url, updatedAt: entry.updatedAt)
+                localURL = url
+            case .settled:
+                // Gone from Recordings (a batch trash, a deleted file) after
+                // it reached iCloud: there is nothing left to send. It is now
+                // what `uploaded` without a file already means — the cloud
+                // copy stays and is not downloaded back.
+                try await stateStore.markUploaded(entry.syncId, changeTag: entry.cloudChangeTag, updatedAt: entry.updatedAt)
+                log("[CloudSync] \(localURL.lastPathComponent) is gone locally, already in iCloud: stopped retrying")
+                continue
+            case .lost:
+                break
+            }
             // Never send another record's file under this id: it would
             // overwrite this record in the cloud with someone else's note.
             if Self.isOwnedByAnotherRecord(localURL, syncId: entry.syncId) { continue }
@@ -214,6 +232,36 @@ public actor CloudRecordingSyncService {
                 }
             }
         }
+    }
+
+    enum MissingFile: Equatable {
+        case present
+        /// The note's sidecar (same base, same sync id) sits beside another
+        /// primary: the ledger kept an old extension (`.heic` of a note whose
+        /// media is now `.m4a`).
+        case renamed(URL)
+        /// No file, but the record reached iCloud: retrying can only fail.
+        case settled
+        /// No file and never uploaded: stays failed (`sync prune-failed`).
+        case lost
+    }
+
+    /// Without this, a queued note whose file left Recordings failed with
+    /// `missingPrimaryFile` on every sync, forever (2026-11-24: 9 such
+    /// entries, ~11 600 retries each).
+    static func resolveMissingFile(_ entry: RecordingSyncEntry, at localURL: URL) -> MissingFile {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: localURL.path) { return .present }
+        let base = localURL.deletingPathExtension().lastPathComponent
+        let directory = localURL.deletingLastPathComponent()
+        if !base.isEmpty,
+           RecordingSyncMetadata.readSyncID(for: localURL) == entry.syncId,
+           let primary = AttachmentSplitMigration.primaryFile(base: base, in: directory),
+           primary.standardizedFileURL != localURL.standardizedFileURL,
+           !isOwnedByAnotherRecord(primary, syncId: entry.syncId) {
+            return .renamed(primary)
+        }
+        return entry.cloudChangeTag != nil ? .settled : .lost
     }
 
     /// CKError.quotaExceeded (25), matched by domain so this file needs no
@@ -456,7 +504,7 @@ public actor CloudRecordingSyncService {
 
     /// syncId → primary file for every note in the recordings directory that
     /// carries one. Only built when the cloud lists a record the ledger lacks.
-    private static func indexLocalSyncIDs() -> [String: URL] {
+    static func indexLocalSyncIDs() -> [String: URL] {
         let directory = FileStore.recordingsDirectory()
         let files = (try? FileManager.default.contentsOfDirectory(
             at: directory,

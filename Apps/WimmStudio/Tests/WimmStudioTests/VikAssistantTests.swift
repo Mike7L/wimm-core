@@ -1016,6 +1016,49 @@ final class VikAssistantTests: XCTestCase {
             window.orderOut(nil)
         }
     }
+
+    func testExplicitSettingsPersistAndPreviewRespectsRecordingMode() throws {
+        let suiteName = "wimm.vik.settings.\(UUID().uuidString)"
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { prefs.removePersistentDomain(forName: suiteName) }
+
+        let capture = VikTestCapture()
+        let voice = VikTestVoice()
+        let vik = VikAssistant(capture: capture, voice: voice, preferences: prefs)
+        defer { vik.shutdown() }
+
+        XCTAssertEqual(vik.pauseSeconds, VikAssistant.defaultPauseSeconds, accuracy: 0.001)
+        XCTAssertEqual(vik.codeTaskFolder, "")
+
+        vik.pauseSeconds = -2
+        XCTAssertEqual(vik.pauseSeconds, 0, accuracy: 0.001)
+        XCTAssertEqual(prefs.object(forKey: VikAssistant.pauseKey) as? Double ?? -1, 0, accuracy: 0.001)
+
+        vik.pauseSeconds = 2.5
+        XCTAssertEqual(prefs.object(forKey: VikAssistant.pauseKey) as? Double ?? -1, 2.5, accuracy: 0.001)
+
+        vik.codeTaskFolder = " /tmp/project "
+        XCTAssertEqual(prefs.string(forKey: VikCodeTask.folderKey), "/tmp/project")
+        vik.codeTaskFolder = "   "
+        XCTAssertNil(prefs.string(forKey: VikCodeTask.folderKey))
+
+        // Preview works when idle and mic is off.
+        capture.isRecording = false
+        XCTAssertTrue(vik.canPreviewVoice)
+        vik.previewVoice("Тест")
+        XCTAssertEqual(voice.lines, ["Тест"])
+
+        // Preview is blocked while recording without headphones, allowed with headphones.
+        capture.isRecording = true
+        XCTAssertFalse(vik.canPreviewVoice)
+        vik.previewVoice("Не должно звучать")
+        XCTAssertEqual(voice.lines, ["Тест"])
+
+        vik.keepMicOpen = true
+        XCTAssertTrue(vik.canPreviewVoice)
+        vik.previewVoice("В наушниках")
+        XCTAssertEqual(voice.lines, ["Тест", "В наушниках"])
+    }
 }
 
 @MainActor

@@ -216,7 +216,7 @@ struct StudioParagraphReader: View {
     }
 
     private var neuralAvailableForCurrentText: Bool {
-        NeuralPersonalDocumentSpeechSynthesizer.isNeuralSupported && isRussianSample
+        (NeuralPersonalDocumentSpeechSynthesizer.canPrepareTera || NeuralPersonalDocumentSpeechSynthesizer.isNeuralSupported) && isRussianSample
     }
 
     private var voiceChoices: [DocumentSpeechVoiceChoice] {
@@ -226,8 +226,13 @@ struct StudioParagraphReader: View {
     }
 
     private var selectedVoiceIsCompact: Bool {
+        if NeuralPersonalDocumentSpeechSynthesizer.teraVoice(forIdentifier: voiceID) != nil {
+            let active = NeuralPersonalDocumentSpeechSynthesizer.canPrepareTera && isRussianSample
+            return !active && !voiceChoices.isEmpty && voiceChoices.allSatisfy(\.isCompact)
+        }
         if voiceID == NeuralPersonalDocumentSpeechSynthesizer.neuralVoiceIdentifier {
-            return !neuralAvailableForCurrentText && !voiceChoices.isEmpty && voiceChoices.allSatisfy(\.isCompact)
+            let active = NeuralPersonalDocumentSpeechSynthesizer.isNeuralSupported && isRussianSample
+            return !active && !voiceChoices.isEmpty && voiceChoices.allSatisfy(\.isCompact)
         }
         if voiceID.isEmpty {
             if neuralAvailableForCurrentText { return false }
@@ -240,6 +245,11 @@ struct StudioParagraphReader: View {
         HStack(spacing: 10) {
             Picker("Голос", selection: $voiceID) {
                 Text("Лучший установленный").tag("")
+                if NeuralPersonalDocumentSpeechSynthesizer.canPrepareTera {
+                    ForEach(TeraSpeech.Voice.allCases, id: \.self) { voice in
+                        Text(voice.displayName).tag(NeuralPersonalDocumentSpeechSynthesizer.teraVoiceIdentifier(for: voice))
+                    }
+                }
                 if NeuralPersonalDocumentSpeechSynthesizer.isNeuralSupported {
                     Text("Supertonic F4 · нейросеть").tag(NeuralPersonalDocumentSpeechSynthesizer.neuralVoiceIdentifier)
                 }

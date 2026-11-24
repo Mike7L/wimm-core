@@ -42,26 +42,40 @@ enum StudioModelOptions {
     }
 }
 
-/// Studio's one place for model choices, by task: secretary, conversation,
-/// note analysis and cloud transcription. Live text and on-device Parakeet are
-/// tied to their protocol and device and are not offered here on purpose.
+enum StudioSettingsTab: Hashable {
+    case alyona
+    case models
+}
+
+@MainActor
+@Observable
+final class StudioSettingsState {
+    var tab: StudioSettingsTab = .alyona
+}
+
+/// Studio's Settings window (`⌘,`): Alyona (brain, voice, behavior) and Models
+/// by task (secretary, «Ангел и Демон», note analysis, cloud transcription).
+/// Live text and on-device Parakeet are tied to their protocol and device and
+/// are not offered here on purpose.
 @MainActor
 enum ModelsWindow {
     private static var window: NSWindow?
+    private static let state = StudioSettingsState()
 
-    static func show(secretary: PersonalDocumentSecretary) {
+    static func show(secretary: PersonalDocumentSecretary, vik: VikAssistant, tab: StudioSettingsTab? = nil) {
+        if let tab { state.tab = tab }
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let host = NSHostingController(rootView: ModelsWindowView(secretary: secretary))
+        let host = NSHostingController(rootView: ModelsWindowView(secretary: secretary, vik: vik, state: state))
         host.sizingOptions = []
         let made = NSWindow(contentViewController: host)
-        made.title = "Модели"
+        made.title = "Настройки"
         made.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         made.isReleasedWhenClosed = false
-        made.setContentSize(NSSize(width: 520, height: 640))
+        made.setContentSize(NSSize(width: 540, height: 680))
         if !made.setFrameUsingName("WimmModelsWindow") { made.center() }
         made.setFrameAutosaveName("WimmModelsWindow")
         window = made
@@ -72,11 +86,19 @@ enum ModelsWindow {
 
 struct ModelsWindowView: View {
     let secretary: PersonalDocumentSecretary
+    let vik: VikAssistant
+    let state: StudioSettingsState
 
     @State private var catalog: [String] = []
     @State private var catalogNote: String?
-    @State private var conversation = ModelSelection.conversationModel
+    @State private var vikModel = ModelSelection.vikModel
     @State private var vikThinking = ChatThinking.current(for: .vik)
+    @State private var vikVoice = VikVoice.selectedVoice
+    @State private var vikVoiceSpeed = VikVoice.speed
+    @State private var angelVoice = ShoulderSpeaker.angel.selectedVoiceID
+    @State private var demonVoice = ShoulderSpeaker.demon.selectedVoiceID
+    @AppStorage("WimmStudio.readerVoiceID") private var readerVoice = TTSVoiceChoice.autoID
+    @State private var conversation = ModelSelection.conversationModel
     @State private var shouldersThinking = ChatThinking.current(for: .shoulders)
     @State private var analysis = ModelSelection.model(for: .think)
     @State private var cloud = ModelsWindowView.cloudModel()
@@ -87,6 +109,119 @@ struct ModelsWindowView: View {
     }
 
     var body: some View {
+        TabView(selection: Bindable(state).tab) {
+            alyonaTab
+                .tabItem { Label("Алёна", systemImage: "sparkles") }
+                .tag(StudioSettingsTab.alyona)
+            modelsTab
+                .tabItem { Label("Модели", systemImage: "cpu") }
+                .tag(StudioSettingsTab.models)
+        }
+        .frame(minWidth: 460, minHeight: 480)
+        .onAppear(perform: syncFromDefaults)
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            syncFromDefaults()
+        }
+        .task { await loadCatalog() }
+    }
+
+    private var alyonaTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                role("Мозг", note: "Только модели Gemini. Усилие определяет, сколько Алёна размышляет перед ответом.") {
+                    ModelField(current: vikModel,
+                               options: StudioModelOptions.list(catalog: catalog, current: vikModel,
+                                                                defaults: [ModelSelection.defaultConversationModel]),
+                               accepts: ModelSelection.isGeminiModel) { id in
+                        if ModelSelection.setVikModel(id) { vikModel = ModelSelection.vikModel }
+                    }
+                    Picker("Усилие", selection: Binding(get: { vikThinking }, set: {
+                        ChatThinking.set($0, for: .vik); vikThinking = $0
+                    })) {
+                        ForEach(ChatThinking.allCases) { Text($0.title).tag($0) }
+                    }
+                }
+
+                role("Голос", note: "TeraTTSv2 и Supertonic-3 работают локально на устройстве (пока нейросеть загружается, звучит системный русский голос). Системные голоса macOS отвечают сразу.") {
+                    TTSVoicePicker("Голос", selection: Binding(get: { vikVoice }, set: {
+                        VikVoice.selectedVoice = $0
+                        vikVoice = VikVoice.selectedVoice
+                        vik.prepareVoice()
+                    }), defaultChoice: .supertonic("F4"))
+                    HStack(spacing: 10) {
+                        Text("Скорость")
+                        Slider(value: Binding(get: { vikVoiceSpeed }, set: {
+                            VikVoice.speed = $0; vikVoiceSpeed = VikVoice.speed
+                        }), in: VikVoice.speedRange, step: 0.05)
+                        Text(String(format: "%.2f×", vikVoiceSpeed))
+                            .monospacedDigit()
+                            .frame(width: 44, alignment: .trailing)
+                        if abs(vikVoiceSpeed - VikVoice.defaultSpeed) > 0.001 {
+                            Button("Сбросить") {
+                                VikVoice.speed = VikVoice.defaultSpeed
+                                vikVoiceSpeed = VikVoice.speed
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Button("Проверить голос") { vik.previewVoice() }
+                            .disabled(!vik.canPreviewVoice)
+                        Button("Голоса macOS…") { openSystemVoiceSettings() }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                        if !vik.canPreviewVoice {
+                            Text("Недоступно во время ответа или записи без наушников.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                role("Поведение и команды", note: "Без наушников микрофон выключается на время ответа, чтобы голос Алёны не попал в следующую заметку.") {
+                    Toggle("Реагировать на обращение «Алёна»", isOn: Bindable(vik).enabled)
+                    Toggle("Я в наушниках — не выключать микрофон", isOn: Bindable(vik).keepMicOpen)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Stepper(value: Bindable(vik).pauseSeconds, in: 0...5, step: 0.5) {
+                            Text("Пауза после вопроса: \(pauseLabel(vik.pauseSeconds))")
+                        }
+                        Text("Секунды тишины после вопроса, по которым Алёна начинает отвечать. 0 — ждать обычного завершения заметки.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 4)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Папка для задач Claude Code")
+                            .font(.subheadline)
+                        HStack {
+                            TextField("Не задана", text: Bindable(vik).codeTaskFolder)
+                                .textFieldStyle(.roundedBorder)
+                            Button("Выбрать…") { chooseCodeTaskFolder() }
+                            if !vik.codeTaskFolder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Button("Сбросить") { vik.codeTaskFolder = "" }
+                            }
+                        }
+                        Text("Открывается по командам «задача для кода» и «идея».")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 4)
+                }
+
+                if let catalogNote {
+                    Text(catalogNote).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var modelsTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 role("Секретарь", note: "Усилие, лимит расходов и размер пакета — в окне секретаря.") {
@@ -105,17 +240,12 @@ struct ModelsWindowView: View {
                 }
                 .disabled(secretary.isRunning)
 
-                role("Разговор", note: "Алёна и «Ангел и Демон». Только модели Gemini. Смена модели пересобирает досье «Ангела и Демона» при следующем открытии.") {
+                role("«Ангел и Демон»", note: "Только модели Gemini. Смена модели пересобирает досье «Ангела и Демона» при следующем открытии. Модель Алёны — на вкладке «Алёна».") {
                     ModelField(current: conversation,
                                options: StudioModelOptions.list(catalog: catalog, current: conversation,
                                                                 defaults: [ModelSelection.defaultConversationModel]),
                                accepts: ModelSelection.isGeminiModel) { id in
                         if ModelSelection.setConversationModel(id) { conversation = ModelSelection.conversationModel }
-                    }
-                    Picker("Усилие Алёны", selection: Binding(get: { vikThinking }, set: {
-                        ChatThinking.set($0, for: .vik); vikThinking = $0
-                    })) {
-                        ForEach(ChatThinking.allCases) { Text($0.title).tag($0) }
                     }
                     Picker("Усилие «Ангела и Демона»", selection: Binding(get: { shouldersThinking }, set: {
                         ChatThinking.set($0, for: .shoulders); shouldersThinking = $0
@@ -151,8 +281,51 @@ struct ModelsWindowView: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(minWidth: 440, minHeight: 420)
-        .task { await loadCatalog() }
+    }
+
+    private func pauseLabel(_ seconds: Double) -> String {
+        seconds <= 0 ? "выкл" : String(format: "%.1f с", seconds)
+    }
+
+    private func chooseCodeTaskFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Выбрать"
+        let current = vik.codeTaskFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !current.isEmpty { panel.directoryURL = URL(fileURLWithPath: current, isDirectory: true) }
+        if panel.runModal() == .OK, let url = panel.url {
+            vik.codeTaskFolder = url.path
+        }
+    }
+
+    private func openSystemVoiceSettings() {
+        let candidates = [
+            "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent",
+            "x-apple.systempreferences:com.apple.preference.universalaccess?SpeakableItems",
+            "x-apple.systempreferences:com.apple.preference.universalaccess",
+        ]
+        for raw in candidates {
+            if let url = URL(string: raw), NSWorkspace.shared.open(url) { return }
+        }
+    }
+
+    private func syncFromDefaults() {
+        let latestSystemVoices = VikVoice.systemVoiceChoices()
+        if systemVoices != latestSystemVoices { systemVoices = latestSystemVoices }
+        let latestVikModel = ModelSelection.vikModel
+        if vikModel != latestVikModel { vikModel = latestVikModel }
+        let latestVikThinking = ChatThinking.current(for: .vik)
+        if vikThinking != latestVikThinking { vikThinking = latestVikThinking }
+        let latestVikVoice = VikVoice.selectedVoice
+        if vikVoice != latestVikVoice { vikVoice = latestVikVoice }
+        let latestVikSpeed = VikVoice.speed
+        if abs(vikVoiceSpeed - latestVikSpeed) > 0.001 { vikVoiceSpeed = latestVikSpeed }
+        let latestConversation = ModelSelection.conversationModel
+        if conversation != latestConversation { conversation = latestConversation }
+        let latestShouldersThinking = ChatThinking.current(for: .shoulders)
+        if shouldersThinking != latestShouldersThinking { shouldersThinking = latestShouldersThinking }
     }
 
     private func role<Content: View>(_ title: String, note: String, @ViewBuilder content: () -> Content) -> some View {

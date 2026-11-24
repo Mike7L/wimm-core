@@ -68,8 +68,24 @@ final class VikAssistant {
     /// ordinary note split. Read from the microphone level, not from live-text stability.
     static let pauseKey = "WimmStudio.vikPauseSeconds"
     static let defaultPauseSeconds = 1.5
-    private var pauseSeconds: Double {
-        max(0, preferences?.object(forKey: Self.pauseKey) as? Double ?? Self.defaultPauseSeconds)
+    var pauseSeconds: Double = defaultPauseSeconds {
+        didSet {
+            let clamped = max(0, pauseSeconds)
+            if pauseSeconds != clamped { pauseSeconds = clamped; return }
+            preferences?.set(clamped, forKey: Self.pauseKey)
+        }
+    }
+
+    /// Project folder for «задача для кода» / «идея» Claude Code drafts; empty = default.
+    var codeTaskFolder: String = "" {
+        didSet {
+            let trimmed = codeTaskFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                preferences?.removeObject(forKey: VikCodeTask.folderKey)
+            } else {
+                preferences?.set(trimmed, forKey: VikCodeTask.folderKey)
+            }
+        }
     }
 
     private var micNote: String { keepMicOpen || isTextExchange ? "" : "Микрофон выключен · " }
@@ -199,11 +215,30 @@ final class VikAssistant {
         self.reassureAfter = reassureAfter
         self.enabled = preferences?.object(forKey: "WimmStudio.vikEnabled") as? Bool ?? true
         self.keepMicOpen = preferences?.bool(forKey: Self.keepMicOpenKey) ?? false
+        self.pauseSeconds = max(0, preferences?.object(forKey: Self.pauseKey) as? Double ?? Self.defaultPauseSeconds)
+        self.codeTaskFolder = preferences?.string(forKey: VikCodeTask.folderKey) ?? ""
         self.stream = stream
         self.openCodeTask = openCodeTask
         self.runSecretary = runSecretary
         self.library = library
         self.reviewQueue = reviewQueue
+    }
+
+    /// Plays a short local voice sample from Settings when Alyona is idle and
+    /// playback will not bleed into an open microphone without headphones.
+    var canPreviewVoice: Bool {
+        (phase == .idle || phase == .failed) && (!capture.isRecording || keepMicOpen)
+    }
+
+    func prepareVoice() {
+        voice.prepare()
+    }
+
+    func previewVoice(_ sample: String = "Привет, я Алёна.") {
+        guard canPreviewVoice else { return }
+        voice.stop()
+        voice.prepare()
+        voice.enqueue(sample)
     }
 
     /// Shows the question with two buttons at once; the voice asks only in a pause.
@@ -683,7 +718,7 @@ final class VikAssistant {
                 guard self.serial == token, self.ownsCapture, !Task.isCancelled else { return }
                 guard !self.isPrivate() else { self.fail("Алёна недоступна в приватном режиме."); return }
                 self.latency("context_preloaded")
-                let chat = GeminiChatStream(model: ModelSelection.conversationModel,
+                let chat = GeminiChatStream(model: ModelSelection.vikModel,
                                             operation: .conversation, origin: "VikAssistant")
                 reply = chat.stream(system: Self.prompt,
                                     messages: [.init(role: .user, text: Self.message(note: note, context: context, query: query))],
@@ -756,7 +791,8 @@ final class VikAssistant {
     /// The one place a draft link is opened. Wimm never submits it.
     private func openDraft(task: String, note: String, source: URL) -> String {
         let prompt = VikCodeTask.prompt(task: task, note: note, source: StoragePaths.relativePath(for: source))
-        let folder = preferences?.string(forKey: VikCodeTask.folderKey)
+        let trimmedFolder = codeTaskFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folder = trimmedFolder.isEmpty ? nil : trimmedFolder
         guard let link = VikCodeTask.link(prompt: prompt, folder: folder) else {
             return "Задача слишком длинная для черновика. Она осталась в заметке."
         }

@@ -107,8 +107,8 @@ struct StudioMainView: View {
                                isLoading: recentNotes.isLoading, document: documentModel.document,
                                panels: panels)
         case .alyona:
-            VikPanel(vik: vik, capture: capture, recentNotes: recentNotes, panels: panels) { [documentModel] in
-                ModelsWindow.show(secretary: documentModel.secretary)
+            VikPanel(vik: vik, capture: capture, recentNotes: recentNotes, panels: panels) { [documentModel, vik] in
+                ModelsWindow.show(secretary: documentModel.secretary, vik: vik, tab: .alyona)
             }
         }
     }

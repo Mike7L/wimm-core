@@ -9,8 +9,8 @@ import WimmInfrastructure
 enum ChatThinking: String, CaseIterable, Identifiable {
     case off, low, medium, model
 
-    /// Each conversation keeps its own level; the model itself is shared
-    /// (`ModelSelection.conversationModel`).
+    /// Each conversation keeps its own thinking level and model (`.vik` falls back
+    /// to `ModelSelection.conversationModel` when unset).
     enum Role {
         case vik, shoulders
 
@@ -26,6 +26,21 @@ enum ChatThinking: String, CaseIterable, Identifiable {
             switch self {
             case .vik: return .low
             case .shoulders: return .off
+            }
+        }
+
+        var currentModel: String {
+            switch self {
+            case .vik: return ModelSelection.vikModel
+            case .shoulders: return ModelSelection.conversationModel
+            }
+        }
+
+        @discardableResult
+        func setModel(_ id: String) -> Bool {
+            switch self {
+            case .vik: return ModelSelection.setVikModel(id)
+            case .shoulders: return ModelSelection.setConversationModel(id)
             }
         }
     }
@@ -95,19 +110,18 @@ enum ChatModelName {
 
 /// A chat-app model chip («Gemini 3.8 Flash · Низкое ⌄»): models with a check,
 /// an «Усилие» submenu, the rest of the catalog under «Другие модели».
-/// The model is the shared conversation model (Alyona and «Ангел и Демон»);
-/// the effort belongs to `role` only.
 struct ChatModelMenu: View {
     let role: ChatThinking.Role
     let openModelsWindow: @MainActor () -> Void
 
-    @State private var model = ModelSelection.conversationModel
+    @State private var model: String
     @State private var thinking: ChatThinking
     @State private var catalog = StudioModelOptions.cachedCatalog
 
     init(role: ChatThinking.Role, openModelsWindow: @escaping @MainActor () -> Void) {
         self.role = role
         self.openModelsWindow = openModelsWindow
+        _model = State(initialValue: role.currentModel)
         _thinking = State(initialValue: ChatThinking.current(for: role))
     }
 
@@ -133,19 +147,26 @@ struct ChatModelMenu: View {
                 }
             }
             Divider()
-            Button("Модели…", action: openModelsWindow)
+            Button(role == .vik ? "Настройки Алёны…" : "Настройки…", action: openModelsWindow)
         } label: {
             Text("\(ChatModelName.display(model)) · \(thinking.shortTitle)")
                 .font(.system(size: 11, weight: .medium))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Модель и усилие для ответа. Модель общая с «Ангелом и Демоном», усилие — только для этого разговора.")
-        .onAppear {
-            model = ModelSelection.conversationModel
-            thinking = ChatThinking.current(for: role)
+        .help("Модель и усилие для ответа.")
+        .onAppear(perform: syncFromDefaults)
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            syncFromDefaults()
         }
         .task { await loadCatalog() }
+    }
+
+    private func syncFromDefaults() {
+        let latestModel = role.currentModel
+        if model != latestModel { model = latestModel }
+        let latestThinking = ChatThinking.current(for: role)
+        if thinking != latestThinking { thinking = latestThinking }
     }
 
     private var quick: [String] { ChatModelName.quickList(current: model) }
@@ -167,7 +188,7 @@ struct ChatModelMenu: View {
     }
 
     private func choose(_ id: String) {
-        if ModelSelection.setConversationModel(id) { model = ModelSelection.conversationModel }
+        if role.setModel(id) { model = role.currentModel }
     }
 
     /// The catalog request carries only the key, but private mode means no cloud calls at all.

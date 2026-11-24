@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import WimmDocumentUI
 import WimmInfrastructure
 
 @MainActor
@@ -18,18 +19,89 @@ extension VikVoicePlaying {
     func warmUp() {}
 }
 
-/// Reuses Studio's local Supertonic player. A cold turn stays on the installed
-/// Russian system voice; subsequent turns use the selected warmed voice.
+/// Which backend and voice Alyona uses. Backed by the shared `TTSVoiceChoice`
+/// representation stored in `WimmStudio.vikVoice`.
+enum VikVoiceKind: Equatable {
+    case tera(TeraSpeech.Voice)
+    case supertonic(String)
+    case system(identifier: String?)
+
+    static let teraID = TTSVoiceChoice.tera(.defaultVoice).rawID
+    static let systemAutoID = TTSVoiceChoice.systemAutoID
+    static let systemPrefix = TTSVoiceChoice.systemPrefix
+
+    static func parse(_ raw: String) -> VikVoiceKind {
+        switch TTSVoiceChoice.parse(raw, default: .supertonic("F4")) {
+        case .auto: return .tera(.defaultVoice)
+        case .tera(let voice): return .tera(voice)
+        case .supertonic(let name): return .supertonic(name)
+        case .system(let id): return .system(identifier: id)
+        }
+    }
+
+    var choice: TTSVoiceChoice {
+        switch self {
+        case .tera(let voice): return .tera(voice)
+        case .supertonic(let name): return .supertonic(name)
+        case .system(let id): return .system(identifier: id)
+        }
+    }
+
+    var rawID: String { choice.rawID }
+}
+
+/// Speaks Alyona's replies using TeraSpeech (`ru_f1`/`ru_f2`/`ru_m1`/`ru_m5`),
+/// local Supertonic-3 (`F1`…`M5`), or a built-in macOS voice. A cold neural turn
+/// stays on the installed Russian system voice; subsequent turns use the selected
+/// warmed neural voice.
 @MainActor
 final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
     static let voiceKey = "WimmStudio.vikVoice"
-    static let voices = ShoulderSpeaker.availableFemaleVoices + ShoulderSpeaker.availableMaleVoices
+    static let speedKey = "WimmStudio.vikVoiceSpeed"
+    static let defaultSpeed: Double = 1.16
+    static let speedRange: ClosedRange<Double> = 0.8...1.6
+    nonisolated static let supertonicVoices = TTSVoiceChoice.supertonicVoices
+    nonisolated static let voices = supertonicVoices
+
     static var selectedVoice: String {
         get {
-            let value = UserDefaults.standard.string(forKey: voiceKey) ?? "F4"
-            return voices.contains(value) ? value : "F4"
+            let raw = UserDefaults.standard.string(forKey: voiceKey) ?? "F4"
+            return VikVoiceKind.parse(raw).rawID
         }
-        set { UserDefaults.standard.set(newValue, forKey: voiceKey) }
+        set { UserDefaults.standard.set(VikVoiceKind.parse(newValue).rawID, forKey: voiceKey) }
+    }
+
+    static var selectedKind: VikVoiceKind {
+        VikVoiceKind.parse(selectedVoice)
+    }
+
+    static var speed: Double {
+        get {
+            let raw = UserDefaults.standard.object(forKey: speedKey) as? Double ?? defaultSpeed
+            return min(max(raw, speedRange.lowerBound), speedRange.upperBound)
+        }
+        set {
+            let clamped = min(max(newValue, speedRange.lowerBound), speedRange.upperBound)
+            UserDefaults.standard.set(clamped, forKey: speedKey)
+        }
+    }
+
+    static func displayName(for id: String) -> String {
+        TTSVoiceChoice.displayName(for: VikVoiceKind.parse(id).choice)
+    }
+
+    static func systemVoiceChoices() -> [DocumentSpeechVoiceChoice] {
+        AVPersonalDocumentSpeechSynthesizer.voiceChoices(languagePrefix: "ru")
+    }
+
+    static func systemVoiceLabel(_ voice: DocumentSpeechVoiceChoice) -> String {
+        TTSVoiceChoice.systemVoiceLabel(voice)
+    }
+
+    private enum ActiveMode {
+        case tera(TeraSpeech.Voice)
+        case supertonic(String)
+        case system(String?)
     }
 
     var onIdle: (() -> Void)?
@@ -39,7 +111,7 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
     private let system = AVSpeechSynthesizer()
     private var utterances: Set<ObjectIdentifier> = []
     private var index = 0
-    private var useNeural: Bool?
+    private var activeMode: ActiveMode?
 
     override init() {
         super.init()
@@ -49,22 +121,59 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
         neural.onFailure = { [weak self] in self?.onFailure?() }
     }
 
-    func prepare() { neural.prepare() }
+    func prepare() {
+        switch Self.selectedKind {
+        case .tera: neural.prepareTera()
+        case .supertonic: neural.prepare()
+        case .system: break
+        }
+    }
 
-    func warmUp() { neural.warmUp() }
+    func warmUp() {
+        switch Self.selectedKind {
+        case .tera: neural.warmUpTera()
+        case .supertonic: neural.warmUp()
+        case .system: break
+        }
+    }
 
     func enqueue(_ text: String) {
-        if useNeural == nil { useNeural = neural.isReady }
+        if activeMode == nil {
+            switch Self.selectedKind {
+            case .tera(let voice):
+                if neural.isTeraReady {
+                    activeMode = .tera(voice)
+                } else {
+                    neural.prepareTera()
+                    activeMode = .system(nil)
+                }
+            case .supertonic(let name):
+                if neural.isReady {
+                    activeMode = .supertonic(name)
+                } else {
+                    neural.prepare()
+                    activeMode = .system(nil)
+                }
+            case .system(let identifier):
+                activeMode = .system(identifier)
+            }
+        }
         // Citations stay visible in the HUD and saved reply, but aren't read aloud.
         let spoken = VikAssistant.withoutCitations(text)
-        if useNeural == true {
-            neural.enqueue(spoken, speaker: .demon, index: index,
-                           voice: .init(Self.selectedVoice), speed: 1.16)
+        switch activeMode ?? .system(nil) {
+        case .tera(let voice):
+            neural.enqueueTera(spoken, voice: voice, index: index, speed: Float(Self.speed))
             index += 1
-        } else {
+        case .supertonic(let name):
+            neural.enqueue(spoken, speaker: .demon, index: index,
+                           voice: .init(name), speed: Float(Self.speed))
+            index += 1
+        case .system(let identifier):
             let utterance = AVSpeechUtterance(string: spoken)
-            utterance.voice = AVSpeechSynthesisVoice(language: "ru-RU")
-            utterance.rate = 0.5
+            utterance.voice = identifier.flatMap(AVSpeechSynthesisVoice.init(identifier:))
+                ?? AVPersonalDocumentSpeechSynthesizer.bestVoice(for: spoken)
+                ?? AVSpeechSynthesisVoice(language: "ru-RU")
+            utterance.rate = PersonalDocumentSpeech.utteranceRate(forMultiplier: Self.speed)
             utterances.insert(ObjectIdentifier(utterance))
             system.speak(utterance)
         }
@@ -74,7 +183,7 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
         utterances = []
         system.stopSpeaking(at: .immediate)
         neural.stop()
-        useNeural = nil
+        activeMode = nil
         index = 0
     }
 
