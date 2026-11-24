@@ -103,23 +103,13 @@ struct WimmStudioApp: App {
                     get: { appDelegate.vik.keepMicOpen },
                     set: { appDelegate.vik.keepMicOpen = $0 }
                 ))
-                Picker("Голос Алёны", selection: Binding(
+                TTSVoicePicker("Голос Алёны", selection: Binding(
                     get: { VikVoice.selectedVoice },
                     set: {
                         VikVoice.selectedVoice = $0
                         appDelegate.vik.prepareVoice()
                     }
-                )) {
-                    if TeraSpeech.isInstalled || TeraSpeech.canPrepare || VikVoice.selectedVoice == VikVoiceKind.teraID {
-                        Text(VikVoice.displayName(for: VikVoiceKind.teraID)).tag(VikVoiceKind.teraID)
-                    }
-                    ForEach(VikVoice.supertonicVoices, id: \.self) { Text(VikVoice.displayName(for: $0)).tag($0) }
-                    Divider()
-                    Text(VikVoice.displayName(for: VikVoiceKind.systemAutoID)).tag(VikVoiceKind.systemAutoID)
-                    ForEach(VikVoice.systemVoiceChoices()) { voice in
-                        Text(VikVoice.systemVoiceLabel(voice)).tag(VikVoiceKind.systemPrefix + voice.id)
-                    }
-                }
+                ), defaultChoice: .supertonic("F4"))
                 Button("Остановить ответ Алёны") { appDelegate.vik.cancel() }
                     .disabled(!appDelegate.vik.isResponding && appDelegate.vik.phase != .listening)
 
@@ -138,23 +128,15 @@ struct WimmStudioApp: App {
                 }
 
                 Menu("Angel and Demon Voices") {
-                    Picker("Angel Voice (Female)", selection: Binding(
-                        get: { UserDefaults.standard.string(forKey: ShoulderSpeaker.angelVoiceKey) ?? "F4" },
+                    TTSVoicePicker("Голос Ангела", selection: Binding(
+                        get: { ShoulderSpeaker.angel.selectedVoiceID },
                         set: { UserDefaults.standard.set($0, forKey: ShoulderSpeaker.angelVoiceKey) }
-                    )) {
-                        ForEach(ShoulderSpeaker.availableFemaleVoices, id: \.self) { v in
-                            Text("Supertonic \(v)").tag(v)
-                        }
-                    }
+                    ), defaultChoice: ShoulderSpeaker.angel.defaultVoiceChoice)
 
-                    Picker("Demon Voice (Male)", selection: Binding(
-                        get: { UserDefaults.standard.string(forKey: ShoulderSpeaker.demonVoiceKey) ?? "M5" },
+                    TTSVoicePicker("Голос Демона", selection: Binding(
+                        get: { ShoulderSpeaker.demon.selectedVoiceID },
                         set: { UserDefaults.standard.set($0, forKey: ShoulderSpeaker.demonVoiceKey) }
-                    )) {
-                        ForEach(ShoulderSpeaker.availableMaleVoices, id: \.self) { v in
-                            Text("Supertonic \(v)").tag(v)
-                        }
-                    }
+                    ), defaultChoice: ShoulderSpeaker.demon.defaultVoiceChoice)
 
                     Divider()
 

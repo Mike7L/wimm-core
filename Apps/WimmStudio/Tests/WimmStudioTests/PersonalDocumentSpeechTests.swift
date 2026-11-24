@@ -573,6 +573,47 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         try await tera.ensureInstalled(to: destDir, downloadURL: bundleArchive, expectedSHA256: bundleSHA)
     }
 
+    func testUnifiedTTSVoiceChoiceParsingAndExplicitSupertonicRouting() async {
+        XCTAssertEqual(TTSVoiceChoice.parse("", default: .auto), .auto)
+        XCTAssertEqual(TTSVoiceChoice.parse("tera:ru_f1"), .tera(.ruF1))
+        XCTAssertEqual(TTSVoiceChoice.parse("tera:ru_m5"), .tera(.ruM5))
+        XCTAssertEqual(TTSVoiceChoice.parse("wimm.neural.teratts2.ru_f2"), .tera(.ruF2))
+        XCTAssertEqual(TTSVoiceChoice.parse("supertonic:M3"), .supertonic("M3"))
+        XCTAssertEqual(TTSVoiceChoice.parse("wimm.neural.supertonic3.F4"), .supertonic("F4"))
+        XCTAssertEqual(TTSVoiceChoice.parse("M5"), .supertonic("M5"))
+        XCTAssertEqual(TTSVoiceChoice.parse("system:auto"), .system(identifier: nil))
+        XCTAssertEqual(TTSVoiceChoice.parse("system:com.apple.voice.compact.ru-RU.Milena"),
+                       .system(identifier: "com.apple.voice.compact.ru-RU.Milena"))
+        XCTAssertEqual(TTSVoiceChoice.parse("com.apple.voice.compact.ru-RU.Milena"),
+                       .system(identifier: "com.apple.voice.compact.ru-RU.Milena"))
+        XCTAssertEqual(TTSVoiceChoice.parse("bogus", default: .auto), .auto)
+
+        // Selecting a specific Supertonic voice (e.g. M3) must route directly to that voice, not F4.
+        let fallback = MockFallbackSynthesizer()
+        var recordedVoice: String?
+        let played = expectation(description: "supertonic M3 played")
+        let synth = NeuralPersonalDocumentSpeechSynthesizer(
+            fallback: fallback,
+            isSupported: { true },
+            isReady: { $0.name == "M3" },
+            synthesizeNeural: { _, voice, _ in
+                await MainActor.run { recordedVoice = voice.name }
+                return [0.25, -0.25]
+            },
+            isTeraAvailable: { true },
+            isTeraReady: { true },
+            playSamples: { _, onFinish in
+                onFinish()
+                played.fulfill()
+            }
+        )
+        synth.voiceIdentifier = TTSVoiceChoice.supertonic("M3").rawID
+        synth.speak("Проверка выбора конкретного мужского голоса Supertonic.") {}
+        await fulfillment(of: [played], timeout: 1)
+        XCTAssertEqual(recordedVoice, "M3")
+        XCTAssertTrue(fallback.spokenTexts.isEmpty)
+    }
+
     // MARK: - Pure-Swift ustar + gzip test fixture builder
 
     private enum TarFixtureEntry {

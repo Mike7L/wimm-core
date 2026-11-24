@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import Foundation
 import Observation
+import WimmDocumentUI
 import WimmDomain
 import WimmInfrastructure
 
@@ -78,7 +79,7 @@ final class FriendConversation: NSObject {
     func start() {
         guard poll == nil else { return }
         // The first load in a fresh app compiles for the Neural Engine (~1 min): start it with the window.
-        neuralVoices.prepare()
+        prepareSelectedVoices()
         try? FileManager.default.createDirectory(at: Self.replyURL.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
         load(speak: false)
@@ -119,7 +120,7 @@ final class FriendConversation: NSObject {
         dialogue = []
         reply = ""
         shoulders = ShouldersChat(document: document)
-        neuralVoices.prepare()
+        prepareSelectedVoices()
         runTurn(answer: nil)
     }
 
@@ -305,22 +306,70 @@ final class FriendConversation: NSObject {
             synthesizer.speak(utterance)
             return
         }
-        neuralVoices.prepare()
+        prepareSelectedVoices()
         // The synthesizer queues the lines; didStart tells which one is playing.
         for (index, line) in lines.enumerated() {
             enqueue(line, index: index)
         }
     }
 
-    private func enqueue(_ line: ShoulderLine, index: Int) {
-        // A turn the system voice already started reading stays with it.
-        if neuralVoices.isReady && utteranceLines.isEmpty {
-            neuralVoices.enqueue(Self.plainText(line.text), speaker: line.speaker, index: index)
-            return
+    private func prepareSelectedVoices() {
+        for speaker in [ShoulderSpeaker.angel, .demon] {
+            switch speaker.voiceChoice {
+            case .tera:
+                neuralVoices.prepareTera()
+            case .supertonic:
+                neuralVoices.prepare()
+            case .auto:
+                if TeraSpeech.canPrepare { neuralVoices.prepareTera() }
+                if NeuralSpeech.isSupportedOnCurrentOS { neuralVoices.prepare() }
+            case .system:
+                break
+            }
         }
-        if index == 0 { log("[ShoulderVoice] turn read by the system voice (Supertonic-3 not ready)") }
-        let utterance = AVSpeechUtterance(string: Self.plainText(line.text))
-        utterance.voice = line.speaker.voice
+    }
+
+    private func enqueue(_ line: ShoulderLine, index: Int) {
+        let spoken = Self.plainText(line.text)
+        let choice = line.speaker.voiceChoice
+        // A turn the system voice already started reading stays with it.
+        if utteranceLines.isEmpty {
+            switch choice {
+            case .tera(let voice):
+                if neuralVoices.isTeraReady {
+                    neuralVoices.enqueueTera(spoken, voice: voice, index: index, speed: line.speaker.neuralSpeed)
+                    return
+                }
+                neuralVoices.prepareTera()
+            case .supertonic(let name):
+                if neuralVoices.isReady {
+                    neuralVoices.enqueue(spoken, speaker: line.speaker, index: index, voice: .init(name))
+                    return
+                }
+                neuralVoices.prepare()
+            case .auto:
+                if neuralVoices.isTeraReady {
+                    let v: TeraSpeech.Voice = line.speaker == .angel ? .ruF2 : .ruM1
+                    neuralVoices.enqueueTera(spoken, voice: v, index: index, speed: line.speaker.neuralSpeed)
+                    return
+                }
+                if neuralVoices.isReady {
+                    neuralVoices.enqueue(spoken, speaker: line.speaker, index: index)
+                    return
+                }
+            case .system:
+                break
+            }
+        }
+        if index == 0, choice.isCustomNeural {
+            log("[ShoulderVoice] turn read by the system voice (neural voice not ready)")
+        }
+        let utterance = AVSpeechUtterance(string: spoken)
+        if case .system(let identifier) = choice, let identifier, let explicit = AVSpeechSynthesisVoice(identifier: identifier) {
+            utterance.voice = explicit
+        } else {
+            utterance.voice = line.speaker.voice
+        }
         utterance.pitchMultiplier = line.speaker.pitch
         utterance.rate = line.speaker.rate
         utterance.postUtteranceDelay = 0.08

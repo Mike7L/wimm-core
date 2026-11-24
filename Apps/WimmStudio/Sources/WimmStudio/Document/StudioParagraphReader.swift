@@ -208,56 +208,35 @@ struct StudioParagraphReader: View {
         }
     }
 
-    private var isRussianSample: Bool {
+    private var sampleLanguagePrefix: String {
         let sample = speech.currentParagraph?.text ?? ""
-        return AVPersonalDocumentSpeechSynthesizer.preferredLanguageTag(for: sample)
-            .lowercased()
-            .hasPrefix("ru")
-    }
-
-    private var neuralAvailableForCurrentText: Bool {
-        (NeuralPersonalDocumentSpeechSynthesizer.canPrepareTera || NeuralPersonalDocumentSpeechSynthesizer.isNeuralSupported) && isRussianSample
+        let tag = AVPersonalDocumentSpeechSynthesizer.preferredLanguageTag(for: sample)
+        return String(tag.prefix(2)).lowercased()
     }
 
     private var voiceChoices: [DocumentSpeechVoiceChoice] {
-        let sample = speech.currentParagraph?.text ?? ""
-        let tag = AVPersonalDocumentSpeechSynthesizer.preferredLanguageTag(for: sample)
-        return AVPersonalDocumentSpeechSynthesizer.voiceChoices(languagePrefix: String(tag.prefix(2)))
+        AVPersonalDocumentSpeechSynthesizer.voiceChoices(languagePrefix: sampleLanguagePrefix)
     }
 
     private var selectedVoiceIsCompact: Bool {
-        if NeuralPersonalDocumentSpeechSynthesizer.teraVoice(forIdentifier: voiceID) != nil {
-            let active = NeuralPersonalDocumentSpeechSynthesizer.canPrepareTera && isRussianSample
-            return !active && !voiceChoices.isEmpty && voiceChoices.allSatisfy(\.isCompact)
-        }
-        if voiceID == NeuralPersonalDocumentSpeechSynthesizer.neuralVoiceIdentifier {
-            let active = NeuralPersonalDocumentSpeechSynthesizer.isNeuralSupported && isRussianSample
-            return !active && !voiceChoices.isEmpty && voiceChoices.allSatisfy(\.isCompact)
-        }
-        if voiceID.isEmpty {
-            if neuralAvailableForCurrentText { return false }
-            return !voiceChoices.isEmpty && voiceChoices.allSatisfy(\.isCompact)
-        }
-        return voiceChoices.first { $0.id == voiceID }?.isCompact ?? true
+        TTSVoiceChoice.isCompactSystemVoice(
+            rawSelection: voiceID,
+            defaultChoice: .auto,
+            isRussian: sampleLanguagePrefix == "ru",
+            systemChoices: voiceChoices
+        )
     }
 
     private var voiceRow: some View {
         HStack(spacing: 10) {
-            Picker("Голос", selection: $voiceID) {
-                Text("Лучший установленный").tag("")
-                if NeuralPersonalDocumentSpeechSynthesizer.canPrepareTera {
-                    ForEach(TeraSpeech.Voice.allCases, id: \.self) { voice in
-                        Text(voice.displayName).tag(NeuralPersonalDocumentSpeechSynthesizer.teraVoiceIdentifier(for: voice))
-                    }
-                }
-                if NeuralPersonalDocumentSpeechSynthesizer.isNeuralSupported {
-                    Text("Supertonic F4 · нейросеть").tag(NeuralPersonalDocumentSpeechSynthesizer.neuralVoiceIdentifier)
-                }
-                ForEach(voiceChoices) { voice in
-                    Text("\(voice.name) · \(qualityTitle(voice))").tag(voice.id)
-                }
-            }
-            .labelsHidden()
+            TTSVoicePicker(
+                "Голос",
+                selection: $voiceID,
+                defaultChoice: .auto,
+                includeAuto: true,
+                languagePrefix: sampleLanguagePrefix,
+                hideLabel: true
+            )
             .frame(maxWidth: 280)
 
             if selectedVoiceIsCompact {

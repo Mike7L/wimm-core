@@ -252,6 +252,18 @@ struct ModelsWindowView: View {
                     })) {
                         ForEach(ChatThinking.allCases) { Text($0.title).tag($0) }
                     }
+                    TTSVoicePicker("Голос Ангела", selection: Binding(get: { angelVoice }, set: {
+                        UserDefaults.standard.set($0, forKey: ShoulderSpeaker.angelVoiceKey)
+                        angelVoice = ShoulderSpeaker.angel.selectedVoiceID
+                    }), defaultChoice: ShoulderSpeaker.angel.defaultVoiceChoice)
+                    TTSVoicePicker("Голос Демона", selection: Binding(get: { demonVoice }, set: {
+                        UserDefaults.standard.set($0, forKey: ShoulderSpeaker.demonVoiceKey)
+                        demonVoice = ShoulderSpeaker.demon.selectedVoiceID
+                    }), defaultChoice: ShoulderSpeaker.demon.defaultVoiceChoice)
+                }
+
+                role("Чтение документа", note: "Голос для чтения личного документа вслух в Studio. Тот же выбор доступен прямо в читалке.") {
+                    TTSVoicePicker("Голос", selection: $readerVoice, includeAuto: true)
                 }
 
                 role("Анализ заметки", note: "Запускается после каждой записи. Gemini или id модели OpenRouter (с «/»).") {
@@ -312,8 +324,6 @@ struct ModelsWindowView: View {
     }
 
     private func syncFromDefaults() {
-        let latestSystemVoices = VikVoice.systemVoiceChoices()
-        if systemVoices != latestSystemVoices { systemVoices = latestSystemVoices }
         let latestVikModel = ModelSelection.vikModel
         if vikModel != latestVikModel { vikModel = latestVikModel }
         let latestVikThinking = ChatThinking.current(for: .vik)
@@ -322,6 +332,10 @@ struct ModelsWindowView: View {
         if vikVoice != latestVikVoice { vikVoice = latestVikVoice }
         let latestVikSpeed = VikVoice.speed
         if abs(vikVoiceSpeed - latestVikSpeed) > 0.001 { vikVoiceSpeed = latestVikSpeed }
+        let latestAngelVoice = ShoulderSpeaker.angel.selectedVoiceID
+        if angelVoice != latestAngelVoice { angelVoice = latestAngelVoice }
+        let latestDemonVoice = ShoulderSpeaker.demon.selectedVoiceID
+        if demonVoice != latestDemonVoice { demonVoice = latestDemonVoice }
         let latestConversation = ModelSelection.conversationModel
         if conversation != latestConversation { conversation = latestConversation }
         let latestShouldersThinking = ChatThinking.current(for: .shoulders)
