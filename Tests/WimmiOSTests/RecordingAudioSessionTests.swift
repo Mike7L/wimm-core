@@ -153,6 +153,59 @@ final class RecordingAudioSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testStartCaptureRetryingKeepsARefusedRecorderThatRuns() async throws {
+        var createdIDs: [Int] = []
+        var cleanedIDs: [Int] = []
+        var keptAttempts: [Int] = []
+        var nextID = 0
+
+        let result = try await IOSAudioRecorder.startCaptureRetrying(
+            sleep: { _ in },
+            makeRecorder: {
+                nextID += 1
+                createdIDs.append(nextID)
+                return nextID
+            },
+            start: { _ in false },
+            isRunning: { _ in true },
+            cleanup: { recorderID in cleanedIDs.append(recorderID) },
+            onStartedDespiteRefusal: { keptAttempts.append($0) }
+        )
+
+        XCTAssertEqual(result?.recorder, 1)
+        XCTAssertEqual(result?.attempts, 1)
+        XCTAssertEqual(createdIDs, [1])
+        XCTAssertEqual(cleanedIDs, [])
+        XCTAssertEqual(keptAttempts, [1])
+    }
+
+    @MainActor
+    func testStartCaptureRetryingKeepsARefusedRecorderThatStartsDuringTheWait() async throws {
+        var createdIDs: [Int] = []
+        var cleanedIDs: [Int] = []
+        var waits = 0
+        var nextID = 0
+
+        let result = try await IOSAudioRecorder.startCaptureRetrying(
+            sleep: { _ in waits += 1 },
+            makeRecorder: {
+                nextID += 1
+                createdIDs.append(nextID)
+                return nextID
+            },
+            start: { _ in false },
+            // Recorder 2 begins delivering only after the wait that follows it.
+            isRunning: { recorderID in recorderID == 2 && waits >= 2 },
+            cleanup: { recorderID in cleanedIDs.append(recorderID) }
+        )
+
+        XCTAssertEqual(result?.recorder, 2)
+        XCTAssertEqual(result?.attempts, 2)
+        XCTAssertEqual(createdIDs, [1, 2])
+        XCTAssertEqual(cleanedIDs, [1])
+    }
+
+    @MainActor
     func testStartCaptureRetryingStopsImmediatelyOnCancellation() async throws {
         var createdIDs: [Int] = []
         var cleanedIDs: [Int] = []

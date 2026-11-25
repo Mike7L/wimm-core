@@ -174,12 +174,16 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                     return recorder
                 },
                 start: { $0.record() },
+                isRunning: { $0.isRecording || $0.currentTime > 0 },
                 cleanup: { self.retire($0, deletingIfEmpty: true) },
                 onRetry: { attempt in
                     if attempt == 1 {
                         log("[IOSRecording] record() refused, retrying for up to 3.0s input=\(RecordingAudioSession.currentInputDescription())")
                     }
                     RecordingAudioSession.reapplyPreferredInput()
+                },
+                onStartedDespiteRefusal: { attempt in
+                    log("[IOSRecording] record() refused on attempt \(attempt) but the recorder runs; keeping it")
                 }
             ) else {
                 throw NSError(
@@ -249,6 +253,11 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     /// `record()` can refuse right after the session activates while iOS is
     /// still building a Bluetooth HFP route; recreate the recorder across a
     /// bounded 3 s window without tearing down the audio session.
+    ///
+    /// A refused recorder that records anyway (`isRunning`, checked right
+    /// after the refusal and again after each wait) is the running note: on
+    /// iOS 27.2.1 (25.11) a refused recorder's queue delivered input, and
+    /// replacing it first crashed the app, then made every start fail.
     static func startCaptureRetrying<Recorder>(
         retryDelays: [TimeInterval] = startRetryDelays,
         sleep: (TimeInterval) async throws -> Void = { seconds in
@@ -256,26 +265,42 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         },
         makeRecorder: () throws -> Recorder,
         start: (Recorder) -> Bool,
+        isRunning: (Recorder) -> Bool = { _ in false },
         cleanup: (Recorder) -> Void,
-        onRetry: ((Int) -> Void)? = nil
+        onRetry: ((Int) -> Void)? = nil,
+        onStartedDespiteRefusal: ((Int) -> Void)? = nil
     ) async throws -> (recorder: Recorder, attempts: Int)? {
-        let initial = try makeRecorder()
-        if start(initial) { return (initial, 1) }
-        cleanup(initial)
+        var current = try makeRecorder()
+        var attempts = 1
+        if start(current) { return (current, attempts) }
+        if isRunning(current) {
+            onStartedDespiteRefusal?(attempts)
+            return (current, attempts)
+        }
 
-        for (index, delay) in retryDelays.enumerated() {
-            let failedAttempt = index + 1
-            onRetry?(failedAttempt)
+        for delay in retryDelays {
+            onRetry?(attempts)
             do {
                 try await sleep(delay)
             } catch is CancellationError {
+                cleanup(current)
                 return nil
             }
+            if isRunning(current) {
+                onStartedDespiteRefusal?(attempts)
+                return (current, attempts)
+            }
+            cleanup(current)
             if Task.isCancelled { return nil }
-            let recorder = try makeRecorder()
-            if start(recorder) { return (recorder, failedAttempt + 1) }
-            cleanup(recorder)
+            current = try makeRecorder()
+            attempts += 1
+            if start(current) { return (current, attempts) }
+            if isRunning(current) {
+                onStartedDespiteRefusal?(attempts)
+                return (current, attempts)
+            }
         }
+        cleanup(current)
         return nil
     }
 

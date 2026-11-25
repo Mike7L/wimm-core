@@ -74,6 +74,8 @@ class ReliableRecorder: ObservableObject {
     /// Set while this wrapper itself stops or splits, so the base recorder
     /// going idle then is not taken for a recorder that died.
     private var isTransitioning = false
+    /// A `startRecording()` call is under way.
+    private var isStartingRecording = false
     /// Battery-measurement switches for this recording session (all off by default).
     private var diagnostics = BatteryDiagnosticsSettings()
     
@@ -133,7 +135,12 @@ class ReliableRecorder: ObservableObject {
     
     /// Starts recording and begins auto-saving metadata every 5 seconds
     func startRecording() async {
-        guard !isRecording else { return }
+        // The capture screen's onAppear and the shortcut/record button both
+        // ask for a start; the second ask while the first is under way (it
+        // may retry for 3 s) is not a failure and must not show one.
+        guard !isRecording, !isStartingRecording else { return }
+        isStartingRecording = true
+        defer { isStartingRecording = false }
 
         diagnostics = BatteryDiagnosticsSettings.current
         BatteryProbe.shared.recordingStarted(settings: diagnostics)
