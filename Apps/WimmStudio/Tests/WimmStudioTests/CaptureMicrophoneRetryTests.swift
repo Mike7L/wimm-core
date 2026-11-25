@@ -125,6 +125,38 @@ final class CaptureMicrophoneRetryTests: XCTestCase {
         meter.update(buffer)
         XCTAssertLessThan(meter.secondsWithoutBuffers, 0.04)
     }
+
+    /// A headset whose rate the engine got wrong delivers every 10 ms piece
+    /// twice: two seconds of audio per second. The meter must show that, and
+    /// show 1 for a live microphone.
+    func testLevelMeterMeasuresDeliveryPace() throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 240)!
+        buffer.frameLength = 240 // 10 ms
+
+        func pace(buffersPerTick: Int) -> Double? {
+            let meter = LevelMeter()
+            meter.resetSilence()
+            let start = ContinuousClock.now
+            for tick in 0...400 { // 4 s in 10 ms steps
+                for _ in 0..<buffersPerTick { meter.update(buffer, at: start + .milliseconds(10 * tick)) }
+                if tick == 200 { XCTAssertNil(meter.deliveryPace, "no reading before a full window") }
+            }
+            return meter.deliveryPace
+        }
+
+        XCTAssertEqual(try XCTUnwrap(pace(buffersPerTick: 1)), 1, accuracy: 0.02)
+        let doubled = try XCTUnwrap(pace(buffersPerTick: 2))
+        XCTAssertEqual(doubled, 2, accuracy: 0.04)
+        XCTAssertGreaterThan(doubled, CaptureSession.overrunPace)
+
+        let meter = LevelMeter()
+        let start = ContinuousClock.now
+        for tick in 0...400 { meter.update(buffer, at: start + .milliseconds(10 * tick)) }
+        XCTAssertNotNil(meter.deliveryPace)
+        meter.resetSilence()
+        XCTAssertNil(meter.deliveryPace, "a restarted microphone is measured from scratch")
+    }
 }
 
 private final class AttemptCounter: @unchecked Sendable {

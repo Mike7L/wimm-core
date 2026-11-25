@@ -736,6 +736,12 @@ public final class CaptureSession {
     static let silentRestartsBeforeWarning = 3
     static let digitalSilenceRetryLimit: Double = 10
 
+    /// Sound arriving this many times faster than real time is not a microphone
+    /// any more: the engine and the device disagree about the sample rate.
+    static let overrunPace: Double = 1.5
+    /// Restarts that did not bring the pace back before the user is told.
+    static let overrunRestartsBeforeWarning = 3
+
     static func silenceLimit(afterSilentRestarts restarts: Int) -> Double {
         restarts < silentRestartsBeforeWarning ? digitalSilenceLimit : digitalSilenceRetryLimit
     }
@@ -747,6 +753,8 @@ public final class CaptureSession {
             var failingSince: ContinuousClock.Instant?
             var silentRestarts = 0
             var silenceWarning: String?
+            var overrunRestarts = 0
+            var overrunWarning: String?
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled, let self else { return }
@@ -760,7 +768,22 @@ public final class CaptureSession {
                 // A running engine whose tap gets nothing writes an empty note.
                 let starvedFor = self.levelMeter.secondsWithoutBuffers
                 let starved = !stopped && !silent && microphone != nil && starvedFor >= limit
-                if stopped || silent || starved {
+                let pace = microphone == nil ? nil : self.levelMeter.deliveryPace
+                if let pace, pace < Self.overrunPace, overrunRestarts > 0 {
+                    log("[Capture] \(self.inputDeviceName ?? "input") delivers sound at real time again after \(overrunRestarts) restart(s)")
+                    overrunRestarts = 0
+                    if let warning = overrunWarning, self.errorMessage == warning { self.errorMessage = nil }
+                    overrunWarning = nil
+                }
+                let overrun = !stopped && !silent && !starved && (pace ?? 0) >= Self.overrunPace
+                if overrun, overrunRestarts >= Self.overrunRestartsBeforeWarning {
+                    // Restarting did not help; keep the note going and say so once.
+                    if overrunWarning == nil {
+                        let warning = "Микрофон «\(self.inputDeviceName ?? "unknown input")» отдаёт звук с неверной скоростью — запись искажена. Выберите другой вход."
+                        overrunWarning = warning
+                        self.errorMessage = warning
+                    }
+                } else if stopped || silent || starved || overrun {
                     self.level = 0
                     if !self.inputTrouble { self.inputTrouble = true }
                     if self.isSpeech { self.isSpeech = false }
@@ -772,6 +795,9 @@ public final class CaptureSession {
                     } else if starved {
                         log(String(format: "[Capture] %@ delivered no audio for %.1f s, restarting microphone (attempt %d)",
                                    device, starvedFor, silentRestarts + 1))
+                    } else if overrun {
+                        log(String(format: "[Capture] %@ delivered %.2f s of audio per second, restarting microphone (attempt %d)",
+                                   device, pace ?? 0, overrunRestarts + 1))
                     }
                     self.input?.close()
                     self.levelMeter.resetSilence()
@@ -798,6 +824,7 @@ public final class CaptureSession {
                             log("[Capture] \(self.inputDeviceName ?? device) restarted after a failed restart")
                             failingSince = nil
                         }
+                        if overrun { overrunRestarts += 1 }
                         if silent || starved {
                             silentRestarts += 1
                             if silentRestarts == Self.silentRestartsBeforeWarning {
@@ -1135,6 +1162,19 @@ public final class LevelMeter: @unchecked Sendable {
     public init() {}
 
     private var lastBuffer = ContinuousClock.now
+    private var windowStart: ContinuousClock.Instant?
+    private var windowAudio: Double = 0
+    private var measuredPace: Double?
+
+    /// One pace reading covers this much wall time.
+    public static let paceWindowSeconds: Double = 3
+
+    /// Seconds of audio delivered per second of wall time over the last full
+    /// window (nil before the first one, and after `resetSilence()`). A live
+    /// microphone gives 1; about 2 means the engine pulls sound faster than
+    /// the device makes it (a headset that changed its rate), so every piece
+    /// is delivered twice and the note is unintelligible.
+    public var deliveryPace: Double? { lock.lock(); defer { lock.unlock() }; return measuredPace }
 
     public var value: Float { lock.lock(); defer { lock.unlock() }; return current }
     /// Seconds since the input last delivered any buffer (or since `resetSilence()`):
@@ -1151,11 +1191,32 @@ public final class LevelMeter: @unchecked Sendable {
     public var hasSignal: Bool { lock.lock(); defer { lock.unlock() }; return signal }
 
     public func resetSilence() {
-        lock.lock(); zeroSeconds = 0; signal = false; lastBuffer = .now; lock.unlock()
+        lock.lock(); zeroSeconds = 0; signal = false; lastBuffer = .now
+        windowStart = nil; windowAudio = 0; measuredPace = nil
+        lock.unlock()
     }
 
     public func update(_ buffer: AVAudioPCMBuffer) {
-        lock.lock(); lastBuffer = .now; lock.unlock()
+        update(buffer, at: .now)
+    }
+
+    func update(_ buffer: AVAudioPCMBuffer, at now: ContinuousClock.Instant) {
+        lock.lock()
+        lastBuffer = now
+        if let start = windowStart {
+            let parts = (now - start).components
+            let wall = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+            if wall >= Self.paceWindowSeconds {
+                measuredPace = windowAudio / wall
+                windowStart = now
+                windowAudio = 0
+            }
+        } else {
+            windowStart = now
+        }
+        // Counted after the reading: a window holds the buffers that arrived inside it.
+        windowAudio += Double(buffer.frameLength) / max(buffer.format.sampleRate, 1)
+        lock.unlock()
         guard let channels = buffer.floatChannelData, buffer.frameLength > 0 else { return }
         let count = Int(buffer.frameLength)
         let channelCount = Int(buffer.format.channelCount)

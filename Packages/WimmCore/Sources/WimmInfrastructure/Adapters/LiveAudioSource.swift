@@ -96,6 +96,14 @@ extension MicrophoneAudioSource: LiveAudioSource {
         audioEngine.prepare()
         try audioEngine.start()
         let option = RecordingInputDeviceInspector.currentOption(inputNode: inputNode)
+        #if os(macOS)
+        // All three must agree; a tap faster than the device repeats every piece of sound.
+        log(String(format: "[Capture] microphone started: %@ tap=%.0f Hz node=%.0f Hz device=%@ ch=%d",
+                   option?.name ?? "unknown input", format.sampleRate,
+                   inputNode.outputFormat(forBus: 0).sampleRate,
+                   Self.deviceSampleRate(of: inputNode).map { String(format: "%.0f Hz", $0) } ?? "unknown",
+                   Int(format.channelCount)))
+        #endif
         boundLock.withLock { boundOption = option }
         return format
     }
@@ -106,6 +114,24 @@ extension MicrophoneAudioSource: LiveAudioSource {
     }
 
     #if os(macOS)
+    /// The rate the bound device itself runs at now, asked from CoreAudio and not from the engine.
+    private static func deviceSampleRate(of inputNode: AVAudioInputNode) -> Double? {
+        guard let unit = inputNode.audioUnit else { return nil }
+        var device = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
+                                   kAudioUnitScope_Global, 0, &device, &size) == noErr,
+              device != kAudioObjectUnknown else { return nil }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var rate: Float64 = 0
+        var rateSize = UInt32(MemoryLayout<Float64>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &rateSize, &rate) == noErr, rate > 0 else { return nil }
+        return rate
+    }
+
     private static func bindInputDevice(_ deviceID: AudioDeviceID, on inputNode: AVAudioInputNode) throws {
         guard let unit = inputNode.audioUnit else {
             throw NSError(domain: "MicrophoneAudioSource", code: 2004,
