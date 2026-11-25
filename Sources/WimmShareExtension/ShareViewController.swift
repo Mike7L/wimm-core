@@ -39,29 +39,51 @@ final class ShareViewController: UIViewController {
             .appendingPathComponent("Wimm/ShareInbox", isDirectory: true)
     }
 
+    private let iconView = UIImageView()
     private let statusLabel = UILabel()
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let detailLabel = UILabel()
+    private let spinner = UIActivityIndicatorView(style: .large)
     private var didStart = false
+    private var didComplete = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
 
-        statusLabel.text = NSLocalizedString("Importing into WIMM…", comment: "")
-        statusLabel.font = .preferredFont(forTextStyle: .headline)
-        statusLabel.textAlignment = .center
+        iconView.contentMode = .scaleAspectFit
+        iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 64, weight: .semibold)
+        iconView.isHidden = true
 
-        let stack = UIStackView(arrangedSubviews: [spinner, statusLabel])
+        statusLabel.text = ShareText.importing
+        statusLabel.font = .preferredFont(forTextStyle: .title2)
+        statusLabel.adjustsFontForContentSizeCategory = true
+        statusLabel.textAlignment = .center
+        statusLabel.numberOfLines = 0
+
+        detailLabel.font = .preferredFont(forTextStyle: .subheadline)
+        detailLabel.adjustsFontForContentSizeCategory = true
+        detailLabel.textColor = .secondaryLabel
+        detailLabel.textAlignment = .center
+        detailLabel.numberOfLines = 0
+        detailLabel.isHidden = true
+
+        let stack = UIStackView(arrangedSubviews: [spinner, iconView, statusLabel, detailLabel])
         stack.axis = .vertical
+        stack.alignment = .center
         stack.spacing = 12
+        stack.setCustomSpacing(20, after: iconView)
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24),
         ])
         spinner.startAnimating()
+
+        // A tap closes the confirmation early.
+        view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(closeTapped)))
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -225,14 +247,72 @@ final class ShareViewController: UIViewController {
         supportedExtensions.contains(ext.lowercased())
     }
 
+    /// Shows a clear result before the sheet goes away: a check mark with the
+    /// count when something reached the inbox, otherwise why nothing did.
     private func finish(importedCount: Int) {
         spinner.stopAnimating()
-        statusLabel.text = importedCount > 0
-            ? NSLocalizedString("Saved to WIMM", comment: "")
-            : NSLocalizedString("Nothing to import", comment: "")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            self?.extensionContext?.completeRequest(returningItems: nil)
+        spinner.isHidden = true
+        let saved = importedCount > 0
+        iconView.image = UIImage(systemName: saved ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+        iconView.tintColor = saved ? .systemGreen : .systemOrange
+        iconView.isHidden = false
+        statusLabel.text = saved ? ShareText.saved : ShareText.nothingSaved
+        detailLabel.text = saved ? ShareText.savedDetail(count: importedCount) : ShareText.nothingSavedDetail
+        detailLabel.isHidden = false
+
+        iconView.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+        iconView.alpha = 0
+        UIView.animate(
+            withDuration: 0.35, delay: 0,
+            usingSpringWithDamping: 0.55, initialSpringVelocity: 0.8
+        ) {
+            self.iconView.transform = .identity
+            self.iconView.alpha = 1
         }
+        UINotificationFeedbackGenerator().notificationOccurred(saved ? .success : .warning)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + (saved ? 1.4 : 2.5)) { [weak self] in
+            self?.complete()
+        }
+    }
+
+    @objc private func closeTapped() {
+        // Only once the result is on screen; never cut an import short.
+        guard !iconView.isHidden else { return }
+        complete()
+    }
+
+    private func complete() {
+        guard !didComplete else { return }
+        didComplete = true
+        extensionContext?.completeRequest(returningItems: nil)
+    }
+}
+
+/// The extension links no localized resources; pick Russian or English from
+/// the user's preferred language.
+private enum ShareText {
+    private static let russian = Locale.preferredLanguages.first?.hasPrefix("ru") == true
+
+    static var importing: String { russian ? "Сохраняю в WIMM…" : "Saving to WIMM…" }
+    static var saved: String { russian ? "Сохранено в WIMM" : "Saved to WIMM" }
+    static var nothingSaved: String { russian ? "Ничего не сохранено" : "Nothing saved" }
+    static var nothingSavedDetail: String {
+        russian ? "WIMM не принимает этот тип содержимого" : "WIMM can't import this kind of content"
+    }
+
+    static func savedDetail(count: Int) -> String {
+        if russian {
+            let mod10 = count % 10, mod100 = count % 100
+            let word: String
+            if mod10 == 1 && mod100 != 11 { word = "заметка" }
+            else if (2...4).contains(mod10) && !(12...14).contains(mod100) { word = "заметки" }
+            else { word = "заметок" }
+            return count == 1
+                ? "Заметка появится в приложении"
+                : "\(count) \(word) появятся в приложении"
+        }
+        return count == 1 ? "The note will appear in the app" : "\(count) notes will appear in the app"
     }
 }
 
