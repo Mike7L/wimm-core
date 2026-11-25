@@ -83,6 +83,13 @@ final class StudioWindowModel {
     private(set) var noteSelection: NoteSelection?
     /// Mirror of `PrivateMode.isEnabled`, which is not observable itself.
     private(set) var privateMode: Bool
+    /// The Alyona panel is on screen (shown, in a window that is not hidden,
+    /// minimized or fully covered). The HUD then leaves her reply to the panel.
+    private(set) var alyonaOnScreen = false
+
+    func setAlyonaOnScreen(_ onScreen: Bool) {
+        if alyonaOnScreen != onScreen { alyonaOnScreen = onScreen }
+    }
     /// The secretary's questions and the unread paragraph changes, one model
     /// for the window: the document panel and the secretary window both read it.
     @ObservationIgnored let inbox = StudioInboxModel()

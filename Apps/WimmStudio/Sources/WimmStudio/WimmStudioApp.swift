@@ -698,6 +698,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
                 },
                 island: island,
                 vik: vik,
+                vikShownElsewhere: { [panels] in panels.alyonaOnScreen },
                 onSaveQuickNote: { [weak self] make in self?.saveQuickNote(make) }
             )
             hudPanel = ResponsiveHUDPanel(rootView: hudView, island: island)

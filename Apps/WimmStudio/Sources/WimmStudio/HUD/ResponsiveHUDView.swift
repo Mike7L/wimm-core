@@ -46,6 +46,7 @@ struct ResponsiveHUDView: View {
     var onOpenList: (() -> Void)?
     var island: HUDIslandModel?
     var vik: VikAssistant?
+    var vikShownElsewhere: @MainActor () -> Bool
     var onSaveQuickNote: (@MainActor (@escaping @MainActor () async throws -> [URL]) -> Void)?
 
     @State private var clockNow = Date()
@@ -68,6 +69,7 @@ struct ResponsiveHUDView: View {
         onOpenList: (() -> Void)? = nil,
         island: HUDIslandModel? = nil,
         vik: VikAssistant? = nil,
+        vikShownElsewhere: @escaping @MainActor () -> Bool = { false },
         onSaveQuickNote: (@MainActor (@escaping @MainActor () async throws -> [URL]) -> Void)? = nil
     ) {
         self.capture = capture
@@ -78,6 +80,7 @@ struct ResponsiveHUDView: View {
         self.onOpenList = onOpenList
         self.island = island
         self.vik = vik
+        self.vikShownElsewhere = vikShownElsewhere
         self.onSaveQuickNote = onSaveQuickNote
         island?.onTapPill = { [capture] in capture.toggle() }
     }
@@ -268,8 +271,10 @@ struct ResponsiveHUDView: View {
 
     // MARK: - Stream List (always in the view hierarchy)
 
+    /// Her reply is shown once: while the Alyona panel is on screen it lives
+    /// there (with the same send/stop/dismiss controls), not in the HUD.
     private var showsVikReply: Bool {
-        guard let vik else { return false }
+        guard let vik, !vikShownElsewhere() else { return false }
         return !vik.request.isEmpty || vik.phase == .listening || vik.phase == .failed
     }
 

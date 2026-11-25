@@ -31,6 +31,8 @@ struct VikPanel: View {
             inputBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(WindowVisibilityReader { panels.setAlyonaOnScreen($0) })
+        .onDisappear { panels.setAlyonaOnScreen(false) }
         .task(id: vik.savedReply) { await reloadFeed() }
         .environment(\.openURL, OpenURLAction { url in
             openReference(url)
@@ -50,6 +52,11 @@ struct VikPanel: View {
                 .lineLimit(2)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
+            if vik.phase == .listening, !vik.request.isEmpty {
+                Button { vik.sendNow() } label: { Image(systemName: "paperplane.fill") }
+                    .buttonStyle(.borderless)
+                    .help("Отправить запрос Алёне")
+            }
             if vik.isResponding || vik.phase == .listening {
                 Button { vik.cancel() } label: { Image(systemName: "stop.circle") }
                     .buttonStyle(.borderless)
@@ -245,5 +252,49 @@ struct VikPanel: View {
     private func reloadFeed() async {
         let loaded = await Task.detached(priority: .utility) { VikReplyLog.saved(on: Date()) }.value
         if loaded != feed { feed = loaded }
+    }
+}
+
+/// Reports whether the window holding this view is visible on screen: ordered
+/// in, not minimized, and not fully covered (`occlusionState`).
+private struct WindowVisibilityReader: NSViewRepresentable {
+    let onChange: @MainActor (Bool) -> Void
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ view: ReaderView, context: Context) { view.onChange = onChange }
+
+    final class ReaderView: NSView {
+        var onChange: (@MainActor (Bool) -> Void)?
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { report(); return }
+            let names: [Notification.Name] = [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification,
+            ]
+            observers = names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.report() }
+                }
+            }
+            report()
+        }
+
+        private func report() {
+            let onScreen = window.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) } ?? false
+            onChange?(onScreen)
+        }
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     }
 }
