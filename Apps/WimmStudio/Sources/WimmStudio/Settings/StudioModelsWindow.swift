@@ -45,6 +45,7 @@ enum StudioModelOptions {
 enum StudioSettingsTab: Hashable {
     case alyona
     case models
+    case maintenance
 }
 
 @MainActor
@@ -53,8 +54,9 @@ final class StudioSettingsState {
     var tab: StudioSettingsTab = .alyona
 }
 
-/// Studio's Settings window (`⌘,`): Alyona (brain, voice, behavior) and Models
-/// by task (secretary, «Ангел и Демон», note analysis, cloud transcription).
+/// Studio's Settings window (`⌘,`): Alyona (brain, voice, behavior), Models
+/// by task (secretary, «Ангел и Демон», note analysis, cloud transcription)
+/// and Maintenance (manual disk cleanup).
 /// Live text and on-device Parakeet are tied to their protocol and device and
 /// are not offered here on purpose.
 @MainActor
@@ -116,6 +118,9 @@ struct ModelsWindowView: View {
             modelsTab
                 .tabItem { Label("Модели", systemImage: "cpu") }
                 .tag(StudioSettingsTab.models)
+            MaintenanceTab(secretaryRunning: secretary.isRunning)
+                .tabItem { Label("Обслуживание", systemImage: "wrench.and.screwdriver") }
+                .tag(StudioSettingsTab.maintenance)
         }
         .frame(minWidth: 460, minHeight: 480)
         .onAppear(perform: syncFromDefaults)
@@ -431,5 +436,85 @@ private struct ClaudeAuthField: View {
         APIKeySecureStore.write(key, for: ClaudeAuth.keychainKey)
         draft = ""
         source = ClaudeAuth.keySource
+    }
+}
+
+/// Manual cleanup only: nothing here runs on its own. Removes the heavy
+/// working copies of old finished secretary runs (`SecretaryRunCleanup`).
+private struct MaintenanceTab: View {
+    let secretaryRunning: Bool
+
+    @State private var plan: SecretaryRunCleanup.Plan?
+    @State private var workspace: SecretaryWorkspace?
+    @State private var loading = false
+    @State private var confirming = false
+    @State private var message: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Журналы проходов секретаря").font(.headline)
+                if workspace == nil, !loading {
+                    Text("Документ не открыт: папка проходов неизвестна.").foregroundStyle(.secondary)
+                } else if let plan {
+                    Text("Папка secretary/runs: \(Self.size(plan.totalBytes)).")
+                    Text(plan.runIDs.isEmpty
+                         ? "Чистить нечего."
+                         : "Можно освободить \(Self.size(plan.bytes)) в \(plan.runIDs.count) старых проходах.")
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+                HStack {
+                    Button("Очистить…") { confirming = true }
+                        .disabled(loading || secretaryRunning || (plan?.runIDs.isEmpty ?? true))
+                    Button("Пересчитать") { Task { await reload() } }
+                        .disabled(loading)
+                }
+                if secretaryRunning {
+                    Text("Идёт проход секретаря — очистка подождёт.").font(.footnote).foregroundStyle(.secondary)
+                }
+                if let message {
+                    Text(message).font(.footnote)
+                }
+                Text("Удаляются только рабочие копии законченных проходов: снимок реестра перед агентом и страницы пакета (export/, кроме manifest.json). Отчёты, ответы, run.json и резервные копии документа остаются. Последние \(SecretaryRunCleanup.defaultKeepLatest) проходов и незаконченные не трогаются.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task { await reload() }
+        .confirmationDialog("Удалить рабочие копии старых проходов?", isPresented: $confirming) {
+            Button("Удалить \(Self.size(plan?.bytes ?? 0))", role: .destructive) { Task { await clean() } }
+        } message: {
+            Text("\(plan?.runIDs.count ?? 0) проходов. Отменить нельзя.")
+        }
+    }
+
+    private func reload() async {
+        loading = true
+        defer { loading = false }
+        let found = PersonalDocumentLocation.current().flatMap(SecretaryWorkspace.init(document:))
+        workspace = found
+        guard let found else { plan = nil; return }
+        plan = await Task.detached { SecretaryRunCleanup.plan(in: found) }.value
+    }
+
+    private func clean() async {
+        guard let plan, let workspace else { return }
+        loading = true
+        let result = await Task.detached { () -> Result<Int64, Error> in
+            Result { try SecretaryRunCleanup.apply(plan, in: workspace) }
+        }.value
+        loading = false
+        switch result {
+        case .success(let freed): message = "Освобождено \(Self.size(freed))."
+        case .failure(let error): message = "Не удалось: \(error.localizedDescription)"
+        }
+        await reload()
+    }
+
+    private static func size(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }
