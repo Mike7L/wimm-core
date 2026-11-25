@@ -31,7 +31,6 @@ import { BlockBodyRenderer, InlineMarkdown, toVisiblePlainText } from './markdow
 import { ShouldersPanel } from './ShouldersPanel';
 import { EyesClosedPanel } from './EyesClosedPanel';
 import { OrbitsPanel } from './OrbitsPanel';
-import { QuestionCard, loadQuestionReader, saveQuestionReader, type QuestionReaderName } from './QuestionCard';
 import { DocumentChangesPanel } from './DocumentChangesPanel';
 import { FeedApp } from './feed/FeedApp';
 import { AppNav, VIEW_PATHS, viewFromPath, type View } from './AppNav';
@@ -104,7 +103,6 @@ export function App() {
   const [showResolved, setShowResolved] = useState(false);
   const [collapsedHeadings, setCollapsedHeadings] = useState<Set<number>>(new Set());
   const [scale, setScale] = useState(1);
-  const [questionReader, setQuestionReader] = useState<QuestionReaderName>(loadQuestionReader);
   const [showChanges, setShowChanges] = useState(false);
   const [proofreadingOpen, setProofreadingOpen] = useState(false);
   const [voiceCatalogRequest, setVoiceCatalogRequest] = useState(0);
@@ -935,36 +933,6 @@ export function App() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-3">
-                      <span>
-                        <span className="font-medium text-zinc-100">«У меня вопрос»</span>
-                        <span className="block text-[11px] text-zinc-500">Кто читает документ для ответа</span>
-                      </span>
-                      <div
-                        role="group"
-                        aria-label="Кто читает документ для «У меня вопрос»"
-                        title="web — разбор Studio, cli — читатель секретаря (wimm-cli doc)"
-                        className="inline-flex shrink-0 overflow-hidden rounded-md border border-zinc-700/90"
-                      >
-                        {(['web', 'cli'] as QuestionReaderName[]).map((r) => (
-                          <button
-                            key={r}
-                            type="button"
-                            aria-pressed={questionReader === r}
-                            onClick={() => {
-                              setQuestionReader(r);
-                              saveQuestionReader(r);
-                            }}
-                            className={`px-2.5 py-1 font-mono transition ${
-                              questionReader === r ? 'bg-amber-500/20 text-amber-200' : 'bg-zinc-950 text-zinc-400 hover:text-zinc-200'
-                            }`}
-                          >
-                            {r}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
                     <div className="flex gap-2 border-t border-zinc-800 pt-3">
                       <button
                         type="button"
@@ -1604,9 +1572,6 @@ export function App() {
           </div>
         </div>
       </div>
-
-      {/* Voice command «У меня вопрос …» → one-shot answer */}
-      <QuestionCard reader={questionReader} />
 
       {/* Floating Selection Reaction Bar */}
       {selectionTarget && (

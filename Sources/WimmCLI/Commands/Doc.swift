@@ -4,7 +4,7 @@ import WimmInfrastructure
 import WimmSecretary
 
 /// Read-only access to a personal Markdown document for agents outside a secretary run
-/// (Studio's "У меня вопрос" command). Same section rules as the secretary's addressed
+/// (e.g. `secretary/tools/doc_eval.py`). Same section rules as the secretary's addressed
 /// reads. Prints JSON to stdout. Read subcommands refuse in private mode: the caller
 /// sends the text to a cloud model. `replace-block` performs a local coordinated edit.
 struct Doc: AsyncParsableCommand {

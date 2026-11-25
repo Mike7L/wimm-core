@@ -8,7 +8,6 @@ import { documentChanges } from './documentChanges.ts';
 import { handleInbox, type InboxDeps } from './inboxApi.ts';
 import { handleOpenItems } from './openItemsApi.ts';
 import { parseReferenceDefinition } from './markdownRefs.ts';
-import { handleQuestion, handleQuestionRating } from './questionApi.ts';
 import { apiRequestRejection, resolveAllowedMediaPath } from './requestGuard.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
@@ -1538,26 +1537,6 @@ export function createStudioApi(): StudioApi {
               'Cache-Control': 'public, max-age=3600',
             });
             fs.createReadStream(wavPath).pipe(res);
-            return;
-          }
-
-          if (req.method === 'POST' && url.pathname === '/api/question') {
-            const body = await readJsonBody(req);
-            await handleQuestion(req, res, body, {
-              path: DEFAULT_DOC_PATH,
-              loadBlocks: () => {
-                try {
-                  return parsePersonalDocument(fs.readFileSync(DEFAULT_DOC_PATH, 'utf8')).blocks;
-                } catch {
-                  return null;
-                }
-              },
-            });
-            return;
-          }
-
-          if (req.method === 'POST' && url.pathname === '/api/question/rate') {
-            handleQuestionRating(res, await readJsonBody(req));
             return;
           }
 

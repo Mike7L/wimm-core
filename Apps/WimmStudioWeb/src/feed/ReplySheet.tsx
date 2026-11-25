@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReplyMode } from './ReplyActions';
 import { REACTION_PRESETS, type ActiveRecordingInfo, type LatestVoiceNote, type ReactionPreset } from '../types';
 
-// Voice reply: Studio records (the same capture path as "У меня вопрос" and
+// Voice reply: Studio records (the same capture path as
 // Ангел и Демон: /api/shoulders/capture + /api/shoulders/voice-stream), the
 // sheet collects the text of every note recorded while it is open (silence
 // split may cut one answer into several notes), and the owner can fix it

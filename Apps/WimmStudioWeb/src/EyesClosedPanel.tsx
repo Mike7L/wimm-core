@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Mic, RotateCcw } from 'lucide-react';
 import { liveSource } from './liveEvents';
-import { parseQuestionCommand } from './questionCommand';
 import {
   EYES_CLOSING,
   EYES_NUDGE,
@@ -387,7 +386,6 @@ export function EyesClosedPanel({ open }: { open: boolean }) {
     (note: LatestVoiceNote | null | undefined) => {
       if (!note || !note.text.trim() || !inSession()) return;
       if (!sessionStemsRef.current.has(note.fileName)) return;
-      if (parseQuestionCommand(note.text)) return;
       const text = note.text.trim();
       const known = handledNotesRef.current.get(note.noteId);
       if (known !== undefined) {

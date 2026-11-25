@@ -34,7 +34,6 @@ import type {
   ShouldersDossierSource,
   ShouldersThinkingId,
 } from './types';
-import { parseQuestionCommand } from './questionCommand';
 import { requestZonosSpeech, useZonosVoices } from './zonosSpeech';
 
 export interface ActiveDocumentContext {
@@ -1034,8 +1033,6 @@ export function ShouldersPanel({
     const handleNewTranscribedNote = (note: LatestVoiceNote) => {
       if (!note || !note.text.trim()) return;
       setIsTranscribingRecording(false);
-      // «У меня вопрос …» is answered by QuestionCard, not sent into this conversation.
-      if (parseQuestionCommand(note.text)) return;
       setLatestNote((prev) => {
         if (prev?.noteId === note.noteId && prev?.text === note.text) return prev;
         return note;
