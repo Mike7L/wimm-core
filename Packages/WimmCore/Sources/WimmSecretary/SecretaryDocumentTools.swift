@@ -71,15 +71,7 @@ public enum SecretaryDocumentTools {
                 guard (1...8).contains(queries.count) else { throw MCPRecallServer.ToolError("sections must list 1 to 8 heading IDs or titles") }
                 let offset = max(0, int(arguments["offset"]) ?? 0)
                 guard offset == 0 || queries.count == 1 else { throw MCPRecallServer.ToolError("offset continues one section: pass a single section with it") }
-                var remaining = bytes(arguments["limit_bytes"])
-                var reads: [SectionResult] = [], notRead: [String] = []
-                for query in queries {
-                    guard remaining > 0 else { notRead.append(query); continue }
-                    let read = loaded.snapshot.section(query: query, offset: offset, byteLimit: remaining)
-                    remaining -= read.blocks.reduce(0) { $0 + $1.text.utf8.count }
-                    reads.append(SectionResult(query: query, read: read))
-                }
-                return Sections(sections: reads, notRead: notRead)
+                return loaded.snapshot.sections(queries: queries, offset: offset, byteLimit: bytes(arguments["limit_bytes"]))
             },
             tool("document_find",
                  "Search the personal document: up to 5 literal phrases or word sets in one call (a `;` inside a query separates alternatives). Picks the best matches first (rare words weigh more) and returns them in document order, each with its heading and `path` (all headings above it), under one shared limit_bytes, round-robin across queries, and per query a status (matched / partial / not_found), the block IDs left out for budget and the words that occur nowhere. Lexical only: no match does not prove the topic is absent.",
@@ -123,8 +115,6 @@ public enum SecretaryDocumentTools {
     // MARK: - Results
 
     struct Outline: Encodable { let headings: [SecretaryDocumentReader.Heading]; let total: Int; let nextOffset: Int? }
-    struct SectionResult: Encodable { let query: String; let read: SecretaryDocumentReader.SectionRead }
-    struct Sections: Encodable { let sections: [SectionResult]; let notRead: [String] }
     struct Blocks: Encodable { let blocks: [SecretaryDocumentReader.Block]; let missing: [String] }
     struct OpenItem: Encodable { let number: Int; let id: String; let path: String?; let text: String }
     struct OpenItems: Encodable { let items: [OpenItem]; let total: Int; let nextOffset: Int? }

@@ -60,6 +60,17 @@ public enum SecretaryDocumentReader {
         public let reports: [Report]
     }
 
+    /// Several sections in one call: one shared byte budget in the order given; the
+    /// sections not started for lack of budget are listed in `notRead`.
+    public struct MultiSectionRead: Codable, Sendable {
+        public struct Entry: Codable, Sendable {
+            public let query: String
+            public let read: SectionRead
+        }
+        public let sections: [Entry]
+        public let notRead: [String]
+    }
+
     public static func outline(document: String) -> [Heading] { Snapshot(document: document).outline() }
 
     /// One section by exact heading block ID or heading title ("Работа" or "## Работа"),
@@ -148,6 +159,20 @@ public enum SecretaryDocumentReader {
             }
             return SectionRead(status: next == section.count ? "complete" : "partial", heading: heading(start),
                                blocks: page, totalBlocks: section.count, nextOffset: next < section.count ? next : nil, matches: [])
+        }
+
+        /// Sections share `byteLimit` in the order given (MCP `document_section`, `wimm-cli doc section`).
+        /// `offset` continues a single section.
+        public func sections(queries: [String], offset: Int = 0, byteLimit: Int) -> MultiSectionRead {
+            var remaining = byteLimit
+            var reads: [MultiSectionRead.Entry] = [], notRead: [String] = []
+            for query in queries {
+                guard remaining > 0 else { notRead.append(query); continue }
+                let read = section(query: query, offset: offset, byteLimit: remaining)
+                remaining -= read.blocks.reduce(0) { $0 + $1.text.utf8.count }
+                reads.append(.init(query: query, read: read))
+            }
+            return MultiSectionRead(sections: reads, notRead: notRead)
         }
 
         public func find(query: String, byteLimit: Int = 24_000) -> FindRead {

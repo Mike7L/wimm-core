@@ -76,11 +76,14 @@ def main():
         assert applied["stored_sources"] == ["S1"] and applied["bookkeeping"]["stored"] == 1, applied
         assert applied["usage"]["cost_usd"] is None
         assert "Планирую проверить новый CLI [S1]" in document.read_text()
-        assert call("apply", run, "--response", str(response)) == applied
+        # Timings belong to one invocation: the replay and the stored report carry no session_save.
+        def timeless(report):
+            return {key: value for key, value in report.items() if key != "timings_ms"}
+        assert timeless(call("apply", run, "--response", str(response))) == timeless(applied)
         snapshot = root / "snapshot.json"
         call("snapshot", run, "--output", str(snapshot))
         state = json.loads(snapshot.read_text())
-        assert state["phase"] == "applied" and json.loads(base64.b64decode(state["report"])) == applied
+        assert state["phase"] == "applied" and timeless(json.loads(base64.b64decode(state["report"]))) == timeless(applied)
         compact = library / "AgentState/SecretaryFileSessions" / f"{run}.json"
         assert json.loads(compact.read_text())["storage"] == "wimm-secretary-content-v1"
         checkpoints = library / "AgentState/SecretarySessionArchive/checkpoints"
