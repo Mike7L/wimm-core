@@ -26,6 +26,9 @@ struct SecretaryPacket {
         var needsImages: [String]? = nil
         var tasks: [WorkTask]? = nil
         var readRequests: [ReadRequest]? = nil
+        /// Open matters the host accepted for closing (`resolveEdits`). Never decoded from a
+        /// model's reply: a closing reaches `apply` only through validation.
+        var closedItems: [SecretaryOpenItems.Closing]? = nil
         enum CodingKeys: String, CodingKey {
             case summary, edits, questions, tasks
             case readRequests = "read_requests"
@@ -360,6 +363,20 @@ struct SecretaryPacket {
             payload["context_coverage"] = context.report
             payload["outline"] = blocks.compactMap { b in heading(b.text).map { ["id": b.id, "title": $0.line] } }
             payload["outline_truncated"] = false
+        }
+        // A note that names an open matter («по D12 — сделано») brings that matter's paragraph, so the
+        // secretary can close it: `closed_items` is accepted only for a marker in a supplied block.
+        let namedItems = selected.compactMap { fullSourcesByID[$0] }.reduce(into: Set<Int>()) { $0.formUnion(SecretaryOpenItems.named(in: $1)) }
+        if !namedItems.isEmpty {
+            var present = Set((payload["document_blocks"] as? [[String: String]] ?? []).compactMap { $0["id"] })
+            let added = blocks.filter { block in
+                block.text.contains("**[D") && !present.contains(block.id) && !isDefinition(block.text)
+                    && !namedItems.isDisjoint(with: SecretaryOpenItems.numbers(in: block.text))
+            }
+            if !added.isEmpty {
+                present.formUnion(added.map(\.id))
+                payload["document_blocks"] = objects(blocks.filter { present.contains($0.id) })
+            }
         }
         let suppliedIDs = Set((payload["document_blocks"] as? [[String: String]] ?? []).compactMap { $0["id"] })
         let openQueue = Self.packetQuestions(String(decoding: queue, as: UTF8.self), blocks: blocks, supplied: suppliedIDs,
@@ -1157,11 +1174,10 @@ struct SecretaryPacket {
         if !newSources.isEmpty {
             try Self.addingSources(newSources, data: registryData).write(to: registryURL, options: .atomic)
         }
-        if doc as String != String(decoding: documentData, as: UTF8.self) {
-            try Data((doc as String).utf8).write(to: task.workspace.document, options: .atomic)
-        }
+        let queueBefore = String(decoding: queueData, as: UTF8.self)
+        var queueAfter = queueBefore
         if !plan.questions.isEmpty {
-            let queue = String(decoding: queueData, as: UTF8.self)
+            let queue = queueBefore
             var number = SecretaryReviewQueue.lastNumber(in: queue)
             let questions = plan.questions.map { question -> String in number += 1; return SecretaryReviewQueue.item(number: number, question: question) }.joined(separator: "\n")
             let marker = "## Открытые вопросы"
@@ -1174,14 +1190,23 @@ struct SecretaryPacket {
                 revised = String(queue[..<range.upperBound]) + "\n\n" + questions + "\n" + existing + String(suffix[end...])
             }
             else { revised = queue + "\n\n" + marker + "\n\n" + questions + "\n" }
-            try Data(revised.utf8).write(to: queueURL, options: .atomic)
+            queueAfter = revised
         }
+        // Open matters: number the placeholders the edits brought, take out the markers of accepted
+        // closings and journal them. A document without markers and a reply without closings pass unchanged.
+        let before = String(decoding: documentData, as: UTF8.self)
+        let items = SecretaryOpenItems.settle(document: doc as String, queue: queueAfter, closing: plan.closedItems ?? [],
+                                              date: SecretaryOpenItems.day(task.createdAt), previous: before)
+        if items.document != before {
+            try Data(items.document.utf8).write(to: task.workspace.document, options: .atomic)
+        }
+        if items.queue != queueBefore { try Data(items.queue.utf8).write(to: queueURL, options: .atomic) }
         let logURL = task.workspace.root.appendingPathComponent("secretary/change_log.md")
         let log = (try? Data(contentsOf: logURL)) ?? Data()
         let line = "\n\(SecretaryClock.stamp(task.createdAt)) · \(task.id) · packet · \(selected.joined(separator: ", ")) · \(plan.summary.replacingOccurrences(of: "\n", with: " "))\n"
         try (log + Data(line.utf8)).write(to: logURL, options: .atomic)
         return SecretaryResult(summary: plan.summary, reviewedSources: [], sourceDecisions: plan.sourceDecisions,
-            changedFiles: [task.workspace.doc, "secretary/change_log.md"] + (plan.questions.isEmpty ? [] : ["secretary/review_queue.md"]), questions: plan.questions)
+            changedFiles: [task.workspace.doc, "secretary/change_log.md"] + (items.queue == queueBefore ? [] : ["secretary/review_queue.md"]), questions: plan.questions)
     }
 
     /// Ids of the document blocks in a model input (prompt JSON).

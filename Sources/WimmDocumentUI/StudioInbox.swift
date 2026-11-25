@@ -116,10 +116,13 @@ public enum StudioInbox {
         markdown.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// A question marker (`**[Q58]**`, legacy `**[?3]**`) points at the queue;
-    /// adding or removing one is not a text change.
+    /// A question marker (`**[Q58]**`, legacy `**[?3]**`) points at the queue, and
+    /// an open-matter marker (`**[D12]**`, placeholder `**[D]**`) is the host's
+    /// bookkeeping: adding or removing one is not a text change. The web feed's
+    /// `comparable` (`Apps/WimmStudioWeb/server/inboxApi.ts`) is the same; keep both in step.
     public static func comparable(_ markdown: String) -> String {
-        normalized(markdown.replacingOccurrences(of: #"\s*\*\*\[(?:\?|Q)\d+\]\*\*"#, with: "", options: .regularExpression))
+        normalized(SecretaryOpenItems.stripping(markdown)
+            .replacingOccurrences(of: #"\s*\*\*\[(?:\?|Q)\d+\]\*\*"#, with: "", options: .regularExpression))
     }
 
     public static func hash(_ markdown: String) -> String {

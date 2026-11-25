@@ -53,7 +53,7 @@ function libraryBase(): string {
 }
 
 /** Same key as StudioInboxSeen.directory(for:): sha256 of the standardized path, first 8 bytes. */
-function seenDirectory(docPath: string): string {
+export function seenDirectory(docPath: string): string {
   const key = crypto.createHash('sha256').update(path.resolve(docPath), 'utf8').digest('hex').slice(0, 16);
   return path.join(libraryBase(), 'AgentState', 'StudioInbox', key);
 }
@@ -89,9 +89,14 @@ export function blockHash(markdown: string): string {
   return crypto.createHash('sha256').update(normalized(markdown), 'utf8').digest().subarray(0, 12).toString('hex');
 }
 
-/** A question marker (`**[Q58]**`, legacy `**[?3]**`) points at the queue; adding or removing one is not a text change. */
+/**
+ * A question marker (`**[Q58]**`, legacy `**[?3]**`) points at the queue, and an open-matter
+ * marker (`**[D12]**`, placeholder `**[D]**`) is the host's bookkeeping: adding or removing one
+ * is not a text change. Port of `StudioInbox.comparable`; the open-matter expression is
+ * `SecretaryOpenItems.stripping` (WimmSecretary/SecretaryOpenItems.swift). Keep them in step.
+ */
 export function comparable(markdown: string): string {
-  return normalized(markdown.replace(/\s*\*\*\[(?:\?|Q)\d+\]\*\*/g, ''));
+  return normalized(markdown.replace(/[ \t]*\*\*\[D\d*\]\*\*/g, '').replace(/\s*\*\*\[(?:\?|Q)\d+\]\*\*/g, ''));
 }
 
 function words(text: string): Set<string> {
@@ -370,7 +375,7 @@ export function parsePasses(markdown: string, limit = 30): InboxPass[] {
 
 // MARK: - Payload
 
-function workspaceRoot(docPath: string): string | null {
+export function workspaceRoot(docPath: string): string | null {
   let dir = path.dirname(path.resolve(docPath));
   for (let i = 0; i < 4; i++) {
     if (fs.existsSync(path.join(dir, 'secretary'))) return dir;
@@ -381,7 +386,7 @@ function workspaceRoot(docPath: string): string | null {
   return null;
 }
 
-function readOptional(file: string | null): string {
+export function readOptional(file: string | null): string {
   if (!file) return '';
   try {
     return fs.readFileSync(file, 'utf8');
@@ -495,7 +500,7 @@ function reactionOf(r: CommentThread['root']): { emoji: string; intent?: string 
 
 // MARK: - Saving an answer as a note (wimm-cli mcp create_note)
 
-function createNoteViaMcp(bin: string, title: string, markdown: string): Promise<string> {
+export function createNoteViaMcp(bin: string, title: string, markdown: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
     if (process.env.WIMM_INBOX_BASE_DIR) env.WIMM_BASE_DIR = process.env.WIMM_INBOX_BASE_DIR;
@@ -542,7 +547,7 @@ function createNoteViaMcp(bin: string, title: string, markdown: string): Promise
   });
 }
 
-function resolveNoteCli(deps: InboxDeps): string | null {
+export function resolveNoteCli(deps: InboxDeps): string | null {
   const installed = path.join(HOME, '.local', 'share', 'wimm', 'WimmCLI');
   if (process.env.WIMM_CLI_BIN && fs.existsSync(process.env.WIMM_CLI_BIN)) return process.env.WIMM_CLI_BIN;
   if (fs.existsSync(installed)) return installed;

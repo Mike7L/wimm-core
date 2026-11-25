@@ -124,6 +124,18 @@ final class StudioInboxTests: XCTestCase {
         XCTAssertNil(StudioInbox.questionBlock(question, sourceBlocks: [:]))
     }
 
+    func testOpenItemMarkerIsNotAChange() {
+        let before = "# Документ\n\n## Работа\n\nНаписал в ведомство; ответа нет. [S1]\n\nЗадание отправил. [S1]\n\n[S1]: a.meta.json\n"
+        let opened = before.replacingOccurrences(of: "ответа нет. [S1]", with: "ответа нет. [S1] **[D]**")
+        let numbered = before.replacingOccurrences(of: "ответа нет. [S1]", with: "ответа нет. [S1] **[D12]** **[Q64]**")
+        XCTAssertEqual(StudioInbox.diff(baseline: before, current: PersonalDocument(text: numbered)), .empty)
+        XCTAssertEqual(StudioInbox.diff(baseline: opened, current: PersonalDocument(text: numbered)), .empty)
+        XCTAssertEqual(StudioInbox.diff(baseline: numbered, current: PersonalDocument(text: before)), .empty, "closing a matter")
+        XCTAssertEqual(StudioInbox.comparable("Ответа нет. [S1] **[D12]**"), StudioInbox.comparable("Ответа нет. [S1]"))
+        XCTAssertNotEqual(StudioInbox.comparable("Ответа нет. [S1] **[D12]**"), StudioInbox.comparable("Ответа нет. [S2] **[D12]**"),
+                          "a different reference is still a change")
+    }
+
     func testAnswerArchiveRoundTripsAndLoadsOlderInboxState() throws {
         let data = Data(#"{"seenBlocks":[],"questionsSeen":[2]}"#.utf8)
         var state = try JSONDecoder().decode(StudioInboxSeen.self, from: data)

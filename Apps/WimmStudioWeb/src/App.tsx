@@ -30,6 +30,7 @@ import {
 import { BlockBodyRenderer, InlineMarkdown, toVisiblePlainText } from './markdownRender';
 import { ShouldersPanel } from './ShouldersPanel';
 import { EyesClosedPanel } from './EyesClosedPanel';
+import { OrbitsPanel } from './OrbitsPanel';
 import { QuestionCard, loadQuestionReader, saveQuestionReader, type QuestionReaderName } from './QuestionCard';
 import { DocumentChangesPanel } from './DocumentChangesPanel';
 import { FeedApp } from './feed/FeedApp';
@@ -1531,6 +1532,15 @@ export function App() {
           </div>
         </div>
 
+        {/* Screen «Дела»: open matters (paragraphs marked **[D12]**) around today. */}
+        <div className={`absolute inset-0 bg-zinc-950 ${view === 'orbits' ? '' : 'invisible'}`}>
+          <OrbitsPanel
+            open={view === 'orbits'}
+            rev={payload?.sha256}
+            onOpenBlock={(blockId) => showInDocument((smooth) => scrollToBlock(blockId, smooth))}
+          />
+        </div>
+
         {/* Screen 2: dashboard, built by the server from the document. */}
         {dashboardRev !== null && (
           <iframe
@@ -1945,6 +1955,7 @@ function ToolbarButton({
 const VIEW_TITLES: Record<View, string> = {
   feed: 'Лента',
   doc: 'Документ',
+  orbits: 'Дела',
   dashboard: 'Дашборд',
   dialog: 'Диалог',
 };

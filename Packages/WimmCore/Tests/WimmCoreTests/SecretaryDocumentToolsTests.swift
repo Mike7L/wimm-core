@@ -62,7 +62,7 @@ final class SecretaryDocumentToolsTests: XCTestCase {
 
     func testToolsAreListedAndFollowTheSessionFilter() async throws {
         let names = try await toolNames(server())
-        for name in ["document_outline", "document_section", "document_find", "document_blocks"] {
+        for name in ["document_outline", "document_section", "document_find", "document_blocks", "document_open_items"] {
             XCTAssertTrue(names.contains(name), name)
         }
         let limited = try await toolNames(server(allowed: ["search_notes"]))
@@ -144,6 +144,60 @@ final class SecretaryDocumentToolsTests: XCTestCase {
         let stale = try await call(server(), "document_outline", #"{"version":"\#(first.version)"}"#)
         XCTAssertTrue(stale.isError)
         XCTAssertTrue(stale.text.contains("changed"))
+    }
+
+    func testOpenItemsListMarkedParagraphsInPages() async throws {
+        let none = try await call(server(), "document_open_items", "{}")
+        XCTAssertFalse(none.isError, none.text)
+        XCTAssertEqual((none.json["result"] as? [String: Any])?["total"] as? Int, 0, "a document without markers has no open matters")
+
+        let marked = document
+            .replacingOccurrences(of: "Резюме отправлено в июле.", with: "Резюме отправлено в июле; ответа нет [S1] **[D4]**")
+            .replacingOccurrences(of: "Варвара любит балет.", with: "Купить Варваре билеты на балет [S1] **[D2]**")
+        try Data(marked.utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: file.path)
+        let server = server()
+        let read = try await call(server, "document_open_items", "{}")
+        XCTAssertFalse(read.isError, read.text)
+        let result = try XCTUnwrap(read.json["result"] as? [String: Any])
+        let items = try XCTUnwrap(result["items"] as? [[String: Any]])
+        XCTAssertEqual(items.compactMap { $0["number"] as? Int }, [4, 2], "document order")
+        XCTAssertEqual(items[0]["path"] as? String, "# Личный документ › ## Работа › ### Поиск работы")
+        XCTAssertEqual(items[0]["text"] as? String, "Резюме отправлено в июле; ответа нет [S1] **[D4]**")
+        XCTAssertEqual(result["total"] as? Int, 2)
+        XCTAssertNil(result["next_offset"])
+        XCTAssertNotNil(read.json["version"])
+        // The ID is the block's: the same paragraph read by ID.
+        let block = try await call(server, "document_blocks", #"{"ids":["\#(items[1]["id"] as? String ?? "")"]}"#)
+        XCTAssertTrue(block.text.contains("билеты на балет"))
+
+        let first = try await call(server, "document_open_items", #"{"limit_bytes":200}"#)
+        let page = try XCTUnwrap(first.json["result"] as? [String: Any])
+        XCTAssertEqual((page["items"] as? [[String: Any]])?.compactMap { $0["number"] as? Int }, [4])
+        XCTAssertEqual(page["next_offset"] as? Int, 1); XCTAssertEqual(page["total"] as? Int, 2)
+        let second = try await call(server, "document_open_items", #"{"limit_bytes":200,"offset":1}"#)
+        let rest = try XCTUnwrap(second.json["result"] as? [String: Any])
+        XCTAssertEqual((rest["items"] as? [[String: Any]])?.compactMap { $0["number"] as? Int }, [2])
+        XCTAssertNil(rest["next_offset"])
+        XCTAssertTrue(SecretaryDocumentTools.instructions.contains("document_open_items"))
+    }
+
+    func testOpenItemsReplyStaysUnderTheClientLimit() async throws {
+        let paragraph = String(repeating: "Написал в ведомство, жду ответа. ", count: 40)
+        let long = "# Дела\n\n" + (1...120).map { "\(paragraph)[S1] **[D\($0)]**" }.joined(separator: "\n\n") + "\n"
+        try Data(long.utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(9)], ofItemAtPath: file.path)
+        let server = server()
+        var offset: Int? = 0, seen: [Int] = [], pages = 0
+        while let from = offset {
+            let read = try await call(server, "document_open_items", #"{"offset":\#(from),"limit_bytes":999999}"#)
+            XCTAssertLessThanOrEqual(read.text.utf8.count, SecretaryDocumentTools.openItemsBytes)
+            let result = try XCTUnwrap(read.json["result"] as? [String: Any])
+            seen += (result["items"] as? [[String: Any]] ?? []).compactMap { $0["number"] as? Int }
+            offset = result["next_offset"] as? Int; pages += 1
+            XCTAssertLessThan(pages, 20)
+        }
+        XCTAssertEqual(seen, Array(1...120)); XCTAssertGreaterThan(pages, 1)
     }
 
     func testNoConfiguredDocumentIsAnError() async throws {

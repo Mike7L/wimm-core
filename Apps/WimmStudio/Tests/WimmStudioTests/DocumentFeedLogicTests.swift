@@ -55,6 +55,9 @@ final class DocumentFeedLogicTests: XCTestCase {
         let body = document.blocks.first { if case .body = $0.kind { return true }; return false }!
         XCTAssertEqual(DocumentFeed.headingPaths(in: document)[body.id], ["Дом", "Кухня"])
         XCTAssertEqual(DocumentFeed.readingMarkdown("Плитку берём ту же. **[Q12]**"), "Плитку берём ту же.")
+        XCTAssertEqual(DocumentFeed.readingMarkdown("Заказать плитку [S4] **[D7]** **[Q12]**"), "Заказать плитку [S4]",
+                       "an open-matter marker is bookkeeping, not text")
+        XCTAssertEqual(DocumentFeed.readingMarkdown("Заказать плитку [S4] **[D]**"), "Заказать плитку [S4]")
     }
 
     func testReplyAnchorCarriesTheParagraphAndMergesIntoOrigin() throws {

@@ -631,6 +631,14 @@ public enum SecretaryPacketFiles {
           }
         },
         "questions": {"type": "array", "items": {"type": "string"}},
+        "closed_items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["item", "source"],
+            "properties": {"item": {"type": "string", "pattern": "^D[0-9]+$"}, "source": {"type": "string"}}
+          }
+        },
         "status_updates": {
           "type": "array",
           "items": {
@@ -708,6 +716,11 @@ extension SecretaryPacketFiles {
                 "status_refresh_needed": (resolution.report.statusNeeded ?? []).map { id in
                     ["block": id, "current": packet.blocks.first { $0.id == id }?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""] },
                 "status_updates": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resolution.report.statusUpdates ?? [])),
+                // Open matters (`**[D12]**` markers): numbers the placeholders get, markers closed with a source,
+                // markers found erased without one, and closed_items entries that were not applied, with the reason.
+                "items_opened": resolution.report.itemsOpened ?? [], "items_closed": resolution.report.itemsClosed ?? [],
+                "items_vanished": resolution.report.itemsVanished ?? [],
+                "items_rejected": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resolution.report.itemsRejected ?? [])),
                 "used_sources": outcomes["used"] ?? [], "reviewed_sources": outcomes["reviewed"] ?? [],
                 // Partial previews: "not_a_note" (marked noise) or "left_blocked" (unacknowledged, back next pass).
                 "previews": (resolution.report.previews ?? []).map { ["source": $0.id, "file": $0.file, "outcome": $0.outcome, "reason": $0.reason ?? ""] },

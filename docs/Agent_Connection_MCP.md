@@ -43,6 +43,7 @@ full path and matches nothing in the name.
 | `document_section` | `sections` (≤ 8 heading IDs or exact titles), optional `offset` (one section only), `limit_bytes` | Each section with its subsections; they share the byte budget in order, the ones not started come back in `not_read` |
 | `document_find` | `queries` (≤ 5), optional `limit_bytes` | Matching blocks under one budget, round-robin across queries; per query a status, the blocks left out and the words found nowhere |
 | `document_blocks` | `ids` (≤ 50) | Exact blocks; unknown IDs in `missing` |
+| `document_open_items` (2026-11-25) | optional `offset`, `limit_bytes` | Every paragraph marked `**[D12]**` (an open matter) in document order: `number`, block `id`, `path`, `text`; `total`, `next_offset`. The whole result stays under 45 000 bytes (`Open_Items_Markers_Plan_2026-11-25.md`) |
 
 These are the reads of `wimm-cli doc` (`SecretaryDocumentReader`), served by the
 process that is already running. The reason is the agent's round trip: a tool

@@ -102,7 +102,16 @@ def main():
         assert not (root / "private.json").exists()
         traces = list((library / "AgentState/SecretaryFileSessions" / f"{run}.timings").glob("*.json"))
         assert any(json.loads(p.read_text())["outcome"] == "replayed" for p in traces)
-        print("PASS: prepare → paged reads → dry-run → apply → replay → compact/full snapshots; temporary library only")
+        # Open matters: listing writes nothing; --settle numbers the placeholder once.
+        document.write_text(document.read_text() + "\nПроверить новый CLI ещё раз [S1] **[D]**\n")
+        unsettled = document.read_bytes()
+        assert call("items", str(document), "--json")["total"] == 0 and document.read_bytes() == unsettled
+        settled = call("items", str(document), "--settle", "--json")
+        assert settled["settled"]["opened"] == [1] and settled["items"][0]["number"] == 1, settled
+        assert "[S1] **[D1]**" in document.read_text()
+        again = call("items", str(document), "--settle", "--json")
+        assert again["settled"] == {"opened": [], "closed": [], "vanished": []} and again["total"] == 1, again
+        print("PASS: prepare → paged reads → dry-run → apply → replay → compact/full snapshots → items; temporary library only")
         print(json.dumps({"prepare_ms": manifest["timings_ms"], "refresh_ms": refreshed["timings_ms"],
             "refresh_work": refreshed["work_counts"], "apply_ms": applied["timings_ms"],
             "cli_wall_ms": wall_times}, indent=2))

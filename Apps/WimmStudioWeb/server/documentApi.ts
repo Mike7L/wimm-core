@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { attachSourceDates, bulkImportDays } from './blockDates.ts';
 import { documentChanges } from './documentChanges.ts';
-import { handleInbox } from './inboxApi.ts';
+import { handleInbox, type InboxDeps } from './inboxApi.ts';
+import { handleOpenItems } from './openItemsApi.ts';
 import { parseReferenceDefinition } from './markdownRefs.ts';
 import { handleQuestion, handleQuestionRating } from './questionApi.ts';
 import { apiRequestRejection, resolveAllowedMediaPath } from './requestGuard.ts';
@@ -131,6 +132,8 @@ export function parsePersonalDocument(text: string): ParsedDocument {
     let m: RegExpExecArray | null;
     while ((m = citeRegex.exec(md)) !== null) {
       const key = m[1];
+      // `**[Q58]**` and `**[D12]**` are the host's markers (a question, an open matter), not sources.
+      if (/^[QD]\d+$/.test(key)) continue;
       if (!seen.has(key)) {
         seen.add(key);
         out.push(key);
@@ -1135,21 +1138,19 @@ export function createStudioApi(): StudioApi {
             return;
           }
 
-          if (
-            await handleInbox(req, res, url, {
-              docPath: DEFAULT_DOC_PATH,
-              parse: parsePersonalDocument,
-              threads: (blocks) => {
-                const loc = resolveCommentsLocation(DEFAULT_DOC_PATH);
-                return loadAndPlaceThreads(loc.threadsPath, loc.docRelPath, blocks);
-              },
-              sourceDetail: (references, id) => resolveSourceSummary(DEFAULT_DOC_PATH, references, id),
-              readJsonBody,
-              resolveCli: resolveWimmCliBinary,
-            })
-          ) {
-            return;
-          }
+          const inboxDeps: InboxDeps = {
+            docPath: DEFAULT_DOC_PATH,
+            parse: parsePersonalDocument,
+            threads: (blocks) => {
+              const loc = resolveCommentsLocation(DEFAULT_DOC_PATH);
+              return loadAndPlaceThreads(loc.threadsPath, loc.docRelPath, blocks);
+            },
+            sourceDetail: (references, id) => resolveSourceSummary(DEFAULT_DOC_PATH, references, id),
+            readJsonBody,
+            resolveCli: resolveWimmCliBinary,
+          };
+          if (await handleInbox(req, res, url, inboxDeps)) return;
+          if (await handleOpenItems(req, res, url, inboxDeps)) return;
 
           if (req.method === 'GET' && url.pathname === '/api/document/changes') {
             const changes = await documentChanges(DEFAULT_DOC_PATH, url.searchParams.get('baseline'));

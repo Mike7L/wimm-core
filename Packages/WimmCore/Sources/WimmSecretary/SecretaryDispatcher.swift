@@ -184,6 +184,21 @@ public struct SecretaryDispatcher: Sendable {
                                                          result: result, resultError: resultError)
         record.findings += SecretaryCompletion.findings(task: task, backup: backup)
         clock.mark("verification")
+        // An agent that edits the file itself opens a matter with a `**[D]**` placeholder and may
+        // erase a marker; Wimm numbers the placeholders and journals erased markers «без источника».
+        // A packet run settles in `SecretaryPacket.apply`, with the closings its reply named.
+        if !task.packetMode, record.outcome == .succeeded, record.findings.isEmpty {
+            do {
+                let items = try SecretaryOpenItems.settle(workspace: workspace, previous: try? String(contentsOf: backup, encoding: .utf8),
+                                                          date: task.createdAt)
+                if !items.opened.isEmpty || !items.vanished.isEmpty {
+                    onEvent(.init(.info, "open items: numbered \(items.opened.map { "D\($0)" }.joined(separator: ", ")); "
+                        + "erased without a source \(items.vanished.map { "D\($0)" }.joined(separator: ", "))"))
+                }
+            } catch {
+                record.findings.append("Open-item markers were not settled: \(error.localizedDescription)")
+            }
+        }
         if task.kind == .pass, record.outcome == .succeeded, record.findings.isEmpty, let result {
             let report = await SecretaryBookkeeping.finish(task: task, result: result)
             record.bookkeeping = report

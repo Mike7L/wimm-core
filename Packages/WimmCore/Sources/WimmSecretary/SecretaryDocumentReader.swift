@@ -170,6 +170,11 @@ public enum SecretaryDocumentReader {
                 .map { located(all[$0]) }
         }
 
+        /// Blocks with an open-matter marker (`SecretaryOpenItems`), in document order.
+        func markedBlocks() -> [Block] {
+            all.indices.filter { !definitions[$0] && all[$0].text.contains("**[D") }.map { located(all[$0]) }
+        }
+
         private func searchIndex() -> SecretaryPacket.BlockIndex {
             lock.lock(); defer { lock.unlock() }
             if let index { return index }

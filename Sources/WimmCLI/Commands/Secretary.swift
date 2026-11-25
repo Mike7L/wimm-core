@@ -9,7 +9,7 @@ struct Secretary: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "secretary",
         abstract: "Run the secretary (an outside agent) on a workspace document",
-        subcommands: [BriefFiles.self, WarmLibrary.self, PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, GeminiReplay.self, GeminiBenchmark.self, ClaudePacket.self, TerraAPI.self, CommentsRun.self, PassRun.self, Registry.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
+        subcommands: [BriefFiles.self, WarmLibrary.self, PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, GeminiReplay.self, GeminiBenchmark.self, ClaudePacket.self, TerraAPI.self, CommentsRun.self, PassRun.self, Registry.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
     )
 
     struct BriefFiles: AsyncParsableCommand {
@@ -411,6 +411,39 @@ struct Secretary: AsyncParsableCommand {
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
             let data = try SecretaryContext.registry(document: url, references: source + file, query: query, limit: limit, offset: offset)
             print(String(decoding: data, as: UTF8.self))
+        }
+    }
+
+    struct Items: ParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "items",
+            abstract: "List the open matters of a document (paragraphs marked **[D12]**); --settle numbers **[D]** placeholders and journals erased markers")
+        @Argument(help: "The Markdown document, inside a workspace with a secretary/ folder")
+        var document: String
+        @Flag(name: .long, help: "Print JSON instead of text") var json = false
+        @Flag(name: .long, help: "Write: give every **[D]** placeholder the next number and record markers erased by hand under «Закрытые дела» in secretary/review_queue.md. Refused while a secretary run holds the workspace lock")
+        var settle = false
+
+        func run() throws {
+            guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
+            let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
+            let settled = settle ? try SecretaryOpenItems.settleLocked(document: url) : nil
+            let items = SecretaryOpenItems.items(in: try String(contentsOf: url, encoding: .utf8))
+            if json {
+                var object: [String: Any] = ["total": items.count,
+                    "items": try JSONSerialization.jsonObject(with: JSONEncoder().encode(items))]
+                if let settled { object["settled"] = ["opened": settled.opened, "closed": settled.closed, "vanished": settled.vanished] }
+                let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+                print(String(decoding: data, as: UTF8.self))
+                return
+            }
+            if let settled {
+                func list(_ numbers: [Int]) -> String { numbers.isEmpty ? "нет" : numbers.map { "D\($0)" }.joined(separator: ", ") }
+                print("Пронумеровано: \(list(settled.opened)). Стёрто без источника: \(list(settled.vanished)).\n")
+            }
+            for item in items {
+                print("D\(item.number) · \(item.path.isEmpty ? "—" : item.path)\n  \(item.text.replacingOccurrences(of: "\n", with: "\n  "))\n")
+            }
+            print("Открытых дел: \(items.count)")
         }
     }
 

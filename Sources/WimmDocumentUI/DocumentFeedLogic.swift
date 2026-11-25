@@ -138,8 +138,10 @@ public enum DocumentFeed {
     }
 
     /// Screen 8 reads the text alone: a question marker (`**[Q58]**`) points
-    /// at the queue and is not part of it.
+    /// at the queue, an open-matter marker (`**[D12]**`) is bookkeeping; neither
+    /// is part of the text.
     public static func readingMarkdown(_ markdown: String) -> String {
-        markdown.replacingOccurrences(of: #"\s*\*\*\[(?:\?|Q)\d+\]\*\*"#, with: "", options: .regularExpression)
+        SecretaryOpenItems.stripping(markdown)
+            .replacingOccurrences(of: #"\s*\*\*\[(?:\?|Q)\d+\]\*\*"#, with: "", options: .regularExpression)
     }
 }

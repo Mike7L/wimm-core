@@ -22,10 +22,16 @@ public enum SecretaryDocumentTools {
         found block carries `path`, the headings above it, which give the year and the \
         topic its first line leaves out. Answer from block text: quote it and keep its \
         source links ([S…]). A summary chapter is true as of the date in its heading, and \
-        a chapter that calls itself a model's opinion is not evidence.
+        a chapter that calls itself a model's opinion is not evidence. For a question \
+        about tasks, to-dos or what is still open, call document_open_items first: the \
+        paragraphs that carry a **[D12]** marker are the open matters, and the rest of the \
+        document is history.
         """
 
     static let maxBytes = 120_000
+    /// The whole serialized reply of `document_open_items`. Claude Code refuses a tool result
+    /// from about 57 000 characters (measured 2026-11-25), so the list pages below that.
+    static let openItemsBytes = 45_000
 
     public static func mcpTools(document: @escaping @Sendable () -> URL?) -> [MCPRecallServer.ExtraTool] {
         let cache = Cache(document: document)
@@ -94,6 +100,23 @@ public enum SecretaryDocumentTools {
                 let found = Set(blocks.map(\.id))
                 return Blocks(blocks: blocks, missing: ids.filter { !found.contains($0) })
             },
+            tool("document_open_items",
+                 "Open matters of the personal document: every paragraph that carries a **[D12]** marker, in document order, each with its number, block ID, `path` (the headings above it) and whole text. Start here for any question about tasks, to-dos or what is still open: the list is complete and needs no search, the rest of the document is history. The whole result stays under \(openItemsBytes) bytes; a longer list continues from next_offset.",
+                 ["offset": ["type": "integer", "minimum": 0, "description": "First item of the page (from next_offset)"],
+                  "limit_bytes": ["type": "integer", "description": "Maximum UTF-8 bytes of this whole result (default and max \(openItemsBytes))"]]) { loaded, arguments in
+                let all = loaded.snapshot.openItems()
+                let offset = min(max(0, int(arguments["offset"]) ?? 0), all.count)
+                let limit = min(openItemsBytes, max(1, int(arguments["limit_bytes"]) ?? openItemsBytes))
+                // The envelope (version, total, next_offset, brackets) is counted as a fixed allowance.
+                var page: [OpenItem] = [], bytes = 160
+                for item in all.dropFirst(offset) {
+                    let entry = OpenItem(number: item.number, id: item.id, path: item.path.isEmpty ? nil : item.path, text: item.text)
+                    let cost = try encoder().encode(entry).count + 1
+                    if !page.isEmpty && bytes + cost > limit { break }
+                    page.append(entry); bytes += cost
+                }
+                return OpenItems(items: page, total: all.count, nextOffset: offset + page.count < all.count ? offset + page.count : nil)
+            },
         ]
     }
 
@@ -103,14 +126,20 @@ public enum SecretaryDocumentTools {
     struct SectionResult: Encodable { let query: String; let read: SecretaryDocumentReader.SectionRead }
     struct Sections: Encodable { let sections: [SectionResult]; let notRead: [String] }
     struct Blocks: Encodable { let blocks: [SecretaryDocumentReader.Block]; let missing: [String] }
+    struct OpenItem: Encodable { let number: Int; let id: String; let path: String?; let text: String }
+    struct OpenItems: Encodable { let items: [OpenItem]; let total: Int; let nextOffset: Int? }
     private struct Envelope<Result: Encodable>: Encodable { let version: String; let result: Result }
+
+    private static func encoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }
 
     private static func encode(_ version: String, _ result: any Encodable) throws -> String {
         func open<Result: Encodable>(_ result: Result) throws -> Data {
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            return try encoder.encode(Envelope(version: version, result: result))
+            try encoder().encode(Envelope(version: version, result: result))
         }
         return String(decoding: try open(result), as: UTF8.self)
     }

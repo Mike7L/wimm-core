@@ -26,7 +26,9 @@ extension SecretaryPacket {
         }]
         let schema = object(["summary": string, "edits": array(edit), "done_no_additions": array(review),
                              "not_a_note": array(review), "unfinished": array(object(["source": source, "obstacle": string, "section": nullable])),
-                             "questions": array(string)])
+                             "questions": array(string),
+                             // Open matters closed by this reply (`SecretaryOpenItems`); an empty list is the usual answer.
+                             "closed_items": array(object(["item": ["type": "string", "pattern": "^D[0-9]+$"], "source": source]))])
         return try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys])
     }
 }

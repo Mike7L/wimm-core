@@ -93,6 +93,7 @@ extension SecretaryPacket {
         var cleaned = Plan(summary: plan.summary, sourceDecisions: plan.sourceDecisions.filter { !unadmitted.contains($0.source) },
                            edits: plan.edits, questions: plan.questions, needsContext: plan.needsContext)
         cleaned.needsImages = plan.needsImages; cleaned.tasks = tasks; cleaned.readRequests = plan.readRequests
+        cleaned.closedItems = plan.closedItems
         return (cleaned, ignored.sorted())
     }
 

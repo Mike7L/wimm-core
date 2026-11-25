@@ -1,13 +1,14 @@
 import type { LiveState } from './liveEvents';
 import type { MouseEvent, ReactNode } from 'react';
-import { BookOpenText, LayoutDashboard, MessagesSquare, Newspaper } from 'lucide-react';
+import { BookOpenText, LayoutDashboard, MessagesSquare, Newspaper, Orbit } from 'lucide-react';
 
-/** The four screens. On a wide window the feed and the document share one screen. */
-export type View = 'feed' | 'doc' | 'dashboard' | 'dialog';
+/** The five screens. On a wide window the feed and the document share one screen. */
+export type View = 'feed' | 'doc' | 'orbits' | 'dashboard' | 'dialog';
 
 export const VIEW_PATHS: Record<View, string> = {
   doc: '/',
   feed: '/feed',
+  orbits: '/orbits',
   dashboard: '/dashboard',
   dialog: '/dialog',
 };
@@ -15,6 +16,7 @@ export const VIEW_PATHS: Record<View, string> = {
 export function viewFromPath(pathname: string): View {
   const p = pathname.replace(/\/+$/, '');
   if (p === '/feed') return 'feed';
+  if (p === '/orbits') return 'orbits';
   if (p === '/dashboard') return 'dashboard';
   if (p === '/dialog') return 'dialog';
   return 'doc';
@@ -73,6 +75,9 @@ export function AppNav({ view, onNavigate, attention, unread, live }: AppNavProp
       </NavItem>
       <NavItem className="flex md:hidden" view="doc" active={view === 'doc'} label="Документ" onNavigate={onNavigate}>
         <BookOpenText className="h-5 w-5" aria-hidden="true" />
+      </NavItem>
+      <NavItem className="flex" view="orbits" active={view === 'orbits'} label="Дела" onNavigate={onNavigate}>
+        <Orbit className="h-5 w-5" aria-hidden="true" />
       </NavItem>
       <NavItem className="flex" view="dashboard" active={view === 'dashboard'} label="Дашборд" onNavigate={onNavigate}>
         <LayoutDashboard className="h-5 w-5" aria-hidden="true" />

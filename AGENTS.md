@@ -16,7 +16,8 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
 - Core loop: **voice/file capture → durable note + attachments → analysis →
   literal recall with citations.** Removed for good (do not re-add without a
   new decision): Projects, multi-agent personas, Chat, generated Wiki,
-  `MemoryItem`, `OpenLoop`, embeddings/vector index. Search is a rebuild-free
+  `MemoryItem`, `OpenLoop` (one exception: `**[D12]**` markers, see
+  Secretary), embeddings/vector index. Search is a rebuild-free
   linear scan. Knowledge base = strong replaceable model as secretary over
   sidecars plus a reviewable Markdown projection; no Fact/entity layer, graph,
   FTS or merge engine without new measured evidence. Exception: a P/O people
@@ -287,6 +288,15 @@ bookkeeping.
   is read only by `SecretaryReviewQueue` and its web port `parseQuestions`
   (keep both in step). A tapped option is the same «По Q… — …» answer note,
   never a queue edit or a model call.
+- Open matters are `**[D12]**` markers on document paragraphs (user's decision
+  2026-11-25; the one exception to "no `OpenLoop`"). The secretary opens one
+  with a `**[D]**` placeholder in its edit text and closes one in
+  `closed_items` with a source; Wimm numbers, removes and lists markers
+  (`SecretaryOpenItems`) and keeps closed numbers under «Закрытые дела» in
+  `secretary/review_queue.md`. Code never decides that a paragraph is a matter,
+  never closes one by text, date or age, and never extracts deadlines. A marker
+  is not a text change: `StudioInbox.comparable`, web `comparable` and
+  `DocumentFeedLogic.readingMarkdown` strip it; keep them in step.
 - The library disk cache (`SecretaryRecallCache/`) is keyed by
   `LibraryRecallSource.cacheBuilderVersion`, not by the executable: raise it
   with any change that builds an unchanged note file into different content

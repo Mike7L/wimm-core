@@ -76,6 +76,23 @@ final class SecretaryPacketFormatTests: XCTestCase {
         XCTAssertTrue(text.contains("~ ранее:\nСовсем другой ранний текст"), "a fallback copy with its own words stays")
     }
 
+    func testOpenItemMarkersSurviveTheTextFormat() throws {
+        let packet: [String: Any] = [
+            "as_of": "2026-11-25T10:00:00+01:00",
+            "outline": [["id": "b0", "title": "# Личный документ"]],
+            "document_blocks": [["id": "b4", "text": "13 ноября написал в ведомство; ответа нет [S41] **[D12]**\n\n"],
+                                ["id": "b5", "text": "Вернуть залог [S8] **[D3]** **[Q58]**\n\n"]],
+            "sources": [["source": "S57", "previous": [:],
+                         "full_text": "date: 2026-11-25T09:00:00+01:00 (captured)\nkind: text\n\n--- primary document ---\nПо D12 — сделано, ответ пришёл **[D12]**.\n[[Wimm_2026-11-25_09-00-00_ABCDEF12]]\n"]],
+        ]
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: packet), as: UTF8.self)
+        let text = try SecretaryPacketFormat.text.wire(json)
+        XCTAssertTrue(text.contains("§b4 13 ноября написал в ведомство; ответа нет [S41] **[D12]**"), text)
+        XCTAssertTrue(text.contains("§b5 Вернуть залог [S8] **[D3]** **[Q58]**"))
+        XCTAssertTrue(text.contains("По D12 — сделано, ответ пришёл **[D12]**."), "a marker is not a [[Wimm_…]] link")
+        XCTAssertFalse(text.contains("[[Wimm_"))
+    }
+
     func testContinuationRendersOnlyTheAddition() throws {
         let added: [String: Any] = ["continuation": "Host reply.", "host_note": "Sections b7 supplied.",
                                     "document_blocks": [["id": "b8", "text": "Текст раздела.\n\n"]],
