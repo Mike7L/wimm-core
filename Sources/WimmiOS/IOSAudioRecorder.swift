@@ -174,11 +174,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                     return recorder
                 },
                 start: { $0.record() },
-                cleanup: {
-                    if !$0.isRecording, $0.currentTime == 0 {
-                        $0.deleteRecording()
-                    }
-                },
+                cleanup: { self.retire($0, deletingIfEmpty: true) },
                 onRetry: { attempt in
                     if attempt == 1 {
                         log("[IOSRecording] record() refused, retrying for up to 3.0s input=\(RecordingAudioSession.currentInputDescription())")
@@ -287,9 +283,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     /// audio, so it is not an original) and leave no state that a caller could
     /// mistake for a running note, including the previous note's live text.
     private func abandonFailedStart() {
-        if let recorder = audioRecorder, !recorder.isRecording, recorder.currentTime == 0 {
-            recorder.deleteRecording()
-        }
+        if let recorder = audioRecorder { retire(recorder, deletingIfEmpty: true) }
         audioRecorder = nil
         recordingURL = nil
         transcribedText = ""
@@ -334,7 +328,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         voiceProcessingActive = false
         heartRate?.noteStopped()
         
-        audioRecorder?.stop()
+        if let recorder = audioRecorder { retire(recorder) }
         isRecording = false
         isPaused = false
         canSwitchMicrophone = false
@@ -546,27 +540,62 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         transcriptionProgress = 1.0
     }
     
-    // MARK: - AVAudioRecorderDelegate
-    
-    nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-        Task { @MainActor in
-            if !flag {
-                print("Recording failed")
-                self.heartRate?.noteStopped()
-                self.isRecording = false
-                self.audioRecorder = nil
-                self.recordingURL = nil
-            }
+    // MARK: - Recorder release
+
+    /// Recorders this class let go of, kept alive for `retireDelay`.
+    private var retiredRecorders: [AVAudioRecorder] = []
+    nonisolated static let retireDelay: TimeInterval = 2
+
+    /// Every recorder this class drops goes through here. An AVAudioRecorder
+    /// freed while its audio queue still delivers input crashes in
+    /// `AudioRecorderAQInputCallback` (iPhone 25.11, iOS 27.2.1: the queue's
+    /// `Destroy` on one thread, a buffer callback on another, seconds after
+    /// launch). So it is stopped first, its delegate detached (a late
+    /// callback must not end the recording that replaced it), and it is
+    /// released only after the callbacks already queued have landed.
+    private func retire(_ recorder: AVAudioRecorder, deletingIfEmpty: Bool = false) {
+        let neverRecorded = !recorder.isRecording && recorder.currentTime == 0
+        recorder.delegate = nil
+        recorder.stop()
+        if deletingIfEmpty, neverRecorded { recorder.deleteRecording() }
+        retiredRecorders.append(recorder)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.retireDelay * 1_000_000_000))
+            self?.retiredRecorders.removeAll { $0 === recorder }
         }
     }
-    
-    nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
+
+    /// The running recorder ended on its own. A callback from any other
+    /// recorder (a refused start attempt, a stopped note) is ignored: it once
+    /// dropped the live recorder without a stop.
+    private func runningRecorderFailed(_ id: ObjectIdentifier, reason: String) {
+        guard let recorder = audioRecorder, ObjectIdentifier(recorder) == id else {
+            log("[IOSRecording] \(reason) from a recorder that is no longer running: ignored")
+            return
+        }
+        log("[IOSRecording] \(reason)")
+        heartRate?.noteStopped()
+        retire(recorder)
+        isRecording = false
+        audioRecorder = nil
+        recordingURL = nil
+    }
+
+    // MARK: - AVAudioRecorderDelegate
+
+    nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        guard !flag else { return }
+        let id = ObjectIdentifier(recorder)
         Task { @MainActor in
-            print("Recording error: \(error?.localizedDescription ?? "unknown")")
-            self.heartRate?.noteStopped()
-            self.isRecording = false
-            self.audioRecorder = nil
-            self.recordingURL = nil
+            self.runningRecorderFailed(id, reason: "recording finished unsuccessfully")
+        }
+    }
+
+    nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
+        let id = ObjectIdentifier(recorder)
+        let message = error?.localizedDescription ?? "unknown"
+        Task { @MainActor in
+            self.runningRecorderFailed(id, reason: "encode error: \(message)")
         }
     }
 }
