@@ -69,6 +69,31 @@ final class RecordingListLoadingTests: XCTestCase {
         XCTAssertFalse(state.isLoading)
     }
 
+    /// Heat 2026-11-26: a cold launch built a row (one sidecar read) for every
+    /// note of the library. Only the newest page is built; scrolling adds a
+    /// page, a search loads the rest.
+    func testListBuildsOnlyTheNewestPageUntilAskedForMore() async throws {
+        let total = AppState.listPageSize * 2 + 5
+        for index in 0..<total { _ = try writeNote(String(format: "note-%04d", index)) }
+        let state = AppState(startServices: false)
+        await state.loadRecordings()
+        XCTAssertEqual(state.recordings.count, AppState.listPageSize)
+        XCTAssertEqual(state.listItemBuilds, AppState.listPageSize)
+        XCTAssertEqual(state.allRecordingURLs.count, total, "the folder is listed whole, without sidecar reads")
+        XCTAssertTrue(state.hasMoreRecordings)
+
+        await state.showMoreRecordings()
+        XCTAssertEqual(state.recordings.count, AppState.listPageSize * 2)
+        XCTAssertEqual(state.listItemBuilds, AppState.listPageSize * 2, "rows already built are reused")
+        XCTAssertTrue(state.hasMoreRecordings)
+
+        await state.showAllRecordings()
+        XCTAssertEqual(state.recordings.count, total)
+        XCTAssertFalse(state.hasMoreRecordings)
+        await state.showMoreRecordings()
+        XCTAssertEqual(state.recordings.count, total)
+    }
+
     /// Battery drain 2026-11-12: every note listed the whole folder again, O(N²)
     /// over the library on each launch and return to the foreground.
     func testListLoadListsTheFolderOncePerLoadNotPerNote() async throws {

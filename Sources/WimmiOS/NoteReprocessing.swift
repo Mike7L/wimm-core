@@ -139,8 +139,9 @@ extension AppState {
     /// Notes worth an `.auto` job, newest first, without the ones already queued.
     func unprocessedNotes() async -> [URL] {
         var result: [URL] = []
-        for recording in recordings where !processingQueue.isActive(recording.fileURL) {
-            if await needsTranscription(for: recording.fileURL) { result.append(recording.fileURL) }
+        // The whole folder, not only the rows the list has built so far.
+        for url in allRecordingURLs where !processingQueue.isActive(url) {
+            if await needsTranscription(for: url) { result.append(url) }
         }
         return result
     }

@@ -16,11 +16,18 @@ import WimmDomain
 /// variant and uses the timings only when that read gives exactly the stored text. The split is
 /// written only while the stored transcript is still that text — never over a newer transcript.
 /// A note that cannot be split for its current text (a different re-read, too short, failed
-/// `maxFailedAttempts` times) gets a `speakerTurnsSkipped` marker keyed by the transcript's hash,
-/// so a rerun does not pay for it again; a new transcript makes it a candidate again.
+/// `maxFailedAttempts` times, interrupted `maxInterruptedAttempts` times) gets a
+/// `speakerTurnsSkipped` marker keyed by the transcript's hash, so a rerun does not pay for it
+/// again; a new transcript makes it a candidate again.
+///
+/// An interrupted split (iOS took the background time back, the app left the foreground) is
+/// counted apart from failures: each retry re-reads the whole original with Parakeet and runs the
+/// diarizer again, which on a multi-hour note is minutes of every core — repeated on every launch
+/// it heated the phone. A killed process still counts nothing (it cannot write).
 public enum SpeakerTurnsBackfill {
     public static let skipKey = "speakerTurnsSkipped"
     public static let maxFailedAttempts = 3
+    public static let maxInterruptedAttempts = 3
 
     public struct Candidate: Sendable, Equatable {
         /// The original audio the sidecar belongs to — Parakeet never reads the `_micro`.
@@ -41,6 +48,8 @@ public enum SpeakerTurnsBackfill {
         case textMismatch
         case tooShort
         case failed(String)
+        /// Cancelled before it finished (background time ran out); counted, retried later.
+        case interrupted
     }
 
     public typealias Transcribe = @Sendable (_ audio: URL, _ model: String, _ language: String) async throws -> ParakeetTranscript
@@ -75,9 +84,11 @@ public enum SpeakerTurnsBackfill {
         let audioSeconds = (t["audioDurationSec"] as? NSNumber)?.doubleValue
         if let audioSeconds, audioSeconds < LocalSpeakerDiarizer.minimumAudioSeconds { return nil }
         if let skip = t[skipKey] as? [String: Any], (skip["transcriptSHA256"] as? String) == sha256(text) {
-            let failedOnly = (skip["reason"] as? String) == "failed"
-            let attempts = (skip["attempts"] as? NSNumber)?.intValue ?? maxFailedAttempts
-            if !failedOnly || attempts >= maxFailedAttempts { return nil }
+            let reason = skip["reason"] as? String
+            guard reason == "failed" || reason == interruptedReason else { return nil }
+            let attempts = (skip["attempts"] as? NSNumber)?.intValue ?? (reason == "failed" ? maxFailedAttempts : 0)
+            let interrupted = (skip["interrupted"] as? NSNumber)?.intValue ?? 0
+            if attempts >= maxFailedAttempts || interrupted >= maxInterruptedAttempts { return nil }
         }
         let variant = (t["model"] as? String).flatMap { $0.isEmpty ? nil : $0.lowercased() } ?? "ultra"
         let model = ParakeetModel.isParakeet(variant) ? variant : ParakeetModel.prefix + variant
@@ -107,7 +118,7 @@ public enum SpeakerTurnsBackfill {
             }
         } catch {
             if apply { markFailedAttempt(file, transcript: candidate.transcript, error: error) }
-            return .failed(error.localizedDescription)
+            return isInterruption(error) ? .interrupted : .failed(error.localizedDescription)
         }
         guard let matched else {
             if apply { markSkipped(file, transcript: candidate.transcript, reason: "text-mismatch") }
@@ -123,7 +134,7 @@ public enum SpeakerTurnsBackfill {
             record = try await diarize(file, matched.timedWords)
         } catch {
             if apply { markFailedAttempt(file, transcript: candidate.transcript, error: error) }
-            return .failed(error.localizedDescription)
+            return isInterruption(error) ? .interrupted : .failed(error.localizedDescription)
         }
         guard apply else { return .wouldStore(speakers: record.speakers) }
         return store(record, for: file, ifTranscriptIs: candidate.transcript)
@@ -147,19 +158,32 @@ public enum SpeakerTurnsBackfill {
         return stored
     }
 
-    /// Counts a failed split of the current transcript; after `maxFailedAttempts` the backfill
-    /// stops trying until the transcript changes. A killed process counts nothing.
+    static let interruptedReason = "interrupted"
+
+    /// A cancelled split: the error itself, or any error thrown once the task was cancelled
+    /// (a model cut off mid-prediction reports its own error).
+    static func isInterruption(_ error: Error) -> Bool {
+        error is CancellationError || Task.isCancelled
+    }
+
+    /// Counts a failed or interrupted split of the current transcript; after `maxFailedAttempts`
+    /// failures or `maxInterruptedAttempts` interruptions the backfill stops trying until the
+    /// transcript changes. A killed process counts nothing.
     public static func markFailedAttempt(_ file: URL, transcript text: String, error: Error) {
-        guard !(error is CancellationError) else { return }
+        let interruption = isInterruption(error)
         let hash = sha256(normalized(text) ?? "")
         FileStore.mutateTranscription(for: file) { transcription in
             guard normalized(transcription["transcript"] as? String) == normalized(text),
                   transcription[SpeakerTurnsRecord.sidecarKey] == nil else { return false }
             let previous = transcription[skipKey] as? [String: Any]
-            let attempts = (previous?["transcriptSHA256"] as? String) == hash
-                ? ((previous?["attempts"] as? NSNumber)?.intValue ?? 0) + 1 : 1
-            transcription[skipKey] = marker(hash: hash, reason: "failed", attempts: attempts,
-                                            error: error.localizedDescription)
+            let same = (previous?["transcriptSHA256"] as? String) == hash
+            var attempts = same ? ((previous?["attempts"] as? NSNumber)?.intValue ?? 0) : 0
+            var interrupted = same ? ((previous?["interrupted"] as? NSNumber)?.intValue ?? 0) : 0
+            if interruption { interrupted += 1 } else { attempts += 1 }
+            var value = marker(hash: hash, reason: attempts > 0 ? "failed" : interruptedReason,
+                               attempts: attempts, error: interruption ? nil : error.localizedDescription)
+            if interrupted > 0 { value["interrupted"] = interrupted }
+            transcription[skipKey] = value
             return true
         }
     }
@@ -243,14 +267,21 @@ extension SpeakerTurnsBackfill {
     }
 
     /// Splits every candidate in the library, one at a time. Returns how many were stored.
+    /// Stops after an interrupted split (the time is gone; the next candidate would be cut off
+    /// too) and before each candidate for which `mayContinue` says no (the iPhone: hot or in
+    /// Low Power Mode).
     @discardableResult
-    public static func runPending(languages: [String]) async -> Int {
+    public static func runPending(languages: [String], mayContinue: @Sendable () -> Bool = { true }) async -> Int {
         let pending = candidates()
         guard !pending.isEmpty else { return 0 }
         log("[Diarization] backfill: \(pending.count) note(s) without a speaker split")
         var stored = 0
         for candidate in pending {
             if Task.isCancelled { break }
+            guard mayContinue() else {
+                log("[Diarization] backfill paused: device is hot or in Low Power Mode")
+                break
+            }
             let box = OutcomeBox()
             await withBackgroundTime("Wimm speaker split") {
                 box.value = await run(candidate, languages: languages, apply: true,
@@ -259,6 +290,7 @@ extension SpeakerTurnsBackfill {
             guard let outcome = box.value else { continue }
             if case .stored = outcome { stored += 1 }
             log("[Diarization] backfill \(candidate.audio.lastPathComponent) → \(outcome)")
+            if case .interrupted = outcome { break }
         }
         log("[Diarization] backfill done: stored=\(stored) of \(pending.count)")
         return stored

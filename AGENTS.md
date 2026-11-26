@@ -118,7 +118,9 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   library on 2026-11-21 and the `attachments` read paths were removed the
   same day (user's decision, before checking the iPhone's copies). Only the
   split migration reads the key: `notes split-attachments`, the iPhone app at
-  launch (until no sidecar lists anything) and sync install, which splits a
+  launch (until no sidecar lists anything; after a launch run that changed
+  nothing, again only with a new build or after 7 days: `LaunchSplitGate`)
+  and sync install, which splits a
   sidecar that another device still sends with `attachments`
   (`AttachmentSplitMigration.splitSyncedParent`, and
   `splitParentOfSyncedChild` when the split-off note arrives later). An entry
@@ -215,7 +217,9 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   reads the ORIGINAL, never `_micro`. Don't swap in FluidAudio's
   `SlidingWindowAsrManager` for live text. Speaker split runs detached after
   the job and writes only if the transcript is unchanged; catch-up is
-  `SpeakerTurnsBackfill`.
+  `SpeakerTurnsBackfill` (an interrupted split counts too, at most
+  `maxInterruptedAttempts`; on the iPhone never while warm or in Low Power
+  Mode).
 - Glossary `2026-07-28.ab-v3` is spelling evidence for NoteCard extraction,
   stamped only on model-generated cards; the secretary cannot edit it.
 - Apple Foundation Models refuse Russian; don't plan on-device analysis there.

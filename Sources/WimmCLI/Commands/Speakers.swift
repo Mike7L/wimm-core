@@ -261,6 +261,7 @@ struct Speakers: AsyncParsableCommand {
             case .textMismatch: label = "skipped: re-read differs from the stored transcript"
             case .tooShort: label = "skipped: too short"
             case .failed(let error): label = "failed: \(error)"
+            case .interrupted: label = "interrupted"
             }
             counts[String(label.prefix(while: { $0 != ":" && $0 != " " })), default: 0] += 1
             print(String(format: "%@  %@  (%.1fs)", candidate.audio.lastPathComponent, label, Date().timeIntervalSince(started)))

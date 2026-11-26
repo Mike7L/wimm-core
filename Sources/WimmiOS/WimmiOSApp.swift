@@ -106,6 +106,16 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// Bumped on every change to `recordings`, including in-place row
     /// updates, so the list's search index knows when to refold.
     private(set) var recordingsRevision: UInt64 = 0
+    /// The list builds rows (one sidecar read each) only for the newest
+    /// `recordingsLimit` notes; scrolling to the end raises it by a page,
+    /// a search or filter lifts it (`showAllRecordings`). A cold launch used
+    /// to read every sidecar of a ~10k-note library before it settled.
+    static let listPageSize = 300
+    private var recordingsLimit = AppState.listPageSize
+    /// More notes are in the folder than the list has rows for.
+    @Published private(set) var hasMoreRecordings = false
+    /// Every note file, newest first, from the last list load (no sidecar read).
+    private(set) var allRecordingURLs: [URL] = []
     @Published var isRecording = false
     @Published var isLoading = true
     @Published var recoveryMessage: String?
@@ -230,19 +240,32 @@ class AppState: ObservableObject, ProcessingPerformer {
     
     /// One directory listing when there is nothing to do; otherwise the same
     /// split as `wimm-cli notes split-attachments`, with its backup folder.
+    ///
+    /// A run that changed nothing is not repeated on every launch: it read every
+    /// sidecar (10–20 s of two cores while the phone's leftover `missing`
+    /// entries keep it unsettled). Whatever could change its answer arrives
+    /// through sync, whose install splits it (`AttachmentSplitMigration.splitSyncedParent`,
+    /// `AttachFileSplit` for bundled `.attachment` files), so the launch run
+    /// comes back only with a new build or after `LaunchSplitGate.maxAge`.
     private static func splitOldAttachFiles() async {
         await Task.detached(priority: .utility) {
+            let gate = LaunchSplitGate(defaults: .standard, build: LaunchSplitGate.currentBuild)
+            guard gate.isDue(now: Date()) else { return }
             let library = StoragePaths.baseDirectory()
-            splitSidecarAttachments(library: library)
-            guard AttachFileSplit.hasFiles(library: library) else { return }
-            let stamp = ISO8601.string(from: Date()).replacingOccurrences(of: ":", with: "-")
-            let backup = library.appendingPathComponent("repair-backups/split-attach-files-\(stamp)", isDirectory: true)
-            do {
-                let report = try AttachFileSplit.run(apply: true, backupDirectory: backup, library: library)
-                log("[AttachFileSplit] \(report.byAction), failed: \(report.failed)")
-            } catch {
-                log("[AttachFileSplit] failed: \(error.localizedDescription)")
+            var idle = splitSidecarAttachments(library: library)
+            if AttachFileSplit.hasFiles(library: library) {
+                let stamp = ISO8601.string(from: Date()).replacingOccurrences(of: ":", with: "-")
+                let backup = library.appendingPathComponent("repair-backups/split-attach-files-\(stamp)", isDirectory: true)
+                do {
+                    let report = try AttachFileSplit.run(apply: true, backupDirectory: backup, library: library)
+                    log("[AttachFileSplit] \(report.byAction), failed: \(report.failed)")
+                    idle = idle && LaunchSplitGate.changedNothing(report)
+                } catch {
+                    log("[AttachFileSplit] failed: \(error.localizedDescription)")
+                    idle = false
+                }
             }
+            gate.record(idle: idle, now: Date())
         }.value
     }
 
@@ -251,8 +274,9 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// as `wimm-cli notes split-attachments`; entries whose note already exists
     /// just go. Repeats each launch until no sidecar lists an attachment.
     private nonisolated static let sidecarSplitSettledKey = "attachmentSplitSettled"
-    private nonisolated static func splitSidecarAttachments(library: URL) {
-        guard !UserDefaults.standard.bool(forKey: sidecarSplitSettledKey) else { return }
+    /// True when the run changed nothing (or there was nothing left to run).
+    private nonisolated static func splitSidecarAttachments(library: URL) -> Bool {
+        guard !UserDefaults.standard.bool(forKey: sidecarSplitSettledKey) else { return true }
         let stamp = ISO8601.string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let backup = library.appendingPathComponent("repair-backups/split-attachments-\(stamp)", isDirectory: true)
         do {
@@ -264,8 +288,10 @@ class AppState: ObservableObject, ProcessingPerformer {
             if totals.parentsWithAttachments == 0 {
                 UserDefaults.standard.set(true, forKey: sidecarSplitSettledKey)
             }
+            return totals.parentsToChange == 0 && totals.parentsFailed == 0
         } catch {
             log("[AttachmentSplit] failed: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -588,16 +614,20 @@ class AppState: ObservableObject, ProcessingPerformer {
         
         var items: [Recording] = []
         var seen = Set<String>()
+        var unique: [URL] = []
+        unique.reserveCapacity(urls.count)
+        for url in urls where seen.insert(url.lastPathComponent).inserted { unique.append(url) }
+        allRecordingURLs = unique
+        let shown = unique.prefix(recordingsLimit)
         // Partial publishes at 50, 100, 200, 400… rows: the first screen shows
         // at once, and the whole load re-sorts and re-diffs the list O(log N)
         // times instead of every 50 notes (O(N²) on a ~10k-note library).
         var nextPartialPublish = 50
         var freshCache: [URL: (stamp: ListItemStamp, item: Recording)] = [:]
-        freshCache.reserveCapacity(urls.count)
-        for url in urls {
-             // The list keys rows by file name; a second copy would be a
-             // duplicate identity, which a SwiftUI List cannot diff.
-             guard seen.insert(url.lastPathComponent).inserted else { continue }
+        freshCache.reserveCapacity(shown.count)
+        // The list keys rows by file name; a second copy would be a
+        // duplicate identity, which a SwiftUI List cannot diff (`unique`).
+        for url in shown {
              let stamp = ListItemStamp.of(url)
              let rec: Recording
              if let cached = listItemCache[url], cached.stamp == stamp {
@@ -619,8 +649,26 @@ class AppState: ObservableObject, ProcessingPerformer {
              }
         }
         applyLoadedRecordings(items, startedAt: publicationGeneration, complete: true)
+        hasMoreRecordings = unique.count > shown.count
         // Only notes still in the folder stay cached.
         listItemCache = freshCache
+    }
+
+    /// The next page of older notes (the list scrolled to its end).
+    func showMoreRecordings() async {
+        guard hasMoreRecordings, !pageLoadInFlight else { return }
+        pageLoadInFlight = true
+        defer { pageLoadInFlight = false }
+        recordingsLimit = max(recordingsLimit, recordings.count) + Self.listPageSize
+        await loadRecordings()
+    }
+    private var pageLoadInFlight = false
+
+    /// Every note: a search or filter must see the whole library.
+    func showAllRecordings() async {
+        guard hasMoreRecordings else { return }
+        recordingsLimit = .max
+        await loadRecordings()
     }
 
     /// List rendering never opens audio assets. A damaged/unfinished container

@@ -224,6 +224,12 @@
                 try? await Task.sleep(for: .milliseconds(150))
                 if Task.isCancelled { return }
             }
+            if !key.query.isEmpty || key.filter != .all, appState.hasMoreRecordings {
+                // Search and filters see the whole library; the load bumps the
+                // revision, which runs this refresh again with every note.
+                await appState.showAllRecordings()
+                if Task.isCancelled { return }
+            }
             let recordings = appState.recordings
             guard let result = await searchIndex.groups(recordings: recordings, key: key),
                   !Task.isCancelled else { return }
@@ -273,6 +279,13 @@
                     } header: {
                         sectionHeader(dayLabel(group.id))
                     }
+                }
+                if appState.hasMoreRecordings && !isFiltered && !groups.isEmpty {
+                    // The end of the built rows: the next page loads as it scrolls into view.
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                        .listRowBackground(Color.clear)
+                        .selectionDisabled()
+                        .onAppear { Task { await appState.showMoreRecordings() } }
                 }
             }
             .listStyle(.insetGrouped)

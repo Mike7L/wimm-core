@@ -48,14 +48,22 @@ enum SpeakerSplitCatchUp {
     static func runOnceIfNeeded() {
         guard !started,
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
-              ParakeetModel.isParakeet(Config.transcribeModel) else { return }
+              ParakeetModel.isParakeet(Config.transcribeModel),
+              deviceIsCool() else { return }
         started = true
         let language = UserDefaults.standard.string(forKey: DefaultsKey.transcriptionLanguage) ?? "Auto"
         Task.detached(priority: .utility) {
             // Out of the launch: sync, the share inbox and the queue go first.
             try? await Task.sleep(nanoseconds: 15 * 1_000_000_000)
-            await SpeakerTurnsBackfill.runPending(languages: [language])
+            await SpeakerTurnsBackfill.runPending(languages: [language], mayContinue: deviceIsCool)
         }
+    }
+
+    /// The catch-up re-reads whole recordings with two models: never on a warm phone or in
+    /// Low Power Mode. A launch that skips it leaves `started` unset, so a later activation tries.
+    nonisolated static func deviceIsCool() -> Bool {
+        let info = ProcessInfo.processInfo
+        return !info.isLowPowerModeEnabled && info.thermalState == .nominal
     }
 }
 #endif

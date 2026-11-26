@@ -122,16 +122,9 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         XCTAssertNil(transcription(file)[SpeakerTurnsBackfill.skipKey], "a new run clears the marker")
     }
 
-    func testFailedSplitIsRetriedAFewTimesButACancelledOneAlways() async throws {
+    func testFailedSplitIsRetriedAFewTimes() async throws {
         let file = try parakeetNote()
         struct Boom: Error {}
-        for _ in 0..<3 {
-            _ = await SpeakerTurnsBackfill.run(
-                try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: true,
-                transcribe: reads(text), diarize: { _, _ in throw CancellationError() })
-        }
-        XCTAssertNotNil(SpeakerTurnsBackfill.candidate(for: file), "a killed split counts nothing")
-
         for attempt in 1...SpeakerTurnsBackfill.maxFailedAttempts {
             let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file), "attempt \(attempt)")
             let outcome = await SpeakerTurnsBackfill.run(
@@ -139,6 +132,46 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
             guard case .failed = outcome else { return XCTFail("expected failure, got \(outcome)") }
         }
         XCTAssertNil(SpeakerTurnsBackfill.candidate(for: file))
+    }
+
+    /// Every retry re-reads the whole original and diarizes it again: an interrupted split
+    /// (background time gone) is counted too, or a long note heats the phone on every launch.
+    func testInterruptedSplitIsRetriedAFewTimesApartFromFailures() async throws {
+        let file = try parakeetNote()
+        struct Boom: Error {}
+        let failed = await SpeakerTurnsBackfill.run(
+            try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: true,
+            transcribe: reads(text), diarize: { _, _ in throw Boom() })
+        guard case .failed = failed else { return XCTFail("expected failure, got \(failed)") }
+
+        for attempt in 1...SpeakerTurnsBackfill.maxInterruptedAttempts {
+            let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file), "interruption \(attempt)")
+            let outcome = await SpeakerTurnsBackfill.run(
+                candidate, languages: ["ru"], apply: true,
+                transcribe: reads(text), diarize: { _, _ in throw CancellationError() })
+            XCTAssertEqual(outcome, .interrupted)
+        }
+        let marker = try XCTUnwrap(transcription(file)[SpeakerTurnsBackfill.skipKey] as? [String: Any])
+        XCTAssertEqual(marker["attempts"] as? Int, 1, "interruptions are not failures")
+        XCTAssertEqual(marker["interrupted"] as? Int, SpeakerTurnsBackfill.maxInterruptedAttempts)
+        XCTAssertNil(SpeakerTurnsBackfill.candidate(for: file))
+    }
+
+    func testAnErrorThrownAfterCancellationIsAnInterruption() async throws {
+        let file = try parakeetNote()
+        struct ModelCutOff: Error {}
+        let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file))
+        let transcribe = reads(text)
+        let task = Task {
+            await SpeakerTurnsBackfill.run(
+                candidate, languages: ["ru"], apply: true, transcribe: transcribe,
+                diarize: { _, _ in withUnsafeCurrentTask { $0?.cancel() }; throw ModelCutOff() })
+        }
+        let outcome = await task.value
+        XCTAssertEqual(outcome, .interrupted)
+        let marker = try XCTUnwrap(transcription(file)[SpeakerTurnsBackfill.skipKey] as? [String: Any])
+        XCTAssertEqual(marker["reason"] as? String, "interrupted")
+        XCTAssertNotNil(SpeakerTurnsBackfill.candidate(for: file), "one interruption is retried")
     }
 
     func testDryRunWritesNothing() async throws {
@@ -222,7 +255,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         XCTAssertEqual(holder.events.last, "end")
     }
 
-    func testSplitCutOffBeforeItRunsCountsNothingAndStaysACandidate() async throws {
+    func testSplitCutOffBeforeItRunsCountsAsInterruptionAndStaysACandidate() async throws {
         let file = try parakeetNote()
         let holder = Holder()
         holder.install(expireAtOnce: true)
@@ -235,7 +268,9 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
                                                transcribe: transcribe, diarize: { _, _ in record })
         }
         XCTAssertNil(transcription(file)[SpeakerTurnsRecord.sidecarKey])
-        XCTAssertNil(transcription(file)[SpeakerTurnsBackfill.skipKey], "a cut-off split is not a failure")
+        let marker = try XCTUnwrap(transcription(file)[SpeakerTurnsBackfill.skipKey] as? [String: Any])
+        XCTAssertEqual(marker["reason"] as? String, "interrupted", "a cut-off split is not a failure")
+        XCTAssertEqual(marker["interrupted"] as? Int, 1)
         XCTAssertNotNil(SpeakerTurnsBackfill.candidate(for: file))
     }
 
