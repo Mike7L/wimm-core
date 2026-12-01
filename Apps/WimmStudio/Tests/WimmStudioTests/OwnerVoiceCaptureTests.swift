@@ -318,3 +318,164 @@ private actor ScriptedOwnerScorer: OwnerVoiceScoring {
         )
     }
 }
+
+/// Wake standby: the microphone open in memory while nothing is recording.
+@MainActor
+final class WakeStandbyCaptureTests: XCTestCase {
+    private func waitUntil(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<200 {
+            if predicate() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("Timed out waiting for condition", file: file, line: line)
+    }
+
+    private func recordingFiles() -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(
+            at: FileStore.recordingsDirectory(), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        )) ?? []).filter { FileStore.isAudioFile($0) }
+    }
+
+    private func cleanRecordings() {
+        let dir = FileStore.recordingsDirectory()
+        for url in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func fastPolicy() -> OwnerVoiceGatePolicy {
+        var policy = OwnerVoiceGatePolicy()
+        policy.minWindowSeconds = 0.2
+        policy.shortUtteranceMinSeconds = 0.1
+        policy.maxWindowSeconds = 0.6
+        policy.recheckStrideSeconds = 0.2
+        policy.pauseResetSeconds = 0.2
+        policy.preRollSeconds = 1.0
+        return policy
+    }
+
+    private func makeCapture(mic: ScriptedMicrophone, live: CountingLiveASR, heard: ScriptedWakeReader) -> CaptureSession {
+        let capture = CaptureSession(
+            sourceFactory: { mic }, liveFactory: { live },
+            wakeGatePolicy: fastPolicy(), wakeReader: { _ in await heard.next() })
+        capture.allowsNoteCardAnalysis = false
+        return capture
+    }
+
+    private let heardName: @MainActor (String) -> Bool = { $0.contains("Алёна") }
+
+    func testOtherSpeechSavesNothingAndTheNameOpensOneNoteFromPreRoll() async throws {
+        cleanRecordings()
+        defer { cleanRecordings() }
+        let mic = ScriptedMicrophone()
+        let live = CountingLiveASR(text: "Алёна, который час")
+        let heard = ScriptedWakeReader(["просто разговор", "Алёна, который"])
+        let capture = makeCapture(mic: mic, live: live, heard: heard)
+        var saved: [URL] = [], closing = 0
+        capture.onNoteSaved = { saved.append($0) }
+        capture.onWakeNoteClosing = { closing += 1 }
+        defer { capture.finishForTermination() }
+
+        capture.setWakeStandby(heardName)
+        await waitUntil { capture.isAwaitingWake }
+        XCTAssertEqual(capture.phase, .idle)
+        XCTAssertFalse(capture.isRecording)
+
+        mic.emit(seconds: 0.25, amplitude: 0.08)
+        for _ in 0..<200 {
+            if await heard.reads == 1 { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let firstReads = await heard.reads
+        XCTAssertEqual(firstReads, 1)
+        XCTAssertEqual(capture.phase, .idle)
+        XCTAssertNil(capture.recordingURL)
+        XCTAssertTrue(recordingFiles().isEmpty, "Speech without the name never reaches Recordings/")
+        let prepares = await live.prepareCount
+        XCTAssertEqual(prepares, 0, "No live ASR session in standby")
+
+        let revision = capture.actionRevision
+        mic.emit(seconds: 0.25, amplitude: 0.08)
+        await waitUntil { capture.phase == .recording }
+        let note = try XCTUnwrap(capture.recordingURL)
+        XCTAssertTrue(capture.openedByWake)
+        XCTAssertFalse(capture.isAwaitingWake)
+        XCTAssertNotEqual(capture.actionRevision, revision)
+        await waitUntil { capture.liveText == "Алёна, который час" }
+        let samples = await live.totalSamples
+        XCTAssertGreaterThan(samples, 0, "The pre-roll with the name reaches the note")
+
+        // The repeated wish never disturbs an open note.
+        capture.setWakeStandby(heardName)
+        XCTAssertEqual(capture.recordingURL, note)
+
+        // Silence or Send ends the one note; recording is off again, not rolled over.
+        await capture.send()
+        XCTAssertEqual(capture.phase, .idle)
+        XCTAssertEqual(closing, 1)
+        XCTAssertTrue(saved.contains(note))
+        XCTAssertEqual(recordingFiles().map(\.lastPathComponent), [note.lastPathComponent])
+
+        capture.setWakeStandby(heardName)
+        await waitUntil { capture.isAwaitingWake }
+        capture.setWakeStandby(nil)
+        XCTAssertFalse(capture.isAwaitingWake)
+        mic.emit(seconds: 0.25, amplitude: 0.08)
+        XCTAssertEqual(recordingFiles().count, 1)
+    }
+
+    func testCommandedRecordingReplacesStandbyAndIsAnOrdinaryRecording() async throws {
+        cleanRecordings()
+        defer { cleanRecordings() }
+        let mic = ScriptedMicrophone()
+        let live = CountingLiveASR(text: "Заметка")
+        let heard = ScriptedWakeReader(["Алёна"])
+        let capture = makeCapture(mic: mic, live: live, heard: heard)
+        defer { capture.finishForTermination() }
+
+        capture.setWakeStandby(heardName)
+        await waitUntil { capture.isAwaitingWake }
+        await capture.start()
+        XCTAssertEqual(capture.phase, .recording)
+        XCTAssertFalse(capture.isAwaitingWake)
+        XCTAssertFalse(capture.openedByWake)
+        let first = try XCTUnwrap(capture.recordingURL)
+        mic.emit(seconds: 0.25, amplitude: 0.08)
+        let reads = await heard.reads
+        XCTAssertEqual(reads, 0, "A recording is read by live ASR, not by the standby reader")
+
+        await capture.send()
+        XCTAssertEqual(capture.phase, .recording, "An ordinary recording still rolls over")
+        XCTAssertNotEqual(capture.recordingURL, first)
+        await capture.stop()
+        XCTAssertEqual(capture.phase, .idle)
+    }
+
+    func testWakeNoteEndsAtItsTimeLimit() async throws {
+        cleanRecordings()
+        defer { cleanRecordings() }
+        let mic = ScriptedMicrophone()
+        let live = CountingLiveASR(text: "Алёна")
+        let heard = ScriptedWakeReader(["Алёна"])
+        let capture = makeCapture(mic: mic, live: live, heard: heard)
+        capture.wakeNoteLimit = .milliseconds(150)
+        defer { capture.finishForTermination() }
+
+        capture.setWakeStandby(heardName)
+        await waitUntil { capture.isAwaitingWake }
+        mic.emit(seconds: 0.25, amplitude: 0.08)
+        await waitUntil { capture.phase == .recording }
+        await waitUntil { capture.phase == .idle }
+        XCTAssertEqual(recordingFiles().count, 1)
+    }
+}
+
+private actor ScriptedWakeReader {
+    private var texts: [String]
+    private(set) var reads = 0
+    init(_ texts: [String]) { self.texts = texts }
+    func next() -> String {
+        reads += 1
+        return texts.isEmpty ? "" : texts.removeFirst()
+    }
+}

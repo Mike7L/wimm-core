@@ -14,6 +14,10 @@ protocol VikCapturing: AnyObject {
     var actionRevision: UInt64 { get }
     var liveText: String { get }
     var quietAfterSpeech: (seconds: Double, revision: UInt64)? { get }
+    /// The current note was opened by the name while recording was off.
+    var openedByWake: Bool { get }
+    /// Nil closes the standby microphone; safe to repeat.
+    func setWakeStandby(_ matcher: (@MainActor (String) -> Bool)?)
     func start(ifUnchangedSince revision: UInt64) async
     func send() async
     @discardableResult
@@ -64,6 +68,28 @@ final class VikAssistant {
         }
     }
     static let keepMicOpenKey = "WimmStudio.vikKeepMicOpen"
+
+    /// The name is heard with recording off too: the microphone stays open in memory
+    /// (`CaptureSession.setWakeStandby`), nothing is saved until «Алёна» opens a note.
+    /// Off by default: it keeps the microphone on whenever Studio runs.
+    var listensWithoutRecording = false {
+        didSet {
+            guard listensWithoutRecording != oldValue else { return }
+            preferences?.set(listensWithoutRecording, forKey: Self.listensWithoutRecordingKey)
+            updateWakeStandby()
+        }
+    }
+    static let listensWithoutRecordingKey = "WimmStudio.vikListensWithoutRecording"
+
+    /// Without headphones the standby would hear her own reply, so it is closed while she answers.
+    private var wantsWakeStandby: Bool {
+        enabled && listensWithoutRecording && !isPrivate() && (keepMicOpen || !isResponding)
+    }
+
+    private func updateWakeStandby() {
+        guard wantsWakeStandby else { capture.setWakeStandby(nil); return }
+        capture.setWakeStandby { text in VikRequest.extract(from: text) != nil }
+    }
     /// Quiet after a spoken question that sends it to Vik; 0 leaves only the
     /// ordinary note split. Read from the microphone level, not from live-text stability.
     static let pauseKey = "WimmStudio.vikPauseSeconds"
@@ -94,7 +120,9 @@ final class VikAssistant {
     var isResponding: Bool { phase == .finishing || phase == .thinking || phase == .speaking }
     var status: String {
         switch phase {
-        case .idle: return !request.isEmpty && answer.isEmpty ? "Запрос остановлен" : "Скажи «Алёна»"
+        case .idle:
+            if !request.isEmpty && answer.isEmpty { return "Запрос остановлен" }
+            return wantsWakeStandby && !capture.isRecording ? "Скажи «Алёна» — слышу и без записи" : "Скажи «Алёна»"
         case .listening: return request.isEmpty ? "Алёна слушает…" : "Алёна слушает: \(request)"
         case .finishing: return "\(micNote)завершаю live-текст…"
         case .thinking: return "\(micNote)Алёна думает…"
@@ -215,6 +243,7 @@ final class VikAssistant {
         self.reassureAfter = reassureAfter
         self.enabled = preferences?.object(forKey: "WimmStudio.vikEnabled") as? Bool ?? true
         self.keepMicOpen = preferences?.bool(forKey: Self.keepMicOpenKey) ?? false
+        self.listensWithoutRecording = preferences?.bool(forKey: Self.listensWithoutRecordingKey) ?? false
         self.pauseSeconds = max(0, preferences?.object(forKey: Self.pauseKey) as? Double ?? Self.defaultPauseSeconds)
         self.codeTaskFolder = preferences?.string(forKey: VikCodeTask.folderKey) ?? ""
         self.stream = stream
@@ -311,6 +340,7 @@ final class VikAssistant {
 
     func shutdown() {
         monitor?.cancel(); monitor = nil
+        capture.setWakeStandby(nil)
         offerExpiry?.cancel(); offerExpiry = nil
         cancel(reason: "shutdown")
     }
@@ -318,6 +348,7 @@ final class VikAssistant {
     /// Only observes the draft and privacy. Submission uses CaptureSession's
     /// existing silence event; live-text stability is not an ASR completion signal.
     func tick() {
+        updateWakeStandby()
         guard enabled else { return }
         if !isPrivate(), phase == .idle { speakOfferIfQuiet() }
         if isPrivate() {
@@ -479,6 +510,18 @@ final class VikAssistant {
         }
     }
 
+    /// A note the name opened is closing by silence, Send or its time limit, not by a
+    /// command: a question in it is answered from its final text, like at Stop.
+    func wakeNoteClosing() {
+        guard !isResponding else { return }
+        if enabled, !isPrivate(), capture.isRecording, let file = capture.recordingURL, !handled.contains(file),
+           let query = VikRequest.extract(from: capture.liveText), !query.isEmpty {
+            waitForFinalText(file: file, query: query, resume: false)
+        } else if phase == .listening {
+            cancel(reason: "wake_note_closed")
+        }
+    }
+
     func sendNow(silenceRevision: UInt64? = nil) {
         tick()
         submit(silenceRevision: silenceRevision)
@@ -494,7 +537,8 @@ final class VikAssistant {
             Task { [capture] in await capture.send() }
             return
         }
-        waitForFinalText(file: file, query: request, resume: true)
+        // A note the name opened with recording off leaves it off after the reply.
+        waitForFinalText(file: file, query: request, resume: !capture.openedByWake)
         let token = serial, revision = leaseRevision
         turn = Task { [weak self] in
             guard let self, self.serial == token else { return }

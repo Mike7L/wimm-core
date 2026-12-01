@@ -90,7 +90,9 @@ public final class CaptureSession {
         ownerScorerFactory: @escaping () -> any OwnerVoiceScoring = { LiveOwnerVoiceScorer() },
         ownerAvailabilityProvider: @escaping () -> OwnerVoiceAvailability = { OwnerVoiceVerifier.availability() },
         ownerGatePolicy: OwnerVoiceGatePolicy = OwnerVoiceGatePolicy(),
-        silencePolicy: SilenceSplitPolicy? = nil
+        silencePolicy: SilenceSplitPolicy? = nil,
+        wakeGatePolicy: OwnerVoiceGatePolicy = CaptureSession.defaultWakeGatePolicy,
+        wakeReader: (@Sendable ([Float]) async throws -> String)? = nil
     ) {
         self.init(
             deviceSourceFactory: { _ in sourceFactory() },
@@ -100,6 +102,8 @@ public final class CaptureSession {
             ownerAvailabilityProvider: ownerAvailabilityProvider,
             ownerGatePolicy: ownerGatePolicy,
             silencePolicy: silencePolicy,
+            wakeGatePolicy: wakeGatePolicy,
+            wakeReader: wakeReader,
             availableInputsProvider: { [] },
             systemDefaultUIDProvider: { nil },
             preferences: nil,
@@ -115,6 +119,8 @@ public final class CaptureSession {
         ownerAvailabilityProvider: @escaping () -> OwnerVoiceAvailability = { OwnerVoiceVerifier.availability() },
         ownerGatePolicy: OwnerVoiceGatePolicy = OwnerVoiceGatePolicy(),
         silencePolicy: SilenceSplitPolicy? = nil,
+        wakeGatePolicy: OwnerVoiceGatePolicy = CaptureSession.defaultWakeGatePolicy,
+        wakeReader: (@Sendable ([Float]) async throws -> String)? = nil,
         availableInputsProvider: @escaping () -> [AudioInputOption] = { RecordingInputDeviceInspector.availableInputDevices() },
         systemDefaultUIDProvider: @escaping () -> String? = { RecordingInputDeviceInspector.systemDefaultInputUID() },
         preferences: UserDefaults? = nil,
@@ -127,6 +133,8 @@ public final class CaptureSession {
         self.ownerAvailabilityProvider = ownerAvailabilityProvider
         self.ownerGatePolicy = ownerGatePolicy
         self.silencePolicyOverride = silencePolicy
+        self.wakeGatePolicy = wakeGatePolicy
+        self.wakeReader = wakeReader
         self.availableInputsProvider = availableInputsProvider
         self.systemDefaultUIDProvider = systemDefaultUIDProvider
         self.preferences = preferences
@@ -200,6 +208,28 @@ public final class CaptureSession {
     }
     public var ownerVoiceAvailability: OwnerVoiceAvailability { ownerAvailabilityProvider() }
 
+    /// Nothing is recording, but the microphone is open in memory and waits for the
+    /// host's wake phrase (`setWakeStandby`). Nothing reaches `Recordings/` or live ASR.
+    public private(set) var isAwaitingWake = false
+    /// The current (or last) note was opened by the wake phrase, not by a capture
+    /// command: it is one note, and closing it turns recording off again.
+    public private(set) var openedByWake = false
+    /// A wake-opened note is about to close by silence, Send or its time limit
+    /// (not by Stop): the host's last moment to claim its final live text.
+    @ObservationIgnored public var onWakeNoteClosing: (@MainActor () -> Void)?
+    /// A wake-opened note nobody closes (a TV said the name) ends after this long.
+    @ObservationIgnored var wakeNoteLimit: Duration = .seconds(120)
+    /// After a failed standby start the next try waits this long.
+    @ObservationIgnored var wakeRetryDelay: Duration = .seconds(30)
+    /// Short phrases count: the name alone is under a second.
+    public static var defaultWakeGatePolicy: OwnerVoiceGatePolicy {
+        var policy = OwnerVoiceGatePolicy()
+        policy.minWindowSeconds = 1.0
+        policy.shortUtteranceMinSeconds = 0.4
+        policy.maxWindowSeconds = 3.0
+        return policy
+    }
+
     public var displayedInputDevice: AudioInputOption? {
         if phase == .recording || phase == .finishing {
             if let activeInputOption { return activeInputOption }
@@ -259,6 +289,15 @@ public final class CaptureSession {
     @ObservationIgnored private var gate: SilenceGate?
     @ObservationIgnored private var gateLoop: Task<Void, Never>?
     @ObservationIgnored private var ownerVoiceLoop: Task<Void, Never>?
+    @ObservationIgnored private let wakeGatePolicy: OwnerVoiceGatePolicy
+    @ObservationIgnored private let wakeReader: (@Sendable ([Float]) async throws -> String)?
+    @ObservationIgnored private var wakeMatcher: (@MainActor (String) -> Bool)?
+    @ObservationIgnored private var wake: WakeStandby?
+    @ObservationIgnored private var wakeOpening: Task<Void, Never>?
+    @ObservationIgnored private var wakeLoop: Task<Void, Never>?
+    @ObservationIgnored private var wakeLimit: Task<Void, Never>?
+    @ObservationIgnored private var wakeGeneration: UInt64 = 0
+    @ObservationIgnored private var wakeRetryAfter: ContinuousClock.Instant?
     @ObservationIgnored private var format: AVAudioFormat?
     @ObservationIgnored private var live: (any CaptureLiveTranscribing)?
     @ObservationIgnored private var store = SampleStore()
@@ -315,6 +354,7 @@ public final class CaptureSession {
             }
         }
         phase = .starting
+        openedByWake = false
         onRecordingStarting?()
         errorMessage = nil
         liveText = ""
@@ -322,6 +362,9 @@ public final class CaptureSession {
         store = SampleStore()
         var pendingURL: URL?
         do {
+            // A commanded recording starts clean: the standby's microphone and pre-roll are dropped.
+            await closeWake()
+            guard actionRevision == revision else { throw CaptureSessionError.superseded }
             try FileStore.ensureDirectoryExists()
             try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
             if waitForOwner {
@@ -338,7 +381,12 @@ public final class CaptureSession {
                 let identity = RecordingIdentity()
                 let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
                 pendingURL = url
-                identity.persist(for: url)
+                await Task.detached(priority: .userInitiated) {
+                    identity.persist(for: url)
+                }.value
+                guard actionRevision == revision else {
+                    throw CaptureSessionError.superseded
+                }
             }
             let first = makeSource()
             try await first.source.requestAccess()
@@ -528,6 +576,8 @@ public final class CaptureSession {
         guard phase == .recording else { return }
         let revision = actionRevision
         phase = .finishing
+        wakeLimit?.cancel()
+        wakeLimit = nil
         input?.close()
         input = nil
         stopSystemAudio()
@@ -579,6 +629,8 @@ public final class CaptureSession {
     public func finishForTermination() {
         actionRevision &+= 1
         onUserAction?(.stop)
+        wakeMatcher = nil
+        closeWakeNow()
         guard phase == .recording else { return }
         phase = .finishing
         closeAudio()
@@ -594,6 +646,10 @@ public final class CaptureSession {
     /// Never blocks the main actor: the engine starts on the input's own queue.
     private func startAudio(_ input: CaptureAudioInput) async throws -> AVAudioFormat {
         guard let gate else { throw CaptureSessionError.missingGate }
+        return try await openAudio(input, gate: gate)
+    }
+
+    private func openAudio(_ input: CaptureAudioInput, gate: SilenceGate) async throws -> AVAudioFormat {
         let meter = levelMeter
         let mixer = systemMixer
         return try await input.open(timeout: microphoneStartTimeout) { buffer in
@@ -630,6 +686,12 @@ public final class CaptureSession {
     }
 
     private func sendRecording() async {
+        if openedByWake, phase == .recording, !isSending, recordingURL != nil {
+            // Recording was off before the name: the note ends and it is off again.
+            onWakeNoteClosing?()
+            await stopRecording()
+            return
+        }
         guard phase == .recording, !isSending, let gate, let oldURL = recordingURL, let format else { return }
         isSending = true
         defer { isSending = false }
@@ -678,13 +740,21 @@ public final class CaptureSession {
 
         let identity = RecordingIdentity()
         let newURL = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
-        identity.persist(for: newURL)
         let newSink: AudioFileSink
         do {
-            newSink = try AudioFileSink(url: newURL, format: format)
+            newSink = try await Task.detached(priority: .userInitiated) {
+                identity.persist(for: newURL)
+                return try AudioFileSink(url: newURL, format: format)
+            }.value
         } catch {
             try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: newURL))
             errorMessage = error.localizedDescription
+            return
+        }
+        guard phase == .recording, self.gate === gate else {
+            await Self.finishSink(newSink)
+            try? FileManager.default.removeItem(at: newURL)
+            try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: newURL))
             return
         }
         // Swap first, then drain: speech after this point belongs to the new note.
@@ -788,6 +858,182 @@ public final class CaptureSession {
         log(String(format: "[Capture] opened note %@ from pre-roll (reason=%@, preRoll=%.1fs)",
                    url.lastPathComponent, reason, preRollSeconds))
         return true
+    }
+
+    // MARK: - Wake standby
+
+    private struct WakeStandby {
+        let input: CaptureAudioInput
+        let gate: SilenceGate
+        let format: AVAudioFormat
+        let store: SampleStore
+        let speech: (any SpeechDetecting)?
+        let route: String
+    }
+
+    /// What the standby microphone was opened for; a change means it listens to the wrong input.
+    private var wakeRoute: String {
+        let bound = AudioInputRouting.boundDeviceUID(
+            preference: inputPreference, available: availableInputDevices, systemDefaultUID: systemDefaultInputUID)
+        return bound ?? "default:\(systemDefaultInputUID ?? "")"
+    }
+
+    /// The host's wish, safe to repeat on a timer: with a matcher the microphone stays open
+    /// in memory whenever nothing is recording, and a heard phrase the matcher accepts opens
+    /// an ordinary note from the pre-roll. Nil closes the microphone. The audio heard in
+    /// standby is read on this Mac only and is kept nowhere unless the phrase opens a note.
+    public func setWakeStandby(_ matcher: (@MainActor (String) -> Bool)?) {
+        wakeMatcher = matcher
+        guard matcher != nil else { closeWakeNow(); return }
+        guard phase == .idle, wake == nil, wakeOpening == nil else { return }
+        if let wakeRetryAfter, ContinuousClock.now < wakeRetryAfter { return }
+        let generation = wakeGeneration
+        wakeOpening = Task { [weak self] in await self?.openWake(generation) }
+    }
+
+    private func openWake(_ generation: UInt64) async {
+        let candidate = makeSource()
+        let route = wakeRoute
+        let store = SampleStore()
+        let speech = speechFactory()
+        let gate = SilenceGate(policy: silencePolicyOverride ?? SilenceSplitPolicy.stored(), store: store,
+                               speech: speech, ownerGatePolicy: wakeGatePolicy)
+        gate.startWaitingForOwner()
+        var opened: AVAudioFormat?
+        var failure: Error?
+        do {
+            try await candidate.source.requestAccess()
+            if wakeGeneration == generation { opened = try await openAudio(candidate, gate: gate) }
+        } catch { failure = error }
+        guard wakeGeneration == generation else {
+            // Closed or superseded while the microphone was opening.
+            candidate.close(); _ = gate.finish()
+            return
+        }
+        wakeOpening = nil
+        guard let opened, wakeMatcher != nil, phase == .idle else {
+            candidate.close(); _ = gate.finish()
+            if let failure {
+                log("[Capture] wake standby did not start: \(Self.describe(failure))")
+                wakeRetryAfter = ContinuousClock.now + wakeRetryDelay
+            }
+            return
+        }
+        wakeRetryAfter = nil
+        let standby = WakeStandby(input: candidate, gate: gate, format: opened, store: store, speech: speech, route: route)
+        wake = standby
+        isAwaitingWake = true
+        log("[Capture] wake standby on")
+        startWakeLoop(standby)
+    }
+
+    /// Reads each voiced window on this Mac and asks the host's matcher. The text is not kept or logged.
+    private func startWakeLoop(_ standby: WakeStandby) {
+        let gate = standby.gate
+        let reader = self.reader
+        let read = wakeReader ?? { try await CaptureSession.read($0, with: reader) }
+        wakeLoop = Task { [weak self] in
+            var reportedFailure = false
+            for await request in gate.ownerChecks {
+                guard !Task.isCancelled else { return }
+                let text: String
+                do {
+                    text = try await read(request.samples16k)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    if !reportedFailure { log("[Capture] wake standby read failed: \(error.localizedDescription)") }
+                    reportedFailure = true
+                    continue
+                }
+                guard !Task.isCancelled, let self else { return }
+                guard self.wake?.gate === gate, gate.isWaitingForOwner(generation: request.generation),
+                      !text.isEmpty, self.wakeMatcher?(text) == true else { continue }
+                self.openNoteFromWake()
+                return
+            }
+        }
+    }
+
+    /// The wake phrase was heard: the standby microphone and its pre-roll become an
+    /// ordinary note without reopening the input, so the question is whole.
+    private func openNoteFromWake() {
+        guard phase == .idle, let standby = wake, standby.gate.isWaitingForOwner else { return }
+        let identity = RecordingIdentity()
+        let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
+        let sink: AudioFileSink
+        do {
+            try FileStore.ensureDirectoryExists()
+            try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
+            identity.persist(for: url)
+            sink = try AudioFileSink(url: url, format: standby.format)
+        } catch {
+            try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: url))
+            log("[Capture] wake note did not open: \(error.localizedDescription)")
+            closeWakeNow()
+            wakeRetryAfter = ContinuousClock.now + wakeRetryDelay
+            return
+        }
+        wake = nil
+        wakeLoop = nil
+        isAwaitingWake = false
+        // Not a user command, but a new recording: older automation loses its lease.
+        actionRevision &+= 1
+        onRecordingStarting?()
+        errorMessage = nil
+        liveText = ""
+        anchors = []
+        inputChanges = []
+        store = standby.store
+        speech = standby.speech
+        gate = standby.gate
+        input = standby.input
+        format = standby.format
+        let preRollSeconds = standby.gate.activateFromPreRoll(with: sink)
+        recordingURL = url
+        startedAt = Date().addingTimeInterval(-preRollSeconds)
+        openedByWake = true
+        ownerVoiceStatus = .off
+        phase = .recording
+        updateActiveInputFromSource()
+        stampInputDevice()
+        stampLocation()
+        refreshMicrophoneModes()
+        startLive()
+        startLevel()
+        startGateLoop(standby.gate)
+        startSystemAudio()
+        onRecordingChanged?(true)
+        log(String(format: "[Capture] opened note %@ from wake standby (preRoll=%.1fs)", url.lastPathComponent, preRollSeconds))
+        let limit = wakeNoteLimit
+        wakeLimit = Task { [weak self] in
+            do { try await Task.sleep(for: limit) } catch { return }
+            guard let self, self.openedByWake, self.recordingURL == url, self.phase == .recording else { return }
+            log("[Capture] wake note reached its time limit")
+            await self.sendRecording()
+        }
+    }
+
+    /// Closes the standby microphone at once; an opening still under way discards itself.
+    private func closeWakeNow() {
+        wakeGeneration &+= 1
+        wakeOpening = nil
+        wakeLoop?.cancel()
+        wakeLoop = nil
+        if let wake {
+            wake.input.close()
+            _ = wake.gate.finish()
+            self.wake = nil
+            log("[Capture] wake standby off")
+        }
+        if isAwaitingWake { isAwaitingWake = false }
+    }
+
+    /// Also waits for an opening under way, so the engine is free for the next start.
+    private func closeWake() async {
+        let opening = wakeOpening
+        closeWakeNow()
+        await opening?.value
     }
 
     private func finalizeNoteInBackground(
@@ -1184,6 +1430,8 @@ public final class CaptureSession {
         if availableInputDevices != nextDevices { availableInputDevices = nextDevices }
         let nextDefault = systemDefaultUIDProvider()
         if systemDefaultInputUID != nextDefault { systemDefaultInputUID = nextDefault }
+        // The standby microphone follows the input: the host's next `setWakeStandby` reopens it.
+        if let wake, wake.route != wakeRoute { closeWakeNow() }
     }
 
     private func refreshMicrophoneModes() {
@@ -1278,9 +1526,12 @@ public final class CaptureSession {
                 transport: nextDevice.transport,
                 reason: reason
             ))
-            FileStore.upsertMetadata(for: url, updates: [
-                InputChange.metadataKey: inputChanges.map(\.sidecarValue)
-            ])
+            let snapshot = inputChanges
+            Task.detached(priority: .utility) {
+                FileStore.upsertMetadata(for: url, updates: [
+                    InputChange.metadataKey: snapshot.map(\.sidecarValue)
+                ])
+            }
         }
         log("[Capture] input changed from \(oldName ?? "none") to \(nextDevice.name) (\(reason))")
     }
@@ -1293,7 +1544,9 @@ public final class CaptureSession {
     private func stampInputDevice() {
         guard let url = recordingURL,
               let device = activeInputDevice ?? microphone?.inputDevice else { return }
-        device.stamp(url)
+        Task.detached(priority: .utility) {
+            device.stamp(url)
+        }
     }
 
     private func stampLocation() {
@@ -1305,7 +1558,7 @@ public final class CaptureSession {
         FileStore.storeLiveText(text, for: url)
     }
 
-    private struct InputChange: Equatable {
+    private struct InputChange: Equatable, Sendable {
         static let metadataKey = "audioInputChanges"
         let offset: TimeInterval
         let name: String

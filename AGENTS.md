@@ -32,6 +32,13 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   turns.
 - Studio shares the library, the bundle id (`com.micha.wimm.macos`), defaults
   and global hotkeys with the old Wimm app: **never run both on one Mac.**
+- Studio light mode (`StudioLaunchMode`, defaults `WimmStudio.launchMode`): the
+  HUD, capture, hotkeys, quick notes, catch-ups and sync, with no SwiftUI scene,
+  document window, Алёна, voices or secretary warm-up. Light and full are one
+  bundle and never run together: switching is a relaunch (`switchMode`), refused
+  while a note is recorded. The mode travels in defaults, never in arguments
+  (`make_studio.sh` finds the running app by its bare executable path). Code a
+  light Studio reaches reads Алёна through `loadedVik`, never the lazy `vik`.
 - Studio capture sends the live note after `captureSilenceSplitSeconds` of quiet
   following speech (default 10, 0 = off). The next note starts at once; the
   quiet audio stays in the file. A silent-only note is never sent. Logic:
@@ -80,6 +87,15 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   A request to write into the document is not refused and not acted on: the
   spoken note that carries it reaches the secretary as it is, so she only says
   it will be entered at the next pass. No note-writing tool for her.
+- Alyona's name with recording off (user's decision 2026-12-01, menu switch,
+  off by default: `VikAssistant.listensWithoutRecording`): the microphone
+  stays open in memory (`CaptureSession.setWakeStandby`, phase stays `.idle`),
+  voiced windows are read by on-device Parakeet only, and nothing is written,
+  logged or sent until «Алёна» is heard. The name then opens one ordinary
+  note from the pre-roll (`openedByWake`); when that note closes (silence,
+  Send, 120 s limit) recording is off again, and she never resumes capture
+  after the reply. Closed in private mode and, without headphones, while she
+  answers. Do not add a cloud wake path or keep standby audio or text.
 - Alyona's panel (`VikPanel`) also takes a typed question
   (`VikAssistant.ask(text:)`): same private-mode refusal; the model gets only
   the typed text (no current note, no feed or past replies); it never closes,

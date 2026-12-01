@@ -1,5 +1,7 @@
 import CryptoKit
+import Darwin
 import Foundation
+import os
 import WimmDomain
 #if canImport(FluidAudio)
 @preconcurrency import FluidAudio
@@ -223,12 +225,63 @@ public enum OwnerVoiceVerifier {
         }
     }
 
-    fileprivate static func weightDigests(in modelDirectory: URL) throws -> (embedding: String, fbank: String) {
-        func digest(_ name: String) throws -> String {
-            SHA256.hash(data: try Data(contentsOf: modelDirectory.appendingPathComponent("\(name).mlmodelc/weights/weight.bin"),
-                                       options: .mappedIfSafe)).map { String(format: "%02x", $0) }.joined()
+    private struct WeightStamp: Equatable, Sendable {
+        let seconds: Int
+        let nanos: Int
+        let size: Int64
+        let inode: UInt64
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            seconds = info.st_mtimespec.tv_sec
+            nanos = info.st_mtimespec.tv_nsec
+            size = info.st_size
+            inode = UInt64(info.st_ino)
         }
-        return (try digest("Embedding"), try digest("FBank"))
+    }
+
+    private struct CachedWeightDigests: Sendable {
+        let directoryPath: String
+        let embeddingStamp: WeightStamp
+        let fbankStamp: WeightStamp
+        let embedding: String
+        let fbank: String
+    }
+
+    private static let digestCache = OSAllocatedUnfairLock<CachedWeightDigests?>(initialState: nil)
+
+    fileprivate static func weightDigests(in modelDirectory: URL) throws -> (embedding: String, fbank: String) {
+        let embeddingURL = modelDirectory.appendingPathComponent("Embedding.mlmodelc/weights/weight.bin")
+        let fbankURL = modelDirectory.appendingPathComponent("FBank.mlmodelc/weights/weight.bin")
+        let embeddingStamp = WeightStamp(embeddingURL)
+        let fbankStamp = WeightStamp(fbankURL)
+        let dirPath = modelDirectory.standardizedFileURL.path
+        if let embeddingStamp, let fbankStamp,
+           let cached = digestCache.withLock({ $0 }),
+           cached.directoryPath == dirPath,
+           cached.embeddingStamp == embeddingStamp,
+           cached.fbankStamp == fbankStamp {
+            return (cached.embedding, cached.fbank)
+        }
+        func digest(_ url: URL) throws -> String {
+            SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe))
+                .map { String(format: "%02x", $0) }
+                .joined()
+        }
+        let embedding = try digest(embeddingURL)
+        let fbank = try digest(fbankURL)
+        if let embeddingStamp, let fbankStamp {
+            let entry = CachedWeightDigests(
+                directoryPath: dirPath,
+                embeddingStamp: embeddingStamp,
+                fbankStamp: fbankStamp,
+                embedding: embedding,
+                fbank: fbank
+            )
+            digestCache.withLock { $0 = entry }
+        }
+        return (embedding, fbank)
     }
 
     fileprivate static func loadModels(expecting profile: OwnerVoiceProfile? = nil) throws -> LoadedModels? {

@@ -126,6 +126,81 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertEqual(h.assistant.banner?.message, "Микрофон выключен · Алёна: Второе предложение.")
     }
 
+    func testNameStandbyIsOffByDefaultAndFollowsTheSwitchPrivacyAndTheReply() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.capture.isRecording = false
+        h.assistant.tick()
+        XCTAssertEqual(h.capture.wakeWishes, [false], "The microphone stays closed until the user turns standby on")
+
+        h.assistant.listensWithoutRecording = true
+        XCTAssertEqual(h.capture.wakeWishes, [false, true])
+        XCTAssertEqual(h.capture.wakeMatcher?("Привет. Алёна, который час"), true)
+        XCTAssertEqual(h.capture.wakeMatcher?("Мы говорили с Алёной"), false, "Only a deliberate address wakes her")
+        XCTAssertTrue(h.assistant.status.contains("без записи"))
+
+        h.privateMode = true
+        h.assistant.tick()
+        XCTAssertEqual(h.capture.wakeWishes.last, false, "Private mode closes the standby microphone")
+        h.privateMode = false
+        h.assistant.tick()
+        XCTAssertEqual(h.capture.wakeWishes.last, true)
+
+        // The name opened a note; the question in it is answered and recording stays off.
+        h.capture.isRecording = true
+        h.capture.openedByWake = true
+        h.capture.liveText = "Алёна, который час"
+        XCTAssertTrue(h.assistant.silenceDetected())
+        await waitUntil { h.capture.stops == 1 }
+        h.assistant.tick()
+        XCTAssertEqual(h.capture.wakeWishes.last, false, "Without headphones the standby must not hear her reply")
+        await waitUntil { h.calls.count == 1 }
+        h.reply?.yield("Полдень. ")
+        h.reply?.finish()
+        await waitUntil { h.voice.lines.count == 1 }
+        h.voice.onStarted?()
+        h.voice.onIdle?()
+        await waitUntil { h.assistant.phase == .idle }
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(h.capture.starts, 0, "Recording was off before the name and stays off after the reply")
+        h.assistant.tick()
+        XCTAssertEqual(h.capture.wakeWishes.last, true)
+
+        h.assistant.shutdown()
+        XCTAssertEqual(h.capture.wakeWishes.last, false)
+    }
+
+    func testWakeNoteClosingBySilenceClaimsItsQuestionOnlyOnce() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.capture.openedByWake = true
+        h.capture.holdFinal = true
+        h.capture.liveText = "Алёна, что дальше"
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .listening)
+        // The time limit closes the note: no capture command, only the closing notice.
+        h.assistant.wakeNoteClosing()
+        XCTAssertEqual(h.assistant.phase, .finishing)
+        h.assistant.wakeNoteClosing()
+        XCTAssertEqual(h.assistant.phase, .finishing)
+        _ = await h.capture.stop(ifUnchangedSince: h.capture.actionRevision,
+                                 recordingURL: try XCTUnwrap(h.capture.recordingURL), silenceRevision: nil)
+        h.capture.finish(.success("Алёна, что дальше?"))
+        await waitUntil { h.calls.count == 1 }
+        XCTAssertEqual(h.calls.first?.query, "что дальше?")
+
+        // A wake note with the name alone just ends.
+        let quiet = VikHarness()
+        defer { quiet.assistant.shutdown() }
+        quiet.capture.openedByWake = true
+        quiet.capture.liveText = "Алёна"
+        quiet.assistant.tick()
+        XCTAssertEqual(quiet.assistant.phase, .listening)
+        quiet.assistant.wakeNoteClosing()
+        XCTAssertEqual(quiet.assistant.phase, .idle)
+        XCTAssertEqual(quiet.calls.count, 0)
+    }
+
     func testSilenceWaitsForFinalTextAndSendsFullCurrentThought() async throws {
         let h = VikHarness(document: "Клиенты приходят по рекомендации.")
         defer { h.assistant.shutdown() }
@@ -1115,6 +1190,14 @@ private final class VikTestCapture: VikCapturing {
     var recordingURL: URL? = StoragePaths.baseDirectory().appendingPathComponent("\(UUID().uuidString).aac")
     var liveText = ""
     var quietAfterSpeech: (seconds: Double, revision: UInt64)?
+    var openedByWake = false
+    /// Every wish the assistant sent: true = listen for the name, false = microphone closed.
+    var wakeWishes: [Bool] = []
+    var wakeMatcher: (@MainActor (String) -> Bool)?
+    func setWakeStandby(_ matcher: (@MainActor (String) -> Bool)?) {
+        wakeMatcher = matcher
+        if wakeWishes.last != (matcher != nil) { wakeWishes.append(matcher != nil) }
+    }
     var starts = 0, stops = 0
     var holdFinal = false
     var onAction: ((CaptureSession.UserAction) -> Void)?

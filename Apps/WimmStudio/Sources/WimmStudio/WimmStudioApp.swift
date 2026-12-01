@@ -15,6 +15,13 @@ import WimmSecretary
             let delegate = StudioAppDelegate()
             application.delegate = delegate
             application.run()
+        } else if StudioLaunchMode.current == .light {
+            // No SwiftUI scene: the main window, its menus and their models are never built.
+            let application = NSApplication.shared
+            let delegate = StudioAppDelegate()
+            application.delegate = delegate
+            application.mainMenu = delegate.makeLightMenu()
+            application.run()
         } else {
             WimmStudioApp.main()
         }
@@ -40,7 +47,18 @@ struct WimmStudioApp: App {
         }
         .defaultSize(width: 1440, height: 880)
         .commands {
-            CommandGroup(before: .toolbar) {
+            StudioAppCommands(appDelegate: appDelegate)
+        }
+    }
+}
+
+/// Isolates `@Observable` menu state reads so `capture.isSending` / `isRecording` /
+/// `vik` updates never invalidate `WimmStudioApp.body` or reconstruct `StudioMainView`.
+private struct StudioAppCommands: Commands {
+    let appDelegate: StudioAppDelegate
+
+    var body: some Commands {
+        CommandGroup(before: .toolbar) {
                 ForEach(StudioPanel.allCases) { panel in
                     Toggle(panel.title, isOn: Binding(
                         get: { appDelegate.panels.isVisible(panel) },
@@ -107,6 +125,10 @@ struct WimmStudioApp: App {
                 Toggle("Алёна: я в наушниках — не выключать микрофон", isOn: Binding(
                     get: { appDelegate.vik.keepMicOpen },
                     set: { appDelegate.vik.keepMicOpen = $0 }
+                ))
+                Toggle("Алёна: слышать имя и без записи (микрофон всегда включён)", isOn: Binding(
+                    get: { appDelegate.vik.listensWithoutRecording },
+                    set: { appDelegate.vik.listensWithoutRecording = $0 }
                 ))
                 TTSVoicePicker("Голос Алёны", selection: Binding(
                     get: { VikVoice.selectedVoice },
@@ -198,6 +220,10 @@ struct WimmStudioApp: App {
                     }
                 }
 
+                Button("Light Mode (HUD Only)") {
+                    appDelegate.switchMode(to: .light)
+                }
+
                 Button("Open Markdown Document…") {
                     appDelegate.documentModel.choose()
                 }
@@ -211,7 +237,6 @@ struct WimmStudioApp: App {
                 .disabled(appDelegate.documentModel.secretary.isRunning || appDelegate.documentModel.isEditing)
             }
         }
-    }
 }
 
 @MainActor
@@ -227,6 +252,17 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private let eveningPresenter = EveningPresenter()
     private let friendPresenter = FriendPresenter()
     private let textInsertion = StudioTextInsertion()
+    /// Light: the HUD and capture only (`StudioLaunchMode`). Алёна, the document window,
+    /// the voices and the secretary's warm-up are never started in this process.
+    let mode = StudioLaunchMode.current
+    private var isLight: Bool { mode == .light }
+    /// Never touches the lazy `vik` in a light Studio.
+    private var loadedVik: VikAssistant? { isLight ? nil : vik }
+    /// The user's word that cues cannot reach the microphone; Алёна owns the setting.
+    private var headphones: Bool {
+        loadedVik?.keepMicOpen ?? UserDefaults.standard.bool(forKey: VikAssistant.keepMicOpenKey)
+    }
+    @ObservationIgnored private var isSwitchingMode = false
     /// One ⌥V at a time: a second press while the local run is awaited would insert twice.
     private var isInsertPending = false
     @ObservationIgnored private(set) lazy var vik = VikAssistant(
@@ -353,14 +389,14 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
 
     /// Headphones mode (`keepMicOpen`) is the user's word that cues cannot reach the microphone.
     func playCue(_ cue: HUDSound.Cue) {
-        HUDSound.play(cue, recording: capture.isRecording, headphones: vik.keepMicOpen)
+        HUDSound.play(cue, recording: capture.isRecording, headphones: headphones)
     }
 
     private func trackSoundCues() {
         withObservationTracking {
             let snapshot = HUDCueTracker.Snapshot(
                 recording: capture.isRecording, sendCount: capture.sendCount,
-                inputTrouble: capture.inputTrouble, vik: vik.phase, headphones: vik.keepMicOpen)
+                inputTrouble: capture.inputTrouble, vik: loadedVik?.phase ?? .idle, headphones: headphones)
             cueTracker.cues(for: snapshot).forEach(playCue)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.trackSoundCues() }
@@ -455,20 +491,24 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         HUDSound.preload()
         capture.onRecordingStarting = { [weak self] in
             guard let self else { return }
-            self.playCue(HUDCueTracker.startCue(vikResuming: self.vik.isResumingCapture))
+            self.playCue(HUDCueTracker.startCue(vikResuming: self.loadedVik?.isResumingCapture ?? false))
         }
         capture.onRecordingChanged = { [weak self] recording in
             guard let self, !recording else { return }
-            self.playCue(HUDCueTracker.stopCue(vik: self.vik.phase, headphones: self.vik.keepMicOpen))
+            self.playCue(HUDCueTracker.stopCue(vik: self.loadedVik?.phase ?? .idle, headphones: self.headphones))
         }
         trackSoundCues()
-        if !DocumentProfile.enabled { SecretaryLibraryWarmup.shared.start() }
+        if !DocumentProfile.enabled, !isLight { SecretaryLibraryWarmup.shared.start() }
 
-        capture.onUserAction = { [weak self] in self?.vik.captureWillAct($0) }
-        capture.onSilenceDetected = { [weak self] in self?.vik.silenceDetected(revision: $0) ?? false }
-        capture.onSendRequested = { [weak self] in self?.vik.silenceDetected() ?? false }
-        capture.onLiveFinalized = { [weak self] file, revision, result in
-            self?.vik.liveFinalized(file, revision: revision, result: result)
+        // Without Алёна the silence event and ⌥X simply send the note.
+        if !isLight {
+            capture.onUserAction = { [weak self] in self?.vik.captureWillAct($0) }
+            capture.onSilenceDetected = { [weak self] in self?.vik.silenceDetected(revision: $0) ?? false }
+            capture.onSendRequested = { [weak self] in self?.vik.silenceDetected() ?? false }
+            capture.onLiveFinalized = { [weak self] file, revision, result in
+                self?.vik.liveFinalized(file, revision: revision, result: result)
+            }
+            capture.onWakeNoteClosing = { [weak self] in self?.vik.wakeNoteClosing() }
         }
 
         capture.onCommentPosted = { [weak self] url in
@@ -528,20 +568,27 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             }
             // During non-stop capture the preload waits behind live sessions; the model the
             // live transcriber loaded is just as good a signal.
-            NeuralSpeech.shared.loadAfter {
-                await WarmupOrder.wait(for: { await parakeetPreload.value },
-                                       orUntil: { await ParakeetTranscriptionAdapter.isLoaded() })
-            }
-            TeraSpeech.shared.loadAfter {
-                await WarmupOrder.wait(for: { await parakeetPreload.value },
-                                       orUntil: { await ParakeetTranscriptionAdapter.isLoaded() })
+            // Nothing speaks in a light Studio, so no voice is loaded.
+            if !isLight {
+                NeuralSpeech.shared.loadAfter {
+                    await WarmupOrder.wait(for: { await parakeetPreload.value },
+                                           orUntil: { await ParakeetTranscriptionAdapter.isLoaded() })
+                }
+                TeraSpeech.shared.loadAfter {
+                    await WarmupOrder.wait(for: { await parakeetPreload.value },
+                                           orUntil: { await ParakeetTranscriptionAdapter.isLoaded() })
+                }
             }
         }
-        trackVikBanner()
-        vik.onNotice = { [weak self] in self?.saveConfirmation.show(message: "Алёна: \($0)", systemImage: "tray.full") }
-        vik.startMonitoring()
-        monitorSecretaryBacklog()
+        if !isLight {
+            trackVikBanner()
+            vik.onNotice = { [weak self] in self?.saveConfirmation.show(message: "Алёна: \($0)", systemImage: "tray.full") }
+            vik.startMonitoring()
+            monitorSecretaryBacklog()
+        }
         recentNotes.reload()
+        let pendingNote = StudioLaunchMode.takePendingNote()
+        if !isLight, let pendingNote { openHUDNote(pendingNote) }
         if !StoragePaths.isTestProcess {
             sessionImportTask = Task(priority: .utility) { [weak self, importer = StudioSessionImport()] in
                 while !Task.isCancelled {
@@ -557,7 +604,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         registerHotKeys()
         if !StoragePaths.isTestProcess { registerAirPodsPress() }
         registerExternalCaptureCommandObserver()
-        if !StoragePaths.isTestProcess { externalShoulderVoice.start() }
+        if !StoragePaths.isTestProcess, !isLight { externalShoulderVoice.start() }
         showHUD()
         // Requests left over from a quit mid-run, then recordings that never got text.
         transcriptCatchUp.drain()
@@ -669,8 +716,75 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func releaseHotKeys() {
+        hotKeyTokens.forEach { HotKeyCenter.shared.unregister($0) }
+        hotKeyTokens.removeAll()
+    }
+
+    /// Light ↔ full: the other mode is a new process. The hotkeys and the sync ledger are
+    /// let go first; a recording is never cut for it.
+    func switchMode(to target: StudioLaunchMode, openNote: URL? = nil) {
+        guard target != mode, !isSwitchingMode else { return }
+        guard capture.phase == .idle, !capture.isSending else {
+            capture.errorMessage = "Идёт запись: остановите её (⌥W), затем откройте снова."
+            showHUD()
+            return
+        }
+        isSwitchingMode = true
+        StudioLaunchMode.store(target, openNote: openNote)
+        releaseHotKeys()
+        cloudSync?.stop()
+        StudioLaunchMode.launchAnotherInstance { [weak self] launched in
+            guard let self else { return }
+            if launched {
+                NSApp.terminate(nil)
+                return
+            }
+            StudioLaunchMode.store(self.mode, openNote: nil)
+            self.registerHotKeys()
+            self.cloudSync?.start()
+            self.isSwitchingMode = false
+            self.capture.errorMessage = "Не удалось перезапустить Studio в другом режиме."
+            self.showHUD()
+        }
+    }
+
+    /// A light Studio has no SwiftUI scene, hence no menus of its own.
+    func makeLightMenu() -> NSMenu {
+        func item(_ title: String, _ action: Selector, key: String = "", _ modifiers: NSEvent.ModifierFlags = [.command],
+                  target: AnyObject?) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = target
+            return item
+        }
+        let app = NSMenu()
+        app.addItem(item("Open Full Studio", #selector(lightOpenStudio), key: "o", target: self))
+        app.addItem(.separator())
+        app.addItem(item("Show / Hide HUD", #selector(lightToggleHUD), key: "h", [.option], target: self))
+        app.addItem(item("Save Screenshot as Note", #selector(lightSaveScreenshot), key: "s", [.command, .option], target: self))
+        app.addItem(item("Save Clipboard as Note", #selector(lightSaveClipboard), key: "c", [.option], target: self))
+        app.addItem(.separator())
+        app.addItem(item("Quit Wimm Studio", #selector(NSApplication.terminate(_:)), key: "q", target: nil))
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(item("Copy", #selector(NSText.copy(_:)), key: "c", target: nil))
+        edit.addItem(item("Select All", #selector(NSText.selectAll(_:)), key: "a", target: nil))
+        let main = NSMenu()
+        for menu in [app, edit] {
+            let holder = NSMenuItem()
+            holder.submenu = menu
+            main.addItem(holder)
+        }
+        return main
+    }
+
+    @objc private func lightOpenStudio() { switchMode(to: .full) }
+    @objc private func lightToggleHUD() { toggleHUD() }
+    @objc private func lightSaveScreenshot() { saveQuickNote { [try await QuickNotes.screenshot()] } }
+    @objc private func lightSaveClipboard() { saveQuickNote { try QuickNotes.pasteClipboard() } }
+
     func applicationWillTerminate(_ notification: Notification) {
-        vik.shutdown()
+        loadedVik?.shutdown()
         secretaryOfferTask?.cancel()
         sessionImportTask?.cancel()
         capture.finishForTermination()
@@ -680,8 +794,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             DistributedNotificationCenter.default().removeObserver(obs)
             captureCommandObserver = nil
         }
-        hotKeyTokens.forEach { HotKeyCenter.shared.unregister($0) }
-        hotKeyTokens.removeAll()
+        releaseHotKeys()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -703,7 +816,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
                     self?.focusDocumentWindow()
                 },
                 island: island,
-                vik: vik,
+                vik: loadedVik,
                 vikShownElsewhere: { [panels] in panels.alyonaOnScreen },
                 onSaveQuickNote: { [weak self] make in self?.saveQuickNote(make) }
             )
@@ -713,6 +826,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openHUDNote(_ file: URL) {
+        // The note panel lives in the main window: the full Studio opens it.
+        if isLight { return switchMode(to: .full, openNote: file) }
         if let entry = StudioNoteLink.resolve(file, in: recentNotes.notesByURLPath) {
             openNote(entry)
             return
@@ -780,6 +895,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func focusDocumentWindow() {
+        if isLight { return switchMode(to: .full) }
         NSApp.activate(ignoringOtherApps: true)
         for window in NSApp.windows where !(window is ResponsiveHUDPanel)
             && !eveningPresenter.owns(window) && !friendPresenter.owns(window) {
