@@ -21,6 +21,18 @@ final class CaptureMicrophoneRetryTests: XCTestCase {
         XCTAssertTrue(CaptureSession.describe(formatRefusal).contains("'!dat'"))
     }
 
+    /// AirPods bound in their 48 kHz music profile drop to 24 kHz once the
+    /// engine runs; only such an input waits for the rate to settle.
+    func testOnlyABluetoothInputAtMusicRateWaitsForItsRate() {
+        XCTAssertTrue(MicrophoneAudioSource.mayChangeRateOnStart(transport: "bluetooth", sampleRate: 48_000))
+        XCTAssertTrue(MicrophoneAudioSource.mayChangeRateOnStart(transport: "bluetooth", sampleRate: 44_100))
+        XCTAssertFalse(MicrophoneAudioSource.mayChangeRateOnStart(transport: "bluetooth", sampleRate: 24_000))
+        XCTAssertFalse(MicrophoneAudioSource.mayChangeRateOnStart(transport: "bluetooth", sampleRate: 16_000))
+        XCTAssertFalse(MicrophoneAudioSource.mayChangeRateOnStart(transport: "builtIn", sampleRate: 48_000))
+        XCTAssertFalse(MicrophoneAudioSource.mayChangeRateOnStart(transport: "usb", sampleRate: 48_000))
+        XCTAssertFalse(MicrophoneAudioSource.mayChangeRateOnStart(transport: nil, sampleRate: 48_000))
+    }
+
     func testStartRetriesWhileTheInputRefusesItsFormat() async {
         let attempts = AttemptCounter(failures: 2, error: formatRefusal)
         let capture = CaptureSession(sourceFactory: { RetryTestMicrophone(counter: attempts) },

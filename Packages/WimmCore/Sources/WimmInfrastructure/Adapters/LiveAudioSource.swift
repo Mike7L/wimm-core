@@ -82,12 +82,37 @@ extension MicrophoneAudioSource: LiveAudioSource {
         // device the engine first saw: with a headset as the system input it
         // keeps the other device's rate (24 kHz against 48 kHz) for as long as
         // the engine lives, and a tap in that format is refused.
-        let format = inputNode.inputFormat(forBus: 0)
+        var format = inputNode.inputFormat(forBus: 0)
 
         guard format.sampleRate > 0, format.channelCount > 0 else {
             throw NSError(domain: "MicrophoneAudioSource", code: 2003,
                           userInfo: [NSLocalizedDescriptionKey: "Microphone input format unavailable"])
         }
+        var option = RecordingInputDeviceInspector.currentOption(inputNode: inputNode)
+        #if os(macOS)
+        // AirPods bound while in their 48 kHz music profile switch to the
+        // 24 kHz headset profile only once the engine runs, and the node keeps
+        // the old rate: the tap then gets silence or every 10 ms twice
+        // (25.11, reproduced 27.11). Run once with a discarding tap, wait for
+        // the switch, then tap the settled rate.
+        if Self.mayChangeRateOnStart(transport: option?.transport, sampleRate: format.sampleRate) {
+            inputNode.removeTap(onBus: 0)
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { _, _ in }
+            audioEngine.prepare()
+            try audioEngine.start()
+            let started = Date()
+            while Date().timeIntervalSince(started) < Self.rateSettleTimeout,
+                  inputNode.inputFormat(forBus: 0).sampleRate == format.sampleRate {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            audioEngine.stop()
+            let settled = inputNode.inputFormat(forBus: 0)
+            log(String(format: "[Capture] %@ settled from %.0f Hz to %.0f Hz after %.2fs",
+                       option?.name ?? "input", format.sampleRate, settled.sampleRate,
+                       Date().timeIntervalSince(started)))
+            if settled.sampleRate > 0, settled.channelCount > 0 { format = settled }
+        }
+        #endif
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             bufferHandler(buffer)
@@ -95,14 +120,16 @@ extension MicrophoneAudioSource: LiveAudioSource {
 
         audioEngine.prepare()
         try audioEngine.start()
-        let option = RecordingInputDeviceInspector.currentOption(inputNode: inputNode)
+        option = RecordingInputDeviceInspector.currentOption(inputNode: inputNode) ?? option
         #if os(macOS)
         // All three must agree; a tap faster than the device repeats every piece of sound.
-        log(String(format: "[Capture] microphone started: %@ tap=%.0f Hz node=%.0f Hz device=%@ ch=%d",
+        // The macOS mic mode is per app; Voice Isolation gates pauses to digital
+        // zero and tears words (Studio notes from 20.11 on).
+        log(String(format: "[Capture] microphone started: %@ tap=%.0f Hz node=%.0f Hz device=%@ ch=%d mode=%@",
                    option?.name ?? "unknown input", format.sampleRate,
                    inputNode.outputFormat(forBus: 0).sampleRate,
                    Self.deviceSampleRate(of: inputNode).map { String(format: "%.0f Hz", $0) } ?? "unknown",
-                   Int(format.channelCount)))
+                   Int(format.channelCount), Self.microphoneModeName(AVCaptureDevice.activeMicrophoneMode)))
         #endif
         boundLock.withLock { boundOption = option }
         return format
@@ -113,7 +140,28 @@ extension MicrophoneAudioSource: LiveAudioSource {
         audioEngine.inputNode.removeTap(onBus: 0)
     }
 
+    /// How long a start waits for a Bluetooth headset to leave its music rate
+    /// (AirPods switched within 0.25 s on 27.11). A later switch is caught by
+    /// the capture's tempo check, so this stays short: speech before the
+    /// microphone runs is lost.
+    static let rateSettleTimeout: TimeInterval = 0.6
+
+    /// Pure: a Bluetooth input above the headset-profile rates (8/16/24 kHz)
+    /// is still in its music profile and drops its rate once capture runs.
+    public static func mayChangeRateOnStart(transport: String?, sampleRate: Double) -> Bool {
+        transport == "bluetooth" && sampleRate > 24_000
+    }
+
     #if os(macOS)
+    static func microphoneModeName(_ mode: AVCaptureDevice.MicrophoneMode) -> String {
+        switch mode {
+        case .standard: "standard"
+        case .voiceIsolation: "voiceIsolation"
+        case .wideSpectrum: "wideSpectrum"
+        @unknown default: "unknown"
+        }
+    }
+
     /// The rate the bound device itself runs at now, asked from CoreAudio and not from the engine.
     private static func deviceSampleRate(of inputNode: AVAudioInputNode) -> Double? {
         guard let unit = inputNode.audioUnit else { return nil }
