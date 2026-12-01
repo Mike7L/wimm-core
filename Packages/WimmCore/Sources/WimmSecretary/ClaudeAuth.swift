@@ -18,7 +18,8 @@ public enum ClaudeAuth: String, CaseIterable, Sendable, Identifiable {
 
     public static let defaultsKey = "Secretary.claudeAuth"
     /// Keychain account (`APIKeySecureStore`) for the key typed in Studio.
-    public static let keychainKey = "Secretary.claudeKey"
+    /// Alyona's Claude stream reads the same key (`AnthropicKey`).
+    public static let keychainKey = AnthropicKey.keychainAccount
     /// Fallback when no key is saved in Studio (a shell, `launchctl setenv`).
     public static let environmentKey = "CLAUDE_KEY"
 

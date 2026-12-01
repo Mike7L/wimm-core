@@ -41,6 +41,27 @@ open class LLMTransport {
         return req
     }
 
+    /// Build a POST request for Anthropic's Messages API with the owner's key
+    /// (`AnthropicKey`) in `x-api-key`. Callers assign the HTTP body.
+    public func makeAnthropicRequest(timeout: TimeInterval, apiKey: String? = nil) throws -> URLRequest {
+        try PrivateMode.checkCloudEgress(provider: "anthropic")
+        let key = AnthropicKey.usable(apiKey) ?? AnthropicKey.current() ?? ""
+        guard !key.isEmpty else {
+            throw NSError(domain: ErrorDomain.badStatus, code: 401,
+                          userInfo: [NSLocalizedDescriptionKey: "No Anthropic API key configured (Studio → Настройки Алёны)", "Provider": "anthropic"])
+        }
+        guard let url = URL(string: "https://api.anthropic.com/v1/messages") else { throw URLError(.badURL) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = timeout
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(key, forHTTPHeaderField: "x-api-key")
+        req.setValue(Self.anthropicVersion, forHTTPHeaderField: "anthropic-version")
+        return req
+    }
+
+    public static let anthropicVersion = "2026-10-21"
+
     /// Build a POST request for an OpenRouter endpoint (e.g. `chat/completions`, `responses`).
     /// Automatically injects the bearer token, standard attribution headers, and optional extras.
     public func makeOpenRouterRequest(

@@ -73,6 +73,16 @@ enum ChatThinking: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The same levels for a Claude model (`ClaudeChatStream`).
+    var claudeEffort: ClaudeChatStream.Effort {
+        switch self {
+        case .off: return .least
+        case .low: return .low
+        case .medium: return .medium
+        case .model: return .modelDefault
+        }
+    }
+
     /// nil asks for the least thinking the model accepts.
     var config: GeminiChatStream.Thinking? {
         switch self {
@@ -84,11 +94,18 @@ enum ChatThinking: String, CaseIterable, Identifiable {
     }
 }
 
-/// Human names for Gemini ids in a chat-style picker. Pure, so it is testable.
+/// Human names for Gemini and Claude ids in a chat-style picker. Pure, so it is testable.
 enum ChatModelName {
-    /// `gemini-3.8-flash` → «Gemini 3.8 Flash», `gemini-flash-latest` → «Gemini Flash (последняя)».
+    /// `gemini-3.8-flash` → «Gemini 3.8 Flash», `gemini-flash-latest` → «Gemini Flash (последняя)»,
+    /// `claude-sonnet-5-5` → «Claude Sonnet 5.5».
     static func display(_ id: String) -> String {
         var parts = id.split(separator: "-").map(String.init)
+        if parts.first?.lowercased() == "claude" {
+            let words = parts.filter { !$0.allSatisfy(\.isNumber) }.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            // Version digits only; a dated snapshot suffix (20251001) is not a version.
+            let version = parts.filter { $0.allSatisfy(\.isNumber) && $0.count <= 2 }.joined(separator: ".")
+            return (words + (version.isEmpty ? [] : [version])).joined(separator: " ")
+        }
         guard parts.first?.lowercased() == "gemini" else { return id }
         var suffix = ""
         if parts.last?.lowercased() == "latest" { parts.removeLast(); suffix = " (последняя)" }
@@ -101,8 +118,10 @@ enum ChatModelName {
 
     /// The short list a chat picker shows first: the current model, the
     /// built-in default and Google's moving aliases (always callable).
-    static func quickList(current: String) -> [String] {
-        StudioModelOptions.list(catalog: ["gemini-flash-latest", "gemini-pro-latest", "gemini-flash-lite-latest"],
+    /// `claude` adds Anthropic's models: only Alyona can speak through them.
+    static func quickList(current: String, claude: Bool = false) -> [String] {
+        StudioModelOptions.list(catalog: ["gemini-flash-latest", "gemini-pro-latest", "gemini-flash-lite-latest"]
+                                    + (claude ? ModelSelection.claudeConversationModels : []),
                                 current: current,
                                 defaults: [ModelSelection.defaultConversationModel])
     }
@@ -169,7 +188,7 @@ struct ChatModelMenu: View {
         if thinking != latestThinking { thinking = latestThinking }
     }
 
-    private var quick: [String] { ChatModelName.quickList(current: model) }
+    private var quick: [String] { ChatModelName.quickList(current: model, claude: role == .vik) }
 
     private var more: [String] {
         let shown = Set(quick)

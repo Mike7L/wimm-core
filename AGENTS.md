@@ -84,6 +84,12 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   the document into it, and the queries made are saved in the reply log
   (`### web_search`). Do not add a search path that sends note or document
   text, and keep it behind `LLMTransport` (private mode refuses).
+  Her model is Gemini or Claude (user's decision 2026-12-01): the id in
+  `ModelSelection.vikModel` picks `GeminiChatStream` or `ClaudeChatStream`
+  (Anthropic's Messages API with the owner's key, `AnthropicKey`; never the
+  Claude Code subscription). Prompt, tools, read budget and the search rule
+  are the same for both; a Claude request declares Anthropic's `web_search`
+  server tool in place of Google Search. «Ангел и Демон» stays Gemini-only.
   A request to write into the document is not refused and not acted on: the
   spoken note that carries it reaches the secretary as it is, so she only says
   it will be entered at the next pass. No note-writing tool for her.
@@ -362,6 +368,10 @@ still apply.
   routed through OpenRouter. Use `ModelSampling` at request construction;
   keep older models' settings. Explicit thinking levels must survive tool
   continuations. Gemini 3.8 does not support `minimal`.
+- Claude requests (`ClaudeChatStream`) send no sampling fields. Inside one
+  exchange the history is append-only and every assistant block goes back as
+  it came (thinking blocks with signatures, search results): never edit,
+  reorder or drop them, and keep `system` and `tools` the same in every round.
 - Shared code lives in `WimmDomain` / `WimmInfrastructure`; the apps are
   shells. Don't `@_exported import WimmDomain`.
 - Legacy string status is `LegacyProcessingStatus`; never add a same-name type

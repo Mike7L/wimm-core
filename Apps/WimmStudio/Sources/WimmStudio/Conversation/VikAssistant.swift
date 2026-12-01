@@ -791,12 +791,20 @@ final class VikAssistant {
                 guard self.serial == token, self.ownsCapture, !Task.isCancelled else { return }
                 guard !self.isPrivate() else { self.fail("Алёна недоступна в приватном режиме."); return }
                 self.latency("context_preloaded")
-                let chat = GeminiChatStream(model: ModelSelection.vikModel,
-                                            operation: .conversation, origin: "VikAssistant")
-                reply = chat.stream(system: Self.prompt,
-                                    messages: [.init(role: .user, text: Self.message(note: note, context: context, query: query))],
-                                    timeout: 90, thinking: ChatThinking.current(for: .vik).config, tools: tools,
-                                    webSearch: .init { [weak self] queries in await self?.searched(queries, token: token) })
+                // The model id picks the provider; prompt, message, tools and search record are the same.
+                let model = ModelSelection.vikModel
+                let level = ChatThinking.current(for: .vik)
+                let messages = [GeminiChatStream.Message(role: .user, text: Self.message(note: note, context: context, query: query))]
+                let search = GeminiChatStream.WebSearch { [weak self] queries in await self?.searched(queries, token: token) }
+                if ModelSelection.isClaudeModel(model) {
+                    reply = ClaudeChatStream(model: model, operation: .conversation, origin: "VikAssistant")
+                        .stream(system: Self.prompt, messages: messages, timeout: 90, effort: level.claudeEffort,
+                                tools: tools, webSearch: search)
+                } else {
+                    reply = GeminiChatStream(model: model, operation: .conversation, origin: "VikAssistant")
+                        .stream(system: Self.prompt, messages: messages, timeout: 90, thinking: level.config,
+                                tools: tools, webSearch: search)
+                }
             }
             do {
                 var sentences = VikSentences()
@@ -1124,7 +1132,7 @@ final class VikAssistant {
     - secretary_questions — открытые вопросы секретаря к пользователю (Q-номера).
     - open_items — открытые дела из документа (абзацы с меткой [D…]): номер, раздел, начало
       абзаца. Целый абзац — document_blocks по ID.
-    - Поиск в интернете (Google Search) — для общих внешних фактов, которых нет в записях: цены,
+    - Поиск в интернете — для общих внешних фактов, которых нет в записях: цены,
       сравнения, свежие события, «посмотри в интернете». Запрос уходит наружу, поэтому в нём только
       общая формулировка вопроса. Никогда не вставляй в поисковый запрос то, что прочитано в
       заметках, документе или текущей заметке: имена, адреса, телефоны, суммы, диагнозы, даты,

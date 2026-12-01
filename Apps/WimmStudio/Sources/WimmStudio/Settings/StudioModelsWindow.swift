@@ -136,13 +136,15 @@ struct ModelsWindowView: View {
     private var alyonaTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                role("Мозг", note: "Только модели Gemini. Усилие определяет, сколько Алёна размышляет перед ответом.") {
+                role("Мозг", note: "Модели Gemini или Claude. Claude оплачивается по токенам с баланса Anthropic Console и требует ключ. Усилие определяет, сколько Алёна размышляет перед ответом.") {
                     ModelField(current: vikModel,
-                               options: StudioModelOptions.list(catalog: catalog, current: vikModel,
+                               options: StudioModelOptions.list(catalog: ModelSelection.claudeConversationModels + catalog,
+                                                                current: vikModel,
                                                                 defaults: [ModelSelection.defaultConversationModel]),
-                               accepts: ModelSelection.isGeminiModel) { id in
+                               accepts: ModelSelection.isVikModel) { id in
                         if ModelSelection.setVikModel(id) { vikModel = ModelSelection.vikModel }
                     }
+                    if ModelSelection.isClaudeModel(vikModel) { AnthropicKeyField() }
                     Picker("Усилие", selection: Binding(get: { vikThinking }, set: {
                         ChatThinking.set($0, for: .vik); vikThinking = $0
                     })) {
@@ -418,6 +420,36 @@ private struct ModelField: View {
         guard accepts(id) else { return }
         commit(id)
         draft = ""
+    }
+}
+
+/// The Anthropic API key Alyona's Claude model needs: one key, the same Keychain
+/// entry the secretary uses in «API-ключ» mode. Saved only on «Сохранить» and never shown back.
+private struct AnthropicKeyField: View {
+    @State private var draft = ""
+    @State private var source = AnthropicKey.source
+
+    var body: some View {
+        HStack {
+            SecureField(source == nil ? "Ключ Anthropic" : "Новый ключ", text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+            Button("Сохранить", action: save)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        Text(source.map { "Ключ Anthropic: \($0). Он же используется секретарём в режиме «API-ключ»." }
+             ?? "Ключа Anthropic нет: Алёна на Claude не ответит. Токен подписки (sk-ant-oat…) для API не подходит.")
+            .font(.footnote)
+            .foregroundStyle(source == nil ? .red : .secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func save() {
+        let key = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        APIKeySecureStore.write(key, for: AnthropicKey.keychainAccount)
+        draft = ""
+        source = AnthropicKey.source
     }
 }
 

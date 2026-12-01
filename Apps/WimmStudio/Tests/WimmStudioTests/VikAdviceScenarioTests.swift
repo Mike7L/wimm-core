@@ -13,6 +13,7 @@ import WimmInfrastructure
 ///
 /// A test process never sees Studio's settings, so the model is the default one unless
 /// `WIMM_VIK_LIVE_MODEL` names another (Studio's own: `defaults read group.com.wimm.app conversationModel`).
+/// A `claude-…` model goes through `ClaudeChatStream` and needs `ANTHROPIC_API_KEY` instead.
 final class VikAdviceScenarioTests: XCTestCase {
     private static let document = """
     # Документ
@@ -110,12 +111,16 @@ final class VikAdviceScenarioTests: XCTestCase {
     }
 
     private static let source = StoragePaths.baseDirectory().appendingPathComponent("Wimm_2026-11-06_19-00-00_CURRENT.aac")
+    private static var model: String {
+        ProcessInfo.processInfo.environment["WIMM_VIK_LIVE_MODEL"] ?? ModelSelection.defaultConversationModel
+    }
     private static var asked: Date { FileStore.recordingDateFromFileName(source) ?? Date() }
 
     private func requireLive() throws {
         let env = ProcessInfo.processInfo.environment
-        try XCTSkipUnless(env["WIMM_VIK_LIVE_SCENARIOS"] == "1" && !(env["GEMINI_API_KEY"] ?? "").isEmpty,
-                          "Paid live scenarios: set WIMM_VIK_LIVE_SCENARIOS=1 and GEMINI_API_KEY")
+        let key = ModelSelection.isClaudeModel(Self.model) ? "ANTHROPIC_API_KEY" : "GEMINI_API_KEY"
+        try XCTSkipUnless(env["WIMM_VIK_LIVE_SCENARIOS"] == "1" && !(env[key] ?? "").isEmpty,
+                          "Paid live scenarios: set WIMM_VIK_LIVE_SCENARIOS=1 and \(key)")
     }
 
     private func ask(_ note: String, query: String, record: String?, name: String,
@@ -130,12 +135,19 @@ final class VikAdviceScenarioTests: XCTestCase {
         let tools = VikContextTools(document: Self.document, source: Self.source, asOf: asked.addingTimeInterval(5),
                                     isAllowed: { true }, files: { [] }, library: { library }, replies: { _ in replies })
         let message = VikAssistant.message(note: note, context: try await tools.preloaded(), query: query, now: asked)
-        let model = ProcessInfo.processInfo.environment["WIMM_VIK_LIVE_MODEL"] ?? ModelSelection.defaultConversationModel
-        let chat = GeminiChatStream(model: model, operation: .conversation,
-                                    origin: "VikAdviceScenarioTests", transport: LLMTransport(geminiRotator: APIKeyRotator()))
+        let model = Self.model
+        let transport = LLMTransport(geminiRotator: APIKeyRotator())
+        let messages = [GeminiChatStream.Message(role: .user, text: message)]
+        // The same branch as `VikAssistant`: the model id picks the provider.
+        let reply = ModelSelection.isClaudeModel(model)
+            ? ClaudeChatStream(model: model, operation: .conversation, origin: "VikAdviceScenarioTests", transport: transport)
+                .stream(system: VikAssistant.prompt, messages: messages, timeout: 90,
+                        effort: ChatThinking.low.claudeEffort, tools: tools.tools)
+            : GeminiChatStream(model: model, operation: .conversation, origin: "VikAdviceScenarioTests", transport: transport)
+                .stream(system: VikAssistant.prompt, messages: messages, timeout: 90,
+                        thinking: ChatThinking.low.config, tools: tools.tools)
         var answer = ""
-        for try await piece in chat.stream(system: VikAssistant.prompt, messages: [.init(role: .user, text: message)],
-                                           timeout: 90, thinking: ChatThinking.low.config, tools: tools.tools) { answer += piece }
+        for try await piece in reply { answer += piece }
         let calls = await tools.transcript().split(separator: "\n").filter { $0.hasPrefix("### ") }
         print("--- \(name) model=\(model) reads:\n\(calls.joined(separator: "\n"))")
         return answer

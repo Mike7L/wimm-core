@@ -11,7 +11,18 @@ public enum ModelSelection {
         trimModelPrefix(modelId.trimmingCharacters(in: .whitespacesAndNewlines)).lowercased().hasPrefix("gemini-")
     }
 
-    /// The model behind Studio's streamed conversations (Алёна, «Ангел и Демон»).
+    /// True for an id `ClaudeChatStream` can call (Anthropic's Messages API).
+    public static func isClaudeModel(_ modelId: String) -> Bool {
+        trimModelPrefix(modelId.trimmingCharacters(in: .whitespacesAndNewlines)).lowercased().hasPrefix("claude-")
+    }
+
+    /// Alyona speaks Gemini or Claude; the id decides which stream answers.
+    public static func isVikModel(_ modelId: String) -> Bool { isGeminiModel(modelId) || isClaudeModel(modelId) }
+
+    /// Claude models offered for Alyona; any other `claude-…` id can be typed.
+    public static let claudeConversationModels = ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]
+
+    /// The model behind Studio's streamed conversations («Ангел и Демон», and Алёна until she has her own).
     /// They speak Gemini only, so a stored id of another provider is ignored here
     /// and refused by ``setConversationModel(_:)`` rather than swapped silently.
     public static var conversationModel: String {
@@ -33,20 +44,20 @@ public enum ModelSelection {
         return true
     }
 
-    /// Alyona's own Gemini model; falls back to ``conversationModel`` when unset.
+    /// Alyona's own model (Gemini or Claude); falls back to ``conversationModel`` when unset.
     public static var vikModel: String {
         for store in [SharedUserDefaults.store, UserDefaults.standard] {
-            if let saved = store.string(forKey: DefaultsKey.vikModel), isGeminiModel(saved) {
+            if let saved = store.string(forKey: DefaultsKey.vikModel), isVikModel(saved) {
                 return trimModelPrefix(saved.trimmingCharacters(in: .whitespacesAndNewlines))
             }
         }
         return conversationModel
     }
 
-    /// Stores Alyona's model; false (and nothing stored) for a non-Gemini id.
+    /// Stores Alyona's model; false (and nothing stored) for an id of another provider.
     @discardableResult
     public static func setVikModel(_ modelId: String) -> Bool {
-        guard isGeminiModel(modelId) else { return false }
+        guard isVikModel(modelId) else { return false }
         let trimmed = trimModelPrefix(modelId.trimmingCharacters(in: .whitespacesAndNewlines))
         SharedUserDefaults.store.set(trimmed, forKey: DefaultsKey.vikModel)
         UserDefaults.standard.set(trimmed, forKey: DefaultsKey.vikModel)
