@@ -14,11 +14,19 @@ import WimmInfrastructure
     public func start() {
         #if os(macOS)
         guard !StoragePaths.isTestProcess, observer == nil else { return }
-        observer = NotificationCenter.default.addObserver(forName: FileStore.sidecarDidChange, object: nil, queue: .main) { [weak self] _ in
+        observer = Self.observeSidecarChanges { [weak self] in
             Task { @MainActor in self?.schedule(after: 15) }
         }
         schedule(after: 45)
         #endif
+    }
+
+    /// Registers for `FileStore.sidecarDidChange` with `queue: nil` so background
+    /// sidecar writers never block synchronously waiting on the main thread.
+    nonisolated static func observeSidecarChanges(_ onChange: @escaping @Sendable () -> Void) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: FileStore.sidecarDidChange, object: nil, queue: nil) { _ in
+            onChange()
+        }
     }
 
     private func schedule(after seconds: UInt64) {

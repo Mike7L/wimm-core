@@ -70,9 +70,10 @@ final class RecentNotes {
                                                   preview: { [weak self] snapshot in
                     await self?.publishPreview(snapshot)
                 })
-                if allNotes != snapshot.entries {
+                if snapshot.entriesChanged {
                     allNotes = snapshot.entries
-                    indexMetadataNames()
+                    notesByURLPath = snapshot.notesByURLPath
+                    notesByMetadataName = snapshot.notesByMetadataName
                 }
                 notes = snapshot.recent
                 lastDecodedCount = snapshot.decoded
@@ -84,15 +85,10 @@ final class RecentNotes {
 
     private func publishPreview(_ snapshot: StudioLibraryStore.Snapshot) {
         guard allNotes.isEmpty else { return }
-        notes = snapshot.recent; allNotes = snapshot.entries
-        indexMetadataNames()
-    }
-
-    private func indexMetadataNames() {
-        notesByURLPath = StudioNoteLink.index(allNotes)
-        notesByMetadataName = Dictionary(allNotes.map {
-            ($0.metadataURL?.lastPathComponent ?? FileStore.metadataURL(forRecordingURL: $0.fileURL).lastPathComponent, $0)
-        }, uniquingKeysWith: { first, _ in first })
+        notes = snapshot.recent
+        allNotes = snapshot.entries
+        notesByURLPath = snapshot.notesByURLPath
+        notesByMetadataName = snapshot.notesByMetadataName
     }
 
     func waitUntilLoaded() async { await task?.value }

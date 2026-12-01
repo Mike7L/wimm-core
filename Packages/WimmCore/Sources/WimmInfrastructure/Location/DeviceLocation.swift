@@ -53,7 +53,9 @@ public final class DeviceLocation: NSObject {
     nonisolated public static func stampCurrent(for recordingURL: URL) {
         Task { @MainActor in
             guard let location = await shared.current() else { return }
-            NoteLocation.stamp(location, for: recordingURL)
+            Task.detached(priority: .utility) {
+                NoteLocation.stamp(location, for: recordingURL)
+            }
         }
     }
 

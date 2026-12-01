@@ -93,11 +93,23 @@ struct StudioDocumentView: View {
     @State private var highlightedBlockID: Int?
     @State private var focusedThreadID: String?
     @FocusState private var isEditorFocused: Bool
+    /// Only the notes cited or embedded in this document, updated by
+    /// `StudioDocumentNotesObserver` so unrelated library updates (every new
+    /// recording / transcription) never invalidate `StudioDocumentView`.
+    @State private var citedNotes = StudioDocumentCitedNotes.empty
 
     private var scale: CGFloat { CGFloat(PersonalDocumentZoom.clamped(textScale * Double(pinch))) }
 
     var body: some View {
         mainColumn
+        .background {
+            StudioDocumentNotesObserver(
+                recentNotes: recentNotes,
+                document: model.document,
+                baseURL: model.fileURL?.deletingLastPathComponent(),
+                citedNotes: $citedNotes
+            )
+        }
         .onChange(of: panels.revealBlockID, initial: true) { _, id in
             guard let id else { return }
             panels.revealBlockID = nil
@@ -603,34 +615,39 @@ struct StudioDocumentView: View {
         } else {
             let blockThreads = visibleThreads(model.threadsByBlock[block.id] ?? [])
             let displayMD = document.displayMarkdown(for: block)
+            let baseURL = model.fileURL?.deletingLastPathComponent()
             let style = BlockRenderer.Style(scale: scale)
-            let attributed = BlockRenderer.render(displayMD, baseURL: model.fileURL?.deletingLastPathComponent(), style: style)
+            let rendered = PersonalDocumentRendering.attributed(
+                displayMD, baseURL: baseURL,
+                style: .init(scale: style.scale, text: style.text, secondary: style.secondary, link: style.link)
+            )
+            let attributed = rendered ?? NSAttributedString(string: displayMD, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12.5 * style.scale, weight: .regular),
+                .foregroundColor: style.secondary,
+            ])
             let placed = resolveMarks(for: blockThreads, in: attributed.string)
-            let voiceRange: NSRange? = {
-                guard let listening = capture.listeningAnchor,
-                      listening.target.documentURL == model.fileURL else { return nil }
-                return listening.target.selector.resolve(in: attributed.string)
-            }()
+            let sources = document.sources(in: block)
+            let sourceNames = sources.map { ($0.target as NSString).lastPathComponent }
+            let citedEntries = sourceNames.isEmpty ? [] : citedNotes.entries(for: sourceNames)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
                     Group {
-                    if let url = DocumentMediaGallery.inlineImageURL(displayMD, baseURL: model.fileURL?.deletingLastPathComponent()) {
-                        if let note = StudioNoteLink.resolve(url, in: recentNotes.notesByURLPath) {
+                    if let url = DocumentMediaGallery.inlineImageURL(displayMD, baseURL: baseURL) {
+                        if let note = citedNotes.inlineNote(for: url) {
                             DocumentMediaGallery(urls: [url], scale: scale, onOpen: { _ in openNote(note) })
                         } else {
                             DocumentMediaGallery(urls: [url], scale: scale)
                         }
-                    } else if PersonalDocumentRendering.attributed(displayMD, baseURL: model.fileURL?.deletingLastPathComponent(), style: .init(scale: scale)) == nil {
-                        MarkdownTextView(content: displayMD, baseURL: model.fileURL?.deletingLastPathComponent(), allowsTextSelection: false, scale: scale)
+                    } else if rendered == nil {
+                        MarkdownTextView(content: displayMD, baseURL: baseURL, allowsTextSelection: false, scale: scale)
                             .contextMenu { Button("Редактировать") { startEditing(block) } }
                     } else {
-                    StudioBlockTextView(
-                        text: attributed,
-                        marks: placed.marks,
-                        activeVoiceRange: voiceRange,
-                        actions: .init(
-                            isRecording: capture.isRecording,
+                        StudioDocumentBlockText(
+                            capture: capture,
+                            documentURL: model.fileURL,
+                            text: attributed,
+                            marks: placed.marks,
                             onPointVoice: { selector in
                                 if let target = model.target(for: block, selector: selector) {
                                     capture.point(at: target)
@@ -653,7 +670,6 @@ struct StudioDocumentView: View {
                             onEditBlock: { startEditing(block) },
                             onOpenURL: { url in openLink(url, in: document) }
                         )
-                    )
                     }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -682,17 +698,16 @@ struct StudioDocumentView: View {
                                 Image(systemName: speech.speakingBlockID == block.id ? "stop.fill" : "speaker.wave.2")
                             }.buttonStyle(.borderless).foregroundStyle(.secondary).help("Читать отсюда / остановить")
                         }
-                        let sources = document.sources(in: block)
                         if !sources.isEmpty {
                             Menu {
                                 ForEach(sources, id: \.id) { source in
                                     let name = (source.target as NSString).lastPathComponent
-                                    let note = recentNotes.notesByMetadataName[name]
+                                    let note = citedNotes.byMetadataName[name]
                                     let label = note.map { "\(source.id) · \($0.studioTitle)" } ?? source.id
                                     Button(label) {
                                         if let note {
                                             openNote(note)
-                                        } else if let base = model.fileURL?.deletingLastPathComponent(),
+                                        } else if let base = baseURL,
                                            let url = URL(string: source.target, relativeTo: base)?.absoluteURL {
                                             openLink(url, in: document)
                                         }
@@ -730,9 +745,9 @@ struct StudioDocumentView: View {
                         .padding(.leading, 12)
                 }
 
-                StudioCitedImages(sourceNames: document.sources(in: block).map { ($0.target as NSString).lastPathComponent },
-                                  notesByMetadataName: recentNotes.notesByMetadataName, revision: recentNotes.revision,
-                                  scale: scale, onOpenNote: { openNote($0) })
+                if !citedEntries.isEmpty {
+                    StudioCitedImages(entries: citedEntries, scale: scale, onOpenNote: { openNote($0) })
+                }
                 if case .body = block.kind {
                     afterParagraphNoteControl(block: block, plainText: attributed.string)
                 }
@@ -874,5 +889,85 @@ struct StudioDocumentView: View {
 
     private func openNote(_ note: StudioLibraryNote) {
         panels.open(note)
+    }
+}
+
+/// Observes `recentNotes.revision` outside `StudioDocumentView.body` and updates
+/// `citedNotes` only when a note referenced by the document actually changed.
+private struct StudioDocumentNotesObserver: View {
+    let recentNotes: RecentNotes
+    let document: PersonalDocument?
+    let baseURL: URL?
+    @Binding var citedNotes: StudioDocumentCitedNotes
+
+    @State private var references = StudioDocumentCitedNotes.References.empty
+
+    private struct DocumentKey: Equatable {
+        let text: String?
+        let baseURL: URL?
+    }
+
+    private struct ResolveKey: Equatable {
+        let references: StudioDocumentCitedNotes.References
+        let revision: UInt64
+    }
+
+    var body: some View {
+        Color.clear
+            .task(id: DocumentKey(text: document?.text, baseURL: baseURL)) {
+                let doc = document, base = baseURL
+                let extracted = await Task.detached(priority: .userInitiated) {
+                    StudioDocumentCitedNotes.References.extract(from: doc, baseURL: base)
+                }.value
+                guard !Task.isCancelled else { return }
+                if references != extracted { references = extracted }
+            }
+            .task(id: ResolveKey(references: references, revision: recentNotes.revision)) {
+                let next = StudioDocumentCitedNotes.resolve(
+                    references: references,
+                    notesByMetadataName: recentNotes.notesByMetadataName,
+                    notesByURLPath: recentNotes.notesByURLPath
+                )
+                if citedNotes != next { citedNotes = next }
+            }
+    }
+}
+
+/// Isolates `capture.isRecording` / `capture.listeningAnchor` observation per block
+/// so starting or stopping capture never invalidates `StudioDocumentView.body`.
+private struct StudioDocumentBlockText: View {
+    let capture: CaptureSession
+    let documentURL: URL?
+    let text: NSAttributedString
+    let marks: [StudioInlineMarks.Mark]
+    let onPointVoice: (TextQuoteSelector) -> Void
+    let onReact: (TextQuoteSelector, String) -> Void
+    let onComment: (TextQuoteSelector, String) -> Void
+    let onReply: (DocumentCommentThread, String) -> Void
+    let onSetStatus: (DocumentCommentThread, DocumentCommentStatus) -> Void
+    let onEditBlock: () -> Void
+    let onOpenURL: (URL) -> Void
+
+    var body: some View {
+        let voiceRange: NSRange? = {
+            guard let listening = capture.listeningAnchor,
+                  listening.target.documentURL == documentURL else { return nil }
+            return listening.target.selector.resolve(in: text.string)
+        }()
+        StudioBlockTextView(
+            text: text,
+            marks: marks,
+            activeVoiceRange: voiceRange,
+            actions: .init(
+                isRecording: capture.isRecording,
+                onPointVoice: onPointVoice,
+                onReact: onReact,
+                onComment: onComment,
+                onReply: onReply,
+                onSetStatus: onSetStatus,
+                onEditBlock: onEditBlock,
+                onOpenURL: onOpenURL
+            )
+        )
     }
 }

@@ -1,5 +1,6 @@
 import XCTest
 @testable import WimmDomain
+@testable import WimmSecretary
 
 /// A `.meta.json` sidecar is written by several subsystems — the recorder,
 /// `NoteOrigin`, CloudSync, transcription, the trash, `RecordingMetadata` —
@@ -225,5 +226,34 @@ final class SidecarWriterTests: XCTestCase {
         // The logger may redact digit runs in the temp path; the file name stays.
         XCTAssertTrue((event["message"] as? String)?.hasSuffix("corrupt.meta.json") == true)
         XCTAssertNotNil(event["error"] as? String)
+    }
+
+    /// Regression test: `SecretaryLibraryWarmup` observing `FileStore.sidecarDidChange`
+    /// with `queue: .main` made every background `mutateSidecar` block synchronously
+    /// until the main thread drained its queue. Waiting on the main thread while a
+    /// background writer mutates a sidecar must finish immediately, never deadlock.
+    @MainActor
+    func testBackgroundSidecarWriteDoesNotBlockOnMainThreadWithWarmupObserver() throws {
+        XCTAssertTrue(Thread.isMainThread)
+        let recording = tempDir.appendingPathComponent("bg-write.aac")
+        try Data().write(to: recording)
+        let notified = DispatchSemaphore(value: 0)
+        let observer = SecretaryLibraryWarmup.observeSidecarChanges {
+            notified.signal()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let writerDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            FileStore.upsertMetadata(for: recording, updates: ["background": true])
+            writerDone.signal()
+        }
+
+        // Main thread is intentionally blocked here waiting for the background writer.
+        // With `queue: .main` on the observer this would deadlock until timeout.
+        XCTAssertEqual(writerDone.wait(timeout: .now() + 2), .success,
+                       "Background mutateSidecar blocked waiting on the main thread")
+        XCTAssertEqual(notified.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(try sidecar(for: recording)["background"] as? Bool, true)
     }
 }

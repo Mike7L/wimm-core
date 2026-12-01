@@ -50,6 +50,9 @@ enum HUDNoteWindow {
 actor StudioLibraryStore {
     struct Snapshot: Sendable {
         let entries: [StudioLibraryNote]
+        let entriesChanged: Bool
+        let notesByURLPath: [String: StudioLibraryNote]
+        let notesByMetadataName: [String: StudioLibraryNote]
         let recent: [Note]
         let decoded: Int
         let revision: UInt64
@@ -118,6 +121,9 @@ actor StudioLibraryStore {
     private let transcripts: any TranscriptRepositoryProtocol
     private var items: [URL: Item] = [:]
     private var hud: [URL: Note] = [:]
+    private var lastEntries: [StudioLibraryNote] = []
+    private var lastNotesByURLPath: [String: StudioLibraryNote] = [:]
+    private var lastNotesByMetadataName: [String: StudioLibraryNote] = [:]
     private var revision: UInt64 = 0
     private var limit: Int
     private let today: @Sendable () -> Date?
@@ -199,7 +205,15 @@ actor StudioLibraryStore {
                 }
                 if firstLoad, decoded == limit, let preview {
                     let entries = items.values.compactMap(\.entry).sorted { $0.absoluteDate < $1.absoluteDate }
-                    await preview(Snapshot(entries: entries, recent: entries.compactMap { hud[$0.fileURL] }, decoded: decoded, revision: revision))
+                    await preview(Snapshot(
+                        entries: entries,
+                        entriesChanged: true,
+                        notesByURLPath: StudioNoteLink.index(entries),
+                        notesByMetadataName: StudioNoteLink.indexByMetadataName(entries),
+                        recent: entries.compactMap { hud[$0.fileURL] },
+                        decoded: decoded,
+                        revision: revision
+                    ))
                 }
                 enqueue()
             }
@@ -234,7 +248,20 @@ actor StudioLibraryStore {
             }
         }
         if decoded > 0 || items.count != previousCount { revision &+= 1 }
-        return Snapshot(entries: ordered, recent: ordered.suffix(hudCount).compactMap { hud[$0.fileURL] },
-                        decoded: decoded, revision: revision)
+        let entriesChanged = ordered != lastEntries
+        if entriesChanged {
+            lastEntries = ordered
+            lastNotesByURLPath = StudioNoteLink.index(ordered)
+            lastNotesByMetadataName = StudioNoteLink.indexByMetadataName(ordered)
+        }
+        return Snapshot(
+            entries: ordered,
+            entriesChanged: entriesChanged,
+            notesByURLPath: lastNotesByURLPath,
+            notesByMetadataName: lastNotesByMetadataName,
+            recent: ordered.suffix(hudCount).compactMap { hud[$0.fileURL] },
+            decoded: decoded,
+            revision: revision
+        )
     }
 }

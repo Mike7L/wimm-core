@@ -104,4 +104,81 @@ final class StudioLibraryTests: XCTestCase {
         XCTAssertEqual(HUDNoteWindow.count(notes, minimum: 9, today: now, calendar: calendar), 5)
         XCTAssertEqual(HUDNoteWindow.count(notes, minimum: 1, today: nil, calendar: calendar), 1)
     }
+
+    @MainActor func testLibraryStorePreindexesNotesAndReportsUnchangedEntries() async throws {
+        let root = FileStore.recordingsDirectory()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("StudioIndex_\(UUID().uuidString).txt")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: file))
+        }
+        try "hello".write(to: file, atomically: true, encoding: .utf8)
+
+        let store = StudioLibraryStore(limit: 2, today: { nil })
+        let first = await store.update(changedFiles: [file])
+        XCTAssertTrue(first.entriesChanged)
+        XCTAssertNotNil(first.notesByURLPath[file.standardizedFileURL.path])
+        let metaName = file.deletingPathExtension().lastPathComponent + ".meta.json"
+        XCTAssertNotNil(first.notesByMetadataName[metaName])
+
+        let second = await store.update(changedFiles: [file])
+        XCTAssertFalse(second.entriesChanged)
+        XCTAssertEqual(second.notesByMetadataName[metaName]?.fileURL, file)
+    }
+
+    func testDocumentCitedNotesIgnoresUncitedRecordingsAndUpdatesCitedOnes() {
+        let citedURL = URL(fileURLWithPath: "/tmp/Recordings/Wimm_2026-11-01_10-00-00_CITED.aac")
+        let citedMeta = URL(fileURLWithPath: "/tmp/Recordings/Wimm_2026-11-01_10-00-00_CITED.meta.json")
+        let uncitedURL = URL(fileURLWithPath: "/tmp/Recordings/Wimm_2026-12-01_17-45-17_NEW.aac")
+        let uncitedMeta = URL(fileURLWithPath: "/tmp/Recordings/Wimm_2026-12-01_17-45-17_NEW.meta.json")
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let citedV1 = StudioLibraryNote(Note(
+            id: UUID(), index: 0, fileURL: citedURL,
+            fileCreated: date, start: 0, end: 10, text: "First cited text",
+            isFailed: false, metadataURL: citedMeta, hasRaw: false))
+        let uncitedV1 = StudioLibraryNote(Note(
+            id: UUID(), index: 1, fileURL: uncitedURL,
+            fileCreated: date, start: 0, end: 10, text: "Brand new recording",
+            isFailed: false, metadataURL: uncitedMeta, hasRaw: false))
+        let citedV2 = StudioLibraryNote(Note(
+            id: citedV1.id, index: 0, fileURL: citedURL,
+            fileCreated: date, start: 0, end: 10, text: "Updated cited text",
+            isFailed: false, metadataURL: citedMeta, hasRaw: false))
+
+        let markdown = """
+        # Test
+
+        A paragraph citing one note [S1].
+
+        [S1]: Recordings/Wimm_2026-11-01_10-00-00_CITED.meta.json
+        """
+        let document = PersonalDocument(text: markdown)
+        let refs = StudioDocumentCitedNotes.References.extract(from: document, baseURL: URL(fileURLWithPath: "/tmp"))
+        XCTAssertEqual(refs.metadataNames, ["Wimm_2026-11-01_10-00-00_CITED.meta.json"])
+
+        let before = StudioDocumentCitedNotes.resolve(
+            references: refs,
+            notesByMetadataName: StudioNoteLink.indexByMetadataName([citedV1]),
+            notesByURLPath: StudioNoteLink.index([citedV1])
+        )
+        let afterUncited = StudioDocumentCitedNotes.resolve(
+            references: refs,
+            notesByMetadataName: StudioNoteLink.indexByMetadataName([citedV1, uncitedV1]),
+            notesByURLPath: StudioNoteLink.index([citedV1, uncitedV1])
+        )
+        // Adding a brand-new uncited recording produces an identical value, so
+        // StudioDocumentView does not re-render when new notes are captured or transcribed.
+        XCTAssertEqual(before, afterUncited)
+
+        let afterCitedUpdate = StudioDocumentCitedNotes.resolve(
+            references: refs,
+            notesByMetadataName: StudioNoteLink.indexByMetadataName([citedV2, uncitedV1]),
+            notesByURLPath: StudioNoteLink.index([citedV2, uncitedV1])
+        )
+        XCTAssertNotEqual(before, afterCitedUpdate)
+        XCTAssertEqual(afterCitedUpdate.byMetadataName["Wimm_2026-11-01_10-00-00_CITED.meta.json"]?.studioTitle,
+                       "Updated cited text")
+    }
 }

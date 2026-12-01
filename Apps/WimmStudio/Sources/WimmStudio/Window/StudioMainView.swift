@@ -95,20 +95,18 @@ struct StudioMainView: View {
     private func panelView(_ panel: StudioPanel) -> some View {
         switch panel {
         case .timeline:
-            StudioTimelineView(notes: recentNotes.allNotes, revision: recentNotes.revision,
-                               document: documentModel.document, panels: panels)
+            StudioTimelinePanelHost(recentNotes: recentNotes, document: documentModel.document, panels: panels)
         case .document:
             StudioDocumentView(model: documentModel, capture: capture, recentNotes: recentNotes,
                                cloudSync: cloudSync, panels: panels)
         case .note:
             notePanel
         case .notes:
-            StudioNoteListView(notes: recentNotes.allNotes, revision: recentNotes.revision,
-                               isLoading: recentNotes.isLoading, document: documentModel.document,
-                               panels: panels, cloudStates: cloudSync?.cloudStates)
+            StudioNotesPanelHost(recentNotes: recentNotes, document: documentModel.document,
+                                 panels: panels, cloudSync: cloudSync)
         case .alyona:
-            VikPanel(vik: vik, capture: capture, recentNotes: recentNotes, panels: panels) { [documentModel, vik] in
-                ModelsWindow.show(secretary: documentModel.secretary, vik: vik, tab: .alyona)
+            VikPanel(vik: vik, capture: capture, recentNotes: recentNotes, panels: panels) { [documentModel, vik, capture] in
+                ModelsWindow.show(secretary: documentModel.secretary, vik: vik, capture: capture, tab: .alyona)
             }
         }
     }
@@ -145,14 +143,7 @@ struct StudioMainView: View {
             }
             .toggleStyle(.button)
             .help(panels.privateMode ? "Приватный режим: ничего не уходит в облако" : "Включить приватный режим — ничего в облако")
-            Button { capture.toggle() } label: {
-                Label(capture.isRecording ? "Стоп" : "Запись",
-                      systemImage: capture.isRecording ? "stop.circle.fill" : "mic.fill")
-                    .labelStyle(.titleAndIcon)
-                    .foregroundStyle(.red)
-            }
-            .disabled(capture.isBusy || capture.isSending)
-            .help(capture.isRecording ? "Остановить запись (⌥W)" : "Начать запись (⌥W)")
+            StudioCaptureToolbarButton(capture: capture)
         }
     }
 
@@ -268,5 +259,47 @@ struct StudioPanelSeparator: View {
         let wants = hovering || startWidth != nil
         if wants, !cursorPushed { NSCursor.resizeLeftRight.push(); cursorPushed = true }
         if !wants, cursorPushed { NSCursor.pop(); cursorPushed = false }
+    }
+}
+
+/// Isolates capture state tracking so start/send/stop never invalidates `StudioMainView.body`.
+private struct StudioCaptureToolbarButton: View {
+    let capture: CaptureSession
+
+    var body: some View {
+        Button { capture.toggle() } label: {
+            Label(capture.isRecording ? "Стоп" : "Запись",
+                  systemImage: capture.isRecording ? "stop.circle.fill" : "mic.fill")
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(.red)
+        }
+        .disabled(capture.isBusy || capture.isSending)
+        .help(capture.isRecording ? "Остановить запись (⌥W)" : "Начать запись (⌥W)")
+    }
+}
+
+/// Isolates `recentNotes` observation to the timeline panel.
+private struct StudioTimelinePanelHost: View {
+    let recentNotes: RecentNotes
+    let document: PersonalDocument?
+    let panels: StudioWindowModel
+
+    var body: some View {
+        StudioTimelineView(notes: recentNotes.allNotes, revision: recentNotes.revision,
+                           document: document, panels: panels)
+    }
+}
+
+/// Isolates `recentNotes` and `cloudSync.cloudStates` observation to the notes panel.
+private struct StudioNotesPanelHost: View {
+    let recentNotes: RecentNotes
+    let document: PersonalDocument?
+    let panels: StudioWindowModel
+    let cloudSync: StudioCloudSync?
+
+    var body: some View {
+        StudioNoteListView(notes: recentNotes.allNotes, revision: recentNotes.revision,
+                           isLoading: recentNotes.isLoading, document: document,
+                           panels: panels, cloudStates: cloudSync?.cloudStates)
     }
 }

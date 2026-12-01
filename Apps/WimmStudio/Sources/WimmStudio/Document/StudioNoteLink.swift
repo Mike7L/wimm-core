@@ -11,12 +11,29 @@ enum StudioNoteLink {
 
     static func index(_ notes: [StudioLibraryNote]) -> [String: StudioLibraryNote] {
         var result: [String: StudioLibraryNote] = [:]
+        result.reserveCapacity(notes.count * 2)
         for note in notes {
             result[note.fileURL.standardizedFileURL.path] = note
-            let metadata = note.metadataURL ?? FileStore.metadataURL(forRecordingURL: note.fileURL)
+            let metadata = note.metadataURL ?? defaultMetadataURL(for: note.fileURL)
             result[metadata.standardizedFileURL.path] = note
         }
         return result
+    }
+
+    static func indexByMetadataName(_ notes: [StudioLibraryNote]) -> [String: StudioLibraryNote] {
+        var result: [String: StudioLibraryNote] = [:]
+        result.reserveCapacity(notes.count)
+        for note in notes {
+            let name = note.metadataURL?.lastPathComponent
+                ?? (note.fileURL.deletingPathExtension().lastPathComponent + ".meta.json")
+            if result[name] == nil { result[name] = note }
+        }
+        return result
+    }
+
+    private static func defaultMetadataURL(for fileURL: URL) -> URL {
+        let base = fileURL.deletingPathExtension().lastPathComponent
+        return fileURL.deletingLastPathComponent().appendingPathComponent("\(base).meta.json")
     }
 
     static func referenceURL(_ via: String) -> URL? {
