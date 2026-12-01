@@ -258,10 +258,12 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
     /// start a fresh recognition session; finished text stays in the accumulator.
     private func observeEngineConfigurationChanges() {
         guard configurationObserver == nil else { return }
+        // queue: nil so AVAudioEngine's internal notification thread never blocks
+        // synchronously waiting on the main thread (avoids CoreAudio <-> MainActor deadlock).
         configurationObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: audioEngine,
-            queue: .main
+            queue: nil
         ) { [weak self] _ in
             Task { @MainActor in self?.handleEngineConfigurationChange() }
         }

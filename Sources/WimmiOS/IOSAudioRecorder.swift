@@ -165,27 +165,17 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         ]
         
         do {
-            guard let started = try await Self.startCaptureRetrying(
-                makeRecorder: {
-                    let recorder = try AVAudioRecorder(url: url, settings: settings)
-                    recorder.delegate = self
-                    recorder.isMeteringEnabled = true
-                    recorder.prepareToRecord()
-                    return recorder
-                },
-                start: { $0.record() },
-                isRunning: { $0.isRecording || $0.currentTime > 0 },
-                cleanup: { self.retire($0, deletingIfEmpty: true) },
-                onRetry: { attempt in
-                    if attempt == 1 {
-                        log("[IOSRecording] record() refused, retrying for up to 3.0s input=\(RecordingAudioSession.currentInputDescription())")
-                    }
-                    RecordingAudioSession.reapplyPreferredInput()
-                },
-                onStartedDespiteRefusal: { attempt in
-                    log("[IOSRecording] record() refused on attempt \(attempt) but the recorder runs; keeping it")
-                }
-            ) else {
+            var started = try await startCapture(url: url, settings: settings)
+            var startedOnBuiltInFallback = false
+            if started == nil, !Task.isCancelled,
+               RecordingAudioSession.shouldStartOnBuiltInMic(
+                   preference: .load(), input: RecordingAudioSession.currentInputPort()) {
+                log("[IOSRecording] headset refused every start; starting on the iPhone mic input=\(RecordingAudioSession.currentInputDescription())")
+                try RecordingAudioSession.useBuiltInMicKeepingSetting()
+                started = try await startCapture(url: url, settings: settings, reapplyPreferredInput: false)
+                startedOnBuiltInFallback = started != nil
+            }
+            guard let started else {
                 throw NSError(
                     domain: "WimmiOS",
                     code: -1,
@@ -234,7 +224,9 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             } else {
                 startStreamingTranscription()
             }
-            
+
+            if startedOnBuiltInFallback { scheduleHeadsetReturn(for: url) }
+
             print("Started recording to: \(url)")
             return true
         } catch {
@@ -242,6 +234,84 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             abandonFailedStart()
             return false
         }
+    }
+
+    private func startCapture(url: URL, settings: [String: Any],
+                              reapplyPreferredInput: Bool = true) async throws -> (recorder: AVAudioRecorder, attempts: Int)? {
+        try await Self.startCaptureRetrying(
+            makeRecorder: {
+                let recorder = try AVAudioRecorder(url: url, settings: settings)
+                recorder.delegate = self
+                recorder.isMeteringEnabled = true
+                recorder.prepareToRecord()
+                return recorder
+            },
+            start: { $0.record() },
+            isRunning: { $0.isRecording || $0.currentTime > 0 },
+            cleanup: { self.retire($0, deletingIfEmpty: true) },
+            onRetry: { attempt in
+                if attempt == 1 {
+                    log("[IOSRecording] record() refused, retrying for up to 3.0s input=\(RecordingAudioSession.currentInputDescription())")
+                }
+                // The fallback keeps the iPhone mic; re-pinning by the saved
+                // setting would bring the refused headset back.
+                if reapplyPreferredInput { RecordingAudioSession.reapplyPreferredInput() }
+            },
+            onStartedDespiteRefusal: { attempt in
+                log("[IOSRecording] record() refused on attempt \(attempt) but the recorder runs; keeping it")
+            }
+        )
+    }
+
+    // MARK: - Headset after a fallback start
+
+    nonisolated static let headsetReturnDelay: TimeInterval = 1
+    nonisolated static let headsetCheckDelay: TimeInterval = 1.5
+    private var headsetTask: Task<Void, Never>?
+
+    /// A note that started on the iPhone mic because the headset refused moves
+    /// to the headset once it runs (a mid-recording switch to AirPods kept
+    /// recording on 24.11), and back if the recorder stalls there.
+    private func scheduleHeadsetReturn(for url: URL) {
+        headsetTask?.cancel()
+        headsetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.headsetReturnDelay * 1_000_000_000))
+            guard let self, !Task.isCancelled, self.isRecording, self.recordingURL == url else { return }
+            let before = self.audioRecorder?.currentTime ?? 0
+            do {
+                try RecordingAudioSession.switchActiveSession(to: .bluetoothWhenConnected)
+            } catch {
+                log("[IOSRecording] return to the headset failed: \(error.localizedDescription)")
+                return
+            }
+            self.refreshMicrophoneState()
+            self.resumeRecorderIfStopped()
+            self.noteInputChange(reason: "headsetAfterFallback")
+            await self.keepRecordingIfHeadsetStalls(url: url, timeBefore: before)
+        }
+    }
+
+    /// After a move to the headset: if the recorder's time stands still, go
+    /// back to the iPhone mic so the note keeps recording.
+    private func keepRecordingIfHeadsetStalls(url: URL, timeBefore: TimeInterval) async {
+        try? await Task.sleep(nanoseconds: UInt64(Self.headsetCheckDelay * 1_000_000_000))
+        guard !Task.isCancelled, isRecording, !isPaused, recordingURL == url,
+              let recorder = audioRecorder else { return }
+        let after = recorder.currentTime
+        guard RecordingAudioSession.recorderStalled(timeBefore: timeBefore, timeAfter: after,
+                                                    waited: Self.headsetCheckDelay) else {
+            log("[IOSRecording] recording runs on the headset input=\(RecordingAudioSession.currentInputDescription())")
+            return
+        }
+        log("[IOSRecording] recorder stalled on the headset (\(String(format: "%.1f", after - timeBefore))s in \(Self.headsetCheckDelay)s); back to the iPhone mic")
+        do {
+            try RecordingAudioSession.useBuiltInMicKeepingSetting()
+        } catch {
+            log("[IOSRecording] return to the iPhone mic failed: \(error.localizedDescription)")
+        }
+        refreshMicrophoneState()
+        resumeRecorderIfStopped()
+        noteInputChange(reason: "headsetStalled")
     }
 
     nonisolated static let startRetryInterval: TimeInterval = 0.25
@@ -345,7 +415,9 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     /// stop the new recorder within milliseconds (iPhone log, 18.11).
     func stopRecording(keepingSessionActive: Bool = false) async {
         guard isRecording, let url = recordingURL else { return }
-        
+
+        headsetTask?.cancel()
+        headsetTask = nil
         stopObservingRouteChanges()
         stopLevelMonitoring()
         stopStreamingTranscription()
@@ -390,8 +462,10 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
     private func startObservingRouteChanges() {
         stopObservingRouteChanges()
+        // queue: nil so CoreAudio's route-change thread never synchronously waits
+        // on the main thread while the main thread may be calling AVAudioRecorder/Session.
         routeObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
         ) { [weak self] note in
             let raw = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             let reason = AVAudioSession.RouteChangeReason(rawValue: raw) ?? .unknown
@@ -407,7 +481,9 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     /// The user picked headset or iPhone mic on the recording screen. The file
     /// keeps going; the switch is noted like any other input change.
     func switchMicrophone(to preference: RecordingMicrophonePreference) {
-        guard isRecording, recordingURL != nil else { return }
+        guard isRecording, let url = recordingURL else { return }
+        headsetTask?.cancel()
+        let before = audioRecorder?.currentTime ?? 0
         do {
             try RecordingAudioSession.switchActiveSession(to: preference)
         } catch {
@@ -416,6 +492,12 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         refreshMicrophoneState()
         resumeRecorderIfStopped()
         noteInputChange(reason: "userSwitch")
+        guard preference == .bluetoothWhenConnected,
+              RecordingAudioSession.currentInputPort().map(RecordingAudioSession.headsetPorts.contains) == true
+        else { return }
+        headsetTask = Task { @MainActor [weak self] in
+            await self?.keepRecordingIfHeadsetStalls(url: url, timeBefore: before)
+        }
     }
 
     private func refreshMicrophoneState() {

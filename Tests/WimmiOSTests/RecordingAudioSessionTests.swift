@@ -54,6 +54,26 @@ final class RecordingAudioSessionTests: XCTestCase {
             preference: .builtInOnly, availablePorts: [.builtInMic]))
     }
 
+    func testRefusedHeadsetStartFallsBackToBuiltInMicOnlyForAHeadsetInput() {
+        XCTAssertTrue(RecordingAudioSession.shouldStartOnBuiltInMic(
+            preference: .bluetoothWhenConnected, input: .bluetoothHFP))
+        XCTAssertTrue(RecordingAudioSession.shouldStartOnBuiltInMic(
+            preference: .bluetoothWhenConnected, input: .headsetMic))
+        // A refusal on the iPhone mic itself has nothing to fall back to.
+        XCTAssertFalse(RecordingAudioSession.shouldStartOnBuiltInMic(
+            preference: .bluetoothWhenConnected, input: .builtInMic))
+        XCTAssertFalse(RecordingAudioSession.shouldStartOnBuiltInMic(
+            preference: .bluetoothWhenConnected, input: nil))
+        XCTAssertFalse(RecordingAudioSession.shouldStartOnBuiltInMic(
+            preference: .builtInOnly, input: .bluetoothHFP))
+    }
+
+    func testRecorderStalledWhenItsTimeBarelyMoves() {
+        XCTAssertTrue(RecordingAudioSession.recorderStalled(timeBefore: 4, timeAfter: 4, waited: 1.5))
+        XCTAssertTrue(RecordingAudioSession.recorderStalled(timeBefore: 4, timeAfter: 4.4, waited: 1.5))
+        XCTAssertFalse(RecordingAudioSession.recorderStalled(timeBefore: 4, timeAfter: 5.4, waited: 1.5))
+    }
+
     func testVoiceProcessingPlanKeepsMicChoice() {
         for preference in RecordingMicrophonePreference.allCases {
             let plain = RecordingAudioSession.plan(for: preference)

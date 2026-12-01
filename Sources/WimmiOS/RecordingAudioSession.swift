@@ -147,6 +147,40 @@ enum RecordingAudioSession {
         log("[IOSRecording] mic switched to \(preference.rawValue) input=\(currentInputDescription())")
     }
 
+    /// Pure: start the note on the iPhone mic after every attempt on the
+    /// headset was refused. On iOS 27.2.1 (25.–26.11) `record()` refused every
+    /// start while AirPods (HFP) were the input, so no note could start at all;
+    /// the built-in mic still started.
+    static func shouldStartOnBuiltInMic(preference: RecordingMicrophonePreference,
+                                        input: AVAudioSession.Port?) -> Bool {
+        guard preference == .bluetoothWhenConnected, let input else { return false }
+        return headsetPorts.contains(input)
+    }
+
+    /// Pure: the recorder stood still after moving to the headset (its
+    /// `currentTime` advanced by less than a third of the wait).
+    static func recorderStalled(timeBefore: TimeInterval, timeAfter: TimeInterval,
+                                waited: TimeInterval) -> Bool {
+        timeAfter - timeBefore < waited / 3
+    }
+
+    /// The iPhone mic for the running session without saving it as the
+    /// setting: the start fallback, and the way back when the headset stalls.
+    static func useBuiltInMicKeepingSetting() throws {
+        let session = AVAudioSession.sharedInstance()
+        let plan = plan(for: .builtInOnly, voiceProcessing: voiceProcessingActive)
+        if session.category != plan.category || session.mode != plan.mode
+            || session.categoryOptions != plan.options {
+            try session.setCategory(plan.category, mode: plan.mode, options: plan.options)
+        }
+        applyPreferredInput(plan: plan)
+        log("[IOSRecording] iPhone mic for now (setting kept) input=\(currentInputDescription())")
+    }
+
+    static func currentInputPort() -> AVAudioSession.Port? {
+        AVAudioSession.sharedInstance().currentRoute.inputs.first?.portType
+    }
+
     /// Re-pin the preferred input after a route change (a wired headset can still
     /// take over the input when Bluetooth is off).
     static func reapplyPreferredInput(preference: RecordingMicrophonePreference = .load()) {
