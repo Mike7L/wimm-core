@@ -159,3 +159,19 @@ public enum RecordingSyncError: Error, LocalizedError, Sendable {
         }
     }
 }
+
+/// What one upload actually sent. Unchanged assets already in the cloud
+/// record are not sent again, so `sent` can be just the sidecar.
+public struct RecordingUploadResult: Sendable {
+    public var changeTag: String?
+    public var sent: [RecordingBundleFile]
+    /// Files of the bundle that were not sent (unchanged in the cloud, or
+    /// dropped by CloudKit's field limit).
+    public var skipped: Int
+
+    public init(changeTag: String?, sent: [RecordingBundleFile], skipped: Int) {
+        self.changeTag = changeTag
+        self.sent = sent
+        self.skipped = skipped
+    }
+}

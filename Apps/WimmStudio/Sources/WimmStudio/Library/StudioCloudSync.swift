@@ -12,6 +12,12 @@ protocol StudioSyncService: Sendable {
     func uploadPending() async throws
     func drainFreshlyDownloaded() async -> [URL]
     func noteCloudStates() async -> NoteCloudStates
+    /// The last pass stopped because the network was gone.
+    func isAwaitingNetwork() async -> Bool
+}
+
+extension StudioSyncService {
+    func isAwaitingNetwork() async -> Bool { false }
 }
 
 extension CloudRecordingSyncService: StudioSyncService {}
@@ -54,6 +60,10 @@ final class StudioCloudSync {
     @ObservationIgnored private var quickPullRequested = false
     @ObservationIgnored private var followUpTask: Task<Void, Never>?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
+    /// Runs a pass when the network comes back after one stopped offline
+    /// (a Mac that slept with the lid closed, a lost Wi-Fi), instead of
+    /// waiting for the next poll that happens to find the network.
+    @ObservationIgnored private var networkRetry: SyncNetworkRetry?
 
     /// `service` is nil when this build carries no CloudKit entitlement
     /// (`CloudRecordingSyncService.live()` says so in the log); sync then stays
@@ -75,6 +85,11 @@ final class StudioCloudSync {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in await self?.activate() }
         }
+        let retry = SyncNetworkRetry { [weak self] in
+            await self?.networkReturned()
+        }
+        retry.start()
+        networkRetry = retry
         pollTask = Task { [weak self] in
             // The badges need not wait for the first full pass.
             await self?.refreshCloudStates()
@@ -137,7 +152,16 @@ final class StudioCloudSync {
         await sync(fullScan: true)
     }
 
+    /// The network is back: retry only if the last pass stopped without it.
+    func networkReturned() async {
+        guard let service, await service.isAwaitingNetwork() else { return }
+        log("[CloudSync] network is back: retrying the pass that stopped offline")
+        if isSyncing { quickPullRequested = true; return }
+        await sync(fullScan: false)
+    }
+
     func stop() {
+        networkRetry?.stop(); networkRetry = nil
         pollTask?.cancel(); pollTask = nil
         uploadTask?.cancel(); uploadTask = nil
         followUpTask?.cancel(); followUpTask = nil

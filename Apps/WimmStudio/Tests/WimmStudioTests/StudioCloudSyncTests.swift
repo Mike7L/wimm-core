@@ -34,6 +34,9 @@ private actor FakeSyncService: StudioSyncService {
     func setDownloaded(_ files: [URL]) { downloaded = files }
     func drainFreshlyDownloaded() async -> [URL] { defer { downloaded = [] }; return downloaded }
     func noteCloudStates() async -> NoteCloudStates { .empty }
+    var awaitingNetwork = false
+    func setAwaitingNetwork(_ value: Bool) { awaitingNetwork = value }
+    func isAwaitingNetwork() async -> Bool { awaitingNetwork }
 }
 
 private struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
@@ -48,6 +51,19 @@ final class StudioCloudSyncTests: XCTestCase {
         sync.start()
         await sync.activate()
         XCTAssertNil(sync.lastSyncAt)
+    }
+
+    /// The network came back: a pass runs only if the last one stopped offline.
+    @MainActor func testNetworkReturnRetriesOnlyAPassThatStoppedOffline() async {
+        let service = FakeSyncService()
+        let sync = StudioCloudSync(service: service, onRemoteChanges: {})
+        await sync.networkReturned()
+        var syncs = await service.syncs
+        XCTAssertEqual(syncs, [])
+        await service.setAwaitingNetwork(true)
+        await sync.networkReturned()
+        syncs = await service.syncs
+        XCTAssertEqual(syncs, [false])
     }
 
     @MainActor func testReloadsLibraryOnlyWhenRemoteChangesWereApplied() async {

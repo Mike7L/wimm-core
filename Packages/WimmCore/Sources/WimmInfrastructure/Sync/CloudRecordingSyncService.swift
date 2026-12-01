@@ -11,6 +11,8 @@ import Security
 
 public protocol CloudRecordingSyncTransport: Sendable {
     func upload(bundle: LocalRecordingBundle) async throws -> String?
+    /// The same upload, reporting which files were sent (for the log).
+    func uploadReporting(bundle: LocalRecordingBundle) async throws -> RecordingUploadResult
     /// Identity + version of every record whose `updatedAt` is after `since`
     /// (all of them for nil), with no assets.
     func fetchChangeSummaries(since: Date?) async throws -> [RemoteRecordingSummary]
@@ -28,6 +30,16 @@ public protocol CloudRecordingSyncTransport: Sendable {
 
 public extension CloudRecordingSyncTransport {
     func ensureChangeSubscription() async throws {}
+
+    /// `upload(bundle:)` plus what actually went up; a transport that cannot
+    /// tell reports every file as sent.
+    func uploadReporting(bundle: LocalRecordingBundle) async throws -> RecordingUploadResult {
+        RecordingUploadResult(
+            changeTag: try await upload(bundle: bundle),
+            sent: bundle.files.map(\.descriptor),
+            skipped: 0
+        )
+    }
 }
 
 public actor CloudRecordingSyncService {
@@ -38,6 +50,11 @@ public actor CloudRecordingSyncService {
     /// drains them. Notes captured on another device arrive unprocessed, so
     /// the desktop needs to know which files still need OCR / note cards.
     private var freshlyDownloaded: [URL] = []
+    /// The last download or upload stopped because the network was gone;
+    /// a caller watching the network runs a pass when it comes back
+    /// (`SyncNetworkRetry`) instead of waiting for a push or the app's return.
+    private var downloadAwaitsNetwork = false
+    private var uploadAwaitsNetwork = false
     /// The personal document's snapshot, carried along by every sync; only
     /// the live service has one, so tests never reach a real document.
     public nonisolated let documentSync: PersonalDocumentSync?
@@ -155,7 +172,9 @@ public actor CloudRecordingSyncService {
         do {
             try await stateStore.validatePersistence()
             if fullScan { await enqueueUntracked() }
-            _ = try await enqueueLocalChangesPersisted(limit: 200)
+            if !recentOnly || fullScan {
+                _ = try await enqueueLocalChangesPersisted(limit: 200)
+            }
         } catch {
             // Logs still go: they matter most when note sync fails.
             await logSync?.syncNow()
@@ -181,16 +200,22 @@ public actor CloudRecordingSyncService {
         return didApplyRemoteChanges
     }
 
+    /// Whether the last pass stopped for lack of network (see `SyncNetworkRetry`).
+    public func isAwaitingNetwork() -> Bool {
+        downloadAwaitsNetwork || uploadAwaitsNetwork
+    }
+
     public func uploadPending() async throws {
         try await stateStore.validatePersistence()
         _ = try await flushPendingDeletes()
         let pending = Self.uploadOrder(await stateStore.entries(with: [.pendingUpload, .failed]))
+        uploadAwaitsNetwork = false
         let directorySnapshot = RecordingBundleDirectorySnapshot()
         var noteFiles = NoteFileIndex(snapshot: directorySnapshot)
         for entry in pending {
             var localURL = FileStore.resolveRelativePath(entry.localRelativePath)
             if Self.isInTrash(localURL) { continue }
-            switch Self.resolveLedgerFile(entry, at: localURL, note: noteFiles.note(for: localURL)) {
+            switch Self.resolveLedgerFile(entry, at: localURL, note: { noteFiles.note(for: localURL) }) {
             case .present:
                 break
             case .moved(let url):
@@ -207,7 +232,15 @@ public actor CloudRecordingSyncService {
                 log("[CloudSync] \(localURL.lastPathComponent) is gone locally, already in iCloud: stopped retrying")
                 continue
             case .lost:
-                break
+                // No file and never uploaded: building it can only throw
+                // `missingPrimaryFile` again. Record that once and leave the
+                // entry failed for `sync prune-failed`; it is not retried
+                // each pass (iPhone 2026-11-26: 8 entries at retry 128). A
+                // file that comes back is `.present` or `.moved` again.
+                if Self.isMissingFileFailure(entry) { continue }
+                try? await stateStore.markFailed(entry.syncId, error: RecordingSyncError.missingPrimaryFile(localURL))
+                log("[CloudSync] upload \(entry.syncId): file gone before it reached iCloud; not retried until it is back (sync prune-failed)")
+                continue
             }
             // Never send another record's file under this id: it would
             // overwrite this record in the cloud with someone else's note.
@@ -216,8 +249,16 @@ public actor CloudRecordingSyncService {
                 let bundle = try builder.build(for: localURL, assignSyncID: true, directorySnapshot: directorySnapshot)
                 // Read after build: ensureSyncID may have just touched the sidecar.
                 let version = Self.localVersion(of: localURL)
-                let changeTag = try await transport.upload(bundle: bundle)
-                try await stateStore.markUploaded(entry.syncId, changeTag: changeTag, updatedAt: Date(), localModifiedAt: version)
+                let started = Date()
+                let result = try await transport.uploadReporting(bundle: bundle)
+                try await stateStore.markUploaded(entry.syncId, changeTag: result.changeTag, updatedAt: Date(), localModifiedAt: version)
+                log(Self.transferLine(
+                    "uploaded", syncId: entry.syncId,
+                    files: result.sent.map { ($0.role, $0.byteSize) },
+                    skipped: result.skipped,
+                    seconds: Date().timeIntervalSince(started),
+                    extra: entry.cloudChangeTag == nil ? "new" : "update"
+                ))
             } catch {
                 try await stateStore.validatePersistence()
                 try? await stateStore.markFailed(entry.syncId, error: error)
@@ -231,6 +272,14 @@ public actor CloudRecordingSyncService {
                 // every sync is logged on retries 0, 1, 2, 4, 8, …
                 if Self.shouldLogFailure(retryCount: entry.retryCount) {
                     log("[CloudSync] upload failed \(localURL.lastPathComponent) (retry \(entry.retryCount)): \(error)")
+                }
+                // Offline or throttled, every next note fails the same way
+                // and a throttle only grows (2026-11-21). The queue keeps
+                // them; the next pass — or the network's return — sends them.
+                if Self.stopsPass(error) {
+                    if Self.isNetworkLoss(error) { uploadAwaitsNetwork = true }
+                    log("[CloudSync] upload pass stopped: CloudKit throttled or network lost; \(pending.count) note(s) in the queue wait")
+                    return
                 }
             }
         }
@@ -254,14 +303,21 @@ public actor CloudRecordingSyncService {
     /// ~11 600 retries each), and a ledger left on a screenshot by an old
     /// backfill sent the screenshot up without the audio (84 notes).
     static func resolveLedgerFile(_ entry: RecordingSyncEntry, at localURL: URL, note: URL?) -> LedgerFile {
+        resolveLedgerFile(entry, at: localURL, note: { note })
+    }
+
+    /// Evaluates `note` only when the ledger path is missing or a derived preview
+    /// image, avoiding a full directory scan when the primary file is in place.
+    static func resolveLedgerFile(_ entry: RecordingSyncEntry, at localURL: URL, note: () -> URL?) -> LedgerFile {
         let exists = FileManager.default.fileExists(atPath: localURL.path)
         // Only a file derived from the note (or one that is gone) is left for
         // the note. Two media under one base (`Angebot.pdf` + `Angebot.docx`)
         // are each what they are; sync never swaps one for the other.
-        if let note, note.lastPathComponent != localURL.lastPathComponent,
-           !exists || FileStore.isDerivedPreviewImage(localURL, sessionBase: FileRepository.canonicalSessionID(for: localURL)),
-           !isOwnedByAnotherRecord(note, syncId: entry.syncId) {
-            return .moved(note)
+        if !exists || FileStore.isDerivedPreviewImage(localURL, sessionBase: FileRepository.canonicalSessionID(for: localURL)),
+           let resolved = note(),
+           resolved.lastPathComponent != localURL.lastPathComponent,
+           !isOwnedByAnotherRecord(resolved, syncId: entry.syncId) {
+            return .moved(resolved)
         }
         if exists { return .present }
         return entry.cloudChangeTag != nil ? .settled : .lost
@@ -298,6 +354,39 @@ public actor CloudRecordingSyncService {
     static func isQuotaExceeded(_ error: Error) -> Bool {
         let ns = error as NSError
         return ns.domain == "CKErrorDomain" && ns.code == 25
+    }
+
+    /// The entry already failed because its file is gone.
+    static func isMissingFileFailure(_ entry: RecordingSyncEntry) -> Bool {
+        entry.status == .failed && entry.lastError?.hasPrefix("missingPrimaryFile") == true
+    }
+
+    /// One line per note that went up or came down, for measuring how long
+    /// notes take between devices: the record id, never a file name or text.
+    /// `files` are the ones actually transferred; `skipped` stayed where they
+    /// were (unchanged on the other side).
+    static func transferLine(
+        _ verb: String,
+        syncId: SyncRecordingID,
+        files: [(role: RecordingBundleFileRole, bytes: UInt64)],
+        skipped: Int,
+        seconds: TimeInterval,
+        extra: String? = nil
+    ) -> String {
+        let names: [RecordingBundleFileRole: String] = [.metadata: "sidecar", .primary: "original"]
+        var parts: [String] = []
+        for role in [RecordingBundleFileRole.metadata, .primary, .mini, .screenshot, .attachment, .other] {
+            let count = files.filter { $0.role == role }.count
+            guard count > 0 else { continue }
+            let name = names[role] ?? role.rawValue
+            parts.append(count == 1 ? name : "\(name)×\(count)")
+        }
+        let bytes = files.reduce(UInt64(0)) { $0 + $1.bytes }
+        var line = "[CloudSync] \(verb) \(syncId) sent=\(parts.isEmpty ? "none" : parts.joined(separator: "+"))"
+            + " files=\(files.count) bytes=\(bytes) skipped=\(skipped)"
+            + " seconds=\(String(format: "%.1f", seconds))"
+        if let extra { line += " \(extra)" }
+        return line
     }
 
     static func shouldLogFailure(retryCount: Int) -> Bool {
@@ -356,7 +445,7 @@ public actor CloudRecordingSyncService {
             if Self.isOwnedByAnotherRecord(url, syncId: entry.syncId) { continue }
             // Sent up as another file of the note (its screenshot): send
             // the file the library shows as the note this time.
-            if case .moved(let note) = Self.resolveLedgerFile(entry, at: url, note: noteFiles.note(for: url)) {
+            if case .moved(let note) = Self.resolveLedgerFile(entry, at: url, note: { noteFiles.note(for: url) }) {
                 uploads.append((entry.syncId, note, Date()))
                 continue
             }
@@ -422,7 +511,14 @@ public actor CloudRecordingSyncService {
         let lookback = recentOnly ? Self.quickLookback : Self.incrementalLookback
         let since = fullScan ? nil : state.lastSyncAt.map { $0.addingTimeInterval(-lookback) }
         let scanStartedAt = Date()
-        let summaries = Self.downloadOrder(try await transport.fetchChangeSummaries(since: since))
+        let summaries: [RemoteRecordingSummary]
+        do {
+            summaries = Self.downloadOrder(try await transport.fetchChangeSummaries(since: since))
+            downloadAwaitsNetwork = false
+        } catch {
+            downloadAwaitsNetwork = Self.isNetworkLoss(error)
+            throw error
+        }
         var didApplyRemoteChanges = false
         var failures = 0
         var localSyncIDs: [String: URL]?
@@ -451,11 +547,21 @@ public actor CloudRecordingSyncService {
                 let existingLocalURL = localEntry
                     .map { FileStore.resolveRelativePath($0.localRelativePath) }
                     .flatMap { Self.isOwnedByAnotherRecord($0, syncId: summary.syncId) ? nil : $0 }
+                let started = Date()
                 let remote = try await transport.fetchBundle(
                     syncId: summary.syncId,
                     skipping: Self.reusableLocalFile(existingLocalURL: existingLocalURL)
                 )
                 let primaryURL = try install(remote, existingLocalURL: existingLocalURL)
+                // `lag`: from the upload that changed the record to its
+                // arrival here — the delay the user feels.
+                log(Self.transferLine(
+                    "downloaded", syncId: summary.syncId,
+                    files: remote.files.map { ($0.descriptor.role, UInt64($0.data.count)) },
+                    skipped: max(0, remote.manifest.files.count - remote.files.count),
+                    seconds: Date().timeIntervalSince(started),
+                    extra: "lag=\(Int(Date().timeIntervalSince(summary.updatedAt).rounded()))"
+                ))
                 // Stamp with the record's own time: that is what the next scan
                 // compares against.
                 if let localEntry, [.pendingUpload, .failed].contains(localEntry.status) {
@@ -479,7 +585,8 @@ public actor CloudRecordingSyncService {
                 // only prolongs the throttle (2026-11-21: ~13 000 refused requests
                 // in 20 minutes after a 4 500-note migration). Stop; the window
                 // still covers the rest, so the next sync picks them up.
-                if Self.stopsDownloadPass(error) {
+                if Self.stopsPass(error) {
+                    if Self.isNetworkLoss(error) { downloadAwaitsNetwork = true }
                     log("[CloudSync] download pass stopped: CloudKit throttled or network lost; the rest waits for the next sync")
                     break
                 }
@@ -492,11 +599,19 @@ public actor CloudRecordingSyncService {
         return didApplyRemoteChanges
     }
 
-    /// CloudKit refuses or cannot be reached: the next request would fail too.
-    static func stopsDownloadPass(_ error: Error) -> Bool {
+    /// CloudKit refuses or cannot be reached: the next request would fail
+    /// too. Stops a download or an upload pass.
+    static func stopsPass(_ error: Error) -> Bool {
         guard let error = error as? CKError else { return false }
         return [.requestRateLimited, .serviceUnavailable, .zoneBusy,
                 .networkFailure, .networkUnavailable].contains(error.code)
+    }
+
+    /// The device has no usable network — the case a returning network fixes
+    /// (a throttle does not; it waits for the next pass).
+    static func isNetworkLoss(_ error: Error) -> Bool {
+        guard let error = error as? CKError else { return false }
+        return [.networkFailure, .networkUnavailable].contains(error.code)
     }
 
     /// The ledger and the manifest store whole-second ISO dates, CloudKit keeps

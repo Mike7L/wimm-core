@@ -204,6 +204,9 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// How many folder listings list loads have made (tests check it is one per load).
     private(set) var listDirectoryIndexBuilds = 0
     private let cloudSyncService: CloudRecordingSyncService?
+    /// Retries a sync that stopped offline as soon as the network is back
+    /// (while the app runs), not at the next push or return to the app.
+    private var networkRetry: SyncNetworkRetry?
     
     init(audioRecorder: ReliableRecorder? = nil, startServices: Bool = true) {
         self.audioRecorder = audioRecorder ?? ReliableRecorder()
@@ -214,6 +217,11 @@ class AppState: ObservableObject, ProcessingPerformer {
         setupRemoteCommands()
         setupInterruptionHandling()
         QuickRecord.register { [weak self] in await self?.startRecordingFromShortcut() }
+        if cloudSyncService != nil {
+            let retry = SyncNetworkRetry { [weak self] in await self?.networkReturned() }
+            retry.start()
+            networkRetry = retry
+        }
         
         Task {
             // Local notes must be visible even while CloudKit is offline or
@@ -310,7 +318,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         // not play/pause. Never let it mute the note: unmute at once and treat it as a press.
         NotificationCenter.default.addObserver(
             forName: AVAudioApplication.inputMuteStateChangeNotification,
-            object: nil, queue: .main
+            object: nil, queue: nil
         ) { [weak self] note in
             guard (note.userInfo?[AVAudioApplication.muteStateKey] as? Bool) == true else { return }
             Task { @MainActor in
@@ -333,7 +341,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: AVAudioSession.sharedInstance(),
-            queue: .main
+            queue: nil
         ) { [weak self] notification in
             guard let event = AudioInterruptionEvent(notification.userInfo) else { return }
             Task { @MainActor in await self?.handleAudioInterruption(event) }
@@ -723,6 +731,14 @@ class AppState: ObservableObject, ProcessingPerformer {
             lastSyncFailed = true
         }
         await refreshCloudStates()
+    }
+
+    /// The network is back: sync only if the last pass stopped without it.
+    func networkReturned() async {
+        guard let cloudSyncService, await cloudSyncService.isAwaitingNetwork() else { return }
+        log("[CloudSync] network is back: retrying the pass that stopped offline")
+        await syncNow()
+        await loadRecordings()
     }
 
     func refreshCloudStates() async {

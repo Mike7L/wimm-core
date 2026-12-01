@@ -275,8 +275,8 @@ final class SyncStateStoreTests: XCTestCase {
         XCTAssertEqual(transport.fetchCount, 1)
         let lastSync = await store.snapshot().lastSyncAt
         XCTAssertNil(lastSync)
-        XCTAssertTrue(CloudRecordingSyncService.stopsDownloadPass(CKError(.networkFailure)))
-        XCTAssertFalse(CloudRecordingSyncService.stopsDownloadPass(CKError(.unknownItem)))
+        XCTAssertTrue(CloudRecordingSyncService.stopsPass(CKError(.networkFailure)))
+        XCTAssertFalse(CloudRecordingSyncService.stopsPass(CKError(.unknownItem)))
     }
 
     func testLocalChangeScanCommitsTwoHundredUploadsAndLegacyBaselineOnce() async throws {

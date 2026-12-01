@@ -18,12 +18,54 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
     }
 
     public func upload(bundle: LocalRecordingBundle) async throws -> String? {
+        try await uploadReporting(bundle: bundle).changeTag
+    }
+
+    public func uploadReporting(bundle: LocalRecordingBundle) async throws -> RecordingUploadResult {
         let recordID = CKRecord.ID(recordName: bundle.manifest.syncId.rawValue)
         // Fetch only the bookkeeping fields: a full fetch downloaded every
         // asset of the record just to overwrite it. A partially fetched record
         // saves only the fields set below; the rest stay as they are.
         let existing = try? await fetch(recordID, desiredKeys: Self.bookkeepingKeys)
+        do {
+            return try await save(bundle, onto: existing, recordID: recordID)
+        } catch let error as CKError where Self.isAlreadyInCloud(error) {
+            // The fetch above failed for a record that exists (a dropped
+            // request), or another device saved it in between: CloudKit
+            // refuses "record to insert already exists" and the note used to
+            // wait for the next pass. Read it again and save over it now —
+            // this device just downloaded, so its copy is the merged one.
+            let current = try await fetch(recordID, desiredKeys: Self.bookkeepingKeys)
+            log("[CloudSync] upload \(bundle.manifest.syncId): record already in iCloud, saved again over the current copy")
+            return try await save(bundle, onto: current, recordID: recordID)
+        }
+    }
+
+    /// CKError.serverRecordChanged: "record to insert already exists", or a
+    /// change tag older than the server's.
+    static func isAlreadyInCloud(_ error: CKError) -> Bool {
+        error.code == .serverRecordChanged
+    }
+
+    private func save(
+        _ bundle: LocalRecordingBundle,
+        onto existing: CKRecord?,
+        recordID: CKRecord.ID
+    ) async throws -> RecordingUploadResult {
         let record = existing ?? CKRecord(recordType: "RecordingBundle", recordID: recordID)
+        let sent = try Self.fill(record, with: bundle, existing: existing)
+        let saved = try await save(record)
+        return RecordingUploadResult(
+            changeTag: saved.recordChangeTag,
+            sent: sent,
+            skipped: bundle.files.count - sent.count
+        )
+    }
+
+    /// Writes the bundle into `record` and returns the files whose assets it
+    /// set. `existing` is the cloud's copy (bookkeeping fields only) when
+    /// there is one: its unchanged files are not sent again.
+    static func fill(_ record: CKRecord, with bundle: LocalRecordingBundle, existing: CKRecord?) throws -> [RecordingBundleFile] {
         let previousFiles = existing.flatMap(Self.manifest(of:))?.files ?? []
         record["syncId"] = bundle.manifest.syncId.rawValue as CKRecordValue
         record["prefix"] = bundle.manifest.filenamePrefix as CKRecordValue
@@ -38,7 +80,7 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
         record["isDeleted"] = bundle.manifest.isDeleted as CKRecordValue
 
         let manifestData = try JSONEncoder.wimmSyncEncoder.encode(bundle.manifest)
-        record["manifestJSON"] = String(data: manifestData, encoding: .utf8)! as CKRecordValue
+        record["manifestJSON"] = String(decoding: manifestData, as: UTF8.self) as CKRecordValue
 
         // CloudKit caps a record type at 256 fields and each asset takes 4
         // (asset/Role/Name/RelativePath), so bundles with 60+ attachments made
@@ -51,6 +93,7 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
             log("[CloudSync] \(bundle.manifest.filenamePrefix): uploading \(files.count)/\(bundle.files.count) files (CloudKit field limit)")
         }
 
+        var sent: [RecordingBundleFile] = []
         for (index, file) in files.enumerated() {
             // Re-sending an unchanged audio file on every sidecar edit would
             // make each transcript or card update cost the whole recording.
@@ -63,10 +106,9 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
             record["asset\(index)Role"] = file.descriptor.role.rawValue as CKRecordValue
             record["asset\(index)Name"] = file.descriptor.fileName as CKRecordValue
             record["asset\(index)RelativePath"] = file.descriptor.relativePath as CKRecordValue
+            sent.append(file.descriptor)
         }
-
-        let saved = try await save(record)
-        return saved.recordChangeTag
+        return sent
     }
 
     static func isUnchanged(_ file: RecordingBundleFile, comparedTo previous: [RecordingBundleFile]) -> Bool {
