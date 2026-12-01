@@ -581,14 +581,30 @@ struct ResponsiveHUDView: View {
         return recentNotes.notes.last?.fileURL
     }
 
+    private var livePlaceholder: String {
+        guard capture.isRecording else { return "" }
+        switch capture.ownerVoiceStatus {
+        case .waitingForOwner: return "Жду твой голос…"
+        case .ignoringOtherVoice: return "Другой голос — не записываю"
+        case .off, .ownerConfirmed: return "Listening…"
+        }
+    }
+
+    private var liveIndicatorColor: Color {
+        if capture.isWaitingForOwner {
+            return capture.ownerVoiceStatus == .ignoringOtherVoice ? .orange : .secondary
+        }
+        return capture.isRecording ? .red : .green
+    }
+
     private var liveTranscriptContent: some View {
         HStack(alignment: .top, spacing: 7) {
             Circle()
-                .fill(capture.isRecording ? Color.red : Color.green)
+                .fill(liveIndicatorColor)
                 .frame(width: 7, height: 7)
                 .padding(.top, 4)
 
-            Text(capture.liveText.isEmpty ? (capture.isRecording ? "Listening…" : "") : capture.liveText)
+            Text(capture.liveText.isEmpty ? livePlaceholder : capture.liveText)
                 .font(.system(size: 12, weight: .medium, design: .rounded))
                 .foregroundStyle(capture.liveText.isEmpty ? .secondary : .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -604,7 +620,9 @@ struct ResponsiveHUDView: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 6)
-                .fill(Color.red.opacity(capture.isRecording ? 0.16 : 0.06))
+                .fill(capture.isWaitingForOwner
+                      ? Color.white.opacity(0.08)
+                      : Color.red.opacity(capture.isRecording ? 0.16 : 0.06))
         )
     }
 
@@ -748,7 +766,7 @@ struct ResponsiveHUDView: View {
         } else if layout.showsSend && capture.isRecording {
             StudioBarButton(icon: "paperplane.fill",
                             help: "Send this note and keep recording (⌥X; ⌥S in HUD)",
-                            isEnabled: !capture.isSending) {
+                            isEnabled: !capture.isSending && capture.recordingURL != nil) {
                 Task { await capture.send() }
             }
             .keyboardShortcut("s", modifiers: .option)
@@ -796,7 +814,7 @@ struct ResponsiveHUDView: View {
         if let anchor = capture.listeningAnchor {
             return "Commenting: “\(anchor.target.selector.quote)”"
         }
-        if capture.isRecording { return "Listening…" }
+        if capture.isRecording { return livePlaceholder }
         if let last = recentNotes.notes.last { return last.studioTitle }
         return "Ready"
     }

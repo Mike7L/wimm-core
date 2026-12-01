@@ -10,6 +10,12 @@ public protocol SpeechDetecting: Sendable {
     /// 16 kHz mono samples; safe on the audio thread.
     func feed(_ samples: [Float])
     var isSpeech: Bool { get }
+    /// True once the underlying detector is ready to tell speech from non-speech noise.
+    var isAvailable: Bool { get }
+}
+
+public extension SpeechDetecting {
+    var isAvailable: Bool { true }
 }
 
 /// On-device Silero VAD (FluidAudio) over 256 ms chunks. It only drives the
@@ -19,6 +25,7 @@ public final class SpeechDetector: SpeechDetecting {
     private struct State {
         var pending: [Float] = []
         var isSpeech = false
+        var isAvailable = false
     }
 
     private static let chunkSize = 4096
@@ -43,6 +50,7 @@ public final class SpeechDetector: SpeechDetecting {
                 log("[Capture] speech detector unavailable: \(error.localizedDescription)")
                 return
             }
+            state.withLock { $0.isAvailable = true }
             var vad = await manager.makeStreamState()
             for await chunk in stream {
                 guard let result = try? await manager.processStreamingChunk(chunk, state: vad) else { continue }
@@ -66,6 +74,7 @@ public final class SpeechDetector: SpeechDetecting {
     }
 
     public var isSpeech: Bool { state.withLock { $0.isSpeech } }
+    public var isAvailable: Bool { state.withLock { $0.isAvailable } }
 
     public func feed(_ samples: [Float]) {
         guard !samples.isEmpty else { return }

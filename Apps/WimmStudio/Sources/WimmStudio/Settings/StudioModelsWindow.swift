@@ -64,14 +64,16 @@ enum ModelsWindow {
     private static var window: NSWindow?
     private static let state = StudioSettingsState()
 
-    static func show(secretary: PersonalDocumentSecretary, vik: VikAssistant, tab: StudioSettingsTab? = nil) {
+    static func show(secretary: PersonalDocumentSecretary, vik: VikAssistant,
+                     capture: CaptureSession, tab: StudioSettingsTab? = nil) {
         if let tab { state.tab = tab }
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let host = NSHostingController(rootView: ModelsWindowView(secretary: secretary, vik: vik, state: state))
+        let host = NSHostingController(rootView: ModelsWindowView(secretary: secretary, vik: vik,
+                                                                  capture: capture, state: state))
         host.sizingOptions = []
         let made = NSWindow(contentViewController: host)
         made.title = "Настройки"
@@ -89,6 +91,7 @@ enum ModelsWindow {
 struct ModelsWindowView: View {
     let secretary: PersonalDocumentSecretary
     let vik: VikAssistant
+    let capture: CaptureSession
     let state: StudioSettingsState
 
     @State private var catalog: [String] = []
@@ -186,6 +189,22 @@ struct ModelsWindowView: View {
                 role("Поведение и команды", note: "Без наушников микрофон выключается на время ответа, чтобы голос Алёны не попал в следующую заметку.") {
                     Toggle("Реагировать на обращение «Алёна»", isOn: Bindable(vik).enabled)
                     Toggle("Я в наушниках — не выключать микрофон", isOn: Bindable(vik).keepMicOpen)
+                    Toggle("Записывать и реагировать только на мой голос", isOn: Binding(
+                        get: { capture.ownerVoiceOnly },
+                        set: { capture.setOwnerVoiceOnly($0) }
+                    ))
+                    let availability = capture.ownerVoiceAvailability
+                    if let unavailable = availability.unavailableMessage {
+                        Text(unavailable)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Чужая речь и фоновые разговоры не сохраняются в заметки и не вызывают Алёну. Проверка идёт локально по VoiceProfile/owner.json.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     VStack(alignment: .leading, spacing: 4) {
                         Stepper(value: Bindable(vik).pauseSeconds, in: 0...5, step: 0.5) {

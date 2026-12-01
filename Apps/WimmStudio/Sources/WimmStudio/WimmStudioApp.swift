@@ -68,6 +68,11 @@ struct WimmStudioApp: App {
                     set: { appDelegate.capture.setRecordsSystemAudio($0) }
                 ))
 
+                Toggle("Только мой голос", isOn: Binding(
+                    get: { appDelegate.capture.ownerVoiceOnly },
+                    set: { appDelegate.capture.setOwnerVoiceOnly($0) }
+                ))
+
                 Button("Save Screenshot as Note") {
                     appDelegate.saveQuickNote { [try await QuickNotes.screenshot()] }
                 }
@@ -151,7 +156,8 @@ struct WimmStudioApp: App {
                 }
 
                 Button("Настройки…") {
-                    ModelsWindow.show(secretary: appDelegate.documentModel.secretary, vik: appDelegate.vik)
+                    ModelsWindow.show(secretary: appDelegate.documentModel.secretary, vik: appDelegate.vik,
+                                      capture: appDelegate.capture)
                 }
                 .keyboardShortcut(",", modifiers: [.command])
 

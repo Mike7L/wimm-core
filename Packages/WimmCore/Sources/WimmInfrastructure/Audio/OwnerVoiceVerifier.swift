@@ -42,6 +42,8 @@ public struct OwnerVoiceProfile: Codable, Sendable {
         return value
     }
 
+    public static var isInstalled: Bool { load() != nil }
+
     public static func install(from file: URL) throws {
         let value = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
         guard value.isValid else { throw CocoaError(.fileReadCorruptFile) }
@@ -62,6 +64,47 @@ public enum OwnerVoiceVerifier {
     public static func accepted(scores: [Double], threshold: Double) -> Bool {
         guard scores.count >= 2, scores.allSatisfy(\.isFinite) else { return false }
         return scores.filter { $0 >= threshold }.count * 5 >= scores.count * 4
+    }
+
+    /// Cosine similarity between two equal-length unit vectors.
+    public static func cosineSimilarity(_ a: [Double], _ b: [Double]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return .nan }
+        return zip(a, b).reduce(0) { $0 + $1.0 * $1.1 }
+    }
+
+    /// Checks whether the local owner profile and matching WeSpeaker CoreML weights are installed.
+    public static func availability(profile: OwnerVoiceProfile? = OwnerVoiceProfile.load()) -> OwnerVoiceAvailability {
+        guard let profile, profile.isValid else { return .missingProfile }
+        #if canImport(FluidAudio)
+        guard let modelDirectory = locateModelDirectory() else { return .missingModels }
+        guard let digests = try? weightDigests(in: modelDirectory) else { return .missingModels }
+        guard digests.embedding == profile.embeddingWeightsSHA256,
+              digests.fbank == profile.fbankWeightsSHA256 else { return .weightsMismatch }
+        return .ready
+        #else
+        return .unsupported
+        #endif
+    }
+
+    /// Loads and caches the local WeSpeaker models for low-latency live owner voice gating.
+    public static func prepareLive() async throws -> OwnerVoiceAvailability {
+        guard let profile = OwnerVoiceProfile.load() else { return .missingProfile }
+        #if canImport(FluidAudio)
+        return try await OwnerVoiceModelCache.shared.prepare(expecting: profile)
+        #else
+        return .unsupported
+        #endif
+    }
+
+    /// Scores one 16 kHz mono speech window against `VoiceProfile/owner.json` using the cached models.
+    /// Runs under `LocalInferenceScheduler` at `.live` priority; never mutates the profile.
+    public static func scoreLive(samples16k: [Float]) async throws -> OwnerVoiceCheckResult? {
+        guard !samples16k.isEmpty, let profile = OwnerVoiceProfile.load() else { return nil }
+        #if canImport(FluidAudio)
+        return try await OwnerVoiceModelCache.shared.score(samples16k: samples16k, profile: profile)
+        #else
+        return nil
+        #endif
     }
 
     public static func match(file: URL, spans: [SpeakerTurns.Span]) async throws -> Match? {
@@ -136,28 +179,7 @@ public enum OwnerVoiceVerifier {
     private static func embed(file: URL, windows: [(Double, Double)],
                               expecting profile: OwnerVoiceProfile? = nil) throws -> VoiceEmbeddings? {
         guard !windows.isEmpty else { return nil }
-        let directory = OfflineDiarizerModels.defaultModelsDirectory()
-        let candidates = ["speaker-diarization", "speaker-diarization-coreml/offline", "speaker-diarization-coreml"]
-        guard let modelDirectory = candidates.map({ directory.appendingPathComponent($0) }).first(where: {
-            FileManager.default.fileExists(atPath: $0.appendingPathComponent("FBank.mlmodelc").path) &&
-            FileManager.default.fileExists(atPath: $0.appendingPathComponent("Embedding.mlmodelc").path)
-        }) else { return nil }
-        func digest(_ name: String) throws -> String {
-            SHA256.hash(data: try Data(contentsOf: modelDirectory.appendingPathComponent("\(name).mlmodelc/weights/weight.bin"),
-                                       options: .mappedIfSafe)).map { String(format: "%02x", $0) }.joined()
-        }
-        let embeddingDigest = try digest("Embedding"), fbankDigest = try digest("FBank")
-        if let profile {
-            guard embeddingDigest == profile.embeddingWeightsSHA256,
-                  fbankDigest == profile.fbankWeightsSHA256 else { return nil }
-        }
-        let cpu = MLModelConfiguration(); cpu.computeUnits = .cpuOnly
-        let ane = MLModelConfiguration(); ane.computeUnits = .cpuAndNeuralEngine
-        let fbank = try MLModel(contentsOf: modelDirectory.appendingPathComponent("FBank.mlmodelc"), configuration: cpu)
-        let encoder = try MLModel(contentsOf: modelDirectory.appendingPathComponent("Embedding.mlmodelc"), configuration: ane)
-        guard let audioShape = fbank.modelDescription.inputDescriptionsByName["audio"]?.multiArrayConstraint?.shape,
-              let weightShape = encoder.modelDescription.inputDescriptionsByName["weights"]?.multiArrayConstraint?.shape,
-              audioShape.reduce(1, { $0 * $1.intValue }) == 160000 else { return nil }
+        guard let models = try loadModels(expecting: profile) else { return nil }
         let source = try AVAudioFile(forReading: file)
         let format = source.processingFormat
         let converter = AudioConverter()
@@ -172,30 +194,90 @@ public enum OwnerVoiceVerifier {
                 }
                 try source.read(into: buffer, frameCount: capacity)
                 let samples = try converter.resampleBuffer(buffer)
-                guard !samples.isEmpty else { throw CocoaError(.fileReadUnknown) }
-                let audio = try MLMultiArray(shape: audioShape, dataType: .float32)
-                let pointer = audio.dataPointer.assumingMemoryBound(to: Float.self)
-                for index in 0..<audio.count { pointer[index] = samples[index % samples.count] }
-                let prediction = try fbank.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio": audio]))
-                guard let features = prediction.featureValue(for: "fbank_features")?.multiArrayValue,
-                      features.shape.count == 4, features.dataType == .float32 else { throw CocoaError(.fileReadCorruptFile) }
-                recenter(features, audio: pointer, count: audio.count)
-                let weights = try MLMultiArray(shape: weightShape, dataType: .float32)
-                let weightPointer = weights.dataPointer.assumingMemoryBound(to: Float.self)
-                for index in 0..<weights.count { weightPointer[index] = 1 }
-                let output = try encoder.prediction(from: MLDictionaryFeatureProvider(dictionary: [
-                    "fbank_features": features, "weights": weights]))
-                guard let vector = output.featureValue(for: "embedding")?.multiArrayValue, vector.count == 256 else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                let values = (0..<vector.count).map { vector[$0].doubleValue }
-                let norm = sqrt(values.reduce(0) { $0 + $1*$1 })
-                guard norm > 0, norm.isFinite else { throw CocoaError(.fileReadCorruptFile) }
-                return values.map { $0 / norm }
+                return try embed(samples16k: samples, using: models)
             }
             result.append(.init(start: start, end: end, embedding: vector))
         }
-        return VoiceEmbeddings(windows: result, embeddingWeightsSHA256: embeddingDigest, fbankWeightsSHA256: fbankDigest)
+        return VoiceEmbeddings(
+            windows: result,
+            embeddingWeightsSHA256: models.embeddingWeightsSHA256,
+            fbankWeightsSHA256: models.fbankWeightsSHA256
+        )
+    }
+
+    fileprivate struct LoadedModels: @unchecked Sendable {
+        let fbank: MLModel
+        let encoder: MLModel
+        let audioShape: [NSNumber]
+        let weightShape: [NSNumber]
+        let embeddingWeightsSHA256: String
+        let fbankWeightsSHA256: String
+    }
+
+    fileprivate static func locateModelDirectory() -> URL? {
+        let directory = OfflineDiarizerModels.defaultModelsDirectory()
+        let candidates = ["speaker-diarization", "speaker-diarization-coreml/offline", "speaker-diarization-coreml"]
+        return candidates.map { directory.appendingPathComponent($0) }.first {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent("FBank.mlmodelc").path) &&
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent("Embedding.mlmodelc").path)
+        }
+    }
+
+    fileprivate static func weightDigests(in modelDirectory: URL) throws -> (embedding: String, fbank: String) {
+        func digest(_ name: String) throws -> String {
+            SHA256.hash(data: try Data(contentsOf: modelDirectory.appendingPathComponent("\(name).mlmodelc/weights/weight.bin"),
+                                       options: .mappedIfSafe)).map { String(format: "%02x", $0) }.joined()
+        }
+        return (try digest("Embedding"), try digest("FBank"))
+    }
+
+    fileprivate static func loadModels(expecting profile: OwnerVoiceProfile? = nil) throws -> LoadedModels? {
+        guard let modelDirectory = locateModelDirectory() else { return nil }
+        let digests = try weightDigests(in: modelDirectory)
+        if let profile {
+            guard digests.embedding == profile.embeddingWeightsSHA256,
+                  digests.fbank == profile.fbankWeightsSHA256 else { return nil }
+        }
+        let cpu = MLModelConfiguration(); cpu.computeUnits = .cpuOnly
+        let ane = MLModelConfiguration(); ane.computeUnits = .cpuAndNeuralEngine
+        let fbank = try MLModel(contentsOf: modelDirectory.appendingPathComponent("FBank.mlmodelc"), configuration: cpu)
+        let encoder = try MLModel(contentsOf: modelDirectory.appendingPathComponent("Embedding.mlmodelc"), configuration: ane)
+        guard let audioShape = fbank.modelDescription.inputDescriptionsByName["audio"]?.multiArrayConstraint?.shape,
+              let weightShape = encoder.modelDescription.inputDescriptionsByName["weights"]?.multiArrayConstraint?.shape,
+              audioShape.reduce(1, { $0 * $1.intValue }) == 160000 else { return nil }
+        return LoadedModels(
+            fbank: fbank,
+            encoder: encoder,
+            audioShape: audioShape,
+            weightShape: weightShape,
+            embeddingWeightsSHA256: digests.embedding,
+            fbankWeightsSHA256: digests.fbank
+        )
+    }
+
+    fileprivate static func embed(samples16k samples: [Float], using models: LoadedModels) throws -> [Double] {
+        guard !samples.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        return try autoreleasepool {
+            let audio = try MLMultiArray(shape: models.audioShape, dataType: .float32)
+            let pointer = audio.dataPointer.assumingMemoryBound(to: Float.self)
+            for index in 0..<audio.count { pointer[index] = samples[index % samples.count] }
+            let prediction = try models.fbank.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio": audio]))
+            guard let features = prediction.featureValue(for: "fbank_features")?.multiArrayValue,
+                  features.shape.count == 4, features.dataType == .float32 else { throw CocoaError(.fileReadCorruptFile) }
+            recenter(features, audio: pointer, count: audio.count)
+            let weights = try MLMultiArray(shape: models.weightShape, dataType: .float32)
+            let weightPointer = weights.dataPointer.assumingMemoryBound(to: Float.self)
+            for index in 0..<weights.count { weightPointer[index] = 1 }
+            let output = try models.encoder.prediction(from: MLDictionaryFeatureProvider(dictionary: [
+                "fbank_features": features, "weights": weights]))
+            guard let vector = output.featureValue(for: "embedding")?.multiArrayValue, vector.count == 256 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let values = (0..<vector.count).map { vector[$0].doubleValue }
+            let norm = sqrt(values.reduce(0) { $0 + $1*$1 })
+            guard norm > 0, norm.isFinite else { throw CocoaError(.fileReadCorruptFile) }
+            return values.map { $0 / norm }
+        }
     }
 
     /// Same digital-silence correction as FluidAudio's offline embedSpan path.
@@ -218,3 +300,60 @@ public enum OwnerVoiceVerifier {
     }
     #endif
 }
+
+#if canImport(FluidAudio)
+/// Keeps the WeSpeaker FBank + Embedding models warm for live owner voice verification and
+/// serializes inference through `LocalInferenceScheduler` at `.live` priority.
+private actor OwnerVoiceModelCache {
+    static let shared = OwnerVoiceModelCache()
+
+    private var models: OwnerVoiceVerifier.LoadedModels?
+
+    func prepare(expecting profile: OwnerVoiceProfile) async throws -> OwnerVoiceAvailability {
+        let availability = OwnerVoiceVerifier.availability(profile: profile)
+        guard availability.isReady else { return availability }
+        let loaded = try await LocalInferenceScheduler.shared.withPermit(priority: .live) {
+            try Task.checkCancellation()
+            return try await self.loadedModels(expecting: profile)
+        }
+        return loaded != nil ? .ready : OwnerVoiceVerifier.availability(profile: profile)
+    }
+
+    func score(samples16k: [Float], profile: OwnerVoiceProfile) async throws -> OwnerVoiceCheckResult? {
+        try await LocalInferenceScheduler.shared.withPermit(priority: .live) {
+            try Task.checkCancellation()
+            guard let loaded = try await self.loadedModels(expecting: profile) else { return nil }
+            do {
+                let embedding = try OwnerVoiceVerifier.embed(samples16k: samples16k, using: loaded)
+                await LocalModelResources.touch("owner-voice")
+                let similarity = OwnerVoiceVerifier.cosineSimilarity(embedding, profile.embedding)
+                guard similarity.isFinite else { return nil }
+                return OwnerVoiceCheckResult(
+                    isOwner: similarity >= profile.threshold,
+                    score: similarity,
+                    threshold: profile.threshold,
+                    profileID: profile.id
+                )
+            } catch {
+                await LocalModelResources.touch("owner-voice")
+                throw error
+            }
+        }
+    }
+
+    private func unload() { models = nil }
+
+    private func loadedModels(expecting profile: OwnerVoiceProfile) async throws -> OwnerVoiceVerifier.LoadedModels? {
+        if let models,
+           models.embeddingWeightsSHA256 == profile.embeddingWeightsSHA256,
+           models.fbankWeightsSHA256 == profile.fbankWeightsSHA256 {
+            await LocalModelResources.used("owner-voice") { await self.unload() }
+            return models
+        }
+        guard let loaded = try OwnerVoiceVerifier.loadModels(expecting: profile) else { return nil }
+        models = loaded
+        await LocalModelResources.used("owner-voice") { await self.unload() }
+        return loaded
+    }
+}
+#endif

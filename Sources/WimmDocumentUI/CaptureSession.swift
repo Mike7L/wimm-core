@@ -86,12 +86,20 @@ public final class CaptureSession {
     convenience init(
         sourceFactory: @escaping () -> any LiveAudioSource,
         liveFactory: @escaping () -> any CaptureLiveTranscribing,
-        speechFactory: @escaping () -> (any SpeechDetecting)? = { nil }
+        speechFactory: @escaping () -> (any SpeechDetecting)? = { nil },
+        ownerScorerFactory: @escaping () -> any OwnerVoiceScoring = { LiveOwnerVoiceScorer() },
+        ownerAvailabilityProvider: @escaping () -> OwnerVoiceAvailability = { OwnerVoiceVerifier.availability() },
+        ownerGatePolicy: OwnerVoiceGatePolicy = OwnerVoiceGatePolicy(),
+        silencePolicy: SilenceSplitPolicy? = nil
     ) {
         self.init(
             deviceSourceFactory: { _ in sourceFactory() },
             liveFactory: liveFactory,
             speechFactory: speechFactory,
+            ownerScorerFactory: ownerScorerFactory,
+            ownerAvailabilityProvider: ownerAvailabilityProvider,
+            ownerGatePolicy: ownerGatePolicy,
+            silencePolicy: silencePolicy,
             availableInputsProvider: { [] },
             systemDefaultUIDProvider: { nil },
             preferences: nil,
@@ -103,6 +111,10 @@ public final class CaptureSession {
         deviceSourceFactory: @escaping (String?) -> any LiveAudioSource,
         liveFactory: @escaping () -> any CaptureLiveTranscribing,
         speechFactory: @escaping () -> (any SpeechDetecting)? = { nil },
+        ownerScorerFactory: @escaping () -> any OwnerVoiceScoring = { LiveOwnerVoiceScorer() },
+        ownerAvailabilityProvider: @escaping () -> OwnerVoiceAvailability = { OwnerVoiceVerifier.availability() },
+        ownerGatePolicy: OwnerVoiceGatePolicy = OwnerVoiceGatePolicy(),
+        silencePolicy: SilenceSplitPolicy? = nil,
         availableInputsProvider: @escaping () -> [AudioInputOption] = { RecordingInputDeviceInspector.availableInputDevices() },
         systemDefaultUIDProvider: @escaping () -> String? = { RecordingInputDeviceInspector.systemDefaultInputUID() },
         preferences: UserDefaults? = nil,
@@ -111,11 +123,16 @@ public final class CaptureSession {
         self.deviceSourceFactory = deviceSourceFactory
         self.liveFactory = liveFactory
         self.speechFactory = speechFactory
+        self.ownerScorerFactory = ownerScorerFactory
+        self.ownerAvailabilityProvider = ownerAvailabilityProvider
+        self.ownerGatePolicy = ownerGatePolicy
+        self.silencePolicyOverride = silencePolicy
         self.availableInputsProvider = availableInputsProvider
         self.systemDefaultUIDProvider = systemDefaultUIDProvider
         self.preferences = preferences
         self.inputPreference = preferences.map { AudioInputPreference.load(from: $0) } ?? .systemDefault
         self.recordsSystemAudio = preferences?.bool(forKey: Self.systemAudioDefaultsKey) ?? false
+        self.ownerVoiceOnly = preferences.map { OwnerVoiceGatePolicy.storedEnabled($0) } ?? false
         refreshAvailableInputs()
         refreshMicrophoneModes()
         #if os(macOS)
@@ -131,6 +148,11 @@ public final class CaptureSession {
 
     @ObservationIgnored private let speechFactory: () -> (any SpeechDetecting)?
     @ObservationIgnored private var speech: (any SpeechDetecting)?
+    @ObservationIgnored private let ownerScorerFactory: () -> any OwnerVoiceScoring
+    @ObservationIgnored private let ownerAvailabilityProvider: () -> OwnerVoiceAvailability
+    @ObservationIgnored private let ownerGatePolicy: OwnerVoiceGatePolicy
+    @ObservationIgnored private let silencePolicyOverride: SilenceSplitPolicy?
+    @ObservationIgnored private var ownerScorer: (any OwnerVoiceScoring)?
 
     @ObservationIgnored private let deviceSourceFactory: (String?) -> any LiveAudioSource
     @ObservationIgnored private let liveFactory: () -> any CaptureLiveTranscribing
@@ -167,6 +189,16 @@ public final class CaptureSession {
     /// The sound the Mac is playing is mixed into the note's audio (macOS only).
     public private(set) var recordsSystemAudio: Bool
     static let systemAudioDefaultsKey = "captureSystemAudio"
+    /// When enabled, capture waits in memory until the owner's local voice profile matches;
+    /// surrounding speakers are never saved to `Recordings/` and never trigger live ASR/Vik.
+    public private(set) var ownerVoiceOnly: Bool
+    public private(set) var ownerVoiceStatus: OwnerVoiceStatus = .off
+    /// True while recording in owner-only standby before the owner's voice opens a note.
+    public var isWaitingForOwner: Bool {
+        phase == .recording && recordingURL == nil &&
+            (ownerVoiceStatus == .waitingForOwner || ownerVoiceStatus == .ignoringOtherVoice)
+    }
+    public var ownerVoiceAvailability: OwnerVoiceAvailability { ownerAvailabilityProvider() }
 
     public var displayedInputDevice: AudioInputOption? {
         if phase == .recording || phase == .finishing {
@@ -226,6 +258,7 @@ public final class CaptureSession {
     @ObservationIgnored private var input: CaptureAudioInput?
     @ObservationIgnored private var gate: SilenceGate?
     @ObservationIgnored private var gateLoop: Task<Void, Never>?
+    @ObservationIgnored private var ownerVoiceLoop: Task<Void, Never>?
     @ObservationIgnored private var format: AVAudioFormat?
     @ObservationIgnored private var live: (any CaptureLiveTranscribing)?
     @ObservationIgnored private var store = SampleStore()
@@ -273,45 +306,88 @@ public final class CaptureSession {
     private func startRecording() async {
         guard phase == .idle else { return }
         let revision = actionRevision
+        let waitForOwner = ownerVoiceOnly
+        if waitForOwner {
+            let availability = ownerAvailabilityProvider()
+            guard availability.isReady else {
+                errorMessage = availability.unavailableMessage
+                return
+            }
+        }
         phase = .starting
         onRecordingStarting?()
         errorMessage = nil
         liveText = ""
         anchors = []
         store = SampleStore()
-        let identity = RecordingIdentity()
         var pendingURL: URL?
         do {
             try FileStore.ensureDirectoryExists()
             try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
-            let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
-            pendingURL = url
-            identity.persist(for: url)
+            if waitForOwner {
+                let scorer = ownerScorerFactory()
+                let prepared = try await scorer.prepare()
+                guard prepared.isReady else {
+                    throw CaptureSessionError.ownerVoiceUnavailable(prepared)
+                }
+                guard actionRevision == revision else {
+                    throw CaptureSessionError.superseded
+                }
+                ownerScorer = scorer
+            } else {
+                let identity = RecordingIdentity()
+                let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
+                pendingURL = url
+                identity.persist(for: url)
+            }
             let first = makeSource()
             try await first.source.requestAccess()
             guard actionRevision == revision else {
-                phase = .idle
-                return
+                throw CaptureSessionError.superseded
             }
             speech = speechFactory()
-            let gate = SilenceGate(policy: SilenceSplitPolicy.stored(), store: store, speech: speech)
+            let splitPolicy = silencePolicyOverride ?? SilenceSplitPolicy.stored()
+            let gate = SilenceGate(
+                policy: splitPolicy,
+                store: store,
+                speech: speech,
+                ownerGatePolicy: ownerGatePolicy
+            )
+            if waitForOwner {
+                // Arm standby BEFORE opening the mic so even the first audio buffer stays in pre-roll.
+                gate.startWaitingForOwner()
+            }
             self.gate = gate
             let (opened, format) = try await startAudioRetrying(first, revision: revision)
             input = opened
-            gate.start(with: try AudioFileSink(url: url, format: format))
             self.format = format
-            recordingURL = url
-            startedAt = Date()
-            phase = .recording
             inputChanges = []
-            updateActiveInputFromSource()
-            stampInputDevice()
-            stampLocation()
-            refreshMicrophoneModes()
-            startLive()
-            startLevel()
-            startGateLoop(gate)
-            startSystemAudio()
+            if waitForOwner {
+                recordingURL = nil
+                startedAt = nil
+                ownerVoiceStatus = .waitingForOwner
+                phase = .recording
+                updateActiveInputFromSource()
+                refreshMicrophoneModes()
+                startLevel()
+                startGateLoop(gate)
+                ensureOwnerVoiceLoop(gate)
+                startSystemAudio()
+            } else if let url = pendingURL {
+                gate.start(with: try AudioFileSink(url: url, format: format))
+                recordingURL = url
+                startedAt = Date()
+                ownerVoiceStatus = .off
+                phase = .recording
+                updateActiveInputFromSource()
+                stampInputDevice()
+                stampLocation()
+                refreshMicrophoneModes()
+                startLive()
+                startLevel()
+                startGateLoop(gate)
+                startSystemAudio()
+            }
             onRecordingChanged?(true)
         } catch {
             // No audio was opened: drop the identity sidecar so no empty note remains.
@@ -328,10 +404,18 @@ public final class CaptureSession {
             gate = nil
             gateLoop?.cancel()
             gateLoop = nil
+            ownerVoiceLoop?.cancel()
+            ownerVoiceLoop = nil
+            ownerScorer = nil
+            ownerVoiceStatus = .off
             speech = nil
             phase = .idle
             refreshMicrophoneModes()
             if case CaptureSessionError.superseded? = error as? CaptureSessionError { return }
+            if case CaptureSessionError.ownerVoiceUnavailable(let availability)? = error as? CaptureSessionError {
+                errorMessage = availability.unavailableMessage
+                return
+            }
             errorMessage = Self.microphoneMessage(for: error, device: inputDeviceName)
         }
     }
@@ -411,6 +495,7 @@ public final class CaptureSession {
         isSpeech = false
         pendingSend = nil
         inputTrouble = false
+        ownerVoiceStatus = .off
     }
 
     private func refreshSignals() {
@@ -419,6 +504,9 @@ public final class CaptureSession {
         let pending = gate?.pendingSend().map { PendingSend(quietSeconds: $0.quiet, totalSeconds: $0.total) }
         if pendingSend != pending { pendingSend = pending }
         if inputTrouble, levelMeter.hasSignal { inputTrouble = false }
+        if ownerVoiceStatus == .ignoringOtherVoice, (gate?.quietSecondsWhileWaiting ?? 0) >= 2.0 {
+            ownerVoiceStatus = .waitingForOwner
+        }
     }
 
     public func stop() async {
@@ -447,12 +535,17 @@ public final class CaptureSession {
         activeInputOption = nil
         inputChanges = []
         // A silence send may already be on the main actor. Let it swap files, then close whatever note is current.
+        ownerVoiceLoop?.cancel()
         gate?.endEvents()
         await gateLoop?.value
         gateLoop = nil
-        gate?.finish()?.finish()
+        await ownerVoiceLoop?.value
+        ownerVoiceLoop = nil
+        ownerScorer = nil
+        let finishedSink = gate?.finish()
         gate = nil
         format = nil
+        await Self.finishSink(finishedSink)
         onRecordingChanged?(false)
         let oldLoop = loop
         oldLoop?.cancel()
@@ -518,6 +611,9 @@ public final class CaptureSession {
         gate = nil
         gateLoop?.cancel()
         gateLoop = nil
+        ownerVoiceLoop?.cancel()
+        ownerVoiceLoop = nil
+        ownerScorer = nil
         format = nil
     }
 
@@ -534,10 +630,51 @@ public final class CaptureSession {
     }
 
     private func sendRecording() async {
-        guard phase == .recording, !isSending, gate != nil, let oldURL = recordingURL, let format else { return }
+        guard phase == .recording, !isSending, let gate, let oldURL = recordingURL, let format else { return }
         isSending = true
         defer { isSending = false }
         closeOpenAnchor()
+
+        if ownerVoiceOnly {
+            let oldLoop = loop
+            oldLoop?.cancel()
+            loop = nil
+            let tail = store.takeForLive()
+            let oldLive = live
+            live = nil
+            let previousText = liveText
+            liveText = ""
+
+            let availability = ownerAvailabilityProvider()
+            guard availability.isReady else {
+                // Close the completed owner note cleanly, then stop rather than recording others.
+                let finishedSink = gate.finish()
+                sendCount &+= 1
+                recordingURL = nil
+                startedAt = nil
+                ownerVoiceStatus = .off
+                errorMessage = availability.unavailableMessage
+                await Self.finishSink(finishedSink)
+                finalizeNoteInBackground(url: oldURL, live: oldLive, loop: oldLoop,
+                                         tail: tail, fallbackText: previousText, revision: actionRevision)
+                onNoteSaved?(oldURL)
+                await stopRecording()
+                return
+            }
+            // Return to in-memory standby: no new file in Recordings/ until the owner speaks again.
+            let finishedSink = gate.enterWaitingForOwner()
+            sendCount &+= 1
+            recordingURL = nil
+            startedAt = nil
+            inputChanges = []
+            ownerVoiceStatus = .waitingForOwner
+            ensureOwnerVoiceLoop(gate)
+            await Self.finishSink(finishedSink)
+            finalizeNoteInBackground(url: oldURL, live: oldLive, loop: oldLoop,
+                                     tail: tail, fallbackText: previousText, revision: actionRevision)
+            onNoteSaved?(oldURL)
+            return
+        }
 
         let identity = RecordingIdentity()
         let newURL = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
@@ -551,7 +688,7 @@ public final class CaptureSession {
             return
         }
         // Swap first, then drain: speech after this point belongs to the new note.
-        gate?.swap(to: newSink)?.finish()
+        let finishedSink = gate.swap(to: newSink)
         sendCount &+= 1
         recordingURL = newURL
         inputChanges = []
@@ -569,6 +706,7 @@ public final class CaptureSession {
         liveText = ""
         startedAt = Date()
         startLive()
+        await Self.finishSink(finishedSink)
         finalizeNoteInBackground(url: oldURL, live: oldLive, loop: oldLoop,
                                  tail: tail, fallbackText: previousText, revision: actionRevision)
         onNoteSaved?(oldURL)
@@ -585,14 +723,82 @@ public final class CaptureSession {
         }
     }
 
+    /// Evaluates voiced windows from `SilenceGate` while waiting for the owner's voice.
+    private func ensureOwnerVoiceLoop(_ gate: SilenceGate) {
+        guard ownerVoiceLoop == nil else { return }
+        if ownerScorer == nil { ownerScorer = ownerScorerFactory() }
+        guard let scorer = ownerScorer else { return }
+        ownerVoiceLoop = Task { [weak self] in
+            _ = try? await scorer.prepare()
+            for await request in gate.ownerChecks {
+                guard !Task.isCancelled else { return }
+                do {
+                    guard let result = try await scorer.score(samples16k: request.samples16k) else {
+                        continue
+                    }
+                    guard !Task.isCancelled, let self else { return }
+                    guard self.phase == .recording, gate.isWaitingForOwner(generation: request.generation) else {
+                        continue
+                    }
+                    if result.isOwner {
+                        log(String(format: "[Capture] owner voice matched (score=%.2f >= %.2f)", result.score, result.threshold))
+                        _ = self.activateOwnerRecording(reason: "ownerVoice")
+                    } else {
+                        log(String(format: "[Capture] non-owner voice ignored (score=%.2f < %.2f)", result.score, result.threshold))
+                        self.ownerVoiceStatus = .ignoringOtherVoice
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    log("[Capture] owner voice check failed: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    /// Materializes a real library note from the pre-roll buffer once the owner is confirmed
+    /// (or when owner-only mode is turned off / an explicit voice comment anchor is placed).
+    @discardableResult
+    private func activateOwnerRecording(reason: String, status: OwnerVoiceStatus = .ownerConfirmed) -> Bool {
+        guard phase == .recording, recordingURL == nil, let gate, gate.isWaitingForOwner, let format else {
+            return false
+        }
+        let identity = RecordingIdentity()
+        let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
+        identity.persist(for: url)
+        let sink: AudioFileSink
+        do {
+            sink = try AudioFileSink(url: url, format: format)
+        } catch {
+            try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: url))
+            errorMessage = error.localizedDescription
+            return false
+        }
+        let preRollSeconds = gate.activateFromPreRoll(with: sink)
+        recordingURL = url
+        startedAt = Date().addingTimeInterval(-preRollSeconds)
+        inputChanges = []
+        ownerVoiceStatus = status
+        errorMessage = nil
+        updateActiveInputFromSource()
+        stampInputDevice()
+        stampLocation()
+        refreshMicrophoneModes()
+        startLive()
+        log(String(format: "[Capture] opened note %@ from pre-roll (reason=%@, preRoll=%.1fs)",
+                   url.lastPathComponent, reason, preRollSeconds))
+        return true
+    }
+
     private func finalizeNoteInBackground(
         url: URL, live: (any CaptureLiveTranscribing)?, loop: Task<Void, Never>?,
         tail: [Float], fallbackText: String, revision: UInt64
     ) {
-        // Preserve the text already heard even if the final read fails or the
-        // app quits before it completes. Audio is already durable at this point.
-        Self.storeLiveText(fallbackText, for: url)
         Task { [weak self] in
+            // Preserve the text already heard even if the final read fails or the
+            // app quits before it completes. Audio is already durable at this point.
+            // Written off the main actor so a sidecar lock wait never stalls capture UI.
+            await Self.storeLiveTextOffMain(fallbackText, for: url)
             // An in-flight refresh must finish before the final read of this
             // transcriber's tail. Neither task can consume the next note's store.
             await loop?.value
@@ -608,7 +814,7 @@ public final class CaptureSession {
                     log("[Capture] Parakeet final read failed for \(url.lastPathComponent): \(error.localizedDescription)")
                 }
             }
-            Self.storeLiveText(text, for: url)
+            await Self.storeLiveTextOffMain(text, for: url)
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 log("[Capture] \(url.lastPathComponent) has no live text")
             }
@@ -630,6 +836,19 @@ public final class CaptureSession {
         }
     }
 
+    private nonisolated static func finishSink(_ sink: AudioFileSink?) async {
+        guard let sink else { return }
+        await Task.detached(priority: .userInitiated) { sink.finish() }.value
+    }
+
+    private nonisolated static func storeLiveTextOffMain(_ text: String, for url: URL) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        await Task.detached(priority: .userInitiated) {
+            FileStore.storeLiveText(trimmed, for: url)
+        }.value
+    }
+
     // MARK: - Spoken comments
 
     /// The owner pointed at `target` while recording: the previous anchor's
@@ -638,6 +857,9 @@ public final class CaptureSession {
         guard phase == .recording else { return }
         if let last = anchors.last, last.state == .listening, last.target == target { return }
         closeOpenAnchor()
+        if recordingURL == nil, gate?.isWaitingForOwner == true {
+            _ = activateOwnerRecording(reason: "anchor")
+        }
         anchors.append(VoiceAnchor(target: target, startSample: store.total))
     }
 
@@ -889,6 +1111,37 @@ public final class CaptureSession {
         if on { startSystemAudio() } else { stopSystemAudio() }
     }
 
+    /// Toggles owner-voice-only capture. Never cuts or deletes an already-open recording:
+    /// turning it on mid-note takes effect as soon as the current note closes; turning it off
+    /// while waiting opens a normal note immediately.
+    @discardableResult
+    public func setOwnerVoiceOnly(_ on: Bool) -> Bool {
+        guard ownerVoiceOnly != on else { return true }
+        if on {
+            let availability = ownerAvailabilityProvider()
+            guard availability.isReady else {
+                errorMessage = availability.unavailableMessage
+                return false
+            }
+            ownerVoiceOnly = true
+            if let preferences { OwnerVoiceGatePolicy.saveEnabled(true, to: preferences) }
+            errorMessage = nil
+            if phase == .recording, recordingURL != nil {
+                ownerVoiceStatus = .ownerConfirmed
+            }
+            return true
+        } else {
+            ownerVoiceOnly = false
+            if let preferences { OwnerVoiceGatePolicy.saveEnabled(false, to: preferences) }
+            if phase == .recording, recordingURL == nil, gate?.isWaitingForOwner == true {
+                _ = activateOwnerRecording(reason: "modeOff", status: .off)
+            } else {
+                ownerVoiceStatus = .off
+            }
+            return true
+        }
+    }
+
     /// Never holds the microphone back: the system sound joins when its stream
     /// is up, and a refusal leaves an ordinary microphone note.
     private func startSystemAudio() {
@@ -1070,11 +1323,14 @@ private enum CaptureSessionError: LocalizedError {
     case missingGate
     case liveUnavailable
     case superseded
+    case ownerVoiceUnavailable(OwnerVoiceAvailability)
     var errorDescription: String? {
         switch self {
         case .missingGate: return "Recording gate was not ready."
         case .superseded: return "Another capture command came in."
         case .liveUnavailable: return "Live transcription is unavailable."
+        case .ownerVoiceUnavailable(let availability):
+            return availability.unavailableMessage ?? "Проверка голоса владельца недоступна."
         }
     }
 }

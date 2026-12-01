@@ -40,6 +40,12 @@ public struct SilenceSplitter: Sendable {
         quietFor = 0
     }
 
+    /// Seed after a buffered pre-roll: speech was already heard, followed by `trailingQuiet` seconds of quiet.
+    public mutating func seedAfterSpeech(trailingQuiet: Double = 0) {
+        heardSpeech = true
+        quietFor = max(0, trailingQuiet)
+    }
+
     /// One buffer's loudness and length; true when the note should be sent now.
     public mutating func feed(rms: Float, seconds: Double) -> Bool {
         guard policy.isEnabled else { return false }

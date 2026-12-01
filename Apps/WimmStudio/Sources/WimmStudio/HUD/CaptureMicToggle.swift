@@ -44,7 +44,7 @@ struct CaptureMicToggle: View {
                 isRecording: capture.isRecording,
                 isBusy: capture.isBusy,
                 level: CGFloat(capture.level),
-                isSpeech: capture.isSpeech,
+                isSpeech: capture.isSpeech && !capture.isWaitingForOwner,
                 inputTrouble: capture.inputTrouble,
                 vik: vik?.phase ?? .idle,
                 vikKeepsMicOpen: vik?.keepMicOpen ?? false)),

@@ -55,5 +55,7 @@ public enum DefaultsKey {
     public static let processingNoteCardEnabled = "processingNoteCardEnabled"
     /// Seconds of silence after which a live recording closes its note (Double, 0 = off).
     public static let captureSilenceSplitSeconds = "captureSilenceSplitSeconds"
+    /// Record and react only when the local owner voice profile matches (Bool, default false).
+    public static let captureOwnerVoiceOnly = "captureOwnerVoiceOnly"
 
 }

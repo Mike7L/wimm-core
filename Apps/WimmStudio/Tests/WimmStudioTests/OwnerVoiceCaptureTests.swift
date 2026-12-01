@@ -1,0 +1,320 @@
+import XCTest
+@preconcurrency import AVFoundation
+@testable import WimmStudio
+@testable import WimmDocumentUI
+import WimmDomain
+import WimmInfrastructure
+
+@MainActor
+final class OwnerVoiceCaptureTests: XCTestCase {
+    private func waitUntil(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<200 {
+            if predicate() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("Timed out waiting for condition", file: file, line: line)
+    }
+
+    private func recordingFiles() -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(
+            at: FileStore.recordingsDirectory(),
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )) ?? []).filter { FileStore.isAudioFile($0) }
+    }
+
+    private func cleanRecordings() {
+        let dir = FileStore.recordingsDirectory()
+        for url in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func fastPolicy() -> OwnerVoiceGatePolicy {
+        var policy = OwnerVoiceGatePolicy()
+        policy.minWindowSeconds = 0.2
+        policy.shortUtteranceMinSeconds = 0.1
+        policy.maxWindowSeconds = 0.6
+        policy.recheckStrideSeconds = 0.2
+        policy.pauseResetSeconds = 0.2
+        policy.preRollSeconds = 1.0
+        return policy
+    }
+
+    func testNonOwnerSpeechCreatesNoLibraryNoteAndNeverStartsLiveOrVik() async {
+        cleanRecordings()
+        defer { cleanRecordings() }
+
+        let mic = ScriptedMicrophone()
+        let live = CountingLiveASR(text: "Эй Алёна, ответь")
+        let scorer = ScriptedOwnerScorer(decisions: [false, false, false])
+
+        let capture = CaptureSession(
+            sourceFactory: { mic },
+            liveFactory: { live },
+            ownerScorerFactory: { scorer },
+            ownerAvailabilityProvider: { .ready },
+            ownerGatePolicy: fastPolicy()
+        )
+        capture.allowsNoteCardAnalysis = false
+        var savedNotes: [URL] = []
+        capture.onNoteSaved = { savedNotes.append($0) }
+        defer { capture.finishForTermination() }
+
+        XCTAssertTrue(capture.setOwnerVoiceOnly(true))
+        await capture.start()
+        XCTAssertEqual(capture.phase, .recording)
+        XCTAssertTrue(capture.isWaitingForOwner)
+        XCTAssertEqual(capture.ownerVoiceStatus, .waitingForOwner)
+        XCTAssertNil(capture.recordingURL)
+        XCTAssertTrue(recordingFiles().isEmpty)
+
+        // Feed loud non-owner speech (0.5 s).
+        mic.emit(seconds: 0.5, amplitude: 0.08)
+        await waitUntil { capture.ownerVoiceStatus == .ignoringOtherVoice }
+
+        XCTAssertTrue(capture.isWaitingForOwner)
+        XCTAssertNil(capture.recordingURL)
+        XCTAssertTrue(capture.liveText.isEmpty)
+        let prepares = await live.prepareCount
+        XCTAssertEqual(prepares, 0, "Live ASR must not run for ignored non-owner speech")
+        XCTAssertTrue(recordingFiles().isEmpty, "No file may be created in Recordings/ for non-owner speech")
+
+        await capture.stop()
+        XCTAssertEqual(capture.phase, .idle)
+        XCTAssertEqual(capture.ownerVoiceStatus, .off)
+        XCTAssertTrue(savedNotes.isEmpty)
+        XCTAssertTrue(recordingFiles().isEmpty)
+    }
+
+    func testOwnerSpeechOpensNoteWithPreRollAndRolloverReturnsToStandby() async throws {
+        cleanRecordings()
+        defer { cleanRecordings() }
+
+        let mic = ScriptedMicrophone()
+        let live = CountingLiveASR(text: "Моя заметка")
+        // First check: stranger (false). Second check: owner (true).
+        let scorer = ScriptedOwnerScorer(decisions: [false, true])
+
+        let capture = CaptureSession(
+            sourceFactory: { mic },
+            liveFactory: { live },
+            ownerScorerFactory: { scorer },
+            ownerAvailabilityProvider: { .ready },
+            ownerGatePolicy: fastPolicy()
+        )
+        capture.allowsNoteCardAnalysis = false
+        var savedNotes: [URL] = []
+        capture.onNoteSaved = { savedNotes.append($0) }
+        defer { capture.finishForTermination() }
+
+        XCTAssertTrue(capture.setOwnerVoiceOnly(true))
+        await capture.start()
+        XCTAssertTrue(capture.isWaitingForOwner)
+
+        // Stranger talks first -> ignored.
+        mic.emit(seconds: 0.25, amplitude: 0.08)
+        await waitUntil { capture.ownerVoiceStatus == .ignoringOtherVoice }
+        XCTAssertNil(capture.recordingURL)
+        XCTAssertTrue(recordingFiles().isEmpty)
+
+        // Owner speaks -> matched! Note opens and flushes pre-roll into AAC + live ASR.
+        mic.emit(seconds: 0.25, amplitude: 0.08)
+        await waitUntil { capture.recordingURL != nil }
+
+        let ownerNote = try XCTUnwrap(capture.recordingURL)
+        XCTAssertEqual(capture.ownerVoiceStatus, .ownerConfirmed)
+        XCTAssertFalse(capture.isWaitingForOwner)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ownerNote.path))
+        await waitUntil { capture.liveText == "Моя заметка" }
+        let receivedSamples = await live.totalSamples
+        XCTAssertGreaterThan(receivedSamples, 0, "Pre-roll audio must be flushed into live ASR")
+
+        // Sending the owner note saves it and returns capture to standby without creating an empty next note.
+        await capture.send()
+        XCTAssertEqual(capture.phase, .recording)
+        XCTAssertNil(capture.recordingURL)
+        XCTAssertTrue(capture.isWaitingForOwner)
+        XCTAssertEqual(capture.ownerVoiceStatus, .waitingForOwner)
+        XCTAssertTrue(savedNotes.contains(ownerNote))
+        XCTAssertEqual(recordingFiles().map(\.lastPathComponent), [ownerNote.lastPathComponent])
+
+        // Stopping while in standby leaves only the one saved owner note.
+        await capture.stop()
+        XCTAssertEqual(capture.phase, .idle)
+        XCTAssertEqual(recordingFiles().map(\.lastPathComponent), [ownerNote.lastPathComponent])
+    }
+
+    func testEnablingMidRecordingNeverDeletesAlreadyOpenNoteAndDisablingWhileWaitingOpensNote() async throws {
+        cleanRecordings()
+        defer { cleanRecordings() }
+
+        let mic = ScriptedMicrophone()
+        let live = CountingLiveASR(text: "Обычная заметка")
+        let scorer = ScriptedOwnerScorer(decisions: [false])
+
+        let capture = CaptureSession(
+            sourceFactory: { mic },
+            liveFactory: { live },
+            ownerScorerFactory: { scorer },
+            ownerAvailabilityProvider: { .ready },
+            ownerGatePolicy: fastPolicy()
+        )
+        capture.allowsNoteCardAnalysis = false
+        defer { capture.finishForTermination() }
+
+        // Start in normal mode -> note A is already open.
+        await capture.start()
+        let firstNote = try XCTUnwrap(capture.recordingURL)
+        XCTAssertFalse(capture.ownerVoiceOnly)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstNote.path))
+
+        // Enabling owner-only mid-recording keeps note A intact.
+        XCTAssertTrue(capture.setOwnerVoiceOnly(true))
+        XCTAssertEqual(capture.recordingURL, firstNote)
+        XCTAssertEqual(capture.ownerVoiceStatus, .ownerConfirmed)
+
+        // Once note A is sent, capture enters owner standby with no note B created.
+        await capture.send()
+        XCTAssertNil(capture.recordingURL)
+        XCTAssertTrue(capture.isWaitingForOwner)
+        XCTAssertEqual(recordingFiles().map(\.lastPathComponent), [firstNote.lastPathComponent])
+
+        // Disabling owner-only while waiting opens a normal note immediately.
+        XCTAssertTrue(capture.setOwnerVoiceOnly(false))
+        XCTAssertNotNil(capture.recordingURL)
+        XCTAssertNotEqual(capture.recordingURL, firstNote)
+        XCTAssertEqual(capture.ownerVoiceStatus, .off)
+        XCTAssertFalse(capture.isWaitingForOwner)
+
+        await capture.stop()
+    }
+
+    func testUnavailableProfileRefusesToEnableAndFailsClosedOnStart() async {
+        cleanRecordings()
+        defer { cleanRecordings() }
+
+        let suite = "wimm.owner-voice-unavailable.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let mic = ScriptedMicrophone()
+        let capture = CaptureSession(
+            deviceSourceFactory: { _ in mic },
+            liveFactory: { CountingLiveASR(text: "") },
+            ownerScorerFactory: { ScriptedOwnerScorer(decisions: []) },
+            ownerAvailabilityProvider: { .missingProfile },
+            ownerGatePolicy: fastPolicy(),
+            availableInputsProvider: { [] },
+            systemDefaultUIDProvider: { nil },
+            preferences: defaults
+        )
+        capture.allowsNoteCardAnalysis = false
+
+        XCTAssertFalse(capture.setOwnerVoiceOnly(true))
+        XCTAssertFalse(capture.ownerVoiceOnly)
+        XCTAssertNotNil(capture.errorMessage)
+
+        // If ownerVoiceOnly was persisted earlier and profile later disappeared, start() fails closed.
+        OwnerVoiceGatePolicy.saveEnabled(true, to: defaults)
+        let persisted = CaptureSession(
+            deviceSourceFactory: { _ in mic },
+            liveFactory: { CountingLiveASR(text: "") },
+            ownerScorerFactory: { ScriptedOwnerScorer(decisions: []) },
+            ownerAvailabilityProvider: { .missingProfile },
+            ownerGatePolicy: fastPolicy(),
+            availableInputsProvider: { [] },
+            systemDefaultUIDProvider: { nil },
+            preferences: defaults
+        )
+        XCTAssertTrue(persisted.ownerVoiceOnly)
+        await persisted.start()
+        XCTAssertEqual(persisted.phase, .idle)
+        XCTAssertNil(persisted.recordingURL)
+        XCTAssertNotNil(persisted.errorMessage)
+        XCTAssertTrue(recordingFiles().isEmpty)
+    }
+
+    func testHUDMicIconOwnerVoiceTooltips() {
+        let onTip = HUDMicIcon.ownerVoiceTooltip(isOn: true, availability: .ready)
+        XCTAssertTrue(onTip.contains("включён"))
+        let offTip = HUDMicIcon.ownerVoiceTooltip(isOn: false, availability: .ready)
+        XCTAssertTrue(offTip.contains("все голоса"))
+        let missingTip = HUDMicIcon.ownerVoiceTooltip(isOn: false, availability: .missingProfile)
+        XCTAssertTrue(missingTip.contains("недоступно"))
+    }
+}
+
+private final class ScriptedMicrophone: LiveAudioSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: LiveAudioBufferHandler?
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+
+    func requestAccess() async throws {}
+
+    func start(
+        bufferHandler: @escaping LiveAudioBufferHandler,
+        completionHandler _: @escaping LiveAudioCompletionHandler
+    ) throws -> AVAudioFormat {
+        lock.lock()
+        handler = bufferHandler
+        lock.unlock()
+        return format
+    }
+
+    func emit(seconds: Double, amplitude: Float) {
+        lock.lock()
+        let currentHandler = handler
+        lock.unlock()
+        guard let currentHandler else { return }
+        let chunkFrames = 800 // 50 ms at 16 kHz
+        let chunks = max(1, Int((seconds / 0.05).rounded()))
+        for _ in 0..<chunks {
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunkFrames)) else { continue }
+            buffer.frameLength = AVAudioFrameCount(chunkFrames)
+            if let data = buffer.floatChannelData?[0] {
+                for i in 0..<chunkFrames { data[i] = amplitude }
+            }
+            currentHandler(buffer)
+        }
+    }
+
+    func stop() {
+        lock.lock()
+        handler = nil
+        lock.unlock()
+    }
+}
+
+private actor CountingLiveASR: CaptureLiveTranscribing {
+    let text: String
+    var prepareCount = 0
+    var totalSamples = 0
+
+    init(text: String) { self.text = text }
+
+    func prepare() async throws { prepareCount += 1 }
+    func append(_ samples: [Float]) async { totalSamples += samples.count }
+    func refresh() async throws -> String? { text }
+    func finish() async throws -> String { text }
+}
+
+private actor ScriptedOwnerScorer: OwnerVoiceScoring {
+    private var decisions: [Bool]
+    private var index = 0
+
+    init(decisions: [Bool]) { self.decisions = decisions }
+
+    func prepare() async throws -> OwnerVoiceAvailability { .ready }
+
+    func score(samples16k _: [Float]) async throws -> OwnerVoiceCheckResult? {
+        let isOwner = index < decisions.count ? decisions[index] : (decisions.last ?? false)
+        index += 1
+        return OwnerVoiceCheckResult(
+            isOwner: isOwner,
+            score: isOwner ? 0.72 : 0.18,
+            threshold: 0.5,
+            profileID: "test-profile"
+        )
+    }
+}

@@ -25,6 +25,14 @@ enum HUDMicIcon {
              : "Звук компьютера не записывается — нажать, чтобы включить"
     }
 
+    static func ownerVoiceTooltip(isOn: Bool, availability: OwnerVoiceAvailability) -> String {
+        if !availability.isReady && !isOn {
+            return "Только мой голос недоступно (\(availability.shortReason))"
+        }
+        return isOn ? "Только мой голос включён — чужая речь не записывается"
+                    : "Записываются все голоса — нажать, чтобы реагировать только на мой голос"
+    }
+
     static func micModeTooltip(
         active: CaptureMicrophoneMode,
         preferred: CaptureMicrophoneMode,
@@ -95,6 +103,10 @@ struct HUDMicControls: View {
                         get: { capture.recordsSystemAudio },
                         set: { capture.setRecordsSystemAudio($0) }
                     ))
+                    Toggle("Только мой голос", isOn: Binding(
+                        get: { capture.ownerVoiceOnly },
+                        set: { capture.setOwnerVoiceOnly($0) }
+                    ))
                     Button("Режим микрофона…") {
                         capture.showSystemMicrophoneModes()
                     }
@@ -103,6 +115,23 @@ struct HUDMicControls: View {
             }
 
             if showsMode {
+                let ownerOnly = capture.ownerVoiceOnly
+                let ownerAvailability = capture.ownerVoiceAvailability
+                Button {
+                    capture.setOwnerVoiceOnly(!ownerOnly)
+                } label: {
+                    Image(systemName: ownerOnly ? "person.wave.2.fill" : "person.wave.2")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 22, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .foregroundStyle(ownerOnly ? Color.green : Color.secondary)
+                .opacity(ownerOnly || ownerAvailability.isReady ? 1 : 0.45)
+                .help(HUDMicIcon.ownerVoiceTooltip(isOn: ownerOnly, availability: ownerAvailability))
+                .accessibilityLabel(HUDMicIcon.ownerVoiceTooltip(isOn: ownerOnly, availability: ownerAvailability))
+
                 let systemAudio = capture.recordsSystemAudio
                 Button {
                     capture.setRecordsSystemAudio(!systemAudio)
