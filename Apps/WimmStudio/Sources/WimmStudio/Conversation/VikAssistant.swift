@@ -19,6 +19,8 @@ protocol VikCapturing: AnyObject {
     /// Nil closes the standby microphone; safe to repeat.
     func setWakeStandby(_ matcher: (@MainActor (String) -> Bool)?)
     func start(ifUnchangedSince revision: UInt64) async
+    /// One note, then recording is off again (`CaptureSession.startSingleNote`).
+    func startSingleNote() async
     func send() async
     @discardableResult
     func stop(ifUnchangedSince revision: UInt64, recordingURL: URL, silenceRevision: UInt64?) async -> Bool
@@ -345,6 +347,33 @@ final class VikAssistant {
         cancel(reason: "shutdown")
     }
 
+    /// The note opened by `listenForQuestion`: the name was already said to the outside
+    /// trigger (Siri), so everything spoken in this one note is the question.
+    @ObservationIgnored private var addressedFile: URL?
+
+    /// The question in `text`: what follows the name, or the whole text of the addressed note.
+    private func question(in text: String, file: URL?) -> String? {
+        if let query = VikRequest.extract(from: text) { return query }
+        guard let file, file == addressedFile else { return nil }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// An outside trigger called her by name (the Shortcuts command Siri runs): one note
+    /// opens and all of it is the question. Recording that is already on rolls to a fresh
+    /// note instead and goes on after the reply. No model call here; the microphone opens
+    /// only now, by the user's own command.
+    func listenForQuestion() async {
+        guard enabled else { return }
+        guard !isPrivate() else { fail("Алёна недоступна в приватном режиме."); return }
+        if isResponding { cancel(reason: "asked_again") }
+        guard !capture.isBusy, !capture.isSending else { return }
+        if capture.isRecording { await capture.send() } else { await capture.startSingleNote() }
+        guard capture.isRecording, let file = capture.recordingURL else { return }
+        addressedFile = file
+        log("[Vik] asked_by_command source=\(file.lastPathComponent)")
+        tick()
+    }
+
     /// Only observes the draft and privacy. Submission uses CaptureSession's
     /// existing silence event; live-text stability is not an ASR completion signal.
     func tick() {
@@ -353,7 +382,7 @@ final class VikAssistant {
         if !isPrivate(), phase == .idle { speakOfferIfQuiet() }
         if isPrivate() {
             if isResponding || phase == .listening ||
-                (capture.isRecording && VikRequest.extract(from: capture.liveText) != nil &&
+                (capture.isRecording && question(in: capture.liveText, file: capture.recordingURL) != nil &&
                  capture.recordingURL.map { !handled.contains($0) } == true) {
                 if let file = capture.recordingURL { handled.insert(file) }
                 fail("Алёна недоступна в приватном режиме.")
@@ -363,7 +392,7 @@ final class VikAssistant {
         if isResponding, isTextExchange {
             // A typed reply owns no capture: only a new spoken address replaces it.
             guard capture.isRecording, let file = capture.recordingURL, !handled.contains(file),
-                  VikRequest.extract(from: capture.liveText) != nil else { return }
+                  question(in: capture.liveText, file: file) != nil else { return }
             cancel(reason: "new_address")
         }
         if isResponding {
@@ -375,7 +404,7 @@ final class VikAssistant {
             // Open microphone: the next note can stop the reply by voice, and
             // a new address replaces it.
             guard capture.isRecording, let file = capture.recordingURL, file != sourceFile else { return }
-            guard VikRequest.extract(from: capture.liveText) != nil else {
+            guard question(in: capture.liveText, file: file) != nil else {
                 if VikRequest.isStop(capture.liveText) { cancel(reason: "stop_phrase") }
                 return
             }
@@ -389,7 +418,7 @@ final class VikAssistant {
             if phase == .listening { phase = .idle; request = "" }
         }
         guard !handled.contains(file) else { return }
-        guard let query = VikRequest.extract(from: capture.liveText) else {
+        guard let query = question(in: capture.liveText, file: file) else {
             if phase == .listening { phase = .idle; request = ""; detectedAt = nil; dropPrefetch() }
             return
         }
@@ -503,7 +532,7 @@ final class VikAssistant {
         if keepMicOpen, action == .send, isResponding { return }
         if action == .stop, !isResponding, enabled, !isPrivate(), capture.isRecording,
            let file = capture.recordingURL, !handled.contains(file),
-           let query = VikRequest.extract(from: capture.liveText), !query.isEmpty {
+           let query = question(in: capture.liveText, file: file), !query.isEmpty {
             waitForFinalText(file: file, query: query, resume: false)
         } else {
             cancel(reason: "capture_\(action)")
@@ -515,7 +544,7 @@ final class VikAssistant {
     func wakeNoteClosing() {
         guard !isResponding else { return }
         if enabled, !isPrivate(), capture.isRecording, let file = capture.recordingURL, !handled.contains(file),
-           let query = VikRequest.extract(from: capture.liveText), !query.isEmpty {
+           let query = question(in: capture.liveText, file: file), !query.isEmpty {
             waitForFinalText(file: file, query: query, resume: false)
         } else if phase == .listening {
             cancel(reason: "wake_note_closed")
@@ -581,7 +610,7 @@ final class VikAssistant {
         case .failure:
             fail("Не удалось завершить live-текст. Запрос не отправлен.\(hint)")
         case .success(let note):
-            guard let query = VikRequest.extract(from: note), !query.isEmpty else {
+            guard let query = question(in: note, file: file), !query.isEmpty else {
                 fail("В финальном live-тексте нет полного обращения. Запрос не отправлен.\(hint)")
                 return
             }

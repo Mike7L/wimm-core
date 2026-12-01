@@ -97,6 +97,11 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   Send, 120 s limit) recording is off again, and she never resumes capture
   after the reply. Closed in private mode and, without headphones, while she
   answers. Do not add a cloud wake path or keep standby audio or text.
+  With the microphone closed the trigger is Siri (user's decision 2026-12-01):
+  a Shortcuts command posts `captureCommand` action `alyona`
+  (`VikAssistant.listenForQuestion`), which opens one such note where all the
+  speech is the question, no name needed (`addressedFile`); while recording
+  it rolls to a fresh note instead. It never calls a model by itself.
 - Alyona's panel (`VikPanel`) also takes a typed question
   (`VikAssistant.ask(text:)`): same private-mode refusal; the model gets only
   the typed text (no current note, no feed or past replies); it never closes,

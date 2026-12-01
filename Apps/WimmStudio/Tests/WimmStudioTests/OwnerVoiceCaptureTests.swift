@@ -489,6 +489,21 @@ final class WakeStandbyCaptureTests: XCTestCase {
         XCTAssertEqual(capture.phase, .idle)
     }
 
+    func testSingleNoteStartEndsRecordingAtSend() async throws {
+        cleanRecordings()
+        defer { cleanRecordings() }
+        let mic = ScriptedMicrophone()
+        let capture = makeCapture(mic: mic, live: CountingLiveASR(text: "Который час"), heard: ScriptedWakeReader([]))
+        defer { capture.finishForTermination() }
+
+        await capture.startSingleNote()
+        XCTAssertEqual(capture.phase, .recording)
+        XCTAssertTrue(capture.openedByWake)
+        await capture.send()
+        XCTAssertEqual(capture.phase, .idle, "One note, then recording is off")
+        XCTAssertEqual(recordingFiles().count, 1)
+    }
+
     func testWakeNoteEndsAtItsTimeLimit() async throws {
         cleanRecordings()
         defer { cleanRecordings() }

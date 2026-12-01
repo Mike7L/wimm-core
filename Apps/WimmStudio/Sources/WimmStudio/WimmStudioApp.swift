@@ -364,6 +364,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
                     if !self.capture.isBusy && !self.capture.isSending {
                         self.capture.toggle()
                     }
+                case "alyona":
+                    // «Алёна» said to Siri: the Shortcuts command posts this, the next note is the question.
+                    await self.loadedVik?.listenForQuestion()
                 default:
                     break
                 }

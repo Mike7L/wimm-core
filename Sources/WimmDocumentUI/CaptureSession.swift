@@ -336,6 +336,18 @@ public final class CaptureSession {
         await startRecording()
     }
 
+    /// A commanded start of one note that ends like a wake-opened one (`openedByWake`):
+    /// silence, Send or the time limit close it and recording is off again. For a
+    /// question asked by an outside trigger while nothing was recording.
+    public func startSingleNote() async {
+        actionRevision &+= 1
+        onUserAction?(.start)
+        await startRecording()
+        guard phase == .recording, let url = recordingURL else { return }
+        openedByWake = true
+        startWakeLimit(url)
+    }
+
     public func start(ifUnchangedSince revision: UInt64) async {
         guard actionRevision == revision, phase == .idle else { return }
         actionRevision &+= 1
@@ -1007,7 +1019,12 @@ public final class CaptureSession {
         startSystemAudio()
         onRecordingChanged?(true)
         log(String(format: "[Capture] opened note %@ from wake standby (preRoll=%.1fs)", url.lastPathComponent, preRollSeconds))
+        startWakeLimit(url)
+    }
+
+    private func startWakeLimit(_ url: URL) {
         let limit = wakeNoteLimit
+        wakeLimit?.cancel()
         wakeLimit = Task { [weak self] in
             do { try await Task.sleep(for: limit) } catch { return }
             guard let self, self.openedByWake, self.recordingURL == url, self.phase == .recording else { return }

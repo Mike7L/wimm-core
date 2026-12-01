@@ -170,6 +170,63 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertEqual(h.capture.wakeWishes.last, false)
     }
 
+    func testQuestionAskedByOutsideCommandNeedsNoNameAndLeavesRecordingOff() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.capture.isRecording = false
+        await h.assistant.listenForQuestion()
+        XCTAssertEqual(h.capture.singleStarts, 1)
+        XCTAssertEqual(h.assistant.phase, .listening, "She listens before a word is said")
+        XCTAssertEqual(h.calls.count, 0)
+
+        h.capture.holdFinal = true
+        h.capture.liveText = "который час"
+        XCTAssertTrue(h.assistant.silenceDetected())
+        await waitUntil { h.capture.stops == 1 }
+        h.capture.finish(.success("Который час?"))
+        await waitUntil { h.calls.count == 1 }
+        XCTAssertEqual(h.calls.first?.query, "Который час?")
+        h.reply?.yield("Полдень. ")
+        h.reply?.finish()
+        await waitUntil { h.voice.lines.count == 1 }
+        h.voice.onStarted?()
+        h.voice.onIdle?()
+        await waitUntil { h.assistant.phase == .idle }
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(h.capture.starts, 0)
+
+        // The next ordinary note without the name is not a question again.
+        h.capture.userStart()
+        h.capture.liveText = "просто мысль"
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .idle)
+        XCTAssertFalse(h.assistant.silenceDetected())
+    }
+
+    func testOutsideCommandRefusesInPrivateModeWithoutOpeningTheMicrophone() async {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.capture.isRecording = false
+        h.privateMode = true
+        await h.assistant.listenForQuestion()
+        XCTAssertEqual(h.capture.singleStarts, 0)
+        XCTAssertFalse(h.capture.isRecording)
+        XCTAssertEqual(h.assistant.phase, .failed)
+    }
+
+    func testOutsideCommandWhileRecordingRollsTheNoteAndKeepsRecording() async {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.capture.liveText = "мысль до вопроса"
+        let before = h.capture.recordingURL
+        await h.assistant.listenForQuestion()
+        XCTAssertEqual(h.capture.singleStarts, 0)
+        XCTAssertTrue(h.capture.isRecording)
+        XCTAssertNotEqual(h.capture.recordingURL, before)
+        XCTAssertFalse(h.capture.openedByWake)
+        XCTAssertEqual(h.assistant.phase, .listening)
+    }
+
     func testWakeNoteClosingBySilenceClaimsItsQuestionOnlyOnce() async throws {
         let h = VikHarness()
         defer { h.assistant.shutdown() }
@@ -1235,6 +1292,13 @@ private final class VikTestCapture: VikCapturing {
         liveText = ""
         recordingURL = StoragePaths.baseDirectory().appendingPathComponent("\(UUID().uuidString).aac")
         if !holdFinal { finish(.success(text)) }
+    }
+
+    var singleStarts = 0
+    func startSingleNote() async {
+        userStart()
+        singleStarts += 1
+        openedByWake = true
     }
 
     func start(ifUnchangedSince revision: UInt64) async {
