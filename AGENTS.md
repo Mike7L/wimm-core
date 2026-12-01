@@ -89,7 +89,8 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   it will be entered at the next pass. No note-writing tool for her.
 - Alyona's name with recording off (user's decision 2026-12-01, menu switch,
   off by default: `VikAssistant.listensWithoutRecording`): the microphone
-  stays open in memory (`CaptureSession.setWakeStandby`, phase stays `.idle`),
+  stays open in memory (`CaptureSession.setWakeStandby`, phase stays `.idle`;
+  the Mac's built-in microphone only, never a headset, no standby without one),
   voiced windows are read by on-device Parakeet only, and nothing is written,
   logged or sent until «Алёна» is heard. The name then opens one ordinary
   note from the pre-roll (`openedByWake`); when that note closes (silence,

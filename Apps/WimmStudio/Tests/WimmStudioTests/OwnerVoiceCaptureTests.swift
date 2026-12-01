@@ -354,12 +354,50 @@ final class WakeStandbyCaptureTests: XCTestCase {
         return policy
     }
 
-    private func makeCapture(mic: ScriptedMicrophone, live: CountingLiveASR, heard: ScriptedWakeReader) -> CaptureSession {
+    private func makeCapture(mic: ScriptedMicrophone, live: CountingLiveASR, heard: ScriptedWakeReader,
+                             inputs: [AudioInputOption] = [builtIn, airPods]) -> CaptureSession {
         let capture = CaptureSession(
-            sourceFactory: { mic }, liveFactory: { live },
-            wakeGatePolicy: fastPolicy(), wakeReader: { _ in await heard.next() })
+            deviceSourceFactory: { [weak self] uid in
+                self?.openedInputs.append(uid)
+                return mic
+            },
+            liveFactory: { live },
+            wakeGatePolicy: fastPolicy(), wakeReader: { _ in await heard.next() },
+            availableInputsProvider: { inputs },
+            systemDefaultUIDProvider: { "airpods" })
         capture.allowsNoteCardAnalysis = false
         return capture
+    }
+
+    /// The device each opened microphone was bound to (nil = system default).
+    private var openedInputs: [String?] = []
+    private static let builtIn = AudioInputOption(uid: "builtin", name: "MacBook Microphone", transport: "builtIn")
+    private static let airPods = AudioInputOption(uid: "airpods", name: "AirPods", transport: "bluetooth")
+
+    func testStandbyListensOnlyThroughTheBuiltInMicrophone() async throws {
+        cleanRecordings()
+        defer { cleanRecordings() }
+        let mic = ScriptedMicrophone()
+        let heard = ScriptedWakeReader(["Алёна"])
+        let capture = makeCapture(mic: mic, live: CountingLiveASR(text: "Алёна"), heard: heard)
+        defer { capture.finishForTermination() }
+
+        // Recording follows the system default (AirPods); the standby still binds the built-in microphone.
+        capture.setWakeStandby(heardName)
+        await waitUntil { capture.isAwaitingWake }
+        XCTAssertEqual(openedInputs, ["builtin"])
+        mic.emit(seconds: 0.25, amplitude: 0.08)
+        await waitUntil { capture.phase == .recording }
+        XCTAssertEqual(openedInputs, ["builtin"], "The name's note keeps the microphone that heard it")
+        await capture.stop()
+
+        let headless = makeCapture(mic: mic, live: CountingLiveASR(text: ""), heard: heard, inputs: [Self.airPods])
+        defer { headless.finishForTermination() }
+        openedInputs = []
+        headless.setWakeStandby(heardName)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(headless.isAwaitingWake, "No built-in microphone: no standby, never a headset")
+        XCTAssertTrue(openedInputs.isEmpty)
     }
 
     private let heardName: @MainActor (String) -> Bool = { $0.contains("Алёна") }

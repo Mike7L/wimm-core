@@ -872,11 +872,10 @@ public final class CaptureSession {
     }
 
     /// What the standby microphone was opened for; a change means it listens to the wrong input.
-    private var wakeRoute: String {
-        let bound = AudioInputRouting.boundDeviceUID(
-            preference: inputPreference, available: availableInputDevices, systemDefaultUID: systemDefaultInputUID)
-        return bound ?? "default:\(systemDefaultInputUID ?? "")"
-    }
+    /// The standby listens through the Mac's built-in microphone only, whatever input
+    /// recording uses: a headset held open all day would stay in its call profile.
+    /// Nil (no built-in microphone) means no standby.
+    private var wakeRoute: String? { availableInputDevices.first(where: \.isBuiltIn)?.uid }
 
     /// The host's wish, safe to repeat on a timer: with a matcher the microphone stays open
     /// in memory whenever nothing is recording, and a heard phrase the matcher accepts opens
@@ -885,15 +884,18 @@ public final class CaptureSession {
     public func setWakeStandby(_ matcher: (@MainActor (String) -> Bool)?) {
         wakeMatcher = matcher
         guard matcher != nil else { closeWakeNow(); return }
-        guard phase == .idle, wake == nil, wakeOpening == nil else { return }
+        guard phase == .idle, wake == nil, wakeOpening == nil, wakeRoute != nil else { return }
         if let wakeRetryAfter, ContinuousClock.now < wakeRetryAfter { return }
         let generation = wakeGeneration
         wakeOpening = Task { [weak self] in await self?.openWake(generation) }
     }
 
     private func openWake(_ generation: UInt64) async {
-        let candidate = makeSource()
-        let route = wakeRoute
+        guard let route = wakeRoute else {
+            if wakeGeneration == generation { wakeOpening = nil }
+            return
+        }
+        let candidate = CaptureAudioInput(deviceSourceFactory(route))
         let store = SampleStore()
         let speech = speechFactory()
         let gate = SilenceGate(policy: silencePolicyOverride ?? SilenceSplitPolicy.stored(), store: store,
