@@ -192,6 +192,32 @@ final class VikContextToolsTests: XCTestCase {
         XCTAssertTrue(missing.hasPrefix("not_found"))
     }
 
+    /// Open matters come from the same frozen document as the other document tools:
+    /// a short listing first, the whole paragraph through document_blocks.
+    func testOpenItemsListMarkedParagraphsAsPreviewsAndPage() async throws {
+        let long = String(repeating: "Очень длинное дело. ", count: 30)
+        let marked = "# Документ\n\n## Деньги\n\nВыяснить, пришла ли выплата за ноябрь. **[D7]**\n\n" +
+            "Просто абзац без метки.\n\n## Аренда\n\n\(long)**[D12]**"
+        let tools = VikContextTools(document: marked, source: current, isAllowed: { true }, files: { [] })
+        let listed = try object(await tools.read("open_items", arguments: "{}"))
+        let items = try XCTUnwrap(listed["items"] as? [[String: Any]])
+        XCTAssertEqual(items.compactMap { $0["number"] as? Int }, [7, 12])
+        XCTAssertEqual(listed["total"] as? Int, 2)
+        XCTAssertTrue((items[0]["path"] as? String)?.contains("Деньги") == true)
+        XCTAssertEqual((items[1]["preview"] as? String)?.count, VikContextTools.openItemPreview)
+        // The preview is not the evidence: the whole paragraph is read by its block ID.
+        let id = try XCTUnwrap(items[1]["id"] as? String)
+        let whole = try await tools.read("document_blocks", arguments: "{\"ids\":[\"\(id)\"]}")
+        XCTAssertTrue(whole.contains("[D12]"))
+        let second = try object(await tools.read("open_items", arguments: "{\"offset\":1}"))
+        XCTAssertEqual((second["items"] as? [[String: Any]])?.compactMap { $0["number"] as? Int }, [12])
+        XCTAssertTrue(second["nextOffset"] == nil || second["nextOffset"] is NSNull)
+        let none = try await VikContextTools(document: document, source: current, isAllowed: { true }, files: { [] })
+            .read("open_items", arguments: "{}")
+        XCTAssertTrue(none.hasPrefix("not_found"))
+        XCTAssertTrue(VikAssistant.prompt.contains("# Совет, что делать"))
+    }
+
     func testDeniedAccessNeverLoadsTheLibrary() async {
         let tools = VikContextTools(document: "", source: current, isAllowed: { false }, files: { [] },
                                     library: { XCTFail("must not load"); return nil })

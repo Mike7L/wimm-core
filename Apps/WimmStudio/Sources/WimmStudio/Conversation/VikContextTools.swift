@@ -53,6 +53,7 @@ actor VikContextTools {
             tool("document_find", "Search the personal document for one or several topics in one call (names, places, amounts, literal phrases). Returns matching blocks with IDs and the heading path above each. Prefer this over guessing a section from the outline.", properties: "\"queries\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1,\"maxItems\":6}", required: ["queries"]),
             tool("document_section", "Read a section and its subsections using an exact heading ID from document_outline. Page with offset (blocks) and nextOffset.", properties: "\"id\":{\"type\":\"string\"}," + offset, required: ["id"]),
             tool("document_blocks", "Read exact document block IDs returned by section/outline/find. No guessing IDs.", properties: "\"ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"maxItems\":20}", required: ["ids"]),
+            tool("open_items", "List the open matters of the personal document: every paragraph the secretary marked **[D12]**, in document order. Each item has the number, the block ID, the headings above it and the start of the paragraph; read whole paragraphs with document_blocks. The list is complete but only as fresh as the secretary's last pass: what happened since is in the notes. Use for «что мне делать», «что осталось», «что горит». Page with offset (items).", properties: offset),
             tool("my_recent_replies", "Read your own last exchanges with the user (their question and your answer) from the two hours before this one, newest first. You have no conversation history: this is the only way to know what you said before. Use it whenever the question may continue the conversation: a follow-up («а подробнее», «повтори», «почему»), a short reply with no topic of its own («ответь», «нет»), an objection, or «что за …?» about a word absent from the current note.", properties: "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":5}"),
             tool("secretary_questions", "List the open questions the secretary is waiting for the user to answer (numbers Q…, text, answer options). Use when the user asks what the secretary asked or what is waiting for an answer. Page with offset (questions).", properties: offset),
         ]
@@ -117,6 +118,15 @@ actor VikContextTools {
             guard !queries.isEmpty, queries.count <= 6 else { return "error: supply 1–6 non-empty queries" }
             guard !document.isEmpty else { return "not_found: no personal document is open" }
             result = try encode(documentSnapshot().find(queries: queries, byteLimit: 16_000))
+        case "open_items":
+            guard !document.isEmpty else { return "not_found: no personal document is open" }
+            let all = documentSnapshot().openItems()
+            guard !all.isEmpty else { return "not_found: the document has no open matters marked [D…]" }
+            let page = all.dropFirst(offset).prefix(Self.openItemsPage).map {
+                OpenItem(number: $0.number, id: $0.id, path: $0.path, preview: String($0.text.prefix(Self.openItemPreview)))
+            }
+            result = try encode(Page(items: page, total: all.count,
+                                     nextOffset: offset + page.count < all.count ? offset + page.count : nil))
         case "search_notes":
             guard let library = try await wholeLibrary() else {
                 return "error: library search is unavailable right now; use notes_last_hour or previous_note"
@@ -205,6 +215,10 @@ actor VikContextTools {
         return result
     }
 
+    /// A page of previews stays well under the 64 KB read limit (Cyrillic is two bytes a letter).
+    static let openItemsPage = 80
+    static let openItemPreview = 200
+
     private var sourceDate: Date { FileStore.recordingDateFromFileName(source) ?? asOf }
 
     /// One parse of the exchange's frozen document serves every document tool.
@@ -274,6 +288,7 @@ actor VikContextTools {
     private struct Page<Item: Encodable>: Encodable { let items: [Item]; let total: Int; let nextOffset: Int? }
     private struct Listing: Encodable { let id: String; let date: Date; let kind: String; let speech: String?; let preview: String }
     private struct NotePage: Encodable { let id: String; let date: Date; let text: String; let totalCharacters: Int; let nextOffset: Int? }
+    private struct OpenItem: Encodable { let number: Int; let id: String; let path: String; let preview: String }
     private struct BlockRead: Encodable { let blocks: [SecretaryDocumentReader.Block]; let missing: [String] }
     private struct Question: Encodable { let number: Int; let text: String; let options: [String]?; let recommend: String? }
 }

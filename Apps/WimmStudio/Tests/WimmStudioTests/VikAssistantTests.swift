@@ -575,7 +575,7 @@ final class VikAssistantTests: XCTestCase {
         // Reads and the three approved actions only: nothing that writes a note or the document.
         let allowed: Set<String> = ["previous_note", "notes_last_hour", "search_notes", "read_note", "document_outline",
                                     "document_find", "document_section", "document_blocks", "my_recent_replies",
-                                    "secretary_questions"]
+                                    "secretary_questions", "open_items"]
         XCTAssertEqual(Set(h.calls[0].tools), allowed.union(VikAction.allCases.map(\.rawValue)))
         XCTAssertEqual(h.capture.stops, 1) // The note with the request is closed and saved before she answers.
     }
