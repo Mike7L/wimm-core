@@ -17,6 +17,7 @@ var packageDependencies: [Package.Dependency] = [
 ]
 var infrastructureDependencies: [Target.Dependency] = [
     "WimmDomain",
+    "WimmParakeetRuntime",
     .product(name: "FluidAudio", package: "FluidAudio"),
 ]
 if enableWhisperKit {
@@ -33,6 +34,7 @@ let package = Package(
     ],
     products: [
         .library(name: "WimmDomain", targets: ["WimmDomain"]),
+        .library(name: "WimmParakeetRuntime", targets: ["WimmParakeetRuntime"]),
         .library(name: "WimmInfrastructure", targets: ["WimmInfrastructure"]),
         .library(name: "WimmSecretary", targets: ["WimmSecretary"]),
     ],
@@ -43,6 +45,18 @@ let package = Package(
             name: "WimmDomain",
             dependencies: [],
             path: "Sources/WimmDomain",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+
+        // Minimal FluidAudio runtime for the standalone WimmParakeet helper binary.
+        // Kept independent of WimmDomain/WimmInfrastructure/WimmStudio so app edits
+        // never rebuild or re-sign the helper or invalidate its ANE compiled cache.
+        .target(
+            name: "WimmParakeetRuntime",
+            dependencies: [
+                .product(name: "FluidAudio", package: "FluidAudio"),
+            ],
+            path: "Sources/WimmParakeetRuntime",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
 
@@ -72,7 +86,7 @@ let package = Package(
         // target names to be unique, even for test-only targets.
         .testTarget(
             name: "WimmCorePackageTests",
-            dependencies: ["WimmDomain", "WimmInfrastructure", "WimmSecretary"],
+            dependencies: ["WimmDomain", "WimmParakeetRuntime", "WimmInfrastructure", "WimmSecretary"],
             path: "Tests/WimmCoreTests",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),

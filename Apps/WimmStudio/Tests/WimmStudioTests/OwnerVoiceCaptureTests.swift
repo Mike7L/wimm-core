@@ -145,6 +145,58 @@ final class OwnerVoiceCaptureTests: XCTestCase {
         XCTAssertEqual(recordingFiles().map(\.lastPathComponent), [ownerNote.lastPathComponent])
     }
 
+    func testCommandedStartNeverWaitsForALoadingVoiceModel() async throws {
+        cleanRecordings()
+        defer { cleanRecordings() }
+
+        let mic = ScriptedMicrophone()
+        let live = CountingLiveASR(text: "Сразу")
+        let scorer = SlowOwnerScorer()
+        let capture = CaptureSession(
+            sourceFactory: { mic },
+            liveFactory: { live },
+            ownerScorerFactory: { scorer },
+            ownerAvailabilityProvider: { .ready },
+            ownerGatePolicy: fastPolicy()
+        )
+        capture.allowsNoteCardAnalysis = false
+        capture.ownerPrepareWait = .milliseconds(50)
+        defer { capture.finishForTermination() }
+
+        XCTAssertTrue(capture.setOwnerVoiceOnly(true))
+        let started = ContinuousClock.now
+        await capture.start()
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(2), "start waited for the voice model")
+        XCTAssertEqual(capture.phase, .recording)
+        let note = try XCTUnwrap(capture.recordingURL, "the pressed button must open a note at once")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.path))
+        XCTAssertFalse(capture.isWaitingForOwner)
+
+        // The next note goes through the voice check again.
+        await capture.send()
+        XCTAssertNil(capture.recordingURL)
+        XCTAssertTrue(capture.isWaitingForOwner)
+        await capture.stop()
+    }
+
+    func testTurningTheModeOnWarmsTheVoiceModelOnce() async {
+        let scorer = ScriptedOwnerScorer(decisions: [true])
+        let capture = CaptureSession(
+            sourceFactory: { ScriptedMicrophone() },
+            liveFactory: { CountingLiveASR(text: "") },
+            ownerScorerFactory: { scorer },
+            ownerAvailabilityProvider: { .ready },
+            ownerGatePolicy: fastPolicy()
+        )
+        defer { capture.finishForTermination() }
+
+        XCTAssertNil(capture.warmOwnerVoice(), "mode off: nothing to warm")
+        XCTAssertTrue(capture.setOwnerVoiceOnly(true))
+        await capture.warmOwnerVoice()?.value
+        let prepares = await scorer.prepareCount
+        XCTAssertEqual(prepares, 1)
+    }
+
     func testEnablingMidRecordingNeverDeletesAlreadyOpenNoteAndDisablingWhileWaitingOpensNote() async throws {
         cleanRecordings()
         defer { cleanRecordings() }
@@ -305,7 +357,12 @@ private actor ScriptedOwnerScorer: OwnerVoiceScoring {
 
     init(decisions: [Bool]) { self.decisions = decisions }
 
-    func prepare() async throws -> OwnerVoiceAvailability { .ready }
+    private(set) var prepareCount = 0
+
+    func prepare() async throws -> OwnerVoiceAvailability {
+        prepareCount += 1
+        return .ready
+    }
 
     func score(samples16k _: [Float]) async throws -> OwnerVoiceCheckResult? {
         let isOwner = index < decisions.count ? decisions[index] : (decisions.last ?? false)
@@ -317,6 +374,16 @@ private actor ScriptedOwnerScorer: OwnerVoiceScoring {
             profileID: "test-profile"
         )
     }
+}
+
+/// A voice model stuck behind another model's warm-up.
+private struct SlowOwnerScorer: OwnerVoiceScoring {
+    func prepare() async throws -> OwnerVoiceAvailability {
+        try await Task.sleep(for: .seconds(30))
+        return .ready
+    }
+
+    func score(samples16k _: [Float]) async throws -> OwnerVoiceCheckResult? { nil }
 }
 
 /// Wake standby: the microphone open in memory while nothing is recording.

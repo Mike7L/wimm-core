@@ -560,7 +560,11 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             // Live text first, the voice second: both compile for the Neural Engine, and a
             // parallel voice warm-up once kept the live transcriber from loading (2026-11-16).
             // The gate is set before anything asks for the voice.
+            // The owner voice model is small and gates a pressed button, so it loads before
+            // Parakeet's long warm-up takes the local-inference queue (2026-12-01).
+            let ownerVoiceWarmup = capture.warmOwnerVoice()
             let parakeetPreload = Task(priority: .utility) {
+                await ownerVoiceWarmup?.value
                 let started = Date()
                 do {
                     try await ParakeetTranscriptionAdapter.preload(onlyIfInstalled: true)

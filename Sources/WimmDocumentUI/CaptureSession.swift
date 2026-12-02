@@ -373,6 +373,7 @@ public final class CaptureSession {
         anchors = []
         store = SampleStore()
         var pendingURL: URL?
+        var startsBeforeVoiceModel = false
         do {
             // A commanded recording starts clean: the standby's microphone and pre-roll are dropped.
             await closeWake()
@@ -381,9 +382,16 @@ public final class CaptureSession {
             try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
             if waitForOwner {
                 let scorer = ownerScorerFactory()
-                let prepared = try await scorer.prepare()
-                guard prepared.isReady else {
-                    throw CaptureSessionError.ownerVoiceUnavailable(prepared)
+                // The voice model shares the local-inference queue with Parakeet's launch
+                // warm-up (35–140 s, 2026-12-01). A pressed button never waits for it: the
+                // note starts at once and the voice check applies from the next note.
+                if let prepared = try await Self.prepare(scorer, within: ownerPrepareWait) {
+                    guard prepared.isReady else {
+                        throw CaptureSessionError.ownerVoiceUnavailable(prepared)
+                    }
+                } else {
+                    startsBeforeVoiceModel = true
+                    log("[Capture] owner voice model still loading: the commanded note starts without waiting")
                 }
                 guard actionRevision == revision else {
                     throw CaptureSessionError.superseded
@@ -433,6 +441,7 @@ public final class CaptureSession {
                 startGateLoop(gate)
                 ensureOwnerVoiceLoop(gate)
                 startSystemAudio()
+                if startsBeforeVoiceModel { activateOwnerRecording(reason: "commandWhileVoiceModelLoads") }
             } else if let url = pendingURL {
                 gate.start(with: try AudioFileSink(url: url, format: format))
                 recordingURL = url
@@ -477,6 +486,27 @@ public final class CaptureSession {
                 return
             }
             errorMessage = Self.microphoneMessage(for: error, device: inputDeviceName)
+        }
+    }
+
+    /// How long a commanded start waits for the owner voice model before it starts the note anyway.
+    @ObservationIgnored var ownerPrepareWait: Duration = .milliseconds(500)
+
+    /// The scorer's `prepare()` result, or nil when it is not done within `limit`;
+    /// the preparation then goes on in the background and the caller does not wait for it.
+    nonisolated static func prepare(_ scorer: any OwnerVoiceScoring,
+                                    within limit: Duration) async throws -> OwnerVoiceAvailability? {
+        let once = ResumeOnce<OwnerVoiceAvailability?>()
+        return try await withCheckedThrowingContinuation { continuation in
+            once.set(continuation)
+            Task.detached(priority: .userInitiated) {
+                do { once.resume(.success(try await scorer.prepare())) }
+                catch { once.resume(.failure(error)) }
+            }
+            Task.detached {
+                try? await Task.sleep(for: limit)
+                once.resume(.success(nil))
+            }
         }
     }
 
@@ -1391,12 +1421,14 @@ public final class CaptureSession {
             ownerVoiceOnly = true
             if let preferences { OwnerVoiceGatePolicy.saveEnabled(true, to: preferences) }
             errorMessage = nil
+            warmOwnerVoice()
             if phase == .recording, recordingURL != nil {
                 ownerVoiceStatus = .ownerConfirmed
             }
             return true
         } else {
             ownerVoiceOnly = false
+            ownerVoiceWarmup = nil
             if let preferences { OwnerVoiceGatePolicy.saveEnabled(false, to: preferences) }
             if phase == .recording, recordingURL == nil, gate?.isWaitingForOwner == true {
                 _ = activateOwnerRecording(reason: "modeOff", status: .off)
@@ -1405,6 +1437,28 @@ public final class CaptureSession {
             }
             return true
         }
+    }
+
+    @ObservationIgnored private var ownerVoiceWarmup: Task<Void, Never>?
+
+    /// Loads the owner voice model ahead of the first note when owner-only mode is on, so a
+    /// pressed button finds it ready. Safe to repeat; the model stays loaded afterwards.
+    @discardableResult
+    public func warmOwnerVoice() -> Task<Void, Never>? {
+        guard ownerVoiceOnly, ownerAvailabilityProvider().isReady else { return nil }
+        if let ownerVoiceWarmup { return ownerVoiceWarmup }
+        let scorer = ownerScorerFactory()
+        let task = Task.detached(priority: .userInitiated) {
+            let started = ContinuousClock.now
+            do {
+                _ = try await scorer.prepare()
+                log("[Capture] owner voice model warmed in \(ContinuousClock.now - started)")
+            } catch {
+                log("[Capture] owner voice warm-up failed: \(error.localizedDescription)")
+            }
+        }
+        ownerVoiceWarmup = task
+        return task
     }
 
     /// Never holds the microphone back: the system sound joins when its stream
@@ -1767,5 +1821,23 @@ public final class LevelMeter: @unchecked Sendable {
         zeroSeconds = allZero ? zeroSeconds + seconds : 0
         if !allZero { signal = true }
         lock.unlock()
+    }
+}
+
+/// Resumes a continuation with whichever result comes first; later ones are dropped.
+private final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Error>?
+
+    func set(_ continuation: CheckedContinuation<Value, Error>) {
+        lock.withLock { self.continuation = continuation }
+    }
+
+    func resume(_ result: Result<Value, Error>) {
+        let pending: CheckedContinuation<Value, Error>? = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        pending?.resume(with: result)
     }
 }

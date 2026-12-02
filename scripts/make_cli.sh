@@ -98,3 +98,6 @@ else
 fi
 
 echo "Built and signed $CLI_NAME at $CLI_APP_DIR, $HOME/.local/share/wimm/$CLI_NAME"
+# Ensure the standalone Parakeet helper is installed (no-op when unchanged,
+# preserving its ANE compiled cache across CLI rebuilds).
+"$ROOT_DIR/scripts/make_parakeet.sh"

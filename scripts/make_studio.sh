@@ -132,6 +132,9 @@ else
   # Failure to verify must never produce a successful update or cache receipt.
   update_receipt record
 fi
+# Ensure the standalone Parakeet helper is installed (no-op in < 0.1 s when unchanged,
+# preserving its ANE compiled cache across Studio rebuilds).
+"$ROOT_DIR/scripts/make_parakeet.sh"
 if [[ "${WIMM_NO_OPEN:-0}" != "1" ]]; then open -a "$APP_DIR"; fi
 echo "⏱ Studio update and launch: $((SECONDS - BUILD_DONE)) s"
 echo "⏱ Studio total: $((SECONDS - STARTED)) s"

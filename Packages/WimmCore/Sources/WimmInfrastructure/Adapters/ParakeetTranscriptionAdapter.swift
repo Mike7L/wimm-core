@@ -120,6 +120,7 @@ public struct ParakeetTranscript: Sendable {
 
 #if canImport(FluidAudio)
 @preconcurrency import FluidAudio
+import WimmParakeetRuntime
 
 public struct ParakeetTranscriptionAdapter: FileTranscriptionPort, Sendable {
     private let variant: String
@@ -150,7 +151,7 @@ public struct ParakeetTranscriptionAdapter: FileTranscriptionPort, Sendable {
     private func transcribe(at fileURL: URL, priority: LocalInferenceScheduler.Priority) async throws -> ParakeetTranscript {
         try await LocalInferenceScheduler.shared.withPermit(priority: priority) {
             do {
-                let result = try await transcribeFileWithPermit(at: fileURL)
+                let result = try await transcribeFileWithPermit(at: fileURL, priority: priority)
                 await LocalModelResources.touch("parakeet:\(variant)")
                 return result
             } catch {
@@ -160,11 +161,36 @@ public struct ParakeetTranscriptionAdapter: FileTranscriptionPort, Sendable {
         }
     }
 
-    private func transcribeFileWithPermit(at fileURL: URL) async throws -> ParakeetTranscript {
+    private func transcribeFileWithPermit(
+        at fileURL: URL,
+        priority: LocalInferenceScheduler.Priority
+    ) async throws -> ParakeetTranscript {
         guard let version = Self.version(for: variant) else {
             throw NSError(domain: "ParakeetTranscriptionAdapter", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Unknown Parakeet variant: \(variant)"])
         }
+        #if os(macOS)
+        if await ParakeetWorkerClient.shared.isAvailable {
+            let reply = try await ParakeetWorkerClient.shared.transcribeFile(
+                at: fileURL,
+                variant: variant,
+                language: language,
+                qos: Self.workerQoS(for: priority))
+            if let timings = reply.loadTimings {
+                Self.logLoaded(variant: variant, viaHelper: true, timings: timings)
+            }
+            let transcript = reply.transcript
+            log(String(format: "[Parakeet] %@ confidence=%.3f words=%d audio=%.1fs took=%.1fs",
+                       fileURL.lastPathComponent, transcript.confidence,
+                       transcript.words, transcript.audioSeconds, reply.processingTime))
+            TranscriptionCostLog.local(
+                engine: "parakeet/\(variant)",
+                noteFile: fileURL.lastPathComponent,
+                audioSeconds: transcript.audioSeconds,
+                text: transcript.text)
+            return transcript
+        }
+        #endif
         let manager = try await ParakeetManagerCache.shared.manager(for: version)
         try Task.checkCancellation()
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
@@ -205,6 +231,19 @@ public struct ParakeetTranscriptionAdapter: FileTranscriptionPort, Sendable {
             throw NSError(domain: "ParakeetTranscriptionAdapter", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Unknown Parakeet variant: \(variant)"])
         }
+        #if os(macOS)
+        if await ParakeetWorkerClient.shared.isAvailable {
+            let reply = try await ParakeetWorkerClient.shared.transcribeSamples(
+                samples,
+                variant: variant,
+                language: language,
+                qos: .default)
+            if let timings = reply.loadTimings {
+                Self.logLoaded(variant: variant, viaHelper: true, timings: timings)
+            }
+            return reply.transcript
+        }
+        #endif
         let manager = try await ParakeetManagerCache.shared.manager(for: version)
         try Task.checkCancellation()
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
@@ -226,7 +265,11 @@ public struct ParakeetTranscriptionAdapter: FileTranscriptionPort, Sendable {
 
     /// True once the model is loaded in this process, by a preload or by the live transcriber.
     public static func isLoaded(modelIdentifier: String = ParakeetModel.ultra) async -> Bool {
-        guard let version = version(for: ParakeetModel.variant(from: modelIdentifier) ?? "ultra") else { return false }
+        let variant = ParakeetModel.variant(from: modelIdentifier) ?? "ultra"
+        guard let version = version(for: variant) else { return false }
+        #if os(macOS)
+        if await ParakeetWorkerClient.shared.isLoaded(variant) { return true }
+        #endif
         return await ParakeetManagerCache.shared.isLoaded(version)
     }
 
@@ -241,38 +284,63 @@ public struct ParakeetTranscriptionAdapter: FileTranscriptionPort, Sendable {
         modelIdentifier: String = ParakeetModel.ultra,
         onlyIfInstalled: Bool = false
     ) async throws {
-        guard let version = version(for: ParakeetModel.variant(from: modelIdentifier) ?? "ultra") else { return }
+        let variant = ParakeetModel.variant(from: modelIdentifier) ?? "ultra"
+        guard let version = version(for: variant) else { return }
+        let requested = Date()
         try await LocalInferenceScheduler.shared.withPermit(priority: .file) {
+            let waited = Date().timeIntervalSince(requested)
+            if waited >= 0.5 {
+                log(String(format: "[Parakeet] preload waited %.1fs for the local-inference queue", waited))
+            }
             if onlyIfInstalled {
                 let directory = AsrModels.defaultCacheDirectory(for: version)
                 guard AsrModels.modelsExist(at: directory, version: version) else { return }
             }
+            #if os(macOS)
+            if await ParakeetWorkerClient.shared.isAvailable {
+                if let timings = try await ParakeetWorkerClient.shared.preload(
+                    variant: variant,
+                    onlyIfInstalled: onlyIfInstalled,
+                    qos: .utility) {
+                    Self.logLoaded(variant: variant, viaHelper: true, timings: timings)
+                }
+                return
+            }
+            #endif
             _ = try await ParakeetManagerCache.shared.manager(for: version)
         }
     }
 
     static func version(for variant: String) -> AsrModelVersion? {
-        switch variant {
-        case "ultra": return .ultra
-        case "v3": return .v3
-        default: return nil
-        }
+        ParakeetModelLoader.version(for: variant)
     }
 
     /// The script filter suppresses wrong-alphabet tokens. Only set it when the user fixed the
     /// language: a German note forced to Cyrillic would be worse than an occasional stray word.
     static func scriptLanguage(for appLanguage: String) -> Language? {
-        let lower = appLanguage.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lower.hasPrefix("ru") || lower == "русский" { return .russian }
-        if lower.hasPrefix("en") { return .english }
-        if lower.hasPrefix("de") || lower == "german" || lower == "deutsch" { return .german }
-        if lower.hasPrefix("uk") || lower == "ukrainian" { return .ukrainian }
-        return nil
+        ParakeetModelLoader.scriptLanguage(for: appLanguage)
     }
+
+    fileprivate static func logLoaded(variant: String, viaHelper: Bool, timings: ParakeetLoadTimings) {
+        let mode = viaHelper ? " via helper" : ""
+        log(String(format: "[Parakeet] %@ loaded%@ in %.1fs: files %.1fs, compile and load %.1fs, manager %.1fs",
+                   variant, mode, timings.totalSeconds, timings.filesSeconds,
+                   timings.compileAndLoadSeconds, timings.managerSeconds))
+    }
+
+    #if os(macOS)
+    private static func workerQoS(for priority: LocalInferenceScheduler.Priority) -> ParakeetWorkerQoS {
+        switch priority {
+        case .background: return .background
+        case .file: return .utility
+        case .live: return .default
+        }
+    }
+    #endif
 }
 
-/// One loaded `AsrManager` per variant for the life of the process: loading compiles the
-/// encoder for the Neural Engine, which takes seconds warm and minutes on first launch.
+/// One loaded `AsrManager` per variant for the life of the process (used on iOS and on macOS when
+/// the standalone `WimmParakeet` helper is unavailable or disabled).
 actor ParakeetManagerCache {
     static let shared = ParakeetManagerCache()
 
@@ -295,13 +363,15 @@ actor ParakeetManagerCache {
         if let task = loading[version] { return try await task.value }
         let task = Task { () throws -> AsrManager in
             // Unstructured loading tasks do not inherit the caller's executor preference.
+            // Utility on purpose (user's decision 2026-12-01): the main thread and recording
+            // come first, even though the Neural Engine compiler then works at utility too.
             try await LocalInferenceExecution.run(priority: .file) {
-                let models = try await AsrModels.downloadAndLoad(version: version)
-                let manager = AsrManager(config: ASRConfig(
-                    tdtConfig: TdtConfig(blankId: version.blankId),
-                    encoderHiddenSize: version.encoderHiddenSize))
-                try await manager.loadModels(models)
-                return manager
+                guard let loaded = try await ParakeetModelLoader.load(version: version, onlyIfInstalled: false) else {
+                    throw NSError(domain: "ParakeetTranscriptionAdapter", code: 2, userInfo: [
+                        NSLocalizedDescriptionKey: "Parakeet model could not be loaded"])
+                }
+                ParakeetTranscriptionAdapter.logLoaded(variant: "\(version)", viaHelper: false, timings: loaded.timings)
+                return loaded.manager
             }
         }
         loading[version] = task

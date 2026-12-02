@@ -22,6 +22,7 @@ var products: [Product] = [
     .library(name: "WimmTranscription", targets: ["WimmTranscription"]),
     .executable(name: "wimm-studio", targets: ["WimmStudio"]),
     .executable(name: "WimmCLI", targets: ["WimmCLI"]),
+    .executable(name: "WimmParakeet", targets: ["WimmParakeet"]),
 ]
 
 var packageDependencies: [Package.Dependency] = [
@@ -87,6 +88,14 @@ var targetDefinitions: [Target] = [
         ],
         swiftSettings: [.swiftLanguageMode(.v6)]
     ),
+    .executableTarget(
+        name: "WimmParakeet",
+        dependencies: [
+            .product(name: "WimmParakeetRuntime", package: "WimmCore"),
+        ],
+        path: "Sources/WimmParakeet",
+        swiftSettings: [.swiftLanguageMode(.v6)]
+    ),
     // WimmCore's own tests, compiled against the WimmCore modules this build already has.
     // Running them from Packages/WimmCore instead builds the whole dependency graph a second
     // time in a separate .build (~1.6 GB per checkout). The nested package keeps its own target
@@ -95,6 +104,7 @@ var targetDefinitions: [Target] = [
         name: "WimmCoreTests",
         dependencies: [
             .product(name: "WimmDomain", package: "WimmCore"),
+            .product(name: "WimmParakeetRuntime", package: "WimmCore"),
             .product(name: "WimmInfrastructure", package: "WimmCore"),
             .product(name: "WimmSecretary", package: "WimmCore"),
         ],

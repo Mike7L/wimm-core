@@ -100,6 +100,66 @@ class UpdateCacheTests(unittest.TestCase):
         os.environ['WIMM_BUILD_SIGNING_IDENTITIES'] = 'new certificate'
         self.assertNotEqual(signed, cache.input_digest(self.root, self.binary, None, 'studio'))
 
+    def test_parakeet_receipt_ignores_unrelated_app_and_package_changes(self):
+        runtime_file = self.root / 'Packages/WimmCore/Sources/WimmParakeetRuntime/Loader.swift'
+        helper_src = self.root / 'Sources/WimmParakeet/main.swift'
+        script_file = self.root / 'scripts/make_parakeet.sh'
+        installed = self.root / 'home/.local/share/wimm/WimmParakeet'
+        for path, text in (
+            (runtime_file, 'runtime v1'),
+            (helper_src, 'main v1'),
+            (script_file, 'script v1'),
+            (installed, 'signed helper'),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+        resolved = self.root / 'Package.resolved'
+        resolved.write_text(
+            '{"pins":['
+            '{"identity":"fluidaudio","state":{"revision":"aaa"}},'
+            '{"identity":"other-pkg","state":{"revision":"111"}}'
+            ']}'
+        )
+
+        args = ['cache', 'record', '--kind', 'parakeet', '--root', str(self.root), '--app', str(installed)]
+        with patch('sys.argv', args):
+            self.assertEqual(cache.main(), 0)
+
+        args[1] = 'check'
+        with patch('sys.argv', args):
+            self.assertEqual(cache.main(), 0)
+
+        # Changing unrelated Studio code or an unrelated SwiftPM pin must NOT invalidate WimmParakeet.
+        studio_file = self.root / 'Apps/WimmStudio/Sources/WimmStudio/WimmStudioApp.swift'
+        studio_file.parent.mkdir(parents=True, exist_ok=True)
+        studio_file.write_text('edited studio')
+        resolved.write_text(
+            '{"pins":['
+            '{"identity":"fluidaudio","state":{"revision":"aaa"}},'
+            '{"identity":"other-pkg","state":{"revision":"222"}}'
+            ']}'
+        )
+        with patch('sys.argv', args):
+            self.assertEqual(cache.main(), 0)
+
+        # Changing WimmParakeetRuntime or FluidAudio's pin MUST invalidate the receipt.
+        runtime_file.write_text('runtime v2')
+        with patch('sys.argv', args):
+            self.assertEqual(cache.main(), 1)
+        runtime_file.write_text('runtime v1')
+        with patch('sys.argv', args):
+            self.assertEqual(cache.main(), 0)
+
+        resolved.write_text(
+            '{"pins":['
+            '{"identity":"fluidaudio","state":{"revision":"bbb"}},'
+            '{"identity":"other-pkg","state":{"revision":"222"}}'
+            ']}'
+        )
+        with patch('sys.argv', args):
+            self.assertEqual(cache.main(), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
