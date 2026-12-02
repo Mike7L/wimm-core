@@ -33,7 +33,6 @@ import {
 } from './shouldersApi.ts';
 import { getEyesStatus, handleEyesSave, handleEyesTurn } from './eyesClosedApi.ts';
 import { sendStudioVoiceCommand, startStudioVoiceEvents } from './studioVoice.ts';
-import { createZonosVoice } from './zonosVoice.ts';
 
 const HOME = os.homedir();
 const DEFAULT_DOC_PATH =
@@ -974,7 +973,6 @@ export async function replaceDocumentBlock(opts: {
  */
 export function createStudioApi(): StudioApi {
       const middlewares: StudioMiddleware[] = [];
-      const zonos = createZonosVoice();
       const sseClients = new Set<ServerResponse>();
       const voiceSseClients = new Set<ServerResponse>();
       const { threadsPath } = resolveCommentsLocation(DEFAULT_DOC_PATH);
@@ -1076,7 +1074,6 @@ export function createStudioApi(): StudioApi {
         // ignore
       }
       const close = () => {
-        zonos.close();
         readingWatcher?.close();
         recordingsWatcher?.close();
         clearInterval(recPollTimer);
@@ -1480,46 +1477,9 @@ export function createStudioApi(): StudioApi {
             return;
           }
 
-          if (req.method === 'GET' && url.pathname === '/api/shoulders/zonos/voices') {
-            res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            res.setHeader('Cache-Control', 'no-store');
-            try {
-              res.end(JSON.stringify({ voices: await zonos.listVoices() }));
-            } catch {
-              res.statusCode = 503;
-              res.end(JSON.stringify({ error: 'ZONOS3-Mini voice catalog unavailable' }));
-            }
-            return;
-          }
-
-          if (req.method === 'POST' && url.pathname === '/api/shoulders/zonos/speech') {
-            const body = await readJsonBody(req);
-            const text = typeof body?.text === 'string' ? body.text.trim() : '';
-            const voice = typeof body?.voice === 'string' ? body.voice.trim() : '';
-            res.setHeader('Cache-Control', 'no-store');
-            if (!text || !voice) {
-              res.statusCode = 400;
-              res.end('Text and voice are required');
-              return;
-            }
-            const abort = new AbortController();
-            res.once('close', () => abort.abort());
-            try {
-              const wav = await zonos.synthesize(text, voice, abort.signal);
-              if (res.destroyed) return;
-              res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': wav.length });
-              res.end(wav);
-            } catch {
-              if (res.destroyed) return;
-              res.statusCode = 503;
-              res.end('ZONOS3-Mini synthesis failed');
-            }
-            return;
-          }
-
           if (req.method === 'POST' && url.pathname === '/api/shoulders/tts') {
             const body = await readJsonBody(req);
-            const wavPath = synthesizeNeuralSpeechWav({
+            const wavPath = await synthesizeNeuralSpeechWav({
               text: String(body.text || ''),
               voice: String(body.voice || 'F4'),
               speed: Number(body.speed || 1.15),

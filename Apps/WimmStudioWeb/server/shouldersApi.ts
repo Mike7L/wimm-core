@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseReferenceDefinition } from './markdownRefs.ts';
 import {
@@ -741,22 +742,26 @@ export function triggerWimmCapture(
 
 const TTS_CACHE_DIR = '/tmp/wimm-shoulders-tts-cache';
 const SUPERTONIC_VOICES = new Set(['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5']);
+const TERA_VOICES = new Set(['ru_f1', 'ru_f2', 'ru_m1', 'ru_m5']);
 
 /**
- * Synthesizes Russian speech on-device via `WimmCLI speak` (Supertonic-3 / FluidAudio on Neural Engine)
- * and caches the WAV file by (voice, speed, text).
+ * Synthesizes Russian speech on-device via `WimmCLI speak` and caches the WAV file by
+ * (voice, speed, text). `ru_f1`/`ru_f2`/`ru_m1`/`ru_m5` are TeraTTSv2 voices; anything else
+ * is a Supertonic-3 voice (`F1`…`M5`, default `F4`).
  */
-export function synthesizeNeuralSpeechWav(opts: {
+export async function synthesizeNeuralSpeechWav(opts: {
   text: string;
   voice: string;
   speed: number;
-}): string | null {
+}): Promise<string | null> {
   const cleanText = opts.text.replace(/[*_#`~]+/g, '').trim();
   if (!cleanText) return null;
 
-  const voice = SUPERTONIC_VOICES.has(opts.voice.toUpperCase())
-    ? opts.voice.toUpperCase()
-    : 'F4';
+  const requested = opts.voice.trim();
+  const engine = TERA_VOICES.has(requested.toLowerCase()) ? 'tera' : 'supertonic';
+  const voice = engine === 'tera'
+    ? requested.toLowerCase()
+    : SUPERTONIC_VOICES.has(requested.toUpperCase()) ? requested.toUpperCase() : 'F4';
   const speed = Math.max(0.7, Math.min(1.8, Number(opts.speed) || 1.15));
   const cliBin = resolveWimmCliBinary();
   if (!cliBin) return null;
@@ -774,13 +779,11 @@ export function synthesizeNeuralSpeechWav(opts: {
   }
 
   try {
-    execFileSync(
+    // Asynchronous, so reading a document aloud chunk by chunk never blocks the server.
+    await promisify(execFile)(
       cliBin,
-      ['speak', '--voice', voice, '--speed', speed.toFixed(2), '--out', wavPath, cleanText],
-      {
-        stdio: ['ignore', 'ignore', 'ignore'],
-        timeout: 45000,
-      }
+      ['speak', '--engine', engine, '--voice', voice, '--speed', speed.toFixed(2), '--out', wavPath, cleanText],
+      { timeout: 45000 }
     );
     if (fs.existsSync(wavPath) && fs.statSync(wavPath).size > 44) {
       return wavPath;

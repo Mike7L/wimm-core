@@ -34,7 +34,6 @@ import type {
   ShouldersDossierSource,
   ShouldersThinkingId,
 } from './types';
-import { requestZonosSpeech, useZonosVoices } from './zonosSpeech';
 
 export interface ActiveDocumentContext {
   sectionId?: string;
@@ -216,22 +215,6 @@ export function ShouldersPanel({
   const [demonVoiceId, setDemonVoiceId] = useState<string>(() => {
     return localStorage.getItem('WimmStudioWeb.shouldersDemonVoice') || 'M5';
   });
-  const [useZonos, setUseZonos] = useState(
-    () => localStorage.getItem('WimmStudioWeb.shouldersUseZonos') === 'true'
-  );
-  const [zonosCatalogRequest, setZonosCatalogRequest] = useState(0);
-  const { voices: zonosVoices, status: zonosCatalogStatus } = useZonosVoices(useZonos, zonosCatalogRequest);
-  const [zonosAngelId, setZonosAngelId] = useState(
-    () => localStorage.getItem('WimmStudioWeb.shouldersZonosAngel') ?? ''
-  );
-  const [zonosDemonId, setZonosDemonId] = useState(
-    () => localStorage.getItem('WimmStudioWeb.shouldersZonosDemon') ?? ''
-  );
-  const [zonosSpeechError, setZonosSpeechError] = useState(false);
-  const effectiveZonosAngel = zonosVoices?.find((voice) => voice.id === zonosAngelId)?.id
-    ?? zonosVoices?.[0]?.id ?? '';
-  const effectiveZonosDemon = zonosVoices?.find((voice) => voice.id === zonosDemonId)?.id
-    ?? zonosVoices?.[1]?.id ?? effectiveZonosAngel;
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(() => {
     const saved = Number(localStorage.getItem('WimmStudioWeb.shouldersSpeedMultiplier'));
     return Number.isFinite(saved) && saved >= 0.7 && saved <= 1.6 ? saved : 1.0;
@@ -290,8 +273,6 @@ export function ShouldersPanel({
   const speechGenRef = useRef<number>(0);
   const speechChainRef = useRef<Promise<void>>(Promise.resolve());
   const stopAudioRef = useRef<(() => void) | null>(null);
-  const zonosAbortRef = useRef<AbortController | null>(null);
-  const zonosRef = useRef({ enabled: useZonos, angel: effectiveZonosAngel, demon: effectiveZonosDemon });
   // Speech through Wimm Studio (its voice model stays loaded): which lines of which
   // turn it has started and finished, as reported on the voice stream.
   const studioVoiceSessionRef = useRef<string>(Math.random().toString(36).slice(2, 8));
@@ -367,19 +348,6 @@ export function ShouldersPanel({
   }, [demonVoiceId]);
 
   useEffect(() => {
-    zonosRef.current = { enabled: useZonos, angel: effectiveZonosAngel, demon: effectiveZonosDemon };
-  }, [useZonos, effectiveZonosAngel, effectiveZonosDemon]);
-
-  useEffect(() => {
-    localStorage.setItem('WimmStudioWeb.shouldersUseZonos', String(useZonos));
-  }, [useZonos]);
-
-  useEffect(() => {
-    localStorage.setItem('WimmStudioWeb.shouldersZonosAngel', zonosAngelId);
-    localStorage.setItem('WimmStudioWeb.shouldersZonosDemon', zonosDemonId);
-  }, [zonosAngelId, zonosDemonId]);
-
-  useEffect(() => {
     speedMultiplierRef.current = speedMultiplier;
     localStorage.setItem('WimmStudioWeb.shouldersSpeedMultiplier', String(speedMultiplier));
   }, [speedMultiplier]);
@@ -408,8 +376,6 @@ export function ShouldersPanel({
   const stopSpeaking = useCallback(() => {
     speechGenRef.current += 1;
     speechChainRef.current = Promise.resolve();
-    zonosAbortRef.current?.abort();
-    zonosAbortRef.current = null;
     stopAudioRef.current?.();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -492,9 +458,7 @@ export function ShouldersPanel({
 
     const gen = speechGenRef.current;
     const chosenVoice = line.speaker === 'angel' ? angelVoiceRef.current : demonVoiceRef.current;
-    const zonos = zonosRef.current;
-    const zonosVoice = zonos[line.speaker];
-    const useStudioVoice = !zonos.enabled && chosenVoice !== 'SYSTEM';
+    const useStudioVoice = chosenVoice !== 'SYSTEM';
     const mult = speedMultiplierRef.current;
     // +10% quicker base speed (Angel 1.15, Demon 1.21) * user multiplier
     const targetSpeed = (line.speaker === 'angel' ? 1.15 : 1.21) * mult;
@@ -540,7 +504,7 @@ export function ShouldersPanel({
             })
         : Promise.resolve(false);
 
-    // Studio's fallback uses the CLI. Zonos requests run in playback order.
+    // Studio's fallback uses the CLI.
     const wavPromise = useStudioVoice ? studioPromise.then((viaStudio) => {
       if (viaStudio) return null;
       return fetch('/api/shoulders/tts', {
@@ -581,25 +545,13 @@ export function ShouldersPanel({
         return;
       }
 
-      let blob: Blob | null;
-      if (zonos.enabled) {
-        const abort = new AbortController();
-        zonosAbortRef.current = abort;
-        blob = zonosVoice
-          ? await requestZonosSpeech(cleanText, zonosVoice, abort.signal).catch(() => null)
-          : null;
-        if (zonosAbortRef.current === abort) zonosAbortRef.current = null;
-      } else {
-        blob = await wavPromise;
-      }
+      const blob = await wavPromise;
       if (speechGenRef.current !== gen) return;
-      if (zonos.enabled) setZonosSpeechError(!blob);
 
       if (blob) {
         const blobUrl = URL.createObjectURL(blob);
         await new Promise<void>((resolve) => {
           const audio = new Audio(blobUrl);
-          if (zonos.enabled) audio.playbackRate = targetSpeed;
           audio.onplay = () => {
             if (speechGenRef.current !== gen) return;
             setIsSpeaking(true);
@@ -1428,9 +1380,6 @@ export function ShouldersPanel({
           <button
             type="button"
             {...({ popovertarget: settingsPopoverId } as any)}
-            onClick={() => {
-              if (useZonos && !zonosVoices?.length) setZonosCatalogRequest((request) => request + 1);
-            }}
             title="Настройки Ангела и Демона"
             aria-label="Настройки Ангела и Демона"
             className="rounded-md p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
@@ -1533,26 +1482,6 @@ export function ShouldersPanel({
           </div>
 
           <div className="space-y-2 border-t border-zinc-800 pt-2.5">
-            <label className="block font-semibold text-zinc-200">
-              Озвучка
-              <select
-                value={useZonos ? 'zonos' : 'studio'}
-                onChange={(e) => {
-                  stopSpeaking();
-                  setZonosSpeechError(false);
-                  setUseZonos(e.target.value === 'zonos');
-                }}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs font-normal text-zinc-100 focus:border-amber-500 focus:outline-none"
-              >
-                <option value="studio">Supertonic‑3 / системная</option>
-                <option value="zonos">ZONOS3‑Mini</option>
-              </select>
-            </label>
-            {useZonos && !zonosVoices?.length && (
-              <p role="status" className="text-[11px] text-zinc-400">
-                {zonosCatalogStatus}
-              </p>
-            )}
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <label htmlFor={angelVoiceSelectId} className="font-semibold text-amber-200">
@@ -1560,7 +1489,6 @@ export function ShouldersPanel({
                 </label>
                 <button
                   type="button"
-                  disabled={useZonos && !effectiveZonosAngel}
                   onClick={() =>
                     speakLine(
                       { speaker: 'angel', text: 'Помнишь, ты сам себе это обещал?' },
@@ -1575,12 +1503,11 @@ export function ShouldersPanel({
               </div>
               <select
                 id={angelVoiceSelectId}
-                value={useZonos ? effectiveZonosAngel : angelVoiceId}
-                disabled={useZonos && !effectiveZonosAngel}
-                onChange={(e) => useZonos ? setZonosAngelId(e.target.value) : setAngelVoiceId(e.target.value)}
+                value={angelVoiceId}
+                onChange={(e) => setAngelVoiceId(e.target.value)}
                 className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
               >
-                {(useZonos ? zonosVoices ?? [] : ANGEL_VOICE_OPTIONS).map((v) => (
+                {ANGEL_VOICE_OPTIONS.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.label}
                   </option>
@@ -1595,7 +1522,6 @@ export function ShouldersPanel({
                 </label>
                 <button
                   type="button"
-                  disabled={useZonos && !effectiveZonosDemon}
                   onClick={() =>
                     speakLine(
                       { speaker: 'demon', text: 'Да ладно тебе, кто вообще об этом узнает?' },
@@ -1610,12 +1536,11 @@ export function ShouldersPanel({
               </div>
               <select
                 id={demonVoiceSelectId}
-                value={useZonos ? effectiveZonosDemon : demonVoiceId}
-                disabled={useZonos && !effectiveZonosDemon}
-                onChange={(e) => useZonos ? setZonosDemonId(e.target.value) : setDemonVoiceId(e.target.value)}
+                value={demonVoiceId}
+                onChange={(e) => setDemonVoiceId(e.target.value)}
                 className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
               >
-                {(useZonos ? zonosVoices ?? [] : DEMON_VOICE_OPTIONS).map((v) => (
+                {DEMON_VOICE_OPTIONS.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.label}
                   </option>
@@ -1886,13 +1811,6 @@ export function ShouldersPanel({
             </button>
           )}
         </div>
-      )}
-
-      {useZonos && zonosSpeechError && (
-        <p role="status" className="border-b border-amber-500/30 px-3.5 py-2 text-xs text-amber-200">
-          {zonosVoices?.length ? 'ZONOS3‑Mini не озвучил реплику.' : zonosCatalogStatus}{' '}
-          Используется голос браузера, если он доступен.
-        </p>
       )}
 
       {/* 4. Main Dialogue Viewport (80% of panel height) */}

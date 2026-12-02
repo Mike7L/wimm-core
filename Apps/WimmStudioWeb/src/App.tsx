@@ -36,10 +36,9 @@ import { FeedApp } from './feed/FeedApp';
 import { AppNav, VIEW_PATHS, viewFromPath, type View } from './AppNav';
 import { SourceImage } from './SourceImage';
 import { BlockSourceDates, SectionNewestSource } from './BlockSourceDates';
-import { useZonosVoices } from './zonosSpeech';
-import { useDocumentReadAloud } from './useDocumentReadAloud';
+import { READ_ALOUD_VOICES, useDocumentReadAloud } from './useDocumentReadAloud';
 
-const PROOFREADING_VOICE_KEY = 'WimmStudioWeb.proofreadingZonosVoice';
+const PROOFREADING_VOICE_KEY = 'WimmStudioWeb.proofreadingVoice';
 
 interface SelectionTarget {
   block: DocumentBlock;
@@ -105,15 +104,11 @@ export function App() {
   const [scale, setScale] = useState(1);
   const [showChanges, setShowChanges] = useState(false);
   const [proofreadingOpen, setProofreadingOpen] = useState(false);
-  const [voiceCatalogRequest, setVoiceCatalogRequest] = useState(0);
-  const { voices: proofreadingVoices, status: proofreadingVoiceStatus } = useZonosVoices(
-    voiceCatalogRequest > 0, voiceCatalogRequest
-  );
   const [proofreadingVoiceId, setProofreadingVoiceId] = useState(
     () => localStorage.getItem(PROOFREADING_VOICE_KEY) ?? ''
   );
-  const proofreadingVoice = proofreadingVoices?.find((voice) => voice.id === proofreadingVoiceId)
-    ?? proofreadingVoices?.[0];
+  const proofreadingVoice = READ_ALOUD_VOICES.find((voice) => voice.id === proofreadingVoiceId)
+    ?? READ_ALOUD_VOICES[0];
   const { start: readDocument, stop: stopReading, blockId: readingBlockId, error: readingError } = useDocumentReadAloud();
 
   // Active thread & block editing
@@ -386,16 +381,13 @@ export function App() {
   const openProofreading = () => {
     setViewMenuOpen(false);
     setProofreadingOpen(true);
-    setVoiceCatalogRequest((request) => request + 1);
   };
 
   const toggleReading = (fromId?: number) => {
     if (readingBlockId !== null && (fromId === undefined || fromId === readingBlockId)) {
       stopReading();
-    } else if (proofreadingVoice) {
-      void readDocument(visibleBlocks, proofreadingVoice.id, fromId);
     } else {
-      openProofreading();
+      void readDocument(visibleBlocks, proofreadingVoice.id, fromId);
     }
   };
   const headings = useMemo(() => {
@@ -803,10 +795,9 @@ export function App() {
                   {proofreadingOpen && (
                     <div className="absolute top-full right-0 z-40 mt-1.5 w-56 space-y-3 rounded-xl border border-zinc-700/90 bg-zinc-900 p-3 text-xs shadow-2xl">
                       <label className="block space-y-1.5">
-                        <span className="font-medium text-zinc-100">Голос для вычитки · ZONOS3‑Mini</span>
+                        <span className="font-medium text-zinc-100">Голос для вычитки</span>
                         <select
-                          value={proofreadingVoice?.id ?? ''}
-                          disabled={!proofreadingVoice}
+                          value={proofreadingVoice.id}
                           onChange={(e) => {
                             stopReading();
                             setProofreadingVoiceId(e.target.value);
@@ -814,16 +805,14 @@ export function App() {
                           }}
                           className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-zinc-100"
                         >
-                          {!proofreadingVoice && <option value="">Голос недоступен</option>}
-                          {proofreadingVoices?.map((voice) => (
+                          {READ_ALOUD_VOICES.map((voice) => (
                             <option key={voice.id} value={voice.id}>{voice.label}</option>
                           ))}
                         </select>
                       </label>
-                      {!proofreadingVoice && <p role="status" className="text-zinc-400">{proofreadingVoiceStatus}</p>}
                       <button
                         type="button"
-                        disabled={readingBlockId === null && (!proofreadingVoice || !visibleBlocks.length)}
+                        disabled={readingBlockId === null && !visibleBlocks.length}
                         onClick={() => toggleReading()}
                         className="w-full rounded-md border border-zinc-700 px-2 py-1.5 text-zinc-100 hover:bg-zinc-800 disabled:opacity-50"
                       >
