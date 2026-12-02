@@ -7,7 +7,8 @@ import WimmInfrastructure
 /// None of them starts paid or irreversible work by itself: the secretary tool
 /// only shows the question with its buttons, the code tool only opens a draft
 /// the user sends with Enter, and closing a recording saves it like Stop.
-/// Offered only in a spoken exchange; a typed question gets no action tools.
+/// Offered in a spoken and in a typed exchange alike (user's decision 2026-12-02);
+/// a work-session check-in, which nobody asked for, gets none.
 enum VikAction: String, CaseIterable, Sendable {
     case offerSecretaryPass = "offer_secretary_pass"
     case openCodeDraft = "open_code_draft"
@@ -22,9 +23,9 @@ enum VikAction: String, CaseIterable, Sendable {
         case .openCodeDraft:
             return "ACTION. The user asks to hand a task to the coding agent («скажи коду…», «задача для клода», «пусть код сделает…») or to work through an idea there («проработай эту идею в клод-код»: kind idea). Opens a draft in Claude Code; nothing is sent until the user presses Enter there. `task` is the user's request in their own words, complete, in Russian, with no additions of yours and no personal data they did not say. At most once per exchange. Call only on a direct request in <question>."
         case .finishRecording:
-            return "ACTION. The user asks to end the recording («закончи запись», «останови запись», «на этом всё, выключай»). The note with the request is already saved; this keeps the microphone off after your reply. Call only on a direct request in <question>."
+            return "ACTION. The user asks to end the recording («закончи запись», «останови запись», «на этом всё, выключай»). A spoken request is already saved as a note and the microphone stays off after your reply; a typed one closes and saves the recording under way. Call only on a direct request in <question>."
         case .startWorkSession:
-            return "ACTION. Starts working together on one task. Call when the user, speaking to you in <question>, says what they are going to do now and wants you with them («я сейчас сяду за налоги, побудь со мной», «работаем вместе», «веди меня», «последи, чтобы я не отвлёкся»), or takes your advice as the thing to do now («хорошо, делаю это»). Not for plans for later («потом сделаю…»). From now on the notes they dictate are the task's log: you get it with every spoken question, and after five minutes of silence you are asked once whether to say a line. `task` is the task in the user's own words, one short phrase in Russian. Calling it during a session replaces the task."
+            return "ACTION. Starts working together on one task. Call when the user, speaking to you in <question>, says what they are going to do now and wants you with them («я сейчас сяду за налоги, побудь со мной», «работаем вместе», «веди меня», «последи, чтобы я не отвлёкся»), or takes your advice as the thing to do now («хорошо, делаю это»). Not for plans for later («потом сделаю…»). From now on the notes they dictate are the task's log: you get it with every question, and after five minutes of silence you are asked once whether to say a line. `task` is the task in the user's own words, one short phrase in Russian. Calling it during a session replaces the task."
         case .finishWorkSession:
             return "ACTION. Ends working together. Call when the user says in <question> that the task is done or that they stop («готово», «закончил», «хватит на сегодня», «отбой»). Never call it because the log looks finished: ask instead."
         }

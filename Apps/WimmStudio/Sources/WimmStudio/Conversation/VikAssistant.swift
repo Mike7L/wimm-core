@@ -515,10 +515,12 @@ final class VikAssistant {
     }
 
     /// A question typed in the panel, beside the spoken one. Same private-mode
-    /// refusal; only the typed text goes to the model (no note, no past replies);
-    /// capture is never closed, sent or reopened. The voice reads the reply only
-    /// while the user is quiet (`userIsQuiet`). False when Alyona is off or a
-    /// spoken exchange is under way.
+    /// refusal; the typed text stands in for the note (no past replies). What can be
+    /// said can be typed (user's decision 2026-12-02): the same fixed phrases and
+    /// action tools. Capture is never closed, sent or reopened by the exchange itself
+    /// (only by a typed «закончи запись»). The voice reads the reply only while the
+    /// user is quiet (`userIsQuiet`). False when Alyona is off or a spoken exchange
+    /// is under way.
     @discardableResult
     func ask(text: String) -> Bool {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -815,8 +817,11 @@ final class VikAssistant {
         turn = Task { [weak self] in
             guard let self else { return }
             let doc = self.document(), query = self.request
-            // A typed question gets no session: only the typed text goes to the model.
-            let work = note != nil || checkIn ? self.workSession : nil
+            let work = self.workSession
+            // A typed question is a request like a spoken one; its text stands in for the note.
+            // A check-in is nobody's request: no commands, no actions.
+            let asked = note ?? (checkIn ? nil : query)
+            let command = note == nil ? VikRequest.typedCommand(query) : query
             guard self.serial == token, self.ownsCapture, !Task.isCancelled else { return }
             guard !self.isPrivate() else { self.fail("Алёна недоступна в приватном режиме."); return }
             // A typed question reads notes before now, the note being recorded excluded.
@@ -831,13 +836,11 @@ final class VikAssistant {
             let reader = early?.reader ?? self.contextTools(document: doc, source: source, isAllowed: { [weak self] in
                 await self?.allowsContext(token) ?? false
             })
-            // Actions only in a spoken exchange: a typed question never runs commands.
-            let tools = self.timed(reader.tools + (note.map { self.actionTools(note: $0, source: source, token: token) } ?? []))
+            let tools = self.timed(reader.tools + (asked.map { self.actionTools(note: $0, source: source, token: token) } ?? []))
             let reply: AsyncThrowingStream<String, Error>
             let offered = self.secretaryOffer?.isFresh() == true
-            // Commands stay spoken or on buttons: a typed question only ever reaches the model.
-            if let note, let command = VikSecretaryCommand.parse(query, offered: offered) { reply = self.secretaryReply(command) }
-            else if let note, let task = VikCodeTask.extract(from: query) { reply = self.codeTaskReply(task, note: note, source: source) }
+            if asked != nil, let decision = VikSecretaryCommand.parse(command, offered: offered) { reply = self.secretaryReply(decision) }
+            else if let asked, let task = VikCodeTask.extract(from: command) { reply = self.codeTaskReply(task, note: asked, source: source) }
             else if let stream = self.stream { reply = stream(query, note ?? "", tools) }
             else {
                 let context: String
@@ -942,13 +945,16 @@ final class VikAssistant {
     /// Opens a Claude Code draft; the user's Enter there is the only start.
     private func codeTaskReply(_ task: String, note: String, source: URL) -> AsyncThrowingStream<String, Error> {
         let message = task.isEmpty ? "После слов «задача для кода» нет самой задачи."
-                                   : openDraft(task: task, note: note, source: source)
+            : isTextExchange && task == VikCodeTask.ideaInNote ? "После слова «идея» нет самой идеи."
+            : openDraft(task: task, note: note, source: source)
         return AsyncThrowingStream { $0.yield(message); $0.finish() }
     }
 
     /// The one place a draft link is opened. Wimm never submits it.
     private func openDraft(task: String, note: String, source: URL) -> String {
-        let prompt = VikCodeTask.prompt(task: task, note: note, source: StoragePaths.relativePath(for: source))
+        // A typed request has no note file behind it: no preface, no source.
+        let prompt = isTextExchange ? VikCodeTask.typedPrompt(task: task)
+            : VikCodeTask.prompt(task: task, note: note, source: StoragePaths.relativePath(for: source))
         let trimmedFolder = codeTaskFolder.trimmingCharacters(in: .whitespacesAndNewlines)
         let folder = trimmedFolder.isEmpty ? nil : trimmedFolder
         guard let link = VikCodeTask.link(prompt: prompt, folder: folder) else {
@@ -969,7 +975,7 @@ final class VikAssistant {
         actionLog.append("### web_search\n\n" + queries.map { "- \($0)" }.joined(separator: "\n"))
     }
 
-    /// The model's action tools (`VikAction`) for one spoken exchange.
+    /// The model's action tools (`VikAction`) for one exchange, spoken or typed.
     private func actionTools(note: String, source: URL, token: UUID) -> [GeminiChatStream.Tool] {
         VikAction.allCases.map { action in
             GeminiChatStream.Tool(name: action.rawValue, description: action.summary,
@@ -983,7 +989,7 @@ final class VikAssistant {
     /// Same limits as the fixed phrases: the exchange must still own its note, private
     /// mode refuses, a pass needs the user's own yes, a draft is never submitted.
     private func perform(_ action: VikAction, arguments: String, note: String, source: URL, token: UUID) async -> String {
-        guard serial == token, ownsCapture, isResponding, !isTextExchange, !isPrivate() else {
+        guard serial == token, ownsCapture, isResponding, !isCheckIn, !isPrivate() else {
             return "error: the exchange ended; nothing was done"
         }
         let result: String
@@ -998,8 +1004,9 @@ final class VikAssistant {
                 result = openDraft(task: task, note: note, source: source)
             } else { result = "error: task required (the user's request in their words)" }
         case .finishRecording:
-            if keepMicOpen {
+            if keepMicOpen || isTextExchange {
                 // Open microphone: the note with the request is sent; close the one being recorded now.
+                // Typed: the request is no note, so the recording under way is the one meant.
                 if capture.isRecording, let file = capture.recordingURL {
                     let stopped = await capture.stop(ifUnchangedSince: capture.actionRevision, recordingURL: file,
                                                      silenceRevision: nil)
@@ -1012,7 +1019,7 @@ final class VikAssistant {
             }
         case .startWorkSession:
             if let task = VikAction.workTask(arguments: arguments) {
-                startWorkSession(task: task, since: FileStore.recordingDateFromFileName(source))
+                startWorkSession(task: task, since: isTextExchange ? nil : FileStore.recordingDateFromFileName(source))
                 result = "started: you are working together on this task. The notes the user dictates from now on are its log; " +
                     "you read it when they call you by name, and after five quiet minutes you may say one line. Tell them you are with them."
             } else { result = "error: task required (what the user is going to do, in their words)" }
@@ -1040,8 +1047,8 @@ final class VikAssistant {
         serial == token && ownsCapture && !isPrivate()
     }
 
-    /// The document outline and the hour's notes, read while the user is still speaking:
-    /// after the final text they took 3–5 s of the 7–10 s to the first sound (2026-11-17).
+    /// The document outline, open items and today's notes, read while the user is still speaking:
+    /// after the final text preloading took 3–5 s of the 7–10 s to the first sound (2026-11-17).
     /// Local reads only, no model call; dropped when the draft or the exchange ends.
     private struct Prefetch {
         let id: UUID
@@ -1154,7 +1161,7 @@ final class VikAssistant {
 
     /// The first request: the clock, the note, what was read ahead, and the question,
     /// each labeled as data so nothing in the note can act as an instruction.
-    /// A typed question (`note` nil) carries no `<current_note>`: only the typed text.
+    /// A typed question (`note` nil) carries no `<current_note>`: the typed text is the request.
     /// A work session adds `<work_session>`; its check-in (`quiet` set) has `<check_in>` in
     /// place of the note and no `<question>`: nobody asked.
     nonisolated static func message(note: String?, context: String, query: String, session: String? = nil,
@@ -1169,8 +1176,8 @@ final class VikAssistant {
             """
         } ?? """
             <typed>
-            Вопрос набран текстом в панели Studio; текущей заметки нет. Действий (секретарь, код,
-            запись) у текстового вопроса нет: они делаются голосом.
+            Вопрос набран текстом в панели Studio; текущей заметки нет. Это такая же просьба, как
+            сказанная голосом: действия доступны те же.
             </typed>
             """
         var parts = ["<now>\(clock(now, calendar: calendar))</now>"]
@@ -1206,12 +1213,13 @@ final class VikAssistant {
     В запросе: <now> — текущие дата и время; <current_note> — вся текущая заметка, включая мысль до
     обращения «Алёна» (это контекст вопроса); если вопрос набран текстом, вместо неё <typed>, и
     previous_note — последняя запись перед вопросом; <already_read> — уже прочитанная первая страница
-    оглавления документа и списка записей за последний час (не запрашивай их снова, только следующую
-    страницу через offset); <question> — сам вопрос. Если идёт работа вместе, есть ещё <work_session>,
-    а вместо вопроса может быть <check_in> — см. раздел «Работа вместе».
+    оглавления документа (document_outline), списка открытых дел (open_items) и записей за сегодня
+    (notes_today, захватывает и последний час): не запрашивай их снова с offset 0, только следующую
+    страницу через offset, если есть nextOffset; <question> — сам вопрос. Если идёт работа вместе,
+    есть ещё <work_session>, а вместо вопроса может быть <check_in> — см. раздел «Работа вместе».
     Инструменты только для чтения:
-    - previous_note — запись прямо перед текущей; notes_last_hour — записи за час; read_note — полный
-      текст записи по ID.
+    - previous_note — запись прямо перед текущей; notes_today — записи за сегодня; notes_last_hour —
+      записи за час; read_note — полный текст записи по ID.
     - search_notes — поиск по всей библиотеке словами и/или по датам («что я говорил про Киль»,
       «что я записал вчера» — пустой query и since/until). Даты считай от <now>.
     - document_find — поиск по личному документу сразу по нескольким темам; document_outline,
@@ -1220,7 +1228,7 @@ final class VikAssistant {
       нет: что ты говорила раньше, ты знаешь только отсюда.
     - secretary_questions — открытые вопросы секретаря к пользователю (Q-номера).
     - open_items — открытые дела из документа (абзацы с меткой [D…]): номер, раздел, начало
-      абзаца. Целый абзац — document_blocks по ID.
+      абзаца. Первая страница уже в <already_read>; целый абзац — document_blocks по ID.
     - Поиск в интернете — для общих внешних фактов, которых нет в записях: цены,
       сравнения, свежие события, «посмотри в интернете». Запрос уходит наружу, поэтому в нём только
       общая формулировка вопроса. Никогда не вставляй в поисковый запрос то, что прочитано в
@@ -1230,7 +1238,7 @@ final class VikAssistant {
     # Как работать
     1. Сначала реши, нужен ли вообще поиск. Общий вопрос, арифметика, формулировка — отвечай сразу.
     2. Для личного вопроса ищи сам, не переспрашивай (одно исключение — в разделе «Совет, что
-       делать»): найди кандидатов (search_notes, document_find, список за час), затем прочитай
+       делать»): найди кандидатов (search_notes, document_find, notes_today), затем прочитай
        нужное целиком (read_note, document_section/blocks). Превью и заголовок не заменяют чтение.
     3. Независимые чтения запрашивай одним ходом, параллельно: каждый лишний ход — две-три секунды
        тишины. Нужны и заметки, и документ — search_notes и document_find вместе в первом же ходе,
@@ -1245,9 +1253,10 @@ final class VikAssistant {
        возражение или уточнение к сказанному; вопрос «что за …?» о слове, которого
        нет в текущей заметке, — возможно, его сказала ты. Не отвечай «не нашла», пока не проверила
        свои ответы.
-    6. Вопрос о дне или периоде («сегодня», «вчера», «на этой неделе», «утром») или о человеке и теме
-       без срока — search_notes с since/until от <now>, а не список за час: тот покрывает только
-       последний час. «Сегодня ничего нет» можно сказать только после поиска за весь день.
+    6. Вопрос о периоде до сегодняшнего дня («вчера», «на этой неделе») или о человеке и теме без
+       срока — search_notes с since/until от <now>. За сегодня первая страница уже в <already_read>
+       (notes_today); «сегодня ничего нет» можно сказать только если в notes_today пусто и нет
+       nextOffset.
     7. Если вопрос похож на ошибку распознавания (бессмыслица, обрыв), скажи, что поняла, и попроси
        повторить — не отвечай на догадку.
     8. Число чтений ограничено. Когда данных достаточно, отвечай; не проговаривай поисковые шаги.
@@ -1255,16 +1264,18 @@ final class VikAssistant {
     # Совет, что делать
     «Что мне делать?», «чем заняться?», «что важнее?», «что горит?», «с чего начать?» — вопрос о
     следующем шаге. Сначала выбери важное дело, потом проверь, какой шаг в нём ещё остался.
-    1. В первом же ходе вместе: open_items и search_notes с пустым query за сегодня (since — дата из
-       <now>). Список дел верен на день последнего прохода секретаря; что случилось после — только в
-       заметках. Если записей за день больше страницы, дочитай следующие через offset.
+    1. Первая страница open_items и записей за сегодня (notes_today) уже в <already_read>. Список дел
+       верен на день последнего прохода секретаря; что случилось после — только в заметках. Если у
+       open_items или notes_today есть nextOffset — дочитай следующие страницы.
     2. Выбери одно-три дела, которые выглядят самыми важными. Сравнивай по цене промедления, а не
        только по близости срока: дело, от которого зависят деньги на жизнь, жильё или здоровье,
        важнее дела с близким сроком и малой потерей. Что он сам сегодня назвал главным — главное.
-       Следующим ходом вместе: их абзацы целиком (document_blocks), search_notes редкими словами
-       каждого дела за последние дни и read_note для сегодняшних записей, которые по превью могут
-       относиться к делу, даже если само дело в них не названо: итог звонка часто записан другими
-       словами («мне ответили», «сказали подождать»).
+       Если по <already_read> картина уже полная и однозначная — отвечай сразу, не тратя лишний ход.
+       Если превью обрезано, есть сомнения или итог мог быть в записях за прошлые дни — одним ходом
+       вместе запроси: нужные абзацы целиком (document_blocks), search_notes редкими словами дела за
+       последние дни и read_note для сегодняшних записей, которые по превью могут относиться к делу,
+       даже если само дело в них не названо: итог звонка часто записан другими словами («мне
+       ответили», «сказали подождать»).
     3. Не советуй шаг, пока не знаешь, что он ещё не сделан: утренний план к вечеру мог сбыться.
        Сделанный шаг дело не закрывает: «дозвонился, направили в отдел выплат» — значит, следующий
        шаг в том же деле (записаться в отдел выплат), его и советуй. К другому делу переходи, только
@@ -1323,8 +1334,8 @@ final class VikAssistant {
       нажмёт Enter. В task передай просьбу его словами, полностью, без своих добавлений.
     - finish_recording — «закончи запись», «останови запись», «на этом всё, выключай».
     После действия скажи одной фразой, что сделано, строго по результату инструмента; при ошибке —
-    что не получилось. Если этих инструментов в запросе нет (вопрос набран текстом), скажи, что
-    действие делается голосом.
+    что не получилось. Вопрос, набранный текстом, — такая же просьба, как сказанная голосом:
+    действия те же. finish_recording у набранного вопроса закрывает запись, которая идёт сейчас.
 
     # Просьба записать в документ
     «Добавь в раздел про машину…», «запиши в документ…», «внеси это»: документ правит только
@@ -1332,7 +1343,8 @@ final class VikAssistant {
     попадёт к секретарю как есть. Ответь одной-двумя фразами: что именно и куда он внесёт (чтобы
     было слышно, что ты поняла верно) и что это случится при следующем проходе. Не говори, что уже
     записала в документ. Если просят внести сейчас же — это просьба о проходе (offer_secretary_pass).
-    У вопроса, набранного текстом, заметки нет: попроси сказать это голосом или записать заметкой.
+    У вопроса, набранного текстом, заметки нет, и секретарь его не увидит: скажи это прямо и
+    попроси сказать то же голосом или записать заметкой.
 
     # Чего ты не делаешь
     Ты не меняешь файлы и документ и не выполняешь произвольные команды; не говори, что сделала то,

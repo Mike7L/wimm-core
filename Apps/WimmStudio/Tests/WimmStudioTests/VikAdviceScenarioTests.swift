@@ -110,6 +110,19 @@ final class VikAdviceScenarioTests: XCTestCase {
         XCTAssertFalse(answer.isEmpty)
     }
 
+    /// Answering her question with a resolution must switch to the next open matter.
+    func testAnswerToHerQuestionSwitchesWhenSolved() async throws {
+        try requireLive()
+        let asked = Self.asked
+        let earlier = VikReplyLog.Entry(date: asked.addingTimeInterval(-40), request: "что мне сейчас делать?",
+                                        answer: "Утром ты хотел выяснить, что с жилищным пособием. Удалось поговорить с Жилищной кассой?")
+        let answer = try await ask("Алёна, да, всё выяснил, деньги пришли за оба месяца",
+                                   query: "да, всё выяснил, деньги пришли за оба месяца",
+                                   record: nil, name: "follow_up_solved", replies: [earlier])
+        print("=== follow_up_solved | ждём: совет про «Норд-Хаус»: подписать приложение до 9 ноября\n\(answer)\n")
+        XCTAssertFalse(answer.isEmpty)
+    }
+
     private static let source = StoragePaths.baseDirectory().appendingPathComponent("Wimm_2026-11-06_19-00-00_CURRENT.aac")
     private static var model: String {
         ProcessInfo.processInfo.environment["WIMM_VIK_LIVE_MODEL"] ?? ModelSelection.defaultConversationModel
@@ -128,12 +141,25 @@ final class VikAdviceScenarioTests: XCTestCase {
         let asked = Self.asked
         var entries = Self.day
         if let record { entries.append((3.5, record)) }
-        let library = RecallLibrary(entries.enumerated().map { index, entry in
-            RecallNote(id: "n\(index + 1)", date: asked.addingTimeInterval(-entry.0 * 3600), kind: "voice", title: nil,
-                       summary: nil, text: entry.1, filePath: "/fixture/n\(index + 1).aac")
-        })
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        var byPath: [String: RecallNote] = [:]
+        var urls: [URL] = []
+        let notes: [RecallNote] = entries.enumerated().map { index, entry in
+            let date = asked.addingTimeInterval(-entry.0 * 3600)
+            let url = URL(fileURLWithPath: "/fixture/Wimm_\(stamp.string(from: date))_n\(index + 1).aac")
+            let item = RecallNote(id: "n\(index + 1)", date: date, kind: "voice", title: nil,
+                                  summary: nil, text: entry.1, filePath: url.path)
+            urls.append(url)
+            byPath[url.path] = item
+            return item
+        }
+        let library = RecallLibrary(notes)
         let tools = VikContextTools(document: Self.document, source: Self.source, asOf: asked.addingTimeInterval(5),
-                                    isAllowed: { true }, files: { [] }, library: { library }, replies: { _ in replies })
+                                    isAllowed: { true }, files: { urls },
+                                    load: { selected in RecallLibrary(selected.compactMap { byPath[$0.path] }) },
+                                    library: { library }, replies: { _ in replies })
         let message = VikAssistant.message(note: note, context: try await tools.preloaded(), query: query, now: asked)
         let model = Self.model
         let transport = LLMTransport(geminiRotator: APIKeyRotator())

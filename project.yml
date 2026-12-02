@@ -64,6 +64,10 @@ targets:
       - path: Sources/WimmShareExtension
         excludes:
           - Info.plist
+          - "Resources/**"
+      # The sheet's own en/ru/de strings (the extension links no app code).
+      - path: Sources/WimmShareExtension/Resources
+        buildPhase: resources
     settings:
       INFOPLIST_FILE: Sources/WimmShareExtension/Info.plist
       CODE_SIGN_ENTITLEMENTS: Sources/WimmShareExtension/WimmShareExtension.entitlements

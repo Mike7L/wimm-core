@@ -1,0 +1,6 @@
+/* Share extension: the sheet shown while a shared item is saved. */
+"share.saving" = "Saving to WIMM…";
+"share.saved" = "Saved to WIMM";
+"share.saved.detail.one" = "The note will appear in the app";
+"share.nothing_saved" = "Nothing saved";
+"share.nothing_saved.detail" = "WIMM can't import this kind of content";

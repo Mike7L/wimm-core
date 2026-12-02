@@ -1,0 +1,6 @@
+/* Share extension: the sheet shown while a shared item is saved. */
+"share.saving" = "Сохраняю в WIMM…";
+"share.saved" = "Сохранено в WIMM";
+"share.saved.detail.one" = "Заметка появится в приложении";
+"share.nothing_saved" = "Ничего не сохранено";
+"share.nothing_saved.detail" = "WIMM не принимает этот тип содержимого";

@@ -98,12 +98,56 @@ final class VikContextToolsTests: XCTestCase {
         XCTAssertTrue(transcript.isEmpty)
     }
 
-    func testPreloadedCarriesOutlineAndHourListAndIsKeptAsEvidence() async throws {
-        let tools = VikContextTools(document: document, source: current, isAllowed: { true }, files: { [] })
+    func testPreloadedCarriesOutlineOpenItemsAndTodayNotesAndIsKeptAsEvidence() async throws {
+        let dir = StoragePaths.baseDirectory().appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let names = ["Wimm_2026-11-05_21-00-00_YESTERDAY.txt", "Wimm_2026-11-06_08-15-00_MORNING.txt",
+                     "Wimm_2026-11-06_18-30-00_RECENT.txt", "Wimm_2026-11-06_19-00-00_CURRENT.aac"]
+        let files = names.map { dir.appendingPathComponent($0) }
+        for (file, text) in zip(files.prefix(3), ["Вчерашнее", "Утром про выплату", "Вечерняя запись"]) {
+            try Data(text.utf8).write(to: file)
+        }
+        let marked = document + "\n\n## Деньги\n\nВыяснить выплату за ноябрь. **[D7]**"
+        let now = try XCTUnwrap(FileStore.recordingDateFromFileName(files[3])).addingTimeInterval(10)
+        let tools = VikContextTools(document: marked, source: files[3], asOf: now, isAllowed: { true }, files: { files })
         let context = try await tools.preloaded()
-        XCTAssertTrue(context.contains("## Семья")); XCTAssertTrue(context.contains("notes_last_hour:"))
+        XCTAssertTrue(context.contains("## Семья")); XCTAssertTrue(context.contains("open_items:"))
+        XCTAssertTrue(context.contains("Выяснить выплату")); XCTAssertTrue(context.contains("notes_today:"))
+        XCTAssertTrue(context.contains("Утром про выплату")); XCTAssertTrue(context.contains("Вечерняя запись"))
+        XCTAssertFalse(context.contains("Вчерашнее"))
         let transcript = await tools.transcript()
-        XCTAssertTrue(transcript.contains("### document_outline")); XCTAssertTrue(transcript.contains("### notes_last_hour"))
+        XCTAssertTrue(transcript.contains("### document_outline"))
+        XCTAssertTrue(transcript.contains("### open_items"))
+        XCTAssertTrue(transcript.contains("### notes_today"))
+    }
+
+    func testPeriodListingPagesLargerThanKeywordSearchAndRespectsByteLimit() async throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = .current
+        let asked = try XCTUnwrap(FileStore.recordingDateFromFileName(current))
+        let start = calendar.startOfDay(for: asked)
+        let notes = (1...60).map { i in
+            libraryNote("d\(i)", "Запись \(i) с ключевым словом маяк", at: start.addingTimeInterval(Double(i) * 600))
+        }
+        let library = RecallLibrary(notes)
+        let tools = VikContextTools(document: "", source: current, asOf: asked.addingTimeInterval(5),
+                                    isAllowed: { true }, files: { [] }, library: { library })
+        let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd"
+        let today = day.string(from: start)
+        let period = try object(await tools.read("search_notes", arguments: "{\"since\":\"\(today)\"}"))
+        let periodItems = try XCTUnwrap(period["items"] as? [[String: Any]])
+        XCTAssertEqual(periodItems.count, VikContextTools.periodPageLimit)
+        XCTAssertEqual(period["total"] as? Int, 60)
+        XCTAssertEqual(period["nextOffset"] as? Int, VikContextTools.periodPageLimit)
+
+        let keyword = try object(await tools.read("search_notes", arguments: "{\"query\":\"маяк\"}"))
+        let keywordItems = try XCTUnwrap(keyword["items"] as? [[String: Any]])
+        XCTAssertEqual(keywordItems.count, VikContextTools.searchPageLimit)
+        XCTAssertEqual(keyword["total"] as? Int, 60)
+        XCTAssertEqual(keyword["nextOffset"] as? Int, VikContextTools.searchPageLimit)
+
+        let repliesDesc = try XCTUnwrap(tools.tools.first { $0.name == "my_recent_replies" }?.description)
+        XCTAssertTrue(repliesDesc.contains("да, звонил"), repliesDesc)
     }
 
     func testDeniedAccessNeverTouchesFiles() async {
@@ -111,6 +155,13 @@ final class VikContextToolsTests: XCTestCase {
         do { _ = try await tools.preloaded(); XCTFail("must refuse") } catch {}
         do { _ = try await tools.read("notes_last_hour", arguments: "{}"); XCTFail("must refuse") } catch {}
         do { _ = try await tools.read("document_outline", arguments: "{}"); XCTFail("must refuse") } catch {}
+    }
+
+    /// 2026-12-02: an empty outline page read like "the document has no headings", not "no document".
+    func testMissingDocumentIsNamedByTheOutlineToo() async throws {
+        let tools = VikContextTools(document: "", source: current, isAllowed: { true }, files: { [] })
+        let outline = try await tools.read("document_outline", arguments: "{}")
+        XCTAssertEqual(outline, "not_found: no personal document is open")
     }
 
     // MARK: - Whole-library search, document search, follow-ups, secretary questions

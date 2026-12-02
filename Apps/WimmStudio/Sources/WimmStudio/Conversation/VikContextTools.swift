@@ -80,14 +80,15 @@ actor VikContextTools {
 
     func transcript() -> String { evidence.joined(separator: "\n\n") }
 
-    /// First pages of the two reads nearly every question starts with, sent with
+    /// First pages of the three reads a question most often starts with, sent with
     /// the first request so the model does not spend a round asking for each.
-    /// The two reads run side by side: the note list waits on the disk while the outline parses.
+    /// The note list waits on disk while the document parses once for outline and open items.
     func preloaded() async throws -> String {
-        async let listing = read("notes_last_hour", arguments: "{}")
+        async let listing = read("notes_today", arguments: "{}")
         let outline = try await read("document_outline", arguments: "{}")
-        let recent = try await listing
-        return "document_outline:\n\(outline)\n\nnotes_last_hour:\n\(recent)"
+        let items = try await read("open_items", arguments: "{}")
+        let today = try await listing
+        return "document_outline:\n\(outline)\n\nopen_items:\n\(items)\n\nnotes_today:\n\(today)"
     }
 
     func read(_ name: String, arguments: String) async throws -> String {
@@ -100,6 +101,7 @@ actor VikContextTools {
         let result: String
         switch name {
         case "document_outline":
+            guard !document.isEmpty else { return "not_found: no personal document is open" }
             let headings = documentSnapshot().outline()
             let page = Array(headings.dropFirst(offset).prefix(100))
             result = try encode(Page(items: page, total: headings.count,
@@ -124,14 +126,19 @@ actor VikContextTools {
             guard !document.isEmpty else { return "not_found: no personal document is open" }
             let all = documentSnapshot().openItems()
             guard !all.isEmpty else { return "not_found: the document has no open matters marked [D…]" }
-            let page = all.dropFirst(offset).prefix(Self.openItemsPage).map {
-                OpenItem(number: $0.number, id: $0.id, path: $0.path, preview: String($0.text.prefix(Self.openItemPreview)))
+            var page: [OpenItem] = [], bytes = 128
+            for item in all.dropFirst(offset).prefix(Self.openItemsPage) {
+                let entry = OpenItem(number: item.number, id: item.id, path: item.path,
+                                     preview: String(item.text.prefix(Self.openItemPreview)))
+                let cost = (try encode(entry)).utf8.count + 1
+                if !page.isEmpty && bytes + cost > Self.openItemsByteLimit { break }
+                page.append(entry); bytes += cost
             }
             result = try encode(Page(items: page, total: all.count,
                                      nextOffset: offset + page.count < all.count ? offset + page.count : nil))
         case "search_notes":
             guard let library = try await wholeLibrary() else {
-                return "error: library search is unavailable right now; use notes_last_hour or previous_note"
+                return "error: library search is unavailable right now; use notes_today, notes_last_hour or previous_note"
             }
             let query = (args["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let since: Date?, until: Date?
@@ -144,30 +151,29 @@ actor VikContextTools {
             }
             let end = min(until ?? sourceDate, sourceDate)
             let exclude = source.standardizedFileURL.path
+            let pageLimit = query.isEmpty ? Self.periodPageLimit : Self.searchPageLimit
             let found = NoteRecall.searchPage(library, query: query, since: since, until: end,
-                                              offset: 0, limit: offset + 11)
+                                              offset: 0, limit: offset + pageLimit + 1)
             let hits = found.hits.filter { URL(fileURLWithPath: $0.note.filePath).standardizedFileURL.path != exclude }
             let total = found.total - (found.hits.count - hits.count)
-            let page = Array(hits.dropFirst(offset).prefix(10))
-            let items = page.map { hit in
+            let items = hits.dropFirst(offset).prefix(pageLimit).map { hit in
                 Listing(id: hit.note.id, date: hit.note.date, kind: hit.note.kind, speech: hit.note.speech,
                         preview: String((query.isEmpty ? hit.note.text : hit.snippet).prefix(240)))
             }
             guard !items.isEmpty || offset > 0 else {
                 return "not_found: no note matches \(query.isEmpty ? "this period" : "all of these words"); try fewer or other words, or a wider period"
             }
-            result = try encode(Page(items: items, total: total,
-                                     nextOffset: offset + items.count < total ? offset + items.count : nil))
-        case "previous_note", "notes_last_hour", "read_note":
+            result = try encodeListingPage(items, offset: offset, total: total, byteLimit: Self.listingByteLimit)
+        case "previous_note", "notes_today", "notes_last_hour", "read_note":
             let library = try await notes()
-            if name == "notes_last_hour" {
-                let page = NoteRecall.recentPage(library, since: asOf.addingTimeInterval(-3600),
-                                                 until: sourceDate, offset: offset, limit: 20)
+            if name == "notes_today" || name == "notes_last_hour" {
+                let since = name == "notes_today" ? todayWindowStart : asOf.addingTimeInterval(-3600)
+                let limit = name == "notes_today" ? Self.periodPageLimit : 20
+                let page = NoteRecall.recentPage(library, since: since, until: sourceDate, offset: offset, limit: limit)
                 // A listing is explicitly a preview; read_note supplies complete, paged evidence.
                 let items = page.notes.map { Listing(id: $0.id, date: $0.date, kind: $0.kind,
                                                      speech: $0.speech, preview: String($0.text.prefix(240))) }
-                result = try encode(Page(items: items, total: page.total,
-                                         nextOffset: offset + items.count < page.total ? offset + items.count : nil))
+                result = try encodeListingPage(items, offset: offset, total: page.total, byteLimit: Self.listingByteLimit)
             } else {
                 var found: (note: RecallNote, from: RecallLibrary)?
                 if name == "previous_note" {
@@ -180,7 +186,7 @@ actor VikContextTools {
                     }
                 } else { return "error: id required" }
                 guard let found else {
-                    return "not_found: no matching prior note; use an ID exactly as notes_last_hour or search_notes returned it"
+                    return "not_found: no matching prior note; use an ID exactly as notes_today, notes_last_hour or search_notes returned it"
                 }
                 let note = found.note, notes = found.from
                 let text: String
@@ -219,7 +225,7 @@ actor VikContextTools {
 
     /// A work session's log (`VikWorkSession`): every note recorded since it began, the
     /// current one excluded, whole texts oldest first, then her own replies in it. Code
-    /// attaches it to a spoken question and to a check-in: the one exception to "no
+    /// attaches it to a question (spoken or typed) and to a check-in: the one exception to "no
     /// implicit history" (user's decision 2026-12-02). When the notes outgrow the budget
     /// the newest are kept and the rest are counted, not cut mid-note.
     func sessionLog(since: Date, byteLimit: Int = 24_000, calendar: Calendar = .current) async throws -> String {
@@ -261,11 +267,33 @@ actor VikContextTools {
         return result
     }
 
-    /// A page of previews stays well under the 64 KB read limit (Cyrillic is two bytes a letter).
+    /// Pages of previews stay well under the 64 KB read limit (Cyrillic is two bytes a letter).
     static let openItemsPage = 80
     static let openItemPreview = 200
+    static let openItemsByteLimit = 36_000
+    /// Empty-query period listings (`notes_today`, `search_notes` by date) return up to a full
+    /// day's previews in one or two reads; keyword searches keep a focused page of 10 hits.
+    static let periodPageLimit = 50
+    static let searchPageLimit = 10
+    static let listingByteLimit = 24_000
 
     private var sourceDate: Date { FileStore.recordingDateFromFileName(source) ?? asOf }
+
+    /// Local start of the question's day, reaching at least an hour back around midnight.
+    private var todayWindowStart: Date {
+        min(calendar.startOfDay(for: sourceDate), asOf.addingTimeInterval(-3600))
+    }
+
+    private func encodeListingPage(_ items: [Listing], offset: Int, total: Int, byteLimit: Int) throws -> String {
+        var page: [Listing] = [], bytes = 128
+        for item in items {
+            let cost = (try encode(item)).utf8.count + 1
+            if !page.isEmpty && bytes + cost > byteLimit { break }
+            page.append(item); bytes += cost
+        }
+        return try encode(Page(items: page, total: total,
+                               nextOffset: offset + page.count < total ? offset + page.count : nil))
+    }
 
     /// One parse of the exchange's frozen document serves every document tool.
     private func documentSnapshot() -> SecretaryDocumentReader.Snapshot {
@@ -291,9 +319,10 @@ actor VikContextTools {
             guard let date = FileStore.recordingDateFromFileName(url) ?? (try? FileStore.fileCreationDate(url)), date < sourceDate else { return nil }
             return (url, date)
         }.sorted { $0.1 == $1.1 ? $0.0.path < $1.0.path : $0.1 > $1.1 }
-        // Build only the hour's notes and the immediately preceding note, even
-        // when that note is older. Reuse the secretary/MCP note builder.
-        var selected = dated.filter { $0.1 >= asOf.addingTimeInterval(-3600) }.map(\.0)
+        // Build today's notes (at least the last hour around midnight) and the immediately
+        // preceding note, even when that note is older. Reuse the secretary/MCP note builder.
+        let windowStart = todayWindowStart
+        var selected = dated.filter { $0.1 >= windowStart }.map(\.0)
         if let previous = dated.first?.0, !selected.contains(previous) { selected.append(previous) }
         let library = await load(selected)
         try await checkAccess()

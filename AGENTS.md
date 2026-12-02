@@ -67,16 +67,21 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   must never auto-submit without a new user decision. Second exception: when
   the pending notes fill one secretary packet (`SecretaryPassScan.pendingBytes`
   ≥ packet size), she asks once per packet whether to start a pass: a banner
-  with «Запустить»/«Не сейчас» buttons; only a button, a spoken yes or
-  «запусти секретаря» starts it (`VikSecretaryOffer`), never code alone.
-  Free wording (user's decision 2026-11-22): in a spoken exchange the model
+  with «Запустить»/«Не сейчас» buttons; only a button, a yes or
+  «запусти секретаря» (spoken or typed) starts it (`VikSecretaryOffer`), never
+  code alone.
+  Free wording (user's decision 2026-11-22): in an exchange the model
   also gets three action tools (`VikAction`) for a request it understood
   without the fixed phrase; the fixed phrases still work with no model call.
   `offer_secretary_pass` only shows that same banner (the pass still needs the
-  button or a spoken yes), `open_code_draft` opens the same never-submitted
+  button or a yes), `open_code_draft` opens the same never-submitted
   draft (one per exchange), `finish_recording` leaves the microphone off. No
   other action tool (but the two of «работаем вместе» below), no file edits,
-  no command execution; a typed question gets none of them.
+  no command execution.
+  What can be said can be typed (user's decision 2026-12-02): a typed
+  question runs the same fixed phrases and gets the same action tools as a
+  spoken one. Do not re-add a spoken-only command. A work-session check-in,
+  which nobody asked for, still gets no commands and no action tools.
   Web search (same decision): her Gemini request also declares Google Search
   grounding (`GeminiChatStream.WebSearch`, one request, no second model call;
   billed per query). Only the model's own wording of a general question may
@@ -109,10 +114,13 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   speech is the question, no name needed (`addressedFile`); while recording
   it rolls to a fresh note instead. It never calls a model by itself.
 - Alyona's panel (`VikPanel`) also takes a typed question
-  (`VikAssistant.ask(text:)`): same private-mode refusal; the model gets only
-  the typed text (no current note, no feed or past replies); it never closes,
-  sends or reopens capture, and commands (secretary, code task) stay spoken or
-  on buttons. Its reply is spoken only while `userIsQuiet` (otherwise text
+  (`VikAssistant.ask(text:)`): same private-mode refusal; the typed text
+  stands in for the note (no current note, no feed or past replies). The
+  exchange itself never closes, sends or reopens capture; only a typed
+  «закончи запись» (`finish_recording`) closes the recording under way. A
+  typed code task opens the draft without a note or source behind it
+  (`VikCodeTask.typedPrompt`). A typed request to write into the document is
+  no note and never reaches the secretary: she says so. Its reply is spoken only while `userIsQuiet` (otherwise text
   only) and is saved in `VikReplyLog` with `Источник: текст`. The panel's feed
   only displays today's `VikReplyLog` files. Typing may start the question's
   own local reads early (`typingStarted`, kept 60 s); it never calls a model.
@@ -124,10 +132,9 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   the user names one task and dictates ordinary notes while doing it; those
   notes are the task's log. No note is sent to a model by itself: she reads the
   log when addressed by name. Exceptions this mode makes, and only inside a
-  session: two more action tools (`start_work_session`, `finish_work_session`,
-  spoken exchange only); code attaches the session's notes and her replies in
-  it to a spoken question (`VikContextTools.sessionLog`; a typed question
-  still gets none); and after five minutes without speech code calls the model
+  session: two more action tools (`start_work_session`, `finish_work_session`);
+  code attaches the session's notes and her replies in it to a question,
+  spoken or typed (`VikContextTools.sessionLog`); and after five minutes without speech code calls the model
   once (`VikWorkPace`), which may answer the one word for "nothing to say".
   Three such check-ins with no speech after them end the session. A check-in
   owns no capture and follows `userIsQuiet` like a typed reply: while
@@ -265,6 +272,13 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
 - Glossary `2026-07-28.ab-v3` is spelling evidence for NoteCard extraction,
   stamped only on model-generated cards; the secretary cannot edit it.
 - Apple Foundation Models refuse Russian; don't plan on-device analysis there.
+- Tera TTS (`WimmTeraRuntime` / `WimmTera` helper at `~/.local/share/wimm/WimmTera`,
+  `docs/Tera_TTS_Warmup_And_Memory.md`): keep `WimmTeraRuntime` free of
+  third-party and app dependencies so Studio/CLI/Parakeet rebuilds never
+  re-sign `WimmTera` or invalidate its OS ANE cache. Keep the 4 TTS models on
+  `.cpuAndNeuralEngine` and both stress models (`nn_omograph_int8`, `nn_accent`)
+  on `.cpuOnly` (lazy-loaded): never switch `nn_omograph_int8` back to `.all`
+  (GPU/MPSGraph spikes RAM to ~3.1 GB and adds 4–6 s first-predict Metal compile).
 
 ## Secretary
 

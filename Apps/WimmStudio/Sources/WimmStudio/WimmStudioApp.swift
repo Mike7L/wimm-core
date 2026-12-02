@@ -267,7 +267,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private var isInsertPending = false
     @ObservationIgnored private(set) lazy var vik = VikAssistant(
         capture: capture, voice: VikVoice(),
-        document: { [weak self] in self?.documentModel.document?.text ?? "" },
+        document: { [weak self] in self?.documentModel.textForReading() ?? "" },
         preferences: .standard,
         // nil = started. Unwrap self first: `self?.f() ?? x` would turn that success into x.
         runSecretary: { [weak self] in

@@ -90,6 +90,15 @@ final class DocumentModel {
         await reloadComments(force: true)
     }
 
+    /// The document for a reader that must not depend on the document window (Алёна): the
+    /// loaded text, else the file as it is on disk. Nothing is kept here, so a Studio whose
+    /// document window was never opened holds the text only while an exchange reads it.
+    func textForReading() -> String {
+        if let document { return document.text }
+        guard let fileURL else { return "" }
+        return (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+    }
+
     // MARK: - Editing
 
     /// Replaces one block's Markdown. The save compares the file with what was

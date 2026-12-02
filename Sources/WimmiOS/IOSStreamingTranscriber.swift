@@ -195,19 +195,19 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
         isPaused = false
         isStopping = false
 
-        // The audio session is configured once by `RecordingAudioSession` (the
-        // file recorder activates it before starting the transcriber).
-        do {
-            try startEngineWithTap()
-        } catch {
-            isTranscribing = false
-            throw error
-        }
-
+        // A kept engine still reports the input format of the route it last ran
+        // on: a note that started on the iPhone mic (48 kHz) after one on
+        // AirPods (24 kHz) got no live text at all. Every recording starts
+        // from a fresh engine.
+        audioEngine = AVAudioEngine()
         isTranscribing = true
         observeEngineConfigurationChanges()
 
-        startRecognitionSession(with: speechRecognizer)
+        // The audio session is configured once by `RecordingAudioSession` (the
+        // file recorder activates it before starting the transcriber). The
+        // route can still be settling right after the recorder started, so a
+        // failed first start is retried like one after a route change.
+        restartAfterRouteChange(generation: routeChangeGeneration, attempt: 0)
     }
 
     /// Install the tap in the input's current format and start the engine.
@@ -299,7 +299,8 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
         observeEngineConfigurationChanges()
     }
 
-    /// The route can still be settling when the notification arrives (format
+    /// Start the engine and a recognition session: at the start of a recording
+    /// and after every route change. The route can still be settling (format
     /// mismatch or zero rate), so retry a few times before giving up on live
     /// text. File recording is separate and continues either way.
     private func restartAfterRouteChange(generation: Int, attempt: Int) {
@@ -308,15 +309,17 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
         do {
             try startEngineWithTap()
         } catch {
-            audioEngine.inputNode.removeTap(onBus: 0)
+            // The next attempt reads the format from a fresh engine, not from
+            // this one's cached copy.
+            replaceAudioEngine()
             if let delay = Self.routeChangeRetryDelay(afterAttempt: attempt) {
-                log("[IOSStreaming] restart after route change failed (attempt \(attempt + 1)): \(error.localizedDescription); retrying")
+                log("[IOSStreaming] start failed (attempt \(attempt + 1)): \(error.localizedDescription); retrying")
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     self?.restartAfterRouteChange(generation: generation, attempt: attempt + 1)
                 }
             } else {
-                log("[IOSStreaming] restart after route change failed: \(error.localizedDescription); live text stops, file recording continues")
+                log("[IOSStreaming] start failed: \(error.localizedDescription); live text stops, file recording continues")
                 isTranscribing = false
             }
             return

@@ -22,6 +22,13 @@ enum VikRequest {
         text.range(of: #"(?iu)(?<![\p{L}\p{N}])(?:стоп|хватит|замолчи)(?![\p{L}\p{N}])"#, options: .regularExpression) != nil
     }
 
+    /// A typed request needs no name, but «Алёна, запусти секретаря» is typed too:
+    /// a leading address is dropped before the fixed phrases are matched.
+    static func typedCommand(_ text: String) -> String {
+        guard preface(from: text).isEmpty, let rest = extract(from: text) else { return text }
+        return rest
+    }
+
     private static func address(in text: String) -> Range<String.Index>? {
         text.range(of: #"(?iu)(?<![\p{L}\p{N}])(?:эй[\s,!.:—–-]*)?ал[её]на(?![\p{L}\p{N}])"#, options: .regularExpression)
     }
@@ -56,7 +63,15 @@ enum VikCodeTask {
         let idea = String(query[range.upperBound...])
             .replacingOccurrences(of: #"^[\s,.!?:;—–-]+"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return idea.isEmpty ? "Проработай идею, сказанную в этой заметке до обращения." : "Проработай идею: \(idea)"
+        return idea.isEmpty ? ideaInNote : "Проработай идею: \(idea)"
+    }
+
+    /// «Алёна, идея» with nothing after it: the idea is the thought before the address.
+    static let ideaInNote = "Проработай идею, сказанную в этой заметке до обращения."
+
+    /// The draft for a request typed in the panel: no recognition caveat, no note behind it.
+    static func typedPrompt(task: String) -> String {
+        "Задача из Wimm, набрана текстом в панели Алёны. Работай в отдельной ветке, в основную не сливай.\n\n\(task)"
     }
 
     static func prompt(task: String, note: String, source: String) -> String {

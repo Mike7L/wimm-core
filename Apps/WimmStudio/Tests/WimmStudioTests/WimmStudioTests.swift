@@ -58,6 +58,21 @@ final class WimmStudioTests: XCTestCase {
         XCTAssertFalse(model.secretary.isRunning)
     }
 
+    /// 2026-12-02: Алёна got an empty document 19 s after launch, before the window loaded it.
+    @MainActor
+    func testDocumentIsReadableWithoutTheWindowAndNotKept() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("me.md")
+        try "# Документ\n\nЖивут в Киле.\n".write(to: url, atomically: true, encoding: .utf8)
+
+        let model = DocumentModel(url: url)
+        XCTAssertEqual(model.textForReading(), "# Документ\n\nЖивут в Киле.\n")
+        XCTAssertNil(model.document)
+        XCTAssertEqual(DocumentModel(url: dir.appendingPathComponent("missing.md")).textForReading(), "")
+    }
+
     func testTextUnitsSentenceAndWordSelection() throws {
         let text = "Первое предложение. Второе длинное предложение!\n• Пункт списка без точки\nСледующая строка."
         let ns = text as NSString

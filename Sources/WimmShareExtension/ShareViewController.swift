@@ -289,30 +289,33 @@ final class ShareViewController: UIViewController {
     }
 }
 
-/// The extension links no localized resources; pick Russian or English from
-/// the user's preferred language.
+/// The sheet's texts, from the extension's own `Resources/<language>.lproj`
+/// (en, ru, de). The extension links no app code, so these are not the app's
+/// `L10n` strings; keep the wording in step with them by hand.
 private enum ShareText {
-    private static let russian = Locale.preferredLanguages.first?.hasPrefix("ru") == true
-
-    static var importing: String { russian ? "Сохраняю в WIMM…" : "Saving to WIMM…" }
-    static var saved: String { russian ? "Сохранено в WIMM" : "Saved to WIMM" }
-    static var nothingSaved: String { russian ? "Ничего не сохранено" : "Nothing saved" }
+    static var importing: String {
+        NSLocalizedString("share.saving", comment: "Share sheet: the item is being saved")
+    }
+    static var saved: String {
+        NSLocalizedString("share.saved", comment: "Share sheet: the item reached the inbox")
+    }
+    static var nothingSaved: String {
+        NSLocalizedString("share.nothing_saved", comment: "Share sheet: nothing reached the inbox")
+    }
     static var nothingSavedDetail: String {
-        russian ? "WIMM не принимает этот тип содержимого" : "WIMM can't import this kind of content"
+        NSLocalizedString("share.nothing_saved.detail", comment: "Share sheet: why nothing was saved")
     }
 
+    /// One note is named without a number; the plural forms for more are in
+    /// `Localizable.stringsdict`.
     static func savedDetail(count: Int) -> String {
-        if russian {
-            let mod10 = count % 10, mod100 = count % 100
-            let word: String
-            if mod10 == 1 && mod100 != 11 { word = "заметка" }
-            else if (2...4).contains(mod10) && !(12...14).contains(mod100) { word = "заметки" }
-            else { word = "заметок" }
-            return count == 1
-                ? "Заметка появится в приложении"
-                : "\(count) \(word) появятся в приложении"
+        if count == 1 {
+            return NSLocalizedString("share.saved.detail.one", comment: "Share sheet: one note saved")
         }
-        return count == 1 ? "The note will appear in the app" : "\(count) notes will appear in the app"
+        return String.localizedStringWithFormat(
+            NSLocalizedString("share.saved.detail.count", comment: "Share sheet: several notes saved"),
+            count
+        )
     }
 }
 
