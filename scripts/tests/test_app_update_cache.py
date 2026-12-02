@@ -160,6 +160,43 @@ class UpdateCacheTests(unittest.TestCase):
         with patch('sys.argv', args):
             self.assertEqual(cache.main(), 1)
 
+    def test_tera_receipt_ignores_unrelated_app_and_parakeet_changes(self):
+        runtime_file = self.root / 'Packages/WimmCore/Sources/WimmTeraRuntime/TeraCoreEngine.swift'
+        helper_src = self.root / 'Sources/WimmTera/main.swift'
+        script_file = self.root / 'scripts/make_tera.sh'
+        installed = self.root / 'home/.local/share/wimm/WimmTera'
+        for path, text in (
+            (runtime_file, 'tera runtime v1'),
+            (helper_src, 'tera main v1'),
+            (script_file, 'tera script v1'),
+            (installed, 'signed tera helper'),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+        args = ['cache', 'record', '--kind', 'tera', '--root', str(self.root), '--app', str(installed)]
+        with patch('sys.argv', args):
+            self.assertEqual(cache.main(), 0)
+
+        args[1] = 'check'
+        with patch('sys.argv', args):
+            self.assertEqual(cache.main(), 0)
+
+        # Changing Studio or Parakeet must NOT invalidate WimmTera.
+        for unrelated in (
+            self.root / 'Apps/WimmStudio/Sources/WimmStudio/WimmStudioApp.swift',
+            self.root / 'Packages/WimmCore/Sources/WimmParakeetRuntime/Loader.swift',
+        ):
+            unrelated.parent.mkdir(parents=True, exist_ok=True)
+            unrelated.write_text('edited unrelated')
+        with patch('sys.argv', args):
+            self.assertEqual(cache.main(), 0)
+
+        # Changing WimmTeraRuntime MUST invalidate WimmTera.
+        runtime_file.write_text('tera runtime v2')
+        with patch('sys.argv', args):
+            self.assertEqual(cache.main(), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

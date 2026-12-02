@@ -26,6 +26,10 @@ struct VikPanel: View {
                 offerBanner(offer)
                 Divider()
             }
+            if let work = vik.workSession, vik.enabled {
+                workBanner(work)
+                Divider()
+            }
             stream
             Divider()
             inputBar
@@ -100,6 +104,22 @@ struct VikPanel: View {
                 Button("Не сейчас") { vik.answerSecretaryOffer(.decline) }
             }
             .controlSize(.small)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.1))
+    }
+
+    /// «Работаем вместе»: the task and the one control, ending it.
+    private func workBanner(_ work: VikWorkSession) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Label("Вместе с \(work.startedAt.formatted(date: .omitted, time: .shortened)): \(work.task)",
+                  systemImage: "person.2")
+                .font(.system(size: 12, weight: .medium))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Закончить") { vik.endWorkSession() }
+                .controlSize(.small)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)

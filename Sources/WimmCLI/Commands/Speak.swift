@@ -58,7 +58,7 @@ struct Speak: AsyncParsableCommand {
                 throw ValidationError("Unknown TeraTTSv2 voice '\(voice)'. Valid voices: \(choices)")
             }
             let t0 = Date()
-            try await TeraSpeech.shared.prepare()
+            try await TeraSpeech.shared.prepare(interactive: true, warmUp: false)
             let t1 = Date()
             samples = try await TeraSpeech.shared.synthesize(text, voice: teraVoice, speed: speed)
             let t2 = Date()

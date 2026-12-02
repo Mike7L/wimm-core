@@ -6,6 +6,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseReferenceDefinition } from './markdownRefs.ts';
+import { sharedTeraWorker } from './teraWorker.ts';
 import {
   MEMORY_OPENER_PROMPT,
   MEMORY_REWRITE_PROMPT,
@@ -664,11 +665,11 @@ export function persistShouldersConversationMarkdown(opts: {
 export function resolveWimmCliBinary(): string | null {
   const candidates = [
     process.env.WIMM_CLI_BIN,
-    path.join(REPO_ROOT, '.build', 'debug', 'WimmCLI'),
+    path.join(HOME, '.local', 'bin', 'wimm-cli'),
+    path.join(REPO_ROOT, '.build', 'arm64-apple-macosx', 'release', 'WimmCLI'),
     path.join(REPO_ROOT, '.build', 'release', 'WimmCLI'),
     path.join(REPO_ROOT, '.build', 'arm64-apple-macosx', 'debug', 'WimmCLI'),
-    path.join(REPO_ROOT, '.build', 'arm64-apple-macosx', 'release', 'WimmCLI'),
-    path.join(HOME, '.local', 'bin', 'wimm-cli'),
+    path.join(REPO_ROOT, '.build', 'debug', 'WimmCLI'),
   ].filter(Boolean) as string[];
 
   for (const bin of candidates) {
@@ -763,8 +764,6 @@ export async function synthesizeNeuralSpeechWav(opts: {
     ? requested.toLowerCase()
     : SUPERTONIC_VOICES.has(requested.toUpperCase()) ? requested.toUpperCase() : 'F4';
   const speed = Math.max(0.7, Math.min(1.8, Number(opts.speed) || 1.15));
-  const cliBin = resolveWimmCliBinary();
-  if (!cliBin) return null;
 
   fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
   const key = crypto
@@ -777,6 +776,28 @@ export async function synthesizeNeuralSpeechWav(opts: {
   if (fs.existsSync(wavPath) && fs.statSync(wavPath).size > 44) {
     return wavPath;
   }
+
+  // Fast path: keep `WimmTera serve` resident across read-aloud chunks so each chunk
+  // pays pure synthesis time (~0.3–0.6 s) instead of respawning WimmCLI (~6 s) and
+  // survives WimmCLI rebuilds without invalidating macOS's per-executable ANE cache.
+  if (engine === 'tera' && sharedTeraWorker.isAvailable()) {
+    try {
+      await sharedTeraWorker.synthesizeToWav({
+        text: cleanText,
+        voice,
+        speed,
+        outPath: wavPath,
+      });
+      if (fs.existsSync(wavPath) && fs.statSync(wavPath).size > 44) {
+        return wavPath;
+      }
+    } catch {
+      // Fall through to WimmCLI fallback below
+    }
+  }
+
+  const cliBin = resolveWimmCliBinary();
+  if (!cliBin) return null;
 
   try {
     // Asynchronous, so reading a document aloud chunk by chunk never blocks the server.

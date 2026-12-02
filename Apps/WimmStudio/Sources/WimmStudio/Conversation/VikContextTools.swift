@@ -19,6 +19,7 @@ actor VikContextTools {
     private let document: String
     private let source: URL
     private let asOf: Date
+    private let calendar: Calendar
     private let isAllowed: @Sendable () async -> Bool
     private let files: Files
     private let load: Load
@@ -31,14 +32,14 @@ actor VikContextTools {
     private var readTexts: [String: String] = [:]
     private var evidence: [String] = []
 
-    init(document: String, source: URL, asOf: Date = Date(),
+    init(document: String, source: URL, asOf: Date = Date(), calendar: Calendar = .current,
          isAllowed: @escaping @Sendable () async -> Bool,
          files: @escaping Files = { await FileRepository().recordings() },
          load: @escaping Load = { await LibraryRecallSource.loadFiles($0) },
          library: @escaping Library = { nil },
          replies: @escaping Replies = { VikReplyLog.recent(before: $0) },
          reviewQueue: @escaping @Sendable () -> String? = { nil }) {
-        self.document = document; self.source = source; self.asOf = asOf
+        self.document = document; self.source = source; self.asOf = asOf; self.calendar = calendar
         self.isAllowed = isAllowed; self.files = files; self.load = load
         self.library = library; self.replies = replies; self.reviewQueue = reviewQueue
     }
@@ -46,15 +47,16 @@ actor VikContextTools {
     nonisolated var tools: [GeminiChatStream.Tool] {
         [
             tool("previous_note", "Read the note recorded immediately before the current one, with all labeled text variants. Use first when the user says «предыдущая запись», «до этого», «как я сказал». Does not skip silent notes. Page with offset (characters).", properties: offset),
+            tool("notes_today", "List notes captured today (covering at least the last hour around midnight) before this question, newest first, excluding the current note. Previews only: read the ones you need with read_note. Page with offset (notes).", properties: offset),
             tool("notes_last_hour", "List notes captured in the hour before this question, newest first, excluding the current note. Previews only: read the ones you need with read_note. Page with offset (notes).", properties: offset),
             tool("search_notes", "Search the user's whole note library (voice, text, imports) by words, optionally within dates; or list a period's notes by leaving query empty («что я записал вчера»). Use rare words: names, places, amounts, not whole questions; every word must occur in a note. Russian word endings are matched loosely. Returns IDs, dates and snippets; read evidence with read_note. Page with offset (hits).", properties: "\"query\":{\"type\":\"string\"},\"since\":{\"type\":\"string\",\"description\":\"YYYY-MM-DD or ISO date-time, local time; inclusive\"},\"until\":{\"type\":\"string\",\"description\":\"YYYY-MM-DD (whole day included) or ISO date-time\"}," + offset),
-            tool("read_note", "Read one note in full by an ID from notes_last_hour, search_notes or previous_note. All text variants have provenance labels; live/local/cloud can disagree. Page with offset (characters).", properties: "\"id\":{\"type\":\"string\"}," + offset, required: ["id"]),
+            tool("read_note", "Read one note in full by an ID from notes_today, notes_last_hour, search_notes or previous_note. All text variants have provenance labels; live/local/cloud can disagree. Page with offset (characters).", properties: "\"id\":{\"type\":\"string\"}," + offset, required: ["id"]),
             tool("document_outline", "Read the personal document's headings and block IDs. Page with offset (headings).", properties: offset),
             tool("document_find", "Search the personal document for one or several topics in one call (names, places, amounts, literal phrases). Returns matching blocks with IDs and the heading path above each. Prefer this over guessing a section from the outline.", properties: "\"queries\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1,\"maxItems\":6}", required: ["queries"]),
             tool("document_section", "Read a section and its subsections using an exact heading ID from document_outline. Page with offset (blocks) and nextOffset.", properties: "\"id\":{\"type\":\"string\"}," + offset, required: ["id"]),
-            tool("document_blocks", "Read exact document block IDs returned by section/outline/find. No guessing IDs.", properties: "\"ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"maxItems\":20}", required: ["ids"]),
+            tool("document_blocks", "Read exact document block IDs returned by section/outline/find/open_items. No guessing IDs.", properties: "\"ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"maxItems\":20}", required: ["ids"]),
             tool("open_items", "List the open matters of the personal document: every paragraph the secretary marked **[D12]**, in document order. Each item has the number, the block ID, the headings above it and the start of the paragraph; read whole paragraphs with document_blocks. The list is complete but only as fresh as the secretary's last pass: what happened since is in the notes. Use for «что мне делать», «что осталось», «что горит». Page with offset (items).", properties: offset),
-            tool("my_recent_replies", "Read your own last exchanges with the user (their question and your answer) from the two hours before this one, newest first. You have no conversation history: this is the only way to know what you said before. Use it whenever the question may continue the conversation: a follow-up («а подробнее», «повтори», «почему»), a short reply with no topic of its own («ответь», «нет»), an objection, or «что за …?» about a word absent from the current note.", properties: "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":5}"),
+            tool("my_recent_replies", "Read your own last exchanges with the user (their question and your answer) from the two hours before this one, newest first. You have no conversation history: this is the only way to know what you said before. Use it whenever the question may continue the conversation: a follow-up («а подробнее», «повтори», «почему»), a short reply with no topic of its own («ответь», «нет»), an answer to a question you just asked («да, звонил», «нет, не успел», «всё выяснил»), an objection, or «что за …?» about a word absent from the current note.", properties: "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":5}"),
             tool("secretary_questions", "List the open questions the secretary is waiting for the user to answer (numbers Q…, text, answer options). Use when the user asks what the secretary asked or what is waiting for an answer. Page with offset (questions).", properties: offset),
         ]
     }
@@ -212,6 +214,50 @@ actor VikContextTools {
         guard result.utf8.count <= 64_000 else { return "error: read exceeds 64000 bytes; request individual blocks or a smaller page" }
         evidence.append("### \(name) \(arguments)\n\n\(result)")
         log("[VikContext] tool=\(name) result_bytes=\(result.utf8.count)")
+        return result
+    }
+
+    /// A work session's log (`VikWorkSession`): every note recorded since it began, the
+    /// current one excluded, whole texts oldest first, then her own replies in it. Code
+    /// attaches it to a spoken question and to a check-in: the one exception to "no
+    /// implicit history" (user's decision 2026-12-02). When the notes outgrow the budget
+    /// the newest are kept and the rest are counted, not cut mid-note.
+    func sessionLog(since: Date, byteLimit: Int = 24_000, calendar: Calendar = .current) async throws -> String {
+        try await checkAccess()
+        let candidates = await files()
+        try await checkAccess()
+        let end = sourceDate
+        let urls = candidates.filter { url in
+            guard url.standardizedFileURL != source.standardizedFileURL,
+                  let date = FileStore.recordingDateFromFileName(url) ?? (try? FileStore.fileCreationDate(url))
+            else { return false }
+            return date >= since && date < end
+        }
+        let library = await load(urls)
+        let said = await replies(asOf).filter { $0.date >= since }
+        try await checkAccess()
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "ru_RU"); format.calendar = calendar; format.timeZone = calendar.timeZone
+        format.dateFormat = "HH:mm"
+        var lines: [String] = [], bytes = 0
+        let notes = NoteRecall.recent(library, includeEmpty: false, limit: 500)
+        for note in notes {
+            let line = "\(format.string(from: note.date)) [N:\(note.id)] \(note.text.trimmingCharacters(in: .whitespacesAndNewlines))"
+            guard lines.isEmpty || bytes + line.utf8.count <= byteLimit else { break }
+            lines.append(line); bytes += line.utf8.count
+        }
+        var parts: [String] = []
+        if lines.count < notes.count {
+            parts.append("(ещё \(notes.count - lines.count) более ранних записей не поместились: search_notes с since)")
+        }
+        parts += lines.reversed()
+        if !said.isEmpty {
+            parts.append("Твои реплики в этой работе, от новых к старым:")
+            parts += said.map { "\(format.string(from: $0.date)) он: «\($0.request)» ты: «\($0.answer.trimmingCharacters(in: .whitespacesAndNewlines))»" }
+        }
+        let result = parts.joined(separator: "\n")
+        evidence.append("### work_session_log\n\n\(result)")
+        log("[VikContext] tool=work_session_log result_bytes=\(result.utf8.count) notes=\(lines.count)")
         return result
     }
 

@@ -2,10 +2,21 @@ import CoreML
 import CryptoKit
 import Foundation
 import WimmDomain
+import WimmTeraRuntime
 import zlib
+
+public typealias RussianAccentor = WimmTeraRuntime.RussianAccentor
+public typealias OmographTokenizer = WimmTeraRuntime.OmographTokenizer
+public typealias RussianNumberExpander = WimmTeraRuntime.RussianNumberExpander
 
 /// On-device Russian text-to-speech powered by TeraTTSv2 (`ru_f2` INT8) converted to
 /// Core ML (`iOS 17+ / macOS 14+`) plus `RussianAccentor` (SQLite + Core ML homographs).
+///
+/// On macOS, synthesis automatically routes through the standalone `WimmTera` helper binary
+/// (`~/.local/share/wimm/WimmTera`) when installed, keeping macOS's per-executable ANE
+/// compiled cache warm across Studio and CLI rebuilds and releasing 100% of helper memory
+/// on idle unload. Falls back to in-process `TeraCoreEngine` on iOS, in tests, or when
+/// `WIMM_TERA_IN_PROCESS=1`.
 ///
 /// Synthesis runs completely offline on Apple Silicon Neural Engine (Mac M1+ and iPhone 14+)
 /// with zero third-party C++ / ONNX Runtime dependencies, so private mode does not apply to
@@ -13,9 +24,9 @@ import zlib
 public actor TeraSpeech {
     public static let shared = TeraSpeech()
 
-    public static let sampleRate: Double = 44_100
-    public static let bundleDirectoryName = "teratts-v2-coreml-v1"
-    public static let defaultSpeed: Float = 1.05
+    public static let sampleRate: Double = TeraCoreEngine.sampleRate
+    public static let bundleDirectoryName = TeraCoreEngine.bundleDirectoryName
+    public static let defaultSpeed: Float = TeraCoreEngine.defaultSpeed
     public static let defaultDownloadURL = URL(
         string: "https://github.com/Mike7L/wimm-tts-models/releases/download/teratts-v2-coreml-v1/teratts-v2-coreml-v1.tar.gz"
     )!
@@ -42,29 +53,6 @@ public actor TeraSpeech {
 
     public init() {}
 
-    private static let textBucketSize = 256
-    private static let latentBucketSize = 160
-    private static let vocoderWindowFrames = 64
-    private static let vocoderContextFrames = 20
-    private static let samplesPerFrame = 3_072
-    private static let samplerSteps = 8
-
-    private static let requiredAssets: [String] = [
-        "duration_predictor.mlpackage",
-        "text_encoder.mlpackage",
-        "sampler_step_int8.mlpackage",
-        "vocoder.mlpackage",
-        "nn_accent.mlpackage",
-        "nn_omograph_int8.mlpackage",
-        "ruaccent.sqlite",
-        "unicode_indexer.bin",
-        "nn_accent_vocab.txt",
-        "nn_accent_config.json",
-        "nn_omograph_vocab.json",
-        "nn_omograph_merges.txt",
-        "nn_omograph_added.json",
-    ] + Voice.allCases.flatMap { ["\($0.rawValue)_style_dp.bin", "\($0.rawValue)_style_ttl.bin"] }
-
     public static var defaultModelDirectory: URL {
         if let override = ProcessInfo.processInfo.environment["WIMM_TERA_TTS_DIR"], !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true)
@@ -73,21 +61,11 @@ public actor TeraSpeech {
             return FileManager.default.temporaryDirectory
                 .appendingPathComponent("wimm-test-teratts-absent", isDirectory: true)
         }
-        if let bundled = Bundle.main.url(forResource: bundleDirectoryName, withExtension: nil) {
-            return bundled
-        }
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        return caches
-            .appendingPathComponent("WimmTTS", isDirectory: true)
-            .appendingPathComponent(bundleDirectoryName, isDirectory: true)
+        return TeraCoreEngine.defaultModelDirectory
     }
 
     public static func isInstalled(at directory: URL = defaultModelDirectory) -> Bool {
-        let fm = FileManager.default
-        return requiredAssets.allSatisfy { name in
-            fm.fileExists(atPath: directory.appendingPathComponent(name).path)
-        }
+        TeraCoreEngine.isInstalled(at: directory)
     }
 
     public static var isInstalled: Bool { isInstalled(at: defaultModelDirectory) }
@@ -99,22 +77,9 @@ public actor TeraSpeech {
         return !StoragePaths.isTestProcess && !PrivateMode.isEnabled
     }
 
-    private struct VoiceStyle: @unchecked Sendable {
-        let dp: MLMultiArray
-        let ttl: MLMultiArray
-    }
-
-    private struct LoadedEngine: @unchecked Sendable {
-        let durationPredictor: MLModel
-        let textEncoder: MLModel
-        let samplerStep: MLModel
-        let vocoder: MLModel
-        let styles: [Voice: VoiceStyle]
-        let unicodeTable: [Int32]
-        let accentor: RussianAccentor
-    }
-
-    private var engine: LoadedEngine?
+    private var engine: TeraCoreEngine?
+    private var preparedWithHelper = false
+    private var preparedModelDirectory: URL?
     private var warmed = false
     private let modelDownload = SingleFlight()
     private var activeDownloads: [String: Task<Void, Error>] = [:]
@@ -126,7 +91,12 @@ public actor TeraSpeech {
         startGate.set(gate)
     }
 
-    public var isReady: Bool { warmed && engine != nil }
+    public var isReady: Bool {
+        #if os(macOS)
+        if preparedWithHelper { return true }
+        #endif
+        return warmed && engine != nil
+    }
 
     /// Downloads and extracts the TeraTTSv2 Core ML bundle if it is not yet installed.
     /// Checks `PrivateMode` before any network request and verifies SHA-256 before extraction.
@@ -172,11 +142,19 @@ public actor TeraSpeech {
         }
     }
 
-    /// Compiles (once, cached in `compiled/`) and loads all Core ML models + SQLite accentor,
+    /// Compiles (once, cached in `compiled/`) and loads the Core ML TTS models + SQLite accentor,
     /// downloading the bundle on demand if missing (`downloadIfMissing` defaults to `true` when
-    /// `directory == nil`), then runs a 1-word warm-up so ANE pipelines are resident.
-    public func prepare(from directory: URL? = nil, downloadIfMissing: Bool? = nil) async throws {
-        let modelDir = directory ?? Self.defaultModelDirectory
+    /// `directory == nil`), then optionally runs a 1-word warm-up so ANE pipelines are resident.
+    ///
+    /// Pass `interactive: true` (e.g. from `wimm-cli speak`) to load at default QoS instead of
+    /// background utility QoS, and `warmUp: false` for single-shot CLI invocations.
+    public func prepare(
+        from directory: URL? = nil,
+        downloadIfMissing: Bool? = nil,
+        interactive: Bool = false,
+        warmUp runWarmUp: Bool = true
+    ) async throws {
+        let modelDir = (directory ?? Self.defaultModelDirectory).standardizedFileURL
         let shouldDownload = downloadIfMissing ?? (directory == nil)
         if !Self.isInstalled(at: modelDir) {
             if shouldDownload {
@@ -190,72 +168,88 @@ public actor TeraSpeech {
         }
 
         let gate = startGate.current
-        try await modelLoad.run(priority: .utility) {
+        let taskPriority: TaskPriority = interactive ? .userInitiated : .utility
+
+        #if os(macOS)
+        if await TeraWorkerClient.shared.isAvailable {
+            let workerQoS: TeraWorkerQoS = interactive ? .default : .utility
+            try await modelLoad.run(priority: taskPriority) {
+                if let gate { await gate() }
+                let started = Date()
+                let timings = try await TeraWorkerClient.shared.prepare(
+                    modelDirectory: modelDir,
+                    qos: workerQoS,
+                    warmAccentor: false,
+                    warmSynth: runWarmUp
+                )
+                await self.markHelperPrepared(directory: modelDir)
+                if let timings {
+                    log(String(
+                        format: "[TeraSpeech] Core ML bundle ready via helper in %.2fs (tts4 %.2fs, warm %.2fs)",
+                        timings.totalSeconds,
+                        timings.ttsModelsSeconds,
+                        timings.warmUpSeconds
+                    ))
+                } else {
+                    log(String(format: "[TeraSpeech] Core ML bundle ready via helper in %.2fs", Date().timeIntervalSince(started)))
+                }
+            }
+            return
+        }
+        #endif
+
+        let execPriority: LocalInferenceScheduler.Priority = interactive ? .live : .file
+        try await modelLoad.run(priority: taskPriority) {
             if let gate { await gate() }
             let started = Date()
-            let loaded: LoadedEngine = try await LocalInferenceExecution.run(priority: .file) {
-                let compiledDir = modelDir.appendingPathComponent("compiled", isDirectory: true)
-                try FileManager.default.createDirectory(at: compiledDir, withIntermediateDirectories: true)
-
-                let dp = try TeraCoreMLSupport.loadModel(
-                    packageURL: modelDir.appendingPathComponent("duration_predictor.mlpackage"),
-                    compiledCacheDirectory: compiledDir
-                )
-                let te = try TeraCoreMLSupport.loadModel(
-                    packageURL: modelDir.appendingPathComponent("text_encoder.mlpackage"),
-                    compiledCacheDirectory: compiledDir
-                )
-                let step = try TeraCoreMLSupport.loadModel(
-                    packageURL: modelDir.appendingPathComponent("sampler_step_int8.mlpackage"),
-                    compiledCacheDirectory: compiledDir
-                )
-                let voc = try TeraCoreMLSupport.loadModel(
-                    packageURL: modelDir.appendingPathComponent("vocoder.mlpackage"),
-                    compiledCacheDirectory: compiledDir
-                )
-
-                var styles: [Voice: VoiceStyle] = [:]
-                for voice in Voice.allCases {
-                    let dpStyle = try TeraCoreMLSupport.loadFloat32Array(
-                        url: modelDir.appendingPathComponent("\(voice.rawValue)_style_dp.bin"),
-                        shape: [1, 8, 16]
-                    )
-                    let ttlStyle = try TeraCoreMLSupport.loadFloat32Array(
-                        url: modelDir.appendingPathComponent("\(voice.rawValue)_style_ttl.bin"),
-                        shape: [1, 50, 256]
-                    )
-                    styles[voice] = VoiceStyle(dp: dpStyle, ttl: ttlStyle)
-                }
-                let unicodeTable = try TeraCoreMLSupport.loadInt32Table(
-                    url: modelDir.appendingPathComponent("unicode_indexer.bin"),
-                    expectedCount: 65_536
-                )
-                let accentor = try RussianAccentor(bundleDirectory: modelDir, compiledDirectory: compiledDir)
-
-                return LoadedEngine(
-                    durationPredictor: dp,
-                    textEncoder: te,
-                    samplerStep: step,
-                    vocoder: voc,
-                    styles: styles,
-                    unicodeTable: unicodeTable,
-                    accentor: accentor
-                )
+            let (loaded, timings): (TeraCoreEngine, TeraLoadTimings) = try await LocalInferenceExecution.run(priority: execPriority) {
+                try await TeraCoreEngine.load(from: modelDir, warmAccentor: false, warmSynth: false)
             }
-            await self.setEngine(loaded)
-            log(String(format: "[TeraSpeech] Core ML bundle ready in %.1fs", Date().timeIntervalSince(started)))
+            await self.setEngine(loaded, directory: modelDir)
+            await LocalModelResources.used("tera") { await self.unloadInProcess() }
+            log(String(
+                format: "[TeraSpeech] Core ML bundle ready in %.2fs (tts4 %.2fs)",
+                Date().timeIntervalSince(started),
+                timings.ttsModelsSeconds
+            ))
         }
 
-        try await warmUp.run(priority: .utility) {
-            let started = Date()
-            _ = try await self.synthesize("Да, дома.")
-            await self.markWarmed()
-            log(String(format: "[TeraSpeech] warm-up synthesized in %.2fs", Date().timeIntervalSince(started)))
+        if runWarmUp {
+            try await warmUp.run(priority: taskPriority) {
+                let started = Date()
+                _ = try await self.synthesize("Да, хорошо.")
+                await self.markWarmed()
+                log(String(format: "[TeraSpeech] warm-up synthesized in %.2fs", Date().timeIntervalSince(started)))
+            }
+        } else {
+            self.warmed = true
         }
     }
 
-    private func setEngine(_ loaded: LoadedEngine) { self.engine = loaded }
+    private func setEngine(_ loaded: TeraCoreEngine, directory: URL) {
+        self.engine = loaded
+        self.preparedModelDirectory = directory
+    }
+
+    private func markHelperPrepared(directory: URL) {
+        self.preparedWithHelper = true
+        self.preparedModelDirectory = directory
+        self.warmed = true
+    }
+
     private func markWarmed() { self.warmed = true }
+
+    private func unloadInProcess() {
+        engine = nil
+    }
+
+    /// Releases the helper process (or in-process engine) when shutting down.
+    public func unload() async {
+        engine = nil
+        #if os(macOS)
+        await TeraWorkerClient.shared.unload()
+        #endif
+    }
 
     /// Synthesizes Russian (or mixed) `text` to 44.1 kHz mono Float32 samples using `voice` (`ru_f2` default).
     /// Long paragraphs are automatically split into sentence/clause chunks so every chunk fits
@@ -266,393 +260,39 @@ public actor TeraSpeech {
         speed: Float = TeraSpeech.defaultSpeed,
         seed: UInt64 = 1234
     ) async throws -> [Float] {
+        #if os(macOS)
+        if preparedWithHelper {
+            let modelDir = preparedModelDirectory ?? Self.defaultModelDirectory
+            let reply = try await TeraWorkerClient.shared.synthesize(
+                text: text,
+                voice: voice.rawValue,
+                speed: speed,
+                seed: seed,
+                modelDirectory: modelDir,
+                qos: .default
+            )
+            return reply.samples
+        }
+        #endif
+
+        if engine == nil, let dir = preparedModelDirectory, Self.isInstalled(at: dir) {
+            let (reloaded, _) = try await TeraCoreEngine.load(from: dir, warmAccentor: false, warmSynth: false)
+            self.engine = reloaded
+            await LocalModelResources.used("tera") { await self.unloadInProcess() }
+        }
         guard let engine else {
             throw NSError(domain: "TeraSpeech", code: 2, userInfo: [
                 NSLocalizedDescriptionKey: "TeraSpeech is not loaded"
             ])
         }
-        guard let style = engine.styles[voice] else {
-            throw NSError(domain: "TeraSpeech", code: 7, userInfo: [
-                NSLocalizedDescriptionKey: "TeraSpeech voice \(voice.rawValue) is not loaded"
-            ])
-        }
-        let chunks = Self.chunkText(text)
-        guard !chunks.isEmpty else { return [] }
-
-        var allSamples: [Float] = []
-        let sentencePauseSamples = Int(Self.sampleRate * 0.12)
-        for (idx, chunk) in chunks.enumerated() {
-            let chunkSamples = try synthesizeChunk(chunk, engine: engine, style: style, speed: speed, seed: seed)
-            allSamples.append(contentsOf: chunkSamples)
-            if idx + 1 < chunks.count && !chunkSamples.isEmpty {
-                allSamples.append(contentsOf: repeatElement(Float(0), count: sentencePauseSamples))
-            }
-        }
-        return allSamples
-    }
-
-    private func synthesizeChunk(
-        _ rawText: String,
-        engine: LoadedEngine,
-        style: VoiceStyle,
-        speed: Float,
-        seed: UInt64
-    ) throws -> [Float] {
-        let clampedSpeed = max(0.65, min(2.0, speed))
-        let expanded = RussianNumberExpander.expand(in: rawText)
-        let spaced = Self.normalizeSpacing(expanded)
-        let stressed = engine.accentor.accent(spaced)
-        let tagged = "<ru>\(stressed)</ru>"
-        let nfkdModel = tagged.decomposedStringWithCompatibilityMapping
-        let nfkdDuration = nfkdModel.replacingOccurrences(of: "+", with: "")
-
-        let (textIDs, textMask) = encodePadded(nfkdModel, table: engine.unicodeTable)
-        let (durIDs, durMask) = encodePadded(nfkdDuration, table: engine.unicodeTable)
-        guard !textIDs.isEmpty else { return [] }
-
-        let textIDArr = try TeraCoreMLSupport.makeInt32Array(shape: [1, Self.textBucketSize], values: textIDs)
-        let textMaskArr = try TeraCoreMLSupport.makeFloat32Array(shape: [1, 1, Self.textBucketSize], values: textMask)
-        let durIDArr = try TeraCoreMLSupport.makeInt32Array(shape: [1, Self.textBucketSize], values: durIDs)
-        let durMaskArr = try TeraCoreMLSupport.makeFloat32Array(shape: [1, 1, Self.textBucketSize], values: durMask)
-
-        // 1. Text encoder
-        let teIn = try MLDictionaryFeatureProvider(dictionary: [
-            "text_ids": MLFeatureValue(multiArray: textIDArr),
-            "style_ttl": MLFeatureValue(multiArray: style.ttl),
-            "text_mask": MLFeatureValue(multiArray: textMaskArr),
-        ])
-        let teOut = try engine.textEncoder.prediction(from: teIn)
-        guard let textEmb = teOut.featureValue(for: "text_emb")?.multiArrayValue else {
-            throw NSError(domain: "TeraSpeech", code: 3, userInfo: [NSLocalizedDescriptionKey: "Missing text_emb output"])
-        }
-
-        // 2. Duration predictor
-        let dpIn = try MLDictionaryFeatureProvider(dictionary: [
-            "text_ids": MLFeatureValue(multiArray: durIDArr),
-            "style_dp": MLFeatureValue(multiArray: style.dp),
-            "text_mask": MLFeatureValue(multiArray: durMaskArr),
-        ])
-        let dpOut = try engine.durationPredictor.prediction(from: dpIn)
-        guard let durArr = dpOut.featureValue(for: "duration")?.multiArrayValue else {
-            throw NSError(domain: "TeraSpeech", code: 4, userInfo: [NSLocalizedDescriptionKey: "Missing duration output"])
-        }
-        let rawDur = TeraCoreMLSupport.readFloats(durArr, count: 1).first ?? 0
-        let durationSeconds = Double(rawDur) / Double(clampedSpeed)
-        guard durationSeconds.isFinite && durationSeconds > 0 else { return [] }
-
-        let latentLength = min(
-            Self.latentBucketSize,
-            max(1, Int(ceil(durationSeconds * Self.sampleRate / Double(Self.samplesPerFrame))))
-        )
-
-        // 3. 8-step distilled Euler flow-matching sampler
-        var rng = SplitMix64(seed: seed)
-        var latentValues = Array(repeating: Float(0), count: 144 * Self.latentBucketSize)
-        for ch in 0..<144 {
-            let rowBase = ch * Self.latentBucketSize
-            for f in 0..<latentLength {
-                latentValues[rowBase + f] = rng.nextGaussian()
-            }
-        }
-        var latentArr = try TeraCoreMLSupport.makeFloat32Array(
-            shape: [1, 144, Self.latentBucketSize],
-            values: latentValues
-        )
-
-        var latentMaskValues = Array(repeating: Float(0), count: Self.latentBucketSize)
-        for f in 0..<latentLength { latentMaskValues[f] = 1.0 }
-        let latentMaskArr = try TeraCoreMLSupport.makeFloat32Array(
-            shape: [1, 1, Self.latentBucketSize],
-            values: latentMaskValues
-        )
-
-        for step in 0..<Self.samplerSteps {
-            let iterArr = try TeraCoreMLSupport.makeInt32Array(shape: [1], values: [Int32(step)])
-            let stepIn = try MLDictionaryFeatureProvider(dictionary: [
-                "iteration": MLFeatureValue(multiArray: iterArr),
-                "noisy_latent": MLFeatureValue(multiArray: latentArr),
-                "text_emb": MLFeatureValue(multiArray: textEmb),
-                "style_ttl": MLFeatureValue(multiArray: style.ttl),
-                "latent_mask": MLFeatureValue(multiArray: latentMaskArr),
-                "text_mask": MLFeatureValue(multiArray: textMaskArr),
-            ])
-            let stepOut = try engine.samplerStep.prediction(from: stepIn)
-            guard let nextLatent = stepOut.featureValue(for: "latent")?.multiArrayValue else {
-                throw NSError(domain: "TeraSpeech", code: 5, userInfo: [NSLocalizedDescriptionKey: "Missing sampler latent output"])
-            }
-            latentArr = nextLatent
-        }
-
-        // 4. Causal overlap-save vocoder (fixed 64-frame ANE window: 20 context + 44 new frames)
-        let fullLatent = TeraCoreMLSupport.readFloats(latentArr, count: 144 * Self.latentBucketSize)
-        let maxSamples = min(
-            latentLength * Self.samplesPerFrame,
-            max(0, Int((durationSeconds * Self.sampleRate).rounded()))
-        )
-        let chunkStep = Self.vocoderWindowFrames - Self.vocoderContextFrames // 44 frames
-        var outputSamples: [Float] = []
-        outputSamples.reserveCapacity(maxSamples)
-
-        var start = 0
-        while start < latentLength && outputSamples.count < maxSamples {
-            let end = min(start + chunkStep, latentLength)
-            let inputStart = max(0, start - Self.vocoderContextFrames)
-            let windowLen = end - inputStart
-
-            var windowData = Array(repeating: Float(0), count: 144 * Self.vocoderWindowFrames)
-            for ch in 0..<144 {
-                let srcBase = ch * Self.latentBucketSize + inputStart
-                let dstBase = ch * Self.vocoderWindowFrames
-                for f in 0..<windowLen {
-                    windowData[dstBase + f] = fullLatent[srcBase + f]
-                }
-            }
-            let vocArr = try TeraCoreMLSupport.makeFloat32Array(
-                shape: [1, 144, Self.vocoderWindowFrames],
-                values: windowData
-            )
-            let vocIn = try MLDictionaryFeatureProvider(dictionary: [
-                "latent": MLFeatureValue(multiArray: vocArr)
-            ])
-            let vocOut = try engine.vocoder.prediction(from: vocIn)
-            guard let wavArr = vocOut.featureValue(for: "waveform")?.multiArrayValue else {
-                throw NSError(domain: "TeraSpeech", code: 6, userInfo: [NSLocalizedDescriptionKey: "Missing vocoder waveform output"])
-            }
-            let decoded = TeraCoreMLSupport.readFloats(wavArr, count: Self.vocoderWindowFrames * Self.samplesPerFrame)
-            let discard = (start - inputStart) * Self.samplesPerFrame
-            let newCount = (end - start) * Self.samplesPerFrame
-            let remaining = maxSamples - outputSamples.count
-            let take = min(newCount, remaining)
-            if discard + take <= decoded.count {
-                outputSamples.append(contentsOf: decoded[discard..<(discard + take)])
-            }
-            start = end
-        }
-        return outputSamples
-    }
-
-    private func encodePadded(_ nfkdText: String, table: [Int32]) -> (ids: [Int32], mask: [Float]) {
-        var ids = Array(repeating: Int32(0), count: Self.textBucketSize)
-        var mask = Array(repeating: Float(0), count: Self.textBucketSize)
-        var cursor = 0
-        for scalar in nfkdText.unicodeScalars {
-            guard cursor < Self.textBucketSize else { break }
-            let code = Int(scalar.value)
-            if code < table.count {
-                let token = table[code]
-                if token >= 0 {
-                    ids[cursor] = token
-                    mask[cursor] = 1.0
-                    cursor += 1
-                }
-            }
-        }
-        if cursor == 0 { return ([], []) }
-        return (ids, mask)
-    }
-
-    private static let punctSpaceRegex = try! NSRegularExpression(pattern: #"([,.!?;:…])(?=[^\s<])"#)
-    private static let digitLetterRegex = try! NSRegularExpression(pattern: #"(?<=\d)(?=[A-Za-zА-Яа-яЁё])"#)
-
-    private static func normalizeSpacing(_ text: String) -> String {
-        var s = text.precomposedStringWithCanonicalMapping
-        let r1 = NSRange(location: 0, length: (s as NSString).length)
-        s = punctSpaceRegex.stringByReplacingMatches(in: s, range: r1, withTemplate: "$1 ")
-        let r2 = NSRange(location: 0, length: (s as NSString).length)
-        s = digitLetterRegex.stringByReplacingMatches(in: s, range: r2, withTemplate: " ")
-        return s
+        await LocalModelResources.touch("tera")
+        return try engine.synthesize(text, voice: voice.rawValue, speed: speed, seed: seed)
     }
 
     /// Splits arbitrary-length paragraphs into chunks guaranteed to stay well within
     /// the static ANE bucket (`T=256` NFKD chars, `L=160` ≈ 11.1 s).
     public static func chunkText(_ text: String, maxCharacters: Int = 155) -> [String] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        // First split by newlines and sentence terminators.
-        var sentences: [String] = []
-        var current = ""
-        for ch in trimmed {
-            if ch.isNewline {
-                let piece = current.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !piece.isEmpty { sentences.append(piece) }
-                current = ""
-                continue
-            }
-            current.append(ch)
-            if ch == "." || ch == "!" || ch == "?" || ch == "…" {
-                let piece = current.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !piece.isEmpty { sentences.append(piece) }
-                current = ""
-            }
-        }
-        let tail = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !tail.isEmpty { sentences.append(tail) }
-
-        // Pack short consecutive sentences up to maxCharacters, and split overly long sentences at clauses/words.
-        var result: [String] = []
-        var buffer = ""
-        for sentence in sentences {
-            if sentence.count > maxCharacters {
-                if !buffer.isEmpty {
-                    result.append(buffer)
-                    buffer = ""
-                }
-                result.append(contentsOf: splitLongSentence(sentence, maxCharacters: maxCharacters))
-            } else if buffer.isEmpty {
-                buffer = sentence
-            } else if buffer.count + 1 + sentence.count <= maxCharacters {
-                buffer += " " + sentence
-            } else {
-                result.append(buffer)
-                buffer = sentence
-            }
-        }
-        if !buffer.isEmpty { result.append(buffer) }
-        return result
-    }
-
-    private static func splitLongSentence(_ sentence: String, maxCharacters: Int) -> [String] {
-        var chunks: [String] = []
-        var remaining = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-        while remaining.count > maxCharacters {
-            let prefix = remaining.prefix(maxCharacters)
-            // Prefer clause punctuation, then whitespace.
-            let splitIdx = prefix.lastIndex(where: { $0 == "," || $0 == ";" || $0 == ":" || $0 == "—" })
-                .map { remaining.index(after: $0) }
-                ?? prefix.lastIndex(where: \.isWhitespace)
-                ?? prefix.endIndex
-            let head = String(remaining[..<splitIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !head.isEmpty { chunks.append(head) }
-            remaining = String(remaining[splitIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if !remaining.isEmpty { chunks.append(remaining) }
-        return chunks
-    }
-}
-
-// MARK: - Core ML & Deterministic RNG Helpers
-
-enum TeraCoreMLSupport {
-    static func loadModel(packageURL: URL, compiledCacheDirectory: URL) throws -> MLModel {
-        let baseName = packageURL.deletingPathExtension().lastPathComponent
-        let cachedCompiledURL = compiledCacheDirectory.appendingPathComponent("\(baseName).mlmodelc", isDirectory: true)
-        let fm = FileManager.default
-
-        let config = MLModelConfiguration()
-        config.computeUnits = .all
-
-        if fm.fileExists(atPath: cachedCompiledURL.path) {
-            if let model = try? MLModel(contentsOf: cachedCompiledURL, configuration: config) {
-                return model
-            }
-            try? fm.removeItem(at: cachedCompiledURL)
-        }
-
-        let tempCompiled = try MLModel.compileModel(at: packageURL)
-        defer { try? fm.removeItem(at: tempCompiled) }
-        try? fm.removeItem(at: cachedCompiledURL)
-        try fm.copyItem(at: tempCompiled, to: cachedCompiledURL)
-        return try MLModel(contentsOf: cachedCompiledURL, configuration: config)
-    }
-
-    static func makeInt32Array(shape: [Int], values: [Int32]) throws -> MLMultiArray {
-        let arr = try MLMultiArray(shape: shape.map(NSNumber.init), dataType: .int32)
-        let ptr = arr.dataPointer.bindMemory(to: Int32.self, capacity: values.count)
-        values.withUnsafeBufferPointer { buf in
-            if let base = buf.baseAddress {
-                ptr.update(from: base, count: buf.count)
-            }
-        }
-        return arr
-    }
-
-    static func makeFloat32Array(shape: [Int], values: [Float]) throws -> MLMultiArray {
-        let arr = try MLMultiArray(shape: shape.map(NSNumber.init), dataType: .float32)
-        let ptr = arr.dataPointer.bindMemory(to: Float.self, capacity: values.count)
-        values.withUnsafeBufferPointer { buf in
-            if let base = buf.baseAddress {
-                ptr.update(from: base, count: buf.count)
-            }
-        }
-        return arr
-    }
-
-    static func loadFloat32Array(url: URL, shape: [Int]) throws -> MLMultiArray {
-        let data = try Data(contentsOf: url)
-        let count = shape.reduce(1, *)
-        guard data.count == count * MemoryLayout<Float>.size else {
-            throw NSError(domain: "TeraSpeech", code: 10, userInfo: [
-                NSLocalizedDescriptionKey: "Unexpected byte length in \(url.lastPathComponent)"
-            ])
-        }
-        let values = data.withUnsafeBytes { raw -> [Float] in
-            Array(raw.bindMemory(to: Float.self))
-        }
-        return try makeFloat32Array(shape: shape, values: values)
-    }
-
-    static func loadInt32Table(url: URL, expectedCount: Int) throws -> [Int32] {
-        let data = try Data(contentsOf: url)
-        guard data.count == expectedCount * MemoryLayout<Int32>.size else {
-            throw NSError(domain: "TeraSpeech", code: 11, userInfo: [
-                NSLocalizedDescriptionKey: "Unexpected byte length in \(url.lastPathComponent)"
-            ])
-        }
-        return data.withUnsafeBytes { raw -> [Int32] in
-            Array(raw.bindMemory(to: Int32.self))
-        }
-    }
-
-    static func readFloats(_ array: MLMultiArray, count: Int) -> [Float] {
-        let n = min(count, array.count)
-        switch array.dataType {
-        case .float32:
-            let ptr = array.dataPointer.bindMemory(to: Float.self, capacity: n)
-            return Array(UnsafeBufferPointer(start: ptr, count: n))
-        case .float16:
-            let ptr = array.dataPointer.bindMemory(to: Float16.self, capacity: n)
-            return (0..<n).map { Float(ptr[$0]) }
-        case .double:
-            let ptr = array.dataPointer.bindMemory(to: Double.self, capacity: n)
-            return (0..<n).map { Float(ptr[$0]) }
-        default:
-            return (0..<n).map { array[$0].floatValue }
-        }
-    }
-}
-
-/// Deterministic Box-Muller Gaussian generator for reproducible flow-matching latents.
-struct SplitMix64 {
-    private var state: UInt64
-    private var spare: Float?
-
-    init(seed: UInt64) { self.state = seed }
-
-    mutating func nextUInt64() -> UInt64 {
-        state &+= 0x9e3779b97f4a7c15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9
-        z = (z ^ (z >> 27)) &* 0x94d049bb133111eb
-        return z ^ (z >> 31)
-    }
-
-    mutating func nextUniform() -> Double {
-        let v = nextUInt64() >> 11
-        return (Double(v) + 0.5) * (1.0 / Double(1 << 53))
-    }
-
-    mutating func nextGaussian() -> Float {
-        if let spare {
-            self.spare = nil
-            return spare
-        }
-        let u1 = max(1e-12, nextUniform())
-        let u2 = nextUniform()
-        let mag = sqrt(-2.0 * log(u1))
-        let angle = 2.0 * Double.pi * u2
-        spare = Float(mag * sin(angle))
-        return Float(mag * cos(angle))
+        TeraCoreEngine.chunkText(text, maxCharacters: maxCharacters)
     }
 }
 

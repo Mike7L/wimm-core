@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Build, sign and install the standalone WimmTera helper binary.
+#
+# Kept separate from WimmStudio, WimmCLI and WimmParakeet so rebuilding those apps
+# never changes WimmTera's executable bytes or code signature, preserving macOS's
+# per-executable Core ML / Neural Engine compiled cache (~0.5–1 s warm reload instead
+# of ~32 s cold compiles after every build).
+set -euo pipefail
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT_DIR"
+source "$ROOT_DIR/scripts/build_budget.sh"
+
+CONFIG=release
+FORCE=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -i|--incremental) ;;
+    --debug) CONFIG=debug ;;
+    --force) FORCE=1 ;;
+    -h|--help)
+      echo 'Usage: scripts/make_tera.sh [-i|--debug] [--force] (WIMM_SKIP_TERA_WARM=1 to skip priming)'
+      exit 0 ;;
+    *) echo "Unknown Tera helper build option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+  if [[ -d /Applications/Xcode-beta.app ]]; then
+    export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
+  else
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+  fi
+fi
+export MACOSX_DEPLOYMENT_TARGET=14.0
+
+INSTALL_DIR="${WIMM_TERA_DIR:-$HOME/.local/share/wimm}"
+TARGET="$INSTALL_DIR/WimmTera"
+BIN="$ROOT_DIR/.build/arm64-apple-macosx/$CONFIG/WimmTera"
+
+WIMM_BUILD_SIGNING_IDENTITIES="$(security find-identity -p codesigning -v 2>/dev/null || true)"
+export WIMM_BUILD_SIGNING_IDENTITIES
+CODESIGN_ID="${CODESIGN_ID:-}"
+if [[ -z "$CODESIGN_ID" ]]; then
+  CODESIGN_ID=$( { printf '%s\n' "$WIMM_BUILD_SIGNING_IDENTITIES" | grep 'Developer ID Application'; \
+                   printf '%s\n' "$WIMM_BUILD_SIGNING_IDENTITIES" | grep 'Apple Development'; } \
+                 | head -n1 | sed -E 's/.*"(.*)"/\1/') || true
+fi
+if [[ -z "$CODESIGN_ID" ]] && printf '%s\n' "$WIMM_BUILD_SIGNING_IDENTITIES" | grep -q '"WimmDev"'; then
+  CODESIGN_ID=WimmDev
+fi
+if [[ -z "$CODESIGN_ID" ]]; then
+  CODESIGN_ID=-
+fi
+export CODESIGN_ID
+
+update_receipt() {
+  python3 "$ROOT_DIR/scripts/app_update_cache.py" "$1" \
+    --kind tera --root "$ROOT_DIR" --app "$TARGET"
+}
+
+if [[ "$FORCE" == "0" ]] && update_receipt check; then
+  echo '✓ WimmTera is unchanged; keeping installed binary and ANE cache.'
+  exit 0
+fi
+
+STARTED=$SECONDS
+echo "Building WimmTera ($CONFIG)..."
+wimm_swift build --product WimmTera -c "$CONFIG" \
+  --build-path "$ROOT_DIR/.build" --triple arm64-apple-macosx
+
+mkdir -p "$INSTALL_DIR"
+# Copy and sign a staged file before atomic rename so a running helper keeps its
+# original inode/signature and is never SIGKILLed by an in-place overwrite.
+staged="$INSTALL_DIR/WimmTera.installing.$$"
+trap 'rm -f "$staged"' EXIT
+cp "$BIN" "$staged"
+chmod +x "$staged"
+if [[ "$CODESIGN_ID" != "-" ]]; then
+  codesign --force --options runtime -s "$CODESIGN_ID" "$staged"
+else
+  codesign --force -s - "$staged"
+fi
+mv -f "$staged" "$TARGET"
+trap - EXIT
+
+update_receipt record
+echo "⏱ WimmTera installed in $((SECONDS - STARTED)) s: $TARGET"
+
+# Prime the OS ANE cache once right after installing a new helper binary so even
+# the first Studio / Studio Web launch hits the warm cache.
+if [[ "${WIMM_SKIP_TERA_WARM:-0}" != "1" ]]; then
+  "$TARGET" --warm || echo "⚠️  WimmTera warm-up skipped or failed; Studio will warm on first use." >&2
+fi

@@ -50,6 +50,40 @@ final class VikContextToolsTests: XCTestCase {
         XCTAssertTrue(missing.hasPrefix("not_found"))
     }
 
+    func testSessionLogIsTheNotesSinceTheStartOldestFirstWithHerRepliesAndKeepsTheNewestInBudget() async throws {
+        let dir = StoragePaths.baseDirectory().appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let names = ["Wimm_2026-11-06_18-00-00_BEFORE.txt", "Wimm_2026-11-06_18-30-00_STEPA.txt",
+                     "Wimm_2026-11-06_18-40-00_STEPB.txt", "Wimm_2026-11-06_19-00-00_CURRENT.txt",
+                     "Wimm_2026-11-06_19-01-00_FUTURE.txt"]
+        let files = names.map { dir.appendingPathComponent($0) }
+        for (file, text) in zip(files, ["До работы", "Открыл форму", "Приложил справку", "Алёна, что дальше", "Потом"]) {
+            try Data(text.utf8).write(to: file)
+        }
+        let since = try XCTUnwrap(FileStore.recordingDateFromFileName(files[1]))
+        let now = try XCTUnwrap(FileStore.recordingDateFromFileName(files[3])).addingTimeInterval(12)
+        let replies: VikContextTools.Replies = { _ in
+            [VikReplyLog.Entry(date: since.addingTimeInterval(900), request: "что дальше", answer: "Справка."),
+             VikReplyLog.Entry(date: since.addingTimeInterval(-900), request: "раньше", answer: "Старое.")]
+        }
+        let tools = VikContextTools(document: "", source: files[3], asOf: now, isAllowed: { true },
+                                    files: { files }, replies: replies)
+        let log = try await tools.sessionLog(since: since)
+        let first = try XCTUnwrap(log.range(of: "Открыл форму")), second = try XCTUnwrap(log.range(of: "Приложил справку"))
+        XCTAssertTrue(first.lowerBound < second.lowerBound, log)
+        XCTAssertTrue(log.contains("ты: «Справка.»"), log)
+        for absent in ["До работы", "что дальше»\n", "Потом", "Старое."] { XCTAssertFalse(log.contains(absent), absent) }
+        let transcript = await tools.transcript()
+        XCTAssertTrue(transcript.contains("work_session_log"))
+
+        let tight = VikContextTools(document: "", source: files[3], asOf: now, isAllowed: { true },
+                                    files: { files }, replies: { _ in [] })
+        let cut = try await tight.sessionLog(since: since, byteLimit: 40)
+        XCTAssertTrue(cut.contains("Приложил справку") && !cut.contains("Открыл форму"), cut)
+        XCTAssertTrue(cut.contains("ещё 1 более ранних"), cut)
+    }
+
     func testRevokedReadReturnsNoEvidenceEvenWhenLoaderFinishesLate() async throws {
         let gate = ReadGate()
         let source = current

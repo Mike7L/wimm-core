@@ -132,9 +132,10 @@ else
   # Failure to verify must never produce a successful update or cache receipt.
   update_receipt record
 fi
-# Ensure the standalone Parakeet helper is installed (no-op in < 0.1 s when unchanged,
-# preserving its ANE compiled cache across Studio rebuilds).
+# Ensure the standalone Parakeet and Tera helpers are installed (no-op in < 0.3 s when
+# unchanged, preserving their ANE compiled caches across Studio rebuilds).
 "$ROOT_DIR/scripts/make_parakeet.sh"
+"$ROOT_DIR/scripts/make_tera.sh"
 if [[ "${WIMM_NO_OPEN:-0}" != "1" ]]; then open -a "$APP_DIR"; fi
 echo "⏱ Studio update and launch: $((SECONDS - BUILD_DONE)) s"
 echo "⏱ Studio total: $((SECONDS - STARTED)) s"

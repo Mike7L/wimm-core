@@ -1,7 +1,6 @@
 import CoreML
 import Foundation
 import SQLite3
-import WimmDomain
 
 /// On-device Russian stress & homograph annotator for TeraTTSv2.
 ///
@@ -12,6 +11,10 @@ import WimmDomain
 ///    - `accents(word, pos)` for ~3.19M unambiguous Russian wordforms (packed stress position)
 /// 2. Core ML `nn_omograph_int8` (`[1, 128]` Int32, Byte-Level BPE) to disambiguate homographs in context.
 /// 3. Core ML `nn_accent` (`[1, 48]` Int32, char-level) as OOV fallback for words not in the dictionary.
+///
+/// Both neural models load lazily on first homograph / OOV word so startup does not block on
+/// compiling/loading `nn_omograph_int8` (86 MB) and parsing its 2.7 MB BPE tables. Call
+/// `warmModels()` during one-time install priming (`WimmTera --warm`) to populate the OS ANE cache.
 public final class RussianAccentor: @unchecked Sendable {
     public typealias HomographResolver = @Sendable (_ sentence: String, _ variants: [String]) -> String
     public typealias OOVAccentor = @Sendable (_ word: String) -> String
@@ -24,6 +27,7 @@ public final class RussianAccentor: @unchecked Sendable {
 
     private let omographResolver: HomographResolver?
     private let oovAccentor: OOVAccentor?
+    private let warmAction: (@Sendable () throws -> Void)?
 
     private static let vowels: Set<Character> = Set("аеёиоуыэюяАЕЁИОУЫЭЮЯ")
     private static let tokenRegex = try! NSRegularExpression(
@@ -32,7 +36,7 @@ public final class RussianAccentor: @unchecked Sendable {
     private static let cyrillicWordRegex = try! NSRegularExpression(pattern: #"^[А-Яа-яЁё]+$"#)
     private static let spaceBeforePunctRegex = try! NSRegularExpression(pattern: #"\s+(?=[,.?!:;…])"#)
 
-    /// Opens `ruaccent.sqlite` and optionally wires Core ML homograph & OOV models from `directory`.
+    /// Opens `ruaccent.sqlite` and optionally wires Core ML homograph & OOV models.
     public init(
         sqliteURL: URL,
         omographResolver: HomographResolver? = nil,
@@ -48,21 +52,44 @@ public final class RussianAccentor: @unchecked Sendable {
         self.db = handle
         self.omographResolver = omographResolver
         self.oovAccentor = oovAccentor
+        self.warmAction = nil
 
         try prepareStatement("SELECT pos FROM accents WHERE word = ?1", into: &accentStmt)
         try prepareStatement("SELECT variants FROM omographs WHERE word = ?1", into: &omographStmt)
         try prepareStatement("SELECT yo FROM yo_words WHERE word = ?1", into: &yoStmt)
     }
 
-    /// Loads the full Core ML + SQLite accentor from a `teratts-v2-coreml-v1` directory.
+    private init(
+        sqliteURL: URL,
+        omographResolver: HomographResolver?,
+        oovAccentor: OOVAccentor?,
+        warmAction: (@Sendable () throws -> Void)?
+    ) throws {
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+        guard sqlite3_open_v2(sqliteURL.path, &handle, flags, nil) == SQLITE_OK, let handle else {
+            let msg = handle.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "unable to open sqlite"
+            if let handle { sqlite3_close(handle) }
+            throw NSError(domain: "RussianAccentor", code: 1, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
+        self.db = handle
+        self.omographResolver = omographResolver
+        self.oovAccentor = oovAccentor
+        self.warmAction = warmAction
+
+        try prepareStatement("SELECT pos FROM accents WHERE word = ?1", into: &accentStmt)
+        try prepareStatement("SELECT variants FROM omographs WHERE word = ?1", into: &omographStmt)
+        try prepareStatement("SELECT yo FROM yo_words WHERE word = ?1", into: &yoStmt)
+    }
+
+    /// Opens `ruaccent.sqlite` immediately and wires lazy Core ML runners for homographs and OOV words.
     public convenience init(bundleDirectory: URL, compiledDirectory: URL) throws {
         let sqliteURL = bundleDirectory.appendingPathComponent("ruaccent.sqlite")
-
-        let omographRunner = try CoreMLOmographRunner(
+        let lazyOmograph = LazyOmographRunner(
             bundleDirectory: bundleDirectory,
             compiledDirectory: compiledDirectory
         )
-        let accentRunner = try CoreMLCharAccentRunner(
+        let lazyAccent = LazyCharAccentRunner(
             bundleDirectory: bundleDirectory,
             compiledDirectory: compiledDirectory
         )
@@ -70,12 +97,24 @@ public final class RussianAccentor: @unchecked Sendable {
         try self.init(
             sqliteURL: sqliteURL,
             omographResolver: { sentence, variants in
-                omographRunner.choose(sentence: sentence, variants: variants)
+                lazyOmograph.choose(sentence: sentence, variants: variants)
             },
             oovAccentor: { word in
-                accentRunner.putAccent(word: word)
+                lazyAccent.putAccent(word: word)
+            },
+            warmAction: {
+                try lazyOmograph.warm()
+                try lazyAccent.warm()
             }
         )
+    }
+
+    /// Eagerly compiles/loads the lazy neural accentor models and runs a tiny dummy prediction
+    /// on each so macOS's OS ANE cache is populated once (used by `WimmTera --warm`).
+    public func warmModels() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try warmAction?()
     }
 
     deinit {
@@ -428,24 +467,129 @@ public final class OmographTokenizer: @unchecked Sendable {
     }
 }
 
-// MARK: - Core ML Model Runners for Homographs & OOV Accents
+// MARK: - Lazy Core ML Model Runners for Homographs & OOV Accents
+
+private final class LazyOmographRunner: @unchecked Sendable {
+    private let bundleDirectory: URL
+    private let compiledDirectory: URL
+    private var runner: CoreMLOmographRunner?
+    private var loadFailed = false
+
+    init(bundleDirectory: URL, compiledDirectory: URL) {
+        self.bundleDirectory = bundleDirectory
+        self.compiledDirectory = compiledDirectory
+    }
+
+    func warm() throws {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let loaded = try ensureRunner()
+        let t1 = CFAbsoluteTimeGetCurrent()
+        _ = loaded.choose(sentence: "Я <w>дома</w> .", variants: ["д+ома", "дом+а"])
+        let t2 = CFAbsoluteTimeGetCurrent()
+        fputs(String(format: "[WimmTera]   nn_omograph: load=%.2fs (model=%.2fs, tok=%.2fs) predict=%.2fs\n",
+                     t1 - t0, loaded.modelLoadSeconds, loaded.tokenizerLoadSeconds, t2 - t1), stderr)
+    }
+
+    func choose(sentence: String, variants: [String]) -> String {
+        guard !variants.isEmpty else { return "" }
+        if runner == nil && !loadFailed {
+            do {
+                runner = try CoreMLOmographRunner(
+                    bundleDirectory: bundleDirectory,
+                    compiledDirectory: compiledDirectory
+                )
+            } catch {
+                loadFailed = true
+            }
+        }
+        return runner?.choose(sentence: sentence, variants: variants) ?? variants[0]
+    }
+
+    private func ensureRunner() throws -> CoreMLOmographRunner {
+        if let runner { return runner }
+        let loaded = try CoreMLOmographRunner(
+            bundleDirectory: bundleDirectory,
+            compiledDirectory: compiledDirectory
+        )
+        self.runner = loaded
+        self.loadFailed = false
+        return loaded
+    }
+}
+
+private final class LazyCharAccentRunner: @unchecked Sendable {
+    private let bundleDirectory: URL
+    private let compiledDirectory: URL
+    private var runner: CoreMLCharAccentRunner?
+    private var loadFailed = false
+
+    init(bundleDirectory: URL, compiledDirectory: URL) {
+        self.bundleDirectory = bundleDirectory
+        self.compiledDirectory = compiledDirectory
+    }
+
+    func warm() throws {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let loaded = try ensureRunner()
+        let t1 = CFAbsoluteTimeGetCurrent()
+        _ = loaded.putAccent(word: "вайбкодинг")
+        let t2 = CFAbsoluteTimeGetCurrent()
+        fputs(String(format: "[WimmTera]   nn_accent:   load=%.2fs predict=%.2fs\n", t1 - t0, t2 - t1), stderr)
+    }
+
+    func putAccent(word: String) -> String {
+        if runner == nil && !loadFailed {
+            do {
+                runner = try CoreMLCharAccentRunner(
+                    bundleDirectory: bundleDirectory,
+                    compiledDirectory: compiledDirectory
+                )
+            } catch {
+                loadFailed = true
+            }
+        }
+        return runner?.putAccent(word: word) ?? word
+    }
+
+    private func ensureRunner() throws -> CoreMLCharAccentRunner {
+        if let runner { return runner }
+        let loaded = try CoreMLCharAccentRunner(
+            bundleDirectory: bundleDirectory,
+            compiledDirectory: compiledDirectory
+        )
+        self.runner = loaded
+        self.loadFailed = false
+        return loaded
+    }
+}
 
 final class CoreMLOmographRunner: @unchecked Sendable {
     private static let seqLen = 128
     private let model: MLModel
     private let tokenizer: OmographTokenizer
+    let modelLoadSeconds: Double
+    let tokenizerLoadSeconds: Double
 
     init(bundleDirectory: URL, compiledDirectory: URL) throws {
+        let t0 = CFAbsoluteTimeGetCurrent()
         let modelURL = bundleDirectory.appendingPathComponent("nn_omograph_int8.mlpackage")
+        // `.cpuOnly` keeps RAM at ~22 MB (vs ~3.1 GB on `.all`/GPU and ~283 MB on ANE),
+        // avoids the 4.4–6.4 s MPSGraph Metal compile and ~10 s cold ANE compile,
+        // and runs in ~10 ms per homograph.
         self.model = try TeraCoreMLSupport.loadModel(
             packageURL: modelURL,
-            compiledCacheDirectory: compiledDirectory
+            compiledCacheDirectory: compiledDirectory,
+            computeUnits: .cpuOnly
         )
+        let t1 = CFAbsoluteTimeGetCurrent()
         self.tokenizer = try OmographTokenizer(
             vocabURL: bundleDirectory.appendingPathComponent("nn_omograph_vocab.json"),
             mergesURL: bundleDirectory.appendingPathComponent("nn_omograph_merges.txt"),
             addedTokensURL: bundleDirectory.appendingPathComponent("nn_omograph_added.json")
         )
+        let t2 = CFAbsoluteTimeGetCurrent()
+        self.modelLoadSeconds = t1 - t0
+        self.tokenizerLoadSeconds = t2 - t1
     }
 
     func choose(sentence: String, variants: [String]) -> String {
@@ -491,9 +635,11 @@ final class CoreMLCharAccentRunner: @unchecked Sendable {
 
     init(bundleDirectory: URL, compiledDirectory: URL) throws {
         let modelURL = bundleDirectory.appendingPathComponent("nn_accent.mlpackage")
+        // nn_accent is a tiny 2.1 MB FP32 model (seqLen=48); CPU avoids pointless FP32 ANE compile.
         self.model = try TeraCoreMLSupport.loadModel(
             packageURL: modelURL,
-            compiledCacheDirectory: compiledDirectory
+            compiledCacheDirectory: compiledDirectory,
+            computeUnits: .cpuOnly
         )
         let vocabText = try String(contentsOf: bundleDirectory.appendingPathComponent("nn_accent_vocab.txt"), encoding: .utf8)
         var v: [String: Int32] = [:]

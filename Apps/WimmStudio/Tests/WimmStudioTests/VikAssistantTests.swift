@@ -1191,6 +1191,132 @@ final class VikAssistantTests: XCTestCase {
         vik.previewVoice("В наушниках")
         XCTAssertEqual(voice.lines, ["Тест", "В наушниках"])
     }
+
+    // MARK: Work together
+
+    func testWorkSessionStartsAndEndsThroughTheModelActionsOfASpokenExchange() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.send("Эй Алёна сажусь за налоги побудь со мной")
+        await waitUntil { h.calls.count == 1 }
+        let start = try XCTUnwrap(h.tool("start_work_session"))
+        let missing = try await start.call("{}")
+        XCTAssertTrue(missing.hasPrefix("error:"))
+        XCTAssertNil(h.assistant.workSession)
+        let started = try await start.call(#"{"task":"налоги"}"#)
+        XCTAssertTrue(started.hasPrefix("started:"))
+        XCTAssertEqual(h.assistant.workSession?.task, "налоги")
+        h.reply?.yield("Я рядом."); h.reply?.finish()
+        await waitUntil { h.assistant.savedReply != nil }
+        h.voice.onIdle?()
+        await waitUntil { h.assistant.phase == .idle }
+        XCTAssertTrue(h.assistant.status.hasPrefix("Вместе: налоги"))
+
+        h.capture.userStart()
+        h.send("Эй Алёна готово")
+        await waitUntil { h.calls.count == 2 }
+        let finish = try XCTUnwrap(h.tool("finish_work_session"))
+        let done = try await finish.call("{}")
+        XCTAssertTrue(done.hasPrefix("done:"))
+        XCTAssertNil(h.assistant.workSession)
+        let again = try await finish.call("{}")
+        XCTAssertTrue(again.hasPrefix("error:"))
+    }
+
+    func testCheckInComesAfterFiveQuietMinutesMayStaySilentAndEndsAForgottenSession() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        var notices: [String] = []
+        h.assistant.workClock = { now }
+        h.assistant.onNotice = { notices.append($0) }
+        h.capture.isRecording = false
+        h.assistant.startWorkSession(task: "налоги")
+        now += 299
+        h.assistant.tick()
+        XCTAssertEqual(h.calls.count, 0, "nothing calls a model before five quiet minutes")
+
+        now += 2
+        h.assistant.tick()
+        await waitUntil { h.calls.count == 1 }
+        XCTAssertEqual(h.calls[0].note, "")
+        XCTAssertFalse(h.calls[0].tools.contains("start_work_session"), "nobody asked: a check-in runs no actions")
+        h.reply?.yield("Тиши"); h.reply?.yield("на.")
+        h.reply?.finish()
+        await waitUntil { h.assistant.phase == .idle }
+        XCTAssertTrue(h.voice.lines.isEmpty, "the word for nothing-to-say is never spoken")
+        XCTAssertEqual(h.assistant.answer, "")
+        XCTAssertNil(h.assistant.savedReply)
+        h.assistant.tick()
+        XCTAssertEqual(h.calls.count, 1, "the next one waits five more minutes")
+
+        now += 301
+        h.assistant.tick()
+        await waitUntil { h.calls.count == 2 }
+        h.reply?.yield("Как идёт справка? "); h.reply?.finish()
+        await waitUntil { h.voice.lines == ["Как идёт справка?"] }
+        h.voice.onStarted?(); h.voice.onIdle?()
+        await waitUntil { h.assistant.phase == .idle }
+        let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
+        XCTAssertEqual(VikReplyLog.source(of: saved), VikWorkSession.checkInSource)
+        XCTAssertEqual(h.capture.starts, 0, "a check-in never opens the microphone")
+
+        now += 301
+        h.assistant.tick()
+        await waitUntil { h.calls.count == 3 }
+        h.reply?.finish()
+        await waitUntil { h.assistant.phase == .idle }
+        now += 301
+        h.assistant.tick()
+        XCTAssertEqual(h.calls.count, 3, "three check-ins with no speech after them: the session ends unpaid")
+        XCTAssertNil(h.assistant.workSession)
+        XCTAssertEqual(notices.count, 1)
+    }
+
+    func testSpeechResetsTheCheckInClockAndARecordingKeepsTheLineAsText() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        var notices: [String] = []
+        h.assistant.workClock = { now }
+        h.assistant.onNotice = { notices.append($0) }
+        h.assistant.startWorkSession(task: "налоги")
+        now += 200
+        h.capture.liveText = "Открыл форму"
+        h.assistant.tick()
+        now += 200
+        h.assistant.tick()
+        XCTAssertEqual(h.calls.count, 0, "he spoke 200 seconds ago")
+        now += 101
+        h.assistant.tick()
+        await waitUntil { h.calls.count == 1 }
+        h.reply?.yield("Как идёт форма?"); h.reply?.finish()
+        await waitUntil { h.assistant.phase == .idle }
+        XCTAssertTrue(h.voice.lines.isEmpty, "recording without headphones: her voice would land in the note")
+        XCTAssertEqual(notices, ["Как идёт форма?"])
+        XCTAssertEqual(h.capture.stops, 0)
+        XCTAssertTrue(h.capture.isRecording)
+
+        h.privateMode = true
+        h.assistant.tick()
+        XCTAssertNil(h.assistant.workSession, "private mode ends the session")
+    }
+
+    func testWorkSessionMessageAndSilentWord() {
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        let session = VikWorkSession(task: "налоги", startedAt: began)
+        let block = session.block(log: "10:00 [N:A] Открыл форму", now: began.addingTimeInterval(720))
+        XCTAssertTrue(block.contains("Дело: налоги") && block.contains("прошло 12 мин.") && block.contains("Открыл форму"))
+        let asked = VikAssistant.message(note: "Алёна, что дальше?", context: "outline", query: "что дальше?", session: block)
+        XCTAssertTrue(asked.contains("<work_session>") && asked.contains("<current_note>") && asked.contains("<question>"))
+        let checkIn = VikAssistant.message(note: nil, context: "outline", query: "Тишина 5 мин.", session: block, quiet: 300)
+        XCTAssertTrue(checkIn.contains("<work_session>") && checkIn.contains("<check_in>") && checkIn.contains("5 мин."))
+        XCTAssertFalse(checkIn.contains("<question>") || checkIn.contains("<typed>") || checkIn.contains("<current_note>"))
+        XCTAssertFalse(VikAssistant.message(note: nil, context: "", query: "вопрос").contains("<work_session>"))
+        for silent in ["", " \n", "ТИШИНА", "Тишина.", "«тишина»"] { XCTAssertTrue(VikWorkSession.isSilent(silent), silent) }
+        for said in ["Тишина в доме?", "Как идёт справка?"] { XCTAssertFalse(VikWorkSession.isSilent(said), said) }
+        XCTAssertTrue(VikAssistant.prompt.contains("start_work_session") && VikAssistant.prompt.contains(VikWorkSession.silentReply))
+    }
 }
 
 @MainActor

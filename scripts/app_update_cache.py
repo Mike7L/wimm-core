@@ -71,6 +71,18 @@ def input_digest(root, binary, cli, kind='wimm'):
         metadata['fluidaudio_pin'] = fluidaudio_pin_digest(root)
         metadata['files'] = digest_paths(paths)
         return hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()
+    if kind == 'tera':
+        paths = {str(p): p for p in (
+            root / 'Packages/WimmCore/Sources/WimmTeraRuntime',
+            root / 'Sources/WimmTera',
+            root / 'scripts/make_tera.sh',
+            root / 'scripts/app_update_cache.py',
+        )}
+        metadata = {key: os.environ.get(key, '') for key in (
+            'CODESIGN_ID', 'ALLOW_ADHOC', 'WIMM_BUILD_SIGNING_IDENTITIES',
+        )}
+        metadata['files'] = digest_paths(paths)
+        return hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()
     if kind == 'studio':
         paths = {str(p): p for p in (
             binary, root / 'scripts/make_studio.sh', root / 'scripts/app_update_cache.py',
@@ -138,6 +150,9 @@ def app_paths(root, kind='wimm', app=None):
         if bundle.exists():
             paths['FluidAudio_FluidAudio.bundle'] = bundle
         return paths
+    if kind == 'tera':
+        target = app or (Path.home() / '.local/share/wimm/WimmTera')
+        return {'WimmTera': target}
     if kind == 'studio':
         return {'Wimm Studio.app': app or root / 'Wimm Studio.app'}
     return {name: root / name for name in ('Wimm.app', 'WimmCLI.app')}
@@ -153,10 +168,10 @@ def main():
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--cli', type=Path)
-    parser.add_argument('--kind', choices=('wimm', 'studio', 'parakeet'), default='wimm')
+    parser.add_argument('--kind', choices=('wimm', 'studio', 'parakeet', 'tera'), default='wimm')
     parser.add_argument('--app', type=Path, help='installed bundle or helper path')
     args = parser.parse_args()
-    if args.kind != 'parakeet' and args.binary is None:
+    if args.kind not in ('parakeet', 'tera') and args.binary is None:
         parser.error('--binary is required')
     if args.kind == 'wimm' and args.cli is None:
         parser.error('--cli is required for Wimm')
@@ -168,16 +183,17 @@ def main():
             if json.loads(receipt.read_text()) != current:
                 return 1
         # A receipt never substitutes for checking the installed signatures.
-        verify_targets = (
-            [app_paths(args.root, args.kind, args.app)['WimmParakeet']]
-            if args.kind == 'parakeet'
-            else list(app_paths(args.root, args.kind, args.app).values())
-        )
+        if args.kind == 'parakeet':
+            verify_targets = [app_paths(args.root, args.kind, args.app)['WimmParakeet']]
+        elif args.kind == 'tera':
+            verify_targets = [app_paths(args.root, args.kind, args.app)['WimmTera']]
+        else:
+            verify_targets = list(app_paths(args.root, args.kind, args.app).values())
         for path in verify_targets:
             if not path.exists():
                 return 1
             cmd = (['codesign', '--verify', '--strict', str(path)]
-                   if args.kind == 'parakeet'
+                   if args.kind in ('parakeet', 'tera')
                    else ['codesign', '--verify', '--deep', '--strict', str(path)])
             result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if result.returncode:

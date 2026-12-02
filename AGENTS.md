@@ -75,8 +75,8 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   `offer_secretary_pass` only shows that same banner (the pass still needs the
   button or a spoken yes), `open_code_draft` opens the same never-submitted
   draft (one per exchange), `finish_recording` leaves the microphone off. No
-  other action tool, no file edits, no command execution; a typed question
-  gets none of them.
+  other action tool (but the two of «работаем вместе» below), no file edits,
+  no command execution; a typed question gets none of them.
   Web search (same decision): her Gemini request also declares Google Search
   grounding (`GeminiChatStream.WebSearch`, one request, no second model call;
   billed per query). Only the model's own wording of a general question may
@@ -120,6 +120,20 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   pause (`VikAssistant.userIsQuiet`: mic off, or headphones with ≥ 5 s quiet;
   never while recording without headphones). An emergency exception needs a
   new decision.
+- Alyona «работаем вместе» (user's decision 2026-12-02, trial; `VikWorkSession`):
+  the user names one task and dictates ordinary notes while doing it; those
+  notes are the task's log. No note is sent to a model by itself: she reads the
+  log when addressed by name. Exceptions this mode makes, and only inside a
+  session: two more action tools (`start_work_session`, `finish_work_session`,
+  spoken exchange only); code attaches the session's notes and her replies in
+  it to a spoken question (`VikContextTools.sessionLog`; a typed question
+  still gets none); and after five minutes without speech code calls the model
+  once (`VikWorkPace`), which may answer the one word for "nothing to say".
+  Three such check-ins with no speech after them end the session. A check-in
+  owns no capture and follows `userIsQuiet` like a typed reply: while
+  recording without headphones it is shown, never spoken. The session lives in
+  memory only and ends in private mode. Do not send every note to the model or
+  pause capture for a check-in without a new decision.
 - Note place: sidecar `location` (`NoteLocation`), written once via
   `NoteLocation.stamp` and never replaced. A note made now gets the device
   position (`DeviceLocation`, never blocks capture, none if refused); an

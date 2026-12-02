@@ -18,6 +18,7 @@ var packageDependencies: [Package.Dependency] = [
 var infrastructureDependencies: [Target.Dependency] = [
     "WimmDomain",
     "WimmParakeetRuntime",
+    "WimmTeraRuntime",
     .product(name: "FluidAudio", package: "FluidAudio"),
 ]
 if enableWhisperKit {
@@ -35,6 +36,7 @@ let package = Package(
     products: [
         .library(name: "WimmDomain", targets: ["WimmDomain"]),
         .library(name: "WimmParakeetRuntime", targets: ["WimmParakeetRuntime"]),
+        .library(name: "WimmTeraRuntime", targets: ["WimmTeraRuntime"]),
         .library(name: "WimmInfrastructure", targets: ["WimmInfrastructure"]),
         .library(name: "WimmSecretary", targets: ["WimmSecretary"]),
     ],
@@ -57,6 +59,16 @@ let package = Package(
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             path: "Sources/WimmParakeetRuntime",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+
+        // Minimal Core ML + SQLite runtime for the standalone WimmTera helper binary.
+        // Zero third-party dependencies so Studio/CLI/FluidAudio edits never rebuild
+        // or re-sign WimmTera or invalidate its OS ANE compiled cache.
+        .target(
+            name: "WimmTeraRuntime",
+            dependencies: [],
+            path: "Sources/WimmTeraRuntime",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
 
@@ -86,7 +98,7 @@ let package = Package(
         // target names to be unique, even for test-only targets.
         .testTarget(
             name: "WimmCorePackageTests",
-            dependencies: ["WimmDomain", "WimmParakeetRuntime", "WimmInfrastructure", "WimmSecretary"],
+            dependencies: ["WimmDomain", "WimmParakeetRuntime", "WimmTeraRuntime", "WimmInfrastructure", "WimmSecretary"],
             path: "Tests/WimmCoreTests",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
