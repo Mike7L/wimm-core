@@ -452,36 +452,62 @@ public actor CloudRecordingSyncService {
         var baselines: [SyncRecordingID: Date] = [:]
         var uploads: [(syncId: SyncRecordingID, localURL: URL, updatedAt: Date)] = []
         var noteFiles = NoteFileIndex()
+        // Per pass, not per entry: each lookup reads the environment and
+        // resolves the trash folder's real path, ~10k times a pass.
+        let base = FileStore.baseDirectory()
+        let trashPrefix = Self.trashPathPrefix()
         for entry in entries where uploads.count < limit {
-            let url = FileStore.resolveRelativePath(entry.localRelativePath)
-            if Self.isInTrash(url) { continue }
-            if Self.isOwnedByAnotherRecord(url, syncId: entry.syncId) { continue }
-            // Sent up as another file of the note (its screenshot): send
-            // the file the library shows as the note this time.
-            if case .moved(let note) = Self.resolveLedgerFile(entry, at: url, note: { noteFiles.note(for: url) }) {
-                uploads.append((entry.syncId, note, Date()))
-                continue
-            }
-            guard let version = Self.localVersion(of: url) else { continue }
-            let changed: Bool
-            if let known = entry.localModifiedAt {
-                changed = Self.isNewer(version, than: known)
-            } else {
+            // No await in here: the pool drains each entry's Foundation
+            // temporaries (paths, attribute dictionaries) before the next.
+            let check: LocalEditCheck = autoreleasepool {
+                let url = Self.resolveLedgerPath(entry.localRelativePath, base: base)
+                if Self.isInTrash(url, trashPrefix: trashPrefix) { return .skip }
+                if Self.isOwnedByAnotherRecord(url, syncId: entry.syncId) { return .skip }
+                // Sent up as another file of the note (its screenshot): send
+                // the file the library shows as the note this time.
+                if case .moved(let note) = Self.resolveLedgerFile(entry, at: url, note: { noteFiles.note(for: url) }) {
+                    return .upload(note)
+                }
+                guard let version = Self.localVersion(of: url) else { return .skip }
+                if let known = entry.localModifiedAt {
+                    return Self.isNewer(version, than: known) ? .upload(url) : .skip
+                }
                 // Ledger entries from before versions were tracked. An upload's
                 // `updatedAt` is when it went up, so anything written later is a
                 // real edit. A download's is the remote stamp, which says nothing
                 // about local writes — take the current state as the baseline.
-                changed = entry.status == .uploaded
+                let changed = entry.status == .uploaded
                     && version.timeIntervalSince(entry.updatedAt) > Self.legacyEditSlack
-                if !changed { baselines[entry.syncId] = version }
+                return changed ? .upload(url) : .baseline(version)
             }
-            guard changed else { continue }
-            uploads.append((entry.syncId, url, Date()))
+            switch check {
+            case .skip:
+                continue
+            case .upload(let url):
+                uploads.append((entry.syncId, url, Date()))
+            case .baseline(let version):
+                baselines[entry.syncId] = version
+            }
         }
         try await stateStore.enqueueUploads(uploads, localVersions: baselines)
         let enqueued = uploads.count
         if enqueued > 0 { log("[CloudSync] queued \(enqueued) locally changed notes") }
         return enqueued
+    }
+
+    /// What the local-edit scan does with one ledger entry.
+    private enum LocalEditCheck {
+        case skip
+        case upload(URL)
+        /// A legacy entry without a local version: record this one as its baseline.
+        case baseline(Date)
+    }
+
+    /// `FileStore.resolveRelativePath` with the library folder looked up once
+    /// per pass; absolute paths and URLs go through the shared resolver as before.
+    static func resolveLedgerPath(_ path: String, base: URL) -> URL {
+        if path.contains("://") || path.hasPrefix("/") { return FileStore.resolveRelativePath(path) }
+        return base.appendingPathComponent(path)
     }
 
     /// The file's sidecar names a different record. Two cloud records with the
@@ -495,12 +521,14 @@ public actor CloudRecordingSyncService {
     /// An upload writes the sidecar's syncId a moment before the ledger entry.
     static let legacyEditSlack: TimeInterval = 5
 
-    /// Gives a sync id to notes that never got one — recorded while sync was
-    /// off (an unsigned dev build, a failed enqueue) — and queues them.
+    /// Queues notes the ledger has never seen: made while sync was off (an
+    /// unsigned dev build), by a path that queues nothing itself (the CLI's
+    /// `create_note`), or lost between the file and the ledger (a failed
+    /// enqueue, a quit). Split-off notes are left out.
     @discardableResult
     public func enqueueUntracked(limit: Int = 200) async -> Int {
         let summary = await RecordingSyncBackfillService(builder: builder, stateStore: stateStore).run(
-            options: RecordingSyncBackfillOptions(dryRun: false, limit: limit, onlyMissingSyncID: true, batchSize: limit)
+            options: RecordingSyncBackfillOptions(dryRun: false, limit: limit, onlyUntracked: true, batchSize: limit)
         )
         if summary.enqueued > 0 { log("[CloudSync] queued \(summary.enqueued) notes that were never synced") }
         return summary.enqueued
@@ -542,8 +570,12 @@ public actor CloudRecordingSyncService {
             }
             do {
                 if summary.isDeleted {
-                    try await applyTombstone(syncId: summary.syncId, updatedAt: summary.updatedAt)
-                    didApplyRemoteChanges = true
+                    // A tombstone for a record this device never held changes
+                    // nothing here; counting it made Studio reload the whole
+                    // library every few minutes (2026-12-03: ~370 a day).
+                    if try await applyTombstone(syncId: summary.syncId, updatedAt: summary.updatedAt) {
+                        didApplyRemoteChanges = true
+                    }
                     continue
                 }
                 if localEntry == nil {
@@ -761,21 +793,36 @@ public actor CloudRecordingSyncService {
 
     /// A file inside Trash is never sent up as a live note.
     static func isInTrash(_ url: URL) -> Bool {
+        isInTrash(url, trashPrefix: trashPathPrefix())
+    }
+
+    /// `isInTrash` with the trash folder's prefix (`trashPathPrefix()`)
+    /// computed once by the caller.
+    static func isInTrash(_ url: URL, trashPrefix: String) -> Bool {
         // Real paths on both sides: `resolvingSymlinksInPath()` drops
         // `/private` only from a path that exists, so a file already gone
         // from Trash did not match its own folder.
-        let trash = StoragePaths.listingForm(of: FileStore.trashDirectory().standardizedFileURL).path
         let path = StoragePaths.listingForm(of: url.standardizedFileURL).path
-        return path.hasPrefix(trash.hasSuffix("/") ? trash : trash + "/")
+        return path.hasPrefix(trashPrefix)
     }
 
-    private func applyTombstone(syncId: SyncRecordingID, updatedAt: Date) async throws {
-        guard let entry = await stateStore.entry(for: syncId) else { return }
+    /// The trash folder's real path with a trailing `/`.
+    static func trashPathPrefix() -> String {
+        let trash = StoragePaths.listingForm(of: FileStore.trashDirectory().standardizedFileURL).path
+        return trash.hasSuffix("/") ? trash : trash + "/"
+    }
+
+    /// Returns whether the tombstone changed anything on this device: a file
+    /// moved to Trash or the ledger entry restamped. A record the ledger
+    /// never knew changes nothing and is reported as such.
+    private func applyTombstone(syncId: SyncRecordingID, updatedAt: Date) async throws -> Bool {
+        guard let entry = await stateStore.entry(for: syncId) else { return false }
         let localURL = FileStore.resolveRelativePath(entry.localRelativePath)
         if FileManager.default.fileExists(atPath: localURL.path) {
             _ = RecordingTrashSupport.moveToTrash(file: localURL)
         }
         try await stateStore.markDownloaded(syncId, localURL: localURL, updatedAt: updatedAt)
+        return true
     }
 
     @discardableResult

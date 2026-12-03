@@ -30,20 +30,22 @@ public struct RecordingSyncBackfillOptions: Sendable {
     public var dryRun: Bool
     public var limit: Int?
     public var since: Date?
-    public var onlyMissingSyncID: Bool
+    /// Only notes the ledger has never seen. Not "notes without an id": every
+    /// note gets `recordingId` when it is made, queued or not.
+    public var onlyUntracked: Bool
     public var batchSize: Int
 
     public init(
         dryRun: Bool = true,
         limit: Int? = nil,
         since: Date? = nil,
-        onlyMissingSyncID: Bool = true,
+        onlyUntracked: Bool = true,
         batchSize: Int = 50
     ) {
         self.dryRun = dryRun
         self.limit = limit
         self.since = since
-        self.onlyMissingSyncID = onlyMissingSyncID
+        self.onlyUntracked = onlyUntracked
         self.batchSize = batchSize
     }
 }
@@ -54,15 +56,18 @@ public struct RecordingSyncBackfillSummary: Sendable, Hashable {
     public var enqueued: Int
     public var skipped: Int
     public var failed: Int
+    /// Untracked split-off notes, left local (see `run`).
+    public var splitOffLeft: Int
     public var totalBytes: UInt64
     public var failures: [String]
 
-    public init(scanned: Int = 0, eligible: Int = 0, enqueued: Int = 0, skipped: Int = 0, failed: Int = 0, totalBytes: UInt64 = 0, failures: [String] = []) {
+    public init(scanned: Int = 0, eligible: Int = 0, enqueued: Int = 0, skipped: Int = 0, failed: Int = 0, splitOffLeft: Int = 0, totalBytes: UInt64 = 0, failures: [String] = []) {
         self.scanned = scanned
         self.eligible = eligible
         self.enqueued = enqueued
         self.skipped = skipped
         self.failed = failed
+        self.splitOffLeft = splitOffLeft
         self.totalBytes = totalBytes
         self.failures = failures
     }
@@ -87,23 +92,30 @@ public actor RecordingSyncBackfillService {
         var processed = 0
         var prepared: [URL] = []
         let maxCount = min(options.limit ?? Int.max, options.batchSize)
+        let tracked = options.onlyUntracked ? Set(await stateStore.snapshot().entries.keys) : []
 
         for url in candidates {
             guard processed < maxCount else { break }
-            // Skip already-synced files before collecting bundle contents.
-            if options.onlyMissingSyncID && RecordingSyncMetadata.readSyncID(for: url) != nil {
-                summary.skipped += 1
-                continue
+            if options.onlyUntracked {
+                // Skip what the ledger holds (queued, sent or received) before
+                // collecting bundle contents.
+                if let id = RecordingSyncMetadata.readSyncID(for: url), tracked.contains(id.rawValue) {
+                    summary.skipped += 1
+                    continue
+                }
+                // Split-off notes stay local, as they always were: both devices
+                // hold thousands under the same ids, and whether they go up is
+                // the user's decision, not this scan's.
+                if RecordingSyncMetadata.isSplitOff(for: url) {
+                    summary.splitOffLeft += 1
+                    continue
+                }
             }
             if options.dryRun {
                 let candidate = autoreleasepool { builder.inspect(for: url, directorySnapshot: snapshot) }
                 if let error = candidate.error {
                     summary.failed += 1
                     summary.failures.append("\(url.lastPathComponent): \(error)")
-                    continue
-                }
-                if options.onlyMissingSyncID && candidate.hasSyncId {
-                    summary.skipped += 1
                     continue
                 }
                 summary.eligible += 1

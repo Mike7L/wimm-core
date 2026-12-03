@@ -35,6 +35,11 @@ public enum NoteBuilder {
         }
         let docMeta = built.dictionary
         let noteCard = built.noteCard
+        // The stock repositories read the same sidecar file with the same parser
+        // as `metadataForBuild` just did, so a second read can only repeat what
+        // `docMeta` already says. Another repository (or a sidecar handed in
+        // by the caller) may differ from the disk, so it is still asked.
+        let docMetaIsTheDiskSidecar = prefetchedSidecar == nil && metaRepo is MetadataRepository
         let transcriptionDict = docMeta["transcription"] as? [String: Any]
         let speechStatus = (transcriptionDict?["speechStatus"] as? String)
             .flatMap(TranscriptionSpeechStatus.init(rawValue:))
@@ -47,6 +52,11 @@ public enum NoteBuilder {
             transcript = content.body
         } else if content.bodySource == .transcript || content.bodySource == .legacyTranscript {
             transcript = content.body
+        } else if docMetaIsTheDiskSidecar, transcriptRepo is TranscriptRepository {
+            // `TranscriptRepository.transcriptText` resolves the same sidecar
+            // with the same `NoteContent` rules; for a non-text note whose body
+            // is neither transcript form it returns nil.
+            transcript = nil
         } else {
             transcript = await transcriptRepo.transcriptText(for: file)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,6 +68,11 @@ public enum NoteBuilder {
         if let transcriptionDict {
             info = MetadataRepository.transcriptionInfo(from: transcriptionDict)
         } else if isTypedFile {
+            info = .init(provider: nil, model: nil, hasRaw: false)
+        } else if docMetaIsTheDiskSidecar, !hasLegacyMiniSidecar(file) {
+            // `MetadataRepository.transcriptionInfo` would read this sidecar
+            // again (no transcription dictionary, as `docMeta` shows), find no
+            // _mini sidecar and answer exactly this.
             info = .init(provider: nil, model: nil, hasRaw: false)
         } else {
             // Old notes may keep this only in the legacy _mini sidecar.
@@ -198,6 +213,13 @@ public enum NoteBuilder {
     }
 
     // MARK: - Helpers
+
+    /// Where `MetadataRepository.transcriptionInfo(for:)` looks for an old
+    /// note's transcription details when its own sidecar has none.
+    static func hasLegacyMiniSidecar(_ file: URL) -> Bool {
+        FileManager.default.fileExists(
+            atPath: FileStore.metadataURL(forRecordingURL: FileStore.miniURL(forRecordingURL: file)).path)
+    }
 
     /// Produces a compact, deterministic representation of the complete sidecar.
     /// Callers that already hold the file bytes should use `searchableMetadataText(bytes:parsed:)`

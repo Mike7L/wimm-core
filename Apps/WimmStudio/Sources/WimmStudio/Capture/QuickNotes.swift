@@ -44,7 +44,11 @@ enum QuickNotes {
             process.waitUntilExit()
             return process.terminationStatus
         }.value
-        guard status == 0, saveScreenshot(from: temporary, to: url) else {
+        // Decoding and HEIC encoding a full-display shot is heavy: off the main actor.
+        let saved = await Task.detached(priority: .userInitiated) {
+            status == 0 && QuickNotes.saveScreenshot(from: temporary, to: url)
+        }.value
+        guard saved else {
             // Drop the sidecar `newNoteURL` just wrote, or it lingers as an orphan.
             try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: url))
             try? FileManager.default.removeItem(at: url)
@@ -56,16 +60,21 @@ enum QuickNotes {
     }
 
     /// Match Wimm's screenshot storage: HEIC at 0.8, preserving pixel dimensions.
-    static func saveScreenshot(from source: URL, to destination: URL) -> Bool {
-        guard let input = CGImageSourceCreateWithURL(source as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(input, 0, nil),
-              let output = CGImageDestinationCreateWithURL(
-                destination as CFURL, UTType.heic.identifier as CFString, 1, nil
-              ) else { return false }
-        CGImageDestinationAddImage(output, image, [
-            kCGImageDestinationLossyCompressionQuality: 0.8,
-        ] as CFDictionary)
-        return CGImageDestinationFinalize(output)
+    /// The decoded pixels are not cached by ImageIO and go with the pool, not
+    /// at some later turn of a run loop.
+    nonisolated static func saveScreenshot(from source: URL, to destination: URL) -> Bool {
+        autoreleasepool { () -> Bool in
+            let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
+            guard let input = CGImageSourceCreateWithURL(source as CFURL, noCache),
+                  let image = CGImageSourceCreateImageAtIndex(input, 0, noCache),
+                  let output = CGImageDestinationCreateWithURL(
+                    destination as CFURL, UTType.heic.identifier as CFString, 1, nil
+                  ) else { return false }
+            CGImageDestinationAddImage(output, image, [
+                kCGImageDestinationLossyCompressionQuality: 0.8,
+            ] as CFDictionary)
+            return CGImageDestinationFinalize(output)
+        }
     }
 
     /// Saves the clipboard as notes: copied files of a supported type, else an
@@ -90,8 +99,7 @@ enum QuickNotes {
                 MediaLocation.stampFromFile(for: url)
                 return url
             }
-        } else if let image = NSImage(pasteboard: board), let tiff = image.tiffRepresentation,
-           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+        } else if let png = clipboardImagePNG(board) {
             let url = try newNoteURL(extension: "png")
             try png.write(to: url, options: .atomic)
             FileStore.upsertMetadata(for: url, updates: ["title": "Pasted image", "origin": ["source": "studio-clipboard"]])
@@ -108,6 +116,16 @@ enum QuickNotes {
             urls = [url]
         }
         return urls
+    }
+
+    /// The clipboard picture as PNG, as before: NSImage → TIFF → bitmap → PNG.
+    /// The image and its TIFF copy (both full size) are released before the
+    /// note is written instead of when the main run loop drains its pool.
+    private static func clipboardImagePNG(_ board: NSPasteboard) -> Data? {
+        autoreleasepool { () -> Data? in
+            guard let image = NSImage(pasteboard: board), let tiff = image.tiffRepresentation else { return nil }
+            return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        }
     }
 
     /// A typed text note.

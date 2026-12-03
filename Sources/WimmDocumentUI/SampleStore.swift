@@ -40,6 +40,15 @@ public final class SampleStore: @unchecked Sendable {
         return Array(samples[(drained - base)...])
     }
 
+    /// Marks everything recorded so far as taken by the live transcriber
+    /// without copying it: for a note whose transcriber could not start, so
+    /// the store keeps only what an open voice anchor still needs.
+    public func discardForLive() {
+        lock.lock(); defer { lock.unlock() }
+        drained = base + samples.count
+        trimLocked()
+    }
+
     /// Samples in `[from, to)` (absolute), clipped to what is still held.
     public func slice(from: Int, to: Int) -> [Float] {
         lock.lock(); defer { lock.unlock() }

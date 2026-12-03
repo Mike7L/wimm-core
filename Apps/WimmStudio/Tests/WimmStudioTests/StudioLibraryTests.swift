@@ -181,4 +181,207 @@ final class StudioLibraryTests: XCTestCase {
         XCTAssertEqual(afterCitedUpdate.byMetadataName["Wimm_2026-11-01_10-00-00_CITED.meta.json"]?.studioTitle,
                        "Updated cited text")
     }
+
+    // MARK: - HUD-only projection (light Studio)
+
+    /// A flat fixture folder listed by its own `FileRepository`: named notes on
+    /// fixed days of June 2026 (local time), one canceled, one dated by its
+    /// creation time only. Invented texts.
+    private struct HUDFixture {
+        let directory: URL
+        let plain: URL
+        let canceled: URL
+
+        static let reference: Date = {
+            var parts = DateComponents(); parts.year = 2026; parts.month = 6; parts.day = 15; parts.hour = 12
+            return Calendar.current.date(from: parts)!
+        }()
+
+        init() throws {
+            let created = FileManager.default.temporaryDirectory
+                .appendingPathComponent("StudioHUDOnly_\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: created, withIntermediateDirectories: true)
+            // The listing names files by their real path (`/private/var`).
+            directory = StoragePaths.listingForm(of: created)
+            var stamps = (5...12).map { String(format: "2026-06-%02d_10-00-00", $0) }
+            stamps += ["2026-06-15_09-00-00", "2026-06-15_10-00-00", "2026-06-15_11-00-00", "2026-06-15_11-30-00"]
+            for stamp in stamps { try Self.write("Wimm_\(stamp).txt", in: directory) }
+            canceled = directory.appendingPathComponent("Wimm_2026-06-15_11-30-00.txt")
+            FileStore.upsertMetadata(for: canceled, updates: ["isCanceled": true])
+            plain = try Self.write("plain-note.txt", in: directory)
+        }
+
+        @discardableResult
+        static func write(_ name: String, in directory: URL) throws -> URL {
+            let file = directory.appendingPathComponent(name)
+            try "Invented note \(name)".write(to: file, atomically: true, encoding: .utf8)
+            return file
+        }
+
+        func file(_ stamp: String) -> URL { directory.appendingPathComponent("Wimm_\(stamp).txt") }
+
+        func store(_ projection: StudioLibraryStore.Projection, limit: Int,
+                   today: @escaping @Sendable () -> Date? = { nil }) -> StudioLibraryStore {
+            StudioLibraryStore(limit: limit, projection: projection,
+                               repository: FileRepository(directory: directory), today: today)
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    private func assertSameHUD(_ hud: StudioLibraryStore.Snapshot, _ full: StudioLibraryStore.Snapshot,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(hud.recent.map(\.fileURL), full.recent.map(\.fileURL), file: file, line: line)
+        XCTAssertEqual(hud.recent.map(\.text), full.recent.map(\.text), file: file, line: line)
+        XCTAssertEqual(hud.recent.map(\.absoluteDate), full.recent.map(\.absoluteDate), file: file, line: line)
+        XCTAssertEqual(hud.hasOlder, full.hasOlder, file: file, line: line)
+        // No whole-library projection in the light Studio.
+        XCTAssertTrue(hud.entries.isEmpty, file: file, line: line)
+        XCTAssertFalse(hud.entriesChanged, file: file, line: line)
+        XCTAssertTrue(hud.notesByURLPath.isEmpty, file: file, line: line)
+        XCTAssertTrue(hud.notesByMetadataName.isEmpty, file: file, line: line)
+    }
+
+    func testHUDOnlyMatchesFullProjectionAndSkipsCanceledNotes() async throws {
+        let fixture = try HUDFixture()
+        defer { fixture.remove() }
+        let full = fixture.store(.full, limit: 3)
+        let hud = fixture.store(.hudOnly, limit: 3)
+        let fullFirst = await full.update()
+        let hudFirst = await hud.update()
+        assertSameHUD(hudFirst, fullFirst)
+        XCTAssertEqual(hudFirst.recent.map(\.fileURL),
+                       [fixture.file("2026-06-15_10-00-00"), fixture.file("2026-06-15_11-00-00"), fixture.plain])
+        XCTAssertFalse(hudFirst.recent.contains { $0.fileURL == fixture.canceled })
+        XCTAssertTrue(hudFirst.hasOlder)
+        // The three shown, the canceled one walked past, one probe behind them.
+        XCTAssertEqual(hudFirst.decoded, 5)
+        XCTAssertEqual(fullFirst.decoded, 13)
+
+        let again = await hud.update()
+        XCTAssertEqual(again.decoded, 0)
+        XCTAssertEqual(again.revision, hudFirst.revision)
+        XCTAssertEqual(again.recent.map(\.fileURL), hudFirst.recent.map(\.fileURL))
+    }
+
+    func testHUDOnlyKeepsEveryNoteOfToday() async throws {
+        let fixture = try HUDFixture()
+        defer { fixture.remove() }
+        let today: @Sendable () -> Date? = { HUDFixture.reference }
+        let fullSnapshot = await fixture.store(.full, limit: 1, today: today).update()
+        let hudSnapshot = await fixture.store(.hudOnly, limit: 1, today: today).update()
+        assertSameHUD(hudSnapshot, fullSnapshot)
+        // Three named notes of the day (the canceled one left out) and the newer plain one.
+        XCTAssertEqual(hudSnapshot.recent.count, 4)
+    }
+
+    func testHUDOnlyShowsOlderPagesBuildingOnlyTheNewNotes() async throws {
+        let fixture = try HUDFixture()
+        defer { fixture.remove() }
+        let full = fixture.store(.full, limit: 3)
+        let hud = fixture.store(.hudOnly, limit: 3)
+        _ = await full.update()
+        _ = await hud.update()
+        let fullGrown = await full.update(changedFiles: [], limit: 6)
+        let hudGrown = await hud.update(changedFiles: [], limit: 6)
+        assertSameHUD(hudGrown, fullGrown)
+        XCTAssertEqual(hudGrown.recent.count, 6)
+        // 06-15 09:00 was the probe; 06-12 and 06-11 are new, 06-10 the new probe.
+        XCTAssertEqual(hudGrown.decoded, 3)
+        let fullAll = await full.update(changedFiles: [], limit: 20)
+        let hudAll = await hud.update(changedFiles: [], limit: 20)
+        assertSameHUD(hudAll, fullAll)
+        XCTAssertEqual(hudAll.recent.count, 12)
+        XCTAssertFalse(hudAll.hasOlder)
+        let fullBack = await full.update(changedFiles: [], limit: 3)
+        let hudBack = await hud.update(changedFiles: [], limit: 3)
+        assertSameHUD(hudBack, fullBack)
+        XCTAssertEqual(hudBack.decoded, 0)
+    }
+
+    func testHUDOnlyTargetedReloadAddsAndRemovesFiles() async throws {
+        let fixture = try HUDFixture()
+        defer { fixture.remove() }
+        let full = fixture.store(.full, limit: 3)
+        let hud = fixture.store(.hudOnly, limit: 3)
+        _ = await full.update()
+        _ = await hud.update()
+
+        let added = try HUDFixture.write("Wimm_2026-06-16_08-00-00.txt", in: fixture.directory)
+        let fullAdded = await full.update(changedFiles: [added])
+        let hudAdded = await hud.update(changedFiles: [added])
+        assertSameHUD(hudAdded, fullAdded)
+        XCTAssertEqual(hudAdded.recent.map(\.fileURL),
+                       [fixture.file("2026-06-15_11-00-00"), added, fixture.plain])
+        // Only the new note is built; the one it pushed out is the probe now.
+        XCTAssertEqual(hudAdded.decoded, 1)
+
+        try FileManager.default.removeItem(at: fixture.plain)
+        let fullDeleted = await full.update(changedFiles: [fixture.plain])
+        let hudDeleted = await hud.update(changedFiles: [fixture.plain])
+        assertSameHUD(hudDeleted, fullDeleted)
+        XCTAssertFalse(hudDeleted.recent.contains { $0.fileURL == fixture.plain })
+        XCTAssertGreaterThan(hudDeleted.revision, hudAdded.revision)
+
+        try "Invented edited text".write(to: added, atomically: true, encoding: .utf8)
+        let fullEdited = await full.update(changedFiles: [added])
+        // A caller may name the file through the `/var` symlink; it is the same note.
+        let viaSymlink = URL(fileURLWithPath: added.path.replacingOccurrences(of: "/private/var/", with: "/var/"))
+        let hudEdited = await hud.update(changedFiles: [viaSymlink])
+        assertSameHUD(hudEdited, fullEdited)
+        XCTAssertEqual(hudEdited.recent.last?.text, "Invented edited text")
+        XCTAssertEqual(hudEdited.decoded, 1)
+    }
+
+    @MainActor func testHUDOnlyRecentNotesReportsOlderNotesWithoutIndexes() async throws {
+        let created = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudioHUDOlder_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: created, withIntermediateDirectories: true)
+        let directory = StoragePaths.listingForm(of: created)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let canceled = try HUDFixture.write("Wimm_2026-06-02_10-00-00.txt", in: directory)
+        FileStore.upsertMetadata(for: canceled, updates: ["isCanceled": true])
+        try HUDFixture.write("Wimm_2026-06-03_10-00-00.txt", in: directory)
+        try HUDFixture.write("Wimm_2026-06-04_10-00-00.txt", in: directory)
+        let store = StudioLibraryStore(limit: 2, projection: .hudOnly,
+                                       repository: FileRepository(directory: directory), today: { nil })
+        let recent = RecentNotes(limit: 2, store: store)
+        recent.reload()
+        await recent.waitUntilLoaded()
+        XCTAssertEqual(recent.notes.count, 2)
+        // Only a canceled note is older: nothing to scroll back to.
+        XCTAssertFalse(recent.hasOlderHUDNotes)
+        XCTAssertTrue(recent.allNotes.isEmpty)
+        XCTAssertTrue(recent.notesByURLPath.isEmpty)
+        XCTAssertTrue(recent.notesByMetadataName.isEmpty)
+
+        let older = try HUDFixture.write("Wimm_2026-06-01_10-00-00.txt", in: directory)
+        recent.reload(changedFiles: [older])
+        await recent.waitUntilLoaded()
+        XCTAssertTrue(recent.hasOlderHUDNotes)
+        recent.showOlderInHUD()
+        await recent.waitUntilLoaded()
+        XCTAssertEqual(recent.notes.map(\.fileURL).first, older)
+        XCTAssertFalse(recent.hasOlderHUDNotes)
+        XCTAssertTrue(recent.allNotes.isEmpty)
+    }
+
+    func testHUDOnlyNoteDateIsNoteBuildersDate() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudioHUDDate_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let named = try HUDFixture.write("Wimm_2026-06-03_10-11-12.txt", in: directory)
+        let plain = try HUDFixture.write("plain.txt", in: directory)
+        for file in [named, plain] {
+            let note = await NoteBuilder.build(file: file, index: 0, metaRepo: MetadataRepository(),
+                                               transcriptRepo: TranscriptRepository(), includeSearchMetadata: false)
+            let date = try XCTUnwrap(StudioLibraryStore.noteDate(of: file, checkExists: true))
+            XCTAssertEqual(date.timeIntervalSinceReferenceDate, note.absoluteDate.timeIntervalSinceReferenceDate,
+                           accuracy: 0.000_001)
+        }
+        XCTAssertEqual(StudioLibraryStore.noteDate(of: named, checkExists: false),
+                       FileStore.recordingDateFromFileName(named))
+        XCTAssertNil(StudioLibraryStore.noteDate(of: directory.appendingPathComponent("gone.txt"), checkExists: true))
+    }
 }

@@ -33,7 +33,8 @@ private actor FakeSyncService: StudioSyncService {
     var downloaded: [URL] = []
     func setDownloaded(_ files: [URL]) { downloaded = files }
     func drainFreshlyDownloaded() async -> [URL] { defer { downloaded = [] }; return downloaded }
-    func noteCloudStates() async -> NoteCloudStates { .empty }
+    var cloudStateReads = 0
+    func noteCloudStates() async -> NoteCloudStates { cloudStateReads += 1; return .empty }
     var awaitingNetwork = false
     func setAwaitingNetwork(_ value: Bool) { awaitingNetwork = value }
     func isAwaitingNetwork() async -> Bool { awaitingNetwork }
@@ -171,6 +172,31 @@ final class StudioCloudSyncTests: XCTestCase {
         let uploads = await service.uploads
         XCTAssertTrue(enqueued.isEmpty)
         XCTAssertEqual(uploads, 1)
+    }
+
+    /// The badges are read after every pass and upload, by default.
+    @MainActor func testCloudStatesAreTrackedByDefault() async {
+        let service = FakeSyncService()
+        let sync = StudioCloudSync(service: service, onRemoteChanges: {})
+        await sync.sync(fullScan: false)
+        await sync.flushUploads()
+        let reads = await service.cloudStateReads
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(sync.cloudStates, NoteCloudStates.empty)
+    }
+
+    /// Light mode has no note list: the ledger is never walked for badges.
+    @MainActor func testCloudStatesAreNotReadWhenNotTracked() async {
+        let service = FakeSyncService()
+        let sync = StudioCloudSync(service: service, onRemoteChanges: {}, tracksCloudStates: false)
+        await sync.refreshCloudStates()
+        await sync.sync(fullScan: true)
+        await sync.flushUploads()
+        let reads = await service.cloudStateReads
+        let syncs = await service.syncs
+        XCTAssertEqual(reads, 0)
+        XCTAssertNil(sync.cloudStates)
+        XCTAssertEqual(syncs, [true], "sync itself still runs")
     }
 
     @MainActor func testDownloadedNotesAreHandedOnOnce() async {

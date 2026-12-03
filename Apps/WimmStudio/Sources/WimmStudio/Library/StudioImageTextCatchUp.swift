@@ -21,7 +21,7 @@ final class StudioImageTextCatchUp {
 
     func recognize(_ files: [URL]) {
         let fresh = files.filter { file in
-            Self.needsText(file: file, meta: StudioTranscriptCatchUp.sidecar(of: file))
+            Self.needsText(file)
                 && !pending.contains { $0.standardizedFileURL == file.standardizedFileURL }
         }
         guard !fresh.isEmpty else { return }
@@ -37,16 +37,25 @@ final class StudioImageTextCatchUp {
             let cutoff = Date().addingTimeInterval(-Double(Self.sweepDays) * 86_400)
             let files = await FileRepository().recordings(order: .descending).filter { file in
                 guard let date = FileStore.recordingDateFromFileName(file), date >= cutoff else { return false }
-                return Self.needsText(file: file, meta: StudioTranscriptCatchUp.sidecar(of: file))
+                return Self.needsText(file)
             }
             await MainActor.run { [weak self] in self?.recognize(files) }
         }
     }
 
+    /// `needsText(file:meta:)` with the sidecar read only for an image: most
+    /// notes are audio or text, and their sidecars need not be read or parsed.
+    nonisolated static func needsText(_ file: URL) -> Bool {
+        isImage(file) && needsText(file: file, meta: StudioTranscriptCatchUp.sidecar(of: file))
+    }
+
+    nonisolated static func isImage(_ file: URL) -> Bool {
+        DocumentImporter.imageExtensions.contains(file.pathExtension.lowercased())
+    }
+
     /// An image note with no recognition result and no text of its own yet.
     nonisolated static func needsText(file: URL, meta: [String: Any]) -> Bool {
-        guard DocumentImporter.imageExtensions.contains(file.pathExtension.lowercased()),
-              meta["ocr"] == nil else { return false }
+        guard isImage(file), meta["ocr"] == nil else { return false }
         let texts = [
             meta[MetadataKey.transcription.rawValue] as? String,
             (meta[MetadataKey.transcription.rawValue] as? [String: Any])?["transcript"] as? String,
@@ -75,8 +84,7 @@ final class StudioImageTextCatchUp {
     private nonisolated static func read(_ file: URL) async -> Bool {
         let name = file.lastPathComponent
         // The note may have been read or deleted while it waited its turn.
-        guard FileManager.default.fileExists(atPath: file.path),
-              needsText(file: file, meta: StudioTranscriptCatchUp.sidecar(of: file)) else { return false }
+        guard FileManager.default.fileExists(atPath: file.path), needsText(file) else { return false }
         let startedAt = Date()
         do {
             let extraction = try await DocumentImporter(ocrEngine: .vision).extractDocumentText(for: file)

@@ -35,9 +35,9 @@ struct Sync: AsyncParsableCommand {
         @Flag(
             name: .long,
             inversion: .prefixedNo,
-            help: "Only include recordings that do not already have syncId"
+            help: "Only include recordings the sync ledger does not hold yet (split-off notes are left out)"
         )
-        var onlyMissingSyncId: Bool = true
+        var onlyUntracked: Bool = true
 
         @Option(name: .long, help: "Maximum batch size; defaults to 50")
         var batchSize: Int = 50
@@ -49,7 +49,7 @@ struct Sync: AsyncParsableCommand {
                 dryRun: dryRun,
                 limit: limit,
                 since: parsedSince,
-                onlyMissingSyncID: onlyMissingSyncId,
+                onlyUntracked: onlyUntracked,
                 batchSize: max(1, batchSize)
             ))
 
@@ -59,6 +59,7 @@ struct Sync: AsyncParsableCommand {
             print("Enqueued: \(summary.enqueued)")
             print("Skipped: \(summary.skipped)")
             print("Failed: \(summary.failed)")
+            print("Split-off notes left local: \(summary.splitOffLeft)")
             print("Total bytes: \(summary.totalBytes)")
 
             if !summary.failures.isEmpty {

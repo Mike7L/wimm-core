@@ -33,10 +33,11 @@ final class StudioTranscriptCatchUp {
     func sweep(excluding active: URL?) {
         let queue = self.queue
         Task.detached(priority: .utility) {
+            // No prefetched resource values: only names are needed here, and the
+            // folder lists every note, sidecar and derived file (tens of thousands).
             let listed = (try? FileManager.default.contentsOfDirectory(
-                at: FileStore.recordingsDirectory(), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-            let files = Self.needingRun(listed.filter { $0.standardizedFileURL != active?.standardizedFileURL },
-                                        queue: queue, minimumAge: Self.minimumAge)
+                at: FileStore.recordingsDirectory(), includingPropertiesForKeys: [], options: [.skipsHiddenFiles])) ?? []
+            let files = Self.needingRun(listed, excluding: active, queue: queue, minimumAge: Self.minimumAge)
             await MainActor.run { [weak self] in
                 self?.enqueue(files, reason: "studio: recording without a transcript at launch")
             }
@@ -59,14 +60,26 @@ final class StudioTranscriptCatchUp {
 
     /// Recordings from the last `sweepDays` days, at least `minimumAge` old,
     /// that the queue has never seen and that still need a file run.
-    nonisolated static func needingRun(_ files: [URL], queue: RetranscriptionQueue,
+    ///
+    /// Cheapest checks first: the name (an original audio file, in the date
+    /// window), then the queue — read once, not once per file — and only for
+    /// what is left the sidecar. `TranscriptRuns.needsFileRun` repeats the
+    /// audio checks, so the result is the same as checking it alone.
+    nonisolated static func needingRun(_ files: [URL], excluding active: URL? = nil,
+                                       queue: RetranscriptionQueue,
                                        minimumAge: TimeInterval, now: Date = Date()) -> [URL] {
         let cutoff = now.addingTimeInterval(-Double(sweepDays) * 86_400)
-        return files.filter { file in
-            guard let date = FileStore.recordingDateFromFileName(file),
-                  date >= cutoff, now.timeIntervalSince(date) >= minimumAge,
-                  queue.latest(forFile: file.path) == nil else { return false }
-            return TranscriptRuns.needsFileRun(file: file, sidecar: sidecar(of: file))
+        let candidates = files.filter { file in
+            guard FileStore.isAudioFile(file), !FileStore.isDerivedAudioFile(file),
+                  let date = FileStore.recordingDateFromFileName(file),
+                  date >= cutoff, now.timeIntervalSince(date) >= minimumAge else { return false }
+            return file.standardizedFileURL != active?.standardizedFileURL
+        }
+        guard !candidates.isEmpty else { return [] }
+        let seen = Set(queue.entries().map(\.file))
+        return candidates.filter { file in
+            !seen.contains(file.path)
+                && TranscriptRuns.needsFileRun(file: file, sidecar: sidecar(of: file))
         }
     }
 

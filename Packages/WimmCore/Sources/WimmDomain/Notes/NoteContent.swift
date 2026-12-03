@@ -72,10 +72,13 @@ public struct NoteContent: Sendable, Equatable {
                   !text.isEmpty else { return nil }
             return text
         }
-        let documentText = clean((sidecar["document"] as? [String: Any])?["text"])
+        // Trimmed only where it can be the body: a document's whole extracted
+        // text is not copied for a readable text note or an audio note.
+        func documentText() -> String? { clean((sidecar["document"] as? [String: Any])?["text"]) }
         if kind == .text {
             guard let typedFileText else {
-                return NoteContent(kind: kind, body: documentText, bodySource: documentText == nil ? nil : .documentText,
+                let copy = documentText()
+                return NoteContent(kind: kind, body: copy, bodySource: copy == nil ? nil : .documentText,
                                    fileUnreadable: true)
             }
             let body = clean(typedFileText)
@@ -88,8 +91,8 @@ public struct NoteContent: Sendable, Equatable {
         if let text = clean(transcription) {
             return NoteContent(kind: kind, body: text, bodySource: .legacyTranscript)
         }
-        if kind != .audio, let documentText {
-            return NoteContent(kind: kind, body: documentText, bodySource: .documentText)
+        if kind != .audio, let text = documentText() {
+            return NoteContent(kind: kind, body: text, bodySource: .documentText)
         }
         return NoteContent(kind: kind, body: nil, bodySource: nil)
     }

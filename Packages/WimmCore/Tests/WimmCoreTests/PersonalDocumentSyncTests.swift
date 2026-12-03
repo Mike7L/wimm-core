@@ -80,6 +80,46 @@ final class PersonalDocumentSyncTests: XCTestCase {
         XCTAssertEqual(info?.originDeviceId, "mac-test")
     }
 
+    /// An unchanged file (same stamp) whose text is the published one is not
+    /// read again; a changed file, or a lost published record, is.
+    func testUnchangedDocumentIsNotReadAgain() async throws {
+        let cloud = FakeCloud()
+        let url = try makeDocument("# Я\n\nПервый абзац [S1].\n")
+        let mac = publisher(cloud, source: url)
+
+        let first = try await mac.publishIfChanged()
+        XCTAssertTrue(first)
+        var reads = await mac.contentReads
+        XCTAssertEqual(reads, 1)
+
+        let second = try await mac.publishIfChanged()
+        XCTAssertFalse(second)
+        reads = await mac.contentReads
+        XCTAssertEqual(reads, 1, "same stamp, published text: no read")
+
+        // Changed in place (same inode): its stamp moves, so it is read.
+        try Data("# Я\n\nДругой абзац, длиннее [S2].\n".utf8).write(to: url)
+        let third = try await mac.publishIfChanged()
+        XCTAssertTrue(third)
+        reads = await mac.contentReads
+        XCTAssertEqual(reads, 2)
+
+        // The published record is gone: read again, ask the cloud, send nothing.
+        try FileManager.default.removeItem(at: root.appendingPathComponent("mac/published.json"))
+        let fourth = try await mac.publishIfChanged()
+        XCTAssertFalse(fourth)
+        reads = await mac.contentReads
+        XCTAssertEqual(reads, 3)
+        let publishes = await cloud.publishes
+        XCTAssertEqual(publishes, 2)
+
+        // A fresh process (new actor) always reads once.
+        let restarted = publisher(cloud, source: url)
+        _ = try await restarted.publishIfChanged()
+        let restartedReads = await restarted.contentReads
+        XCTAssertEqual(restartedReads, 1)
+    }
+
     /// A Mac with no record of its last publish (fresh install, cleared
     /// library) asks the cloud before sending the same text again.
     func testDoesNotRepublishWhatTheCloudAlreadyHolds() async throws {

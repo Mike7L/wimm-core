@@ -137,6 +137,11 @@ public actor PersonalDocumentSync {
     public nonisolated let cache: PersonalDocumentSnapshotCache
     private let deviceID: String
     private let now: @Sendable () -> Date
+    /// The publisher's last read: the file's stamp before reading and the
+    /// hash of what was read. Memory only, so a fresh process reads once.
+    private var lastRead: (stamp: SyncFileStamp, sha256: String)?
+    /// How often the publisher read the whole file (tests).
+    private(set) var contentReads = 0
 
     public init(
         transport: any PersonalDocumentSnapshotTransport,
@@ -166,12 +171,24 @@ public actor PersonalDocumentSync {
         }
     }
 
-    /// Returns whether a new copy went up. Unchanged text costs one file read.
+    /// Returns whether a new copy went up. A file whose stamp (path, inode,
+    /// size, modification time) is the one last read, and whose text is the
+    /// published one, costs a `stat` and the small published record: the
+    /// document (~800 KB, every 15 s) is not read or hashed again.
     @discardableResult
     public func publishIfChanged() async throws -> Bool {
         guard case .publisher(let source) = role, let url = source() else { return false }
+        // Stamped before reading: a write in between leaves an older stamp
+        // beside the newer hash, so the next run reads again.
+        let stamp = SyncFileStamp(url: url)
+        if let stamp, let lastRead, lastRead.stamp == stamp,
+           cache.published?.sha256 == lastRead.sha256 {
+            return false
+        }
         let data = try Self.coordinatedRead(url)
+        contentReads += 1
         let sha = PersonalDocumentSnapshotInfo.digest(data)
+        lastRead = stamp.map { (stamp: $0, sha256: sha) }
         if cache.published?.sha256 == sha { return false }
         // First run on this Mac, or the published record was lost: ask the
         // cloud before sending 400 KB it may already hold.
@@ -245,6 +262,29 @@ public actor PersonalDocumentSync {
         #else
         return nil
         #endif
+    }
+}
+
+/// A file's identity and version as `stat` reports them. Equal stamps mean
+/// the file was not replaced or written since (APFS keeps nanoseconds), so
+/// what was read under the stamp still holds.
+struct SyncFileStamp: Equatable, Sendable {
+    let path: String
+    let inode: UInt64
+    let size: Int64
+    let seconds: Int
+    let nanoseconds: Int
+
+    /// nil when the file cannot be stat'ed (gone, no access).
+    init?(url: URL) {
+        let path = url.path
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        self.path = path
+        inode = UInt64(info.st_ino)
+        size = Int64(info.st_size)
+        seconds = Int(info.st_mtimespec.tv_sec)
+        nanoseconds = Int(info.st_mtimespec.tv_nsec)
     }
 }
 

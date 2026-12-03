@@ -1225,9 +1225,24 @@ public final class CaptureSession {
                     return
                 }
                 log(String(format: "[Capture] Parakeet live transcriber unavailable after %.1fs: %@", waited, error.localizedDescription))
-                await MainActor.run {
-                    guard let self, self.live === live else { return }
+                let current = await MainActor.run { () -> Bool in
+                    guard let self, self.live === live else { return false }
                     self.errorMessage = "Parakeet: \(error.localizedDescription)"
+                    // Nothing reads this note's live text now: the note's end must not
+                    // hand the whole recording to the dead transcriber.
+                    self.live = nil
+                    return true
+                }
+                guard current else { return }
+                // Until the note ends, keep the samples bounded as the live loop would:
+                // only an open voice anchor holds any.
+                while !Task.isCancelled {
+                    store.discardForLive()
+                    await MainActor.run {
+                        guard let self else { return }
+                        if self.listeningAnchor == nil { store.release(before: store.total) }
+                    }
+                    try? await Task.sleep(for: .seconds(1))
                 }
                 return
             }

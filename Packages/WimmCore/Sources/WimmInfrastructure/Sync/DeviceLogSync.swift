@@ -82,6 +82,11 @@ public actor DeviceLogSync {
     private let keepDays: Int
     private let minInterval: TimeInterval
     private var lastRun: Date?
+    /// The collector's copies as last read: path → (stamp, hash). An unchanged
+    /// copy is not read and hashed again on every run. Memory only.
+    private var localDigests: [String: (stamp: SyncFileStamp, sha256: String)] = [:]
+    /// How often the collector read a local copy to hash it (tests).
+    private(set) var localDigestReads = 0
 
     public init(
         transport: any DeviceLogTransport,
@@ -215,7 +220,7 @@ public actor DeviceLogSync {
             let folder = collectDirectory.appendingPathComponent(Self.safeFolderName(index.deviceLabel), isDirectory: true)
             for file in index.files {
                 let target = folder.appendingPathComponent(Self.safeFolderName(file.name))
-                if let local = try? Data(contentsOf: target), Self.digest(local) == file.sha256 { continue }
+                if localDigest(of: target) == file.sha256 { continue }
                 guard let packed = try await transport.downloadFile(deviceID: id, name: file.name) else { continue }
                 let data = try Self.decompress(packed)
                 // The record may be newer than the index; keep whatever came.
@@ -226,6 +231,23 @@ public actor DeviceLogSync {
         }
         if !written.isEmpty { log("[DeviceLogSync] collected \(written.count) log file(s)") }
         return written
+    }
+
+    /// The hash of the collector's copy, nil when there is none (or it cannot
+    /// be read). Read only when its stamp differs from the last read's.
+    private func localDigest(of url: URL) -> String? {
+        guard let stamp = SyncFileStamp(url: url) else {
+            localDigests[url.path] = nil
+            return nil
+        }
+        if let known = localDigests[url.path], known.stamp == stamp { return known.sha256 }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        localDigestReads += 1
+        let sha = Self.digest(data)
+        // Stamped before reading: a write in between leaves an older stamp, so
+        // the next run reads again rather than trusting a stale hash.
+        localDigests[url.path] = (stamp: stamp, sha256: sha)
+        return sha
     }
 
     // MARK: - Helpers

@@ -244,7 +244,11 @@ private struct StudioAppCommands: Commands {
 final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     let capture = CaptureSession()
     let documentModel = DocumentModel(url: DocumentProfile.enabled ? DocumentProfile.documentURL : nil)
-    let recentNotes = RecentNotes()
+    /// A light Studio reads only the HUD slice: no whole-library projection is built.
+    /// (`mode` is declared below, so the static is read directly; a document-profile
+    /// run measures the full projection.)
+    let recentNotes = RecentNotes(projection: StudioLaunchMode.current == .light && !DocumentProfile.enabled
+                                  ? .hudOnly : .full)
     let panels = StudioWindowModel()
     private var hudPanel: ResponsiveHUDPanel?
     private let webLauncher = StudioWebLauncher()
@@ -290,7 +294,10 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     @ObservationIgnored private var hotKeyTokens: [HotKeyCenter.Token] = []
     @ObservationIgnored private var captureCommandObserver: NSObjectProtocol?
     /// Reads the web panel's angel-and-demon lines aloud (the model stays loaded here).
-    @ObservationIgnored private let externalShoulderVoice = ExternalShoulderVoice()
+    /// Lazy: its player builds an audio engine graph that a light Studio never needs.
+    @ObservationIgnored private lazy var externalShoulderVoice = ExternalShoulderVoice()
+    /// Only a started voice is stopped, so a light Studio never constructs it.
+    @ObservationIgnored private var externalShoulderVoiceStarted = false
     private(set) var isSavingQuickNote = false
     /// Created after launch, never while the scene graph is being built: the
     /// 2026-10-31 build crashed in `CKContainer(identifier:)` when this was
@@ -611,7 +618,10 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         registerHotKeys()
         if !StoragePaths.isTestProcess { registerAirPodsPress() }
         registerExternalCaptureCommandObserver()
-        if !StoragePaths.isTestProcess, !isLight { externalShoulderVoice.start() }
+        if !StoragePaths.isTestProcess, !isLight {
+            externalShoulderVoiceStarted = true
+            externalShoulderVoice.start()
+        }
         showHUD()
         // Requests left over from a quit mid-run, then recordings that never got text.
         transcriptCatchUp.drain()
@@ -624,7 +634,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private func startCloudSync() {
         let sync = StudioCloudSync(
             onRemoteChanges: { [weak self] in self?.recentNotes.reload() },
-            onDownloaded: { [weak self] files in self?.transcriptCatchUp.synced(files) })
+            onDownloaded: { [weak self] files in self?.transcriptCatchUp.synced(files) },
+            tracksCloudStates: !isLight)
         cloudSync = sync
         if sync.isAvailable {
             // A phone that runs secretary passes itself works on a copy of this Mac's
@@ -801,7 +812,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         sessionImportTask?.cancel()
         capture.finishForTermination()
         cloudSync?.stop()
-        externalShoulderVoice.stop()
+        if externalShoulderVoiceStarted { externalShoulderVoice.stop() }
         if let obs = captureCommandObserver {
             DistributedNotificationCenter.default().removeObserver(obs)
             captureCommandObserver = nil

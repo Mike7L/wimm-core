@@ -128,6 +128,34 @@ final class NoteContentTests: XCTestCase {
         XCTAssertEqual(content.bodySource, .documentText)
     }
 
+    /// `document.text` is only looked at where it can be the body; every kind
+    /// still resolves as before.
+    func testDocumentTextOnlyWhereItCanBeTheBody() {
+        let sidecar: [String: Any] = ["document": ["text": "  extracted  "]]
+        let cases: [(String, String?, String?, NoteContent.BodySource?)] = [
+            ("n.txt", "file text", "file text", .typedFile),
+            ("n.txt", nil, "extracted", .documentText),
+            ("r.m4a", nil, nil, nil),
+            ("scan.pdf", nil, "extracted", .documentText),
+            ("shot.heic", nil, "extracted", .documentText),
+            ("letter.docx", nil, "extracted", .documentText),
+        ]
+        for (name, typed, body, source) in cases {
+            let content = NoteContent.resolve(anchor: url(name), sidecar: sidecar, typedFileText: typed)
+            XCTAssertEqual(content.body, body, name)
+            XCTAssertEqual(content.bodySource, source, name)
+        }
+        let transcribed = NoteContent.resolve(
+            anchor: url("scan.pdf"),
+            sidecar: ["document": ["text": "extracted"], "transcription": ["transcript": "run"]],
+            typedFileText: nil)
+        XCTAssertEqual(transcribed.body, "run")
+        XCTAssertEqual(transcribed.bodySource, .transcript)
+        let empty = NoteContent.resolve(anchor: url("scan.pdf"), sidecar: ["document": ["text": "  "]], typedFileText: nil)
+        XCTAssertNil(empty.body)
+        XCTAssertNil(empty.bodySource)
+    }
+
     // MARK: - Readers
 
     private func build(_ file: URL) async -> Note {

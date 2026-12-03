@@ -4,7 +4,8 @@ import WimmDomain
 import WimmInfrastructure
 
 /// A bounded full-text HUD slice (`HUDNoteWindow`) and a compact, incremental
-/// timeline projection.
+/// timeline projection. A `hudOnly` store (light Studio) builds the HUD slice
+/// alone: `allNotes` and both indexes stay empty there.
 @MainActor @Observable
 final class RecentNotes {
     private(set) var notes: [Note] = []
@@ -19,19 +20,25 @@ final class RecentNotes {
     @ObservationIgnored private var pendingReconcile = false
     @ObservationIgnored private var pendingFiles: Set<URL> = []
     @ObservationIgnored private var pendingLimit = false
+    @ObservationIgnored private let isHUDOnly: Bool
+    /// `hudOnly`: the store's word that a note older than `notes` exists.
+    private var hasOlderInStore = false
     /// The HUD slice's minimum size: `baseHUDLimit`, grown by scrolling back.
     private(set) var hudLimit: Int
     let baseHUDLimit: Int
 
     /// `limit`: how many newest notes the HUD keeps in full besides today's
-    /// (`HUDNoteWindow`).
-    init(limit: Int = HUDNoteWindow.page, store: StudioLibraryStore? = nil) {
+    /// (`HUDNoteWindow`). `projection` applies when no `store` is given.
+    init(limit: Int = HUDNoteWindow.page, projection: StudioLibraryStore.Projection = .full,
+         store: StudioLibraryStore? = nil) {
         hudLimit = limit; baseHUDLimit = limit
-        self.store = store ?? StudioLibraryStore(limit: limit)
+        let store = store ?? StudioLibraryStore(limit: limit, projection: projection)
+        self.store = store
+        isHUDOnly = store.projection == .hudOnly
     }
 
     /// The library holds notes older than the HUD slice.
-    var hasOlderHUDNotes: Bool { notes.count < allNotes.count }
+    var hasOlderHUDNotes: Bool { isHUDOnly ? hasOlderInStore : notes.count < allNotes.count }
 
     /// Scrolling back in the HUD: one more page of older notes in full. A call
     /// before the last page has arrived adds nothing.
@@ -76,6 +83,7 @@ final class RecentNotes {
                     notesByMetadataName = snapshot.notesByMetadataName
                 }
                 notes = snapshot.recent
+                if isHUDOnly, hasOlderInStore != snapshot.hasOlder { hasOlderInStore = snapshot.hasOlder }
                 lastDecodedCount = snapshot.decoded
                 revision = snapshot.revision
             }

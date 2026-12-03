@@ -48,6 +48,12 @@ enum HUDNoteWindow {
 /// One serialized owner, called by RecentNotes' coalescing drain. Unchanged files
 /// retain their small projections; only the newest HUD slice retains full Notes.
 actor StudioLibraryStore {
+    /// `full`: the whole-library projection (timeline, note list, links) plus the
+    /// HUD slice. `hudOnly` (light Studio): only the HUD slice is ever built; the
+    /// library is kept as a sorted (date, file) list read without decoding, and
+    /// `entries` and both indexes stay empty.
+    enum Projection: Sendable { case full, hudOnly }
+
     struct Snapshot: Sendable {
         let entries: [StudioLibraryNote]
         let entriesChanged: Bool
@@ -56,6 +62,8 @@ actor StudioLibraryStore {
         let recent: [Note]
         let decoded: Int
         let revision: UInt64
+        /// A note older than `recent` exists (canceled notes do not count).
+        let hasOlder: Bool
     }
     private struct Stamp: Equatable, Sendable {
         let seconds: Int, nanos: Int, size: Int64, inode: UInt64
@@ -127,13 +135,19 @@ actor StudioLibraryStore {
     private var revision: UInt64 = 0
     private var limit: Int
     private let today: @Sendable () -> Date?
+    nonisolated let projection: Projection
+    /// `hudOnly`: every listed note, oldest first by `isOlder` (date, then path).
+    private var anchors: [Anchor] = []
+    /// `hudOnly`: the notes the last HUD walk resolved (its window and the probe
+    /// behind it); nil `note` = canceled.
+    private var built: [URL: Built] = [:]
 
     /// `today`: the day whose notes all stay in the HUD slice; nil for none.
-    init(limit: Int, repository: any FileRepositoryProtocol = FileRepository(),
+    init(limit: Int, projection: Projection = .full, repository: any FileRepositoryProtocol = FileRepository(),
          metadata: any MetadataRepositoryProtocol = MetadataRepository(),
          transcripts: any TranscriptRepositoryProtocol = TranscriptRepository(),
          today: @escaping @Sendable () -> Date? = { Date() }) {
-        self.limit = max(0, limit); self.repository = repository
+        self.limit = max(0, limit); self.projection = projection; self.repository = repository
         self.metadata = metadata; self.transcripts = transcripts; self.today = today
     }
 
@@ -143,6 +157,7 @@ actor StudioLibraryStore {
     func update(changedFiles: Set<URL>? = nil, limit newLimit: Int? = nil,
                 preview: (@Sendable (Snapshot) async -> Void)? = nil) async -> Snapshot {
         if let newLimit { limit = max(0, newLimit) }
+        if projection == .hudOnly { return await updateHUDOnly(changedFiles: changedFiles) }
         let firstLoad = items.isEmpty
         let previousCount = items.count
         var candidates: [URL]
@@ -212,7 +227,8 @@ actor StudioLibraryStore {
                         notesByMetadataName: StudioNoteLink.indexByMetadataName(entries),
                         recent: entries.compactMap { hud[$0.fileURL] },
                         decoded: decoded,
-                        revision: revision
+                        revision: revision,
+                        hasOlder: hud.count < entries.count
                     ))
                 }
                 enqueue()
@@ -261,7 +277,198 @@ actor StudioLibraryStore {
             notesByMetadataName: lastNotesByMetadataName,
             recent: ordered.suffix(hudCount).compactMap { hud[$0.fileURL] },
             decoded: decoded,
-            revision: revision
+            revision: revision,
+            hasOlder: hudCount < ordered.count
         )
+    }
+
+    // MARK: - HUD only
+
+    /// A listed note and its `Note.absoluteDate`, known without decoding it.
+    /// The path is kept as a string: ~14k listed `URL`s each carried a Foundation
+    /// resource cache (~750 B a note); a `URL` is made only for the notes walked.
+    private struct Anchor: Sendable {
+        let date: Date
+        let path: String
+        init(date: Date, url: URL) { self.date = date; path = url.path }
+        var url: URL { URL(fileURLWithPath: path, isDirectory: false) }
+    }
+    private struct Built: Sendable {
+        let version: Version
+        let note: Note?
+    }
+
+    /// The full projection's order: date, then path.
+    private static func isOlder(_ lhs: Anchor, _ rhs: Anchor) -> Bool {
+        lhs.date == rhs.date ? lhs.path < rhs.path : lhs.date < rhs.date
+    }
+
+    /// `NoteBuilder.build`'s `absoluteDate` (start 0): the date in the file name,
+    /// else the file's creation (birth) time, read with one `lstat` the way
+    /// `FileManager.attributesOfItem` reads it. nil: the file is gone.
+    /// `checkExists` false (a fresh listing) skips the `lstat` for a named file.
+    static func noteDate(of file: URL, checkExists: Bool) -> Date? {
+        let named = FileStore.recordingDateFromFileName(file)
+        if let named, !checkExists { return named }
+        var info = stat()
+        guard lstat(file.path, &info) == 0 else { return nil }
+        if let named { return named }
+        let birth = info.st_birthtimespec
+        return Date(timeIntervalSinceReferenceDate: TimeInterval(birth.tv_sec)
+                    - Date.timeIntervalBetween1970AndReferenceDate
+                    + TimeInterval(birth.tv_nsec) / 1_000_000_000.0)
+    }
+
+    private func insertionIndex(of anchor: Anchor) -> Int {
+        var low = 0, high = anchors.count
+        while low < high {
+            let mid = (low + high) / 2
+            if Self.isOlder(anchors[mid], anchor) { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+
+    /// Light Studio: no whole-library arrays or indexes. A reconcile re-lists the
+    /// library and dates each file from its name or `stat`; a targeted reload only
+    /// moves the changed files in the sorted list. Then only the newest
+    /// `HUDNoteWindow` notes are built (unchanged ones are kept), walking further
+    /// back past canceled notes, plus one probe for an older note.
+    private func updateHUDOnly(changedFiles rawChanged: Set<URL>?) async -> Snapshot {
+        let previousCount = anchors.count
+        // The listing names files by their real path (`/private/var`, not `/var`);
+        // a caller's URL in another form must still find its anchor.
+        let changedFiles = rawChanged.map { Set($0.map { StoragePaths.listingForm(of: $0) }) }
+        if let changedFiles {
+            for file in changedFiles {
+                let path = file.path
+                if let index = anchors.lastIndex(where: { $0.path == path }) { anchors.remove(at: index) }
+                guard let date = Self.noteDate(of: file, checkExists: true) else {
+                    built.removeValue(forKey: file)
+                    continue
+                }
+                let anchor = Anchor(date: date, url: file)
+                anchors.insert(anchor, at: insertionIndex(of: anchor))
+            }
+        } else {
+            await repository.invalidateCache()
+            let files = await repository.recordings(order: .descending, limit: nil)
+            // Its one-second cache would keep every listed URL until the next listing.
+            await repository.invalidateCache()
+            var fresh: [Anchor] = []
+            fresh.reserveCapacity(files.count)
+            for file in files {
+                guard let date = Self.noteDate(of: file, checkExists: false) else { continue }
+                fresh.append(Anchor(date: date, url: file))
+            }
+            fresh.sort(by: Self.isOlder)
+            anchors = fresh
+        }
+
+        let checkAll = changedFiles == nil
+        let changed = changedFiles ?? []
+        let start = today().map { Calendar.current.startOfDay(for: $0) }
+        func isToday(_ date: Date) -> Bool { start.map { date >= $0 } ?? false }
+        var decoded = 0
+        var kept: [URL: Built] = [:]
+        var gone: Set<URL> = []
+        var window: [Note] = []
+        // The walk reads its own copy: indexes stay valid across the builds' awaits.
+        let list = anchors
+        var cursor = list.count // list[cursor...] are resolved
+        // A batch assumes no note in it is canceled, so it never reaches past
+        // where the one-by-one walk (`HUDNoteWindow.count`) would stop.
+        while true {
+            var batch: [Anchor] = []
+            var assumed = window.count
+            var index = cursor - 1
+            while index >= 0, assumed < limit || isToday(list[index].date) {
+                batch.append(list[index]); assumed += 1; index -= 1
+            }
+            guard !batch.isEmpty else { break }
+            cursor = index + 1
+            let results = await resolve(batch, checkAll: checkAll, changed: changed, decoded: &decoded)
+            for (anchor, result) in zip(batch, results) {
+                guard let result else { gone.insert(anchor.url); continue }
+                kept[anchor.url] = result
+                if let note = result.note { window.append(note) }
+            }
+        }
+        // The probe: is there an older note (not canceled) behind the window?
+        var hasOlder = false
+        var index = cursor - 1
+        while index >= 0, !hasOlder {
+            let anchor = list[index]
+            index -= 1
+            guard let result = await resolve([anchor], checkAll: checkAll, changed: changed,
+                                              decoded: &decoded)[0] else {
+                gone.insert(anchor.url); continue
+            }
+            kept[anchor.url] = result
+            hasOlder = result.note != nil
+        }
+        if !gone.isEmpty {
+            let gonePaths = Set(gone.map(\.path))
+            anchors.removeAll { gonePaths.contains($0.path) }
+        }
+        built = kept
+        if decoded > 0 || anchors.count != previousCount { revision &+= 1 }
+        let recent = window.sorted {
+            $0.absoluteDate == $1.absoluteDate ? $0.fileURL.path < $1.fileURL.path : $0.absoluteDate < $1.absoluteDate
+        }
+        return Snapshot(entries: [], entriesChanged: false, notesByURLPath: [:], notesByMetadataName: [:],
+                        recent: recent, decoded: decoded, revision: revision, hasOlder: hasOlder)
+    }
+
+    /// One result per anchor, in order; nil: the file is gone. A kept note is
+    /// reused without a `stat` unless this is a reconcile or the file changed.
+    private func resolve(_ batch: [Anchor], checkAll: Bool, changed: Set<URL>,
+                         decoded: inout Int) async -> [Built?] {
+        var results = [Built?](repeating: nil, count: batch.count)
+        var versions = [Version?](repeating: nil, count: batch.count)
+        var pending: [Int] = []
+        for (slot, anchor) in batch.enumerated() {
+            let file = anchor.url
+            if let cached = built[file], !checkAll, !changed.contains(file) {
+                results[slot] = cached
+                continue
+            }
+            let version = Version(file)
+            guard version.primary != nil else { continue }
+            if let cached = built[file], cached.version == version {
+                results[slot] = cached
+            } else {
+                versions[slot] = version
+                pending.append(slot)
+            }
+        }
+        guard !pending.isEmpty else { return results }
+        let metaRepo = metadata
+        let transcriptRepo = transcripts
+        var count = 0
+        await withTaskGroup(of: (Int, Note).self) { group in
+            var iterator = pending.makeIterator()
+            func enqueue() {
+                guard let slot = iterator.next() else { return }
+                let file = batch[slot].url
+                group.addTask {
+                    // No directory index: listing a 40k-name folder to look up one
+                    // screenshot per note costs more than asking the disk.
+                    let note = await NoteBuilder.build(file: file, index: 0, metaRepo: metaRepo,
+                                                       transcriptRepo: transcriptRepo, directoryIndex: nil,
+                                                       includeSearchMetadata: false)
+                    return (slot, note)
+                }
+            }
+            for _ in 0..<min(16, pending.count) { enqueue() }
+            while let (slot, note) = await group.next() {
+                count += 1
+                if let version = versions[slot] {
+                    results[slot] = Built(version: version, note: note.isCanceled ? nil : note)
+                }
+                enqueue()
+            }
+        }
+        decoded += count
+        return results
     }
 }

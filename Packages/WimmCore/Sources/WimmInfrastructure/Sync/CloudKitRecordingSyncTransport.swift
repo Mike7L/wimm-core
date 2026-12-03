@@ -178,20 +178,24 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
         let lowerBound = since ?? Date.distantPast
         let predicate = NSPredicate(format: "updatedAt > %@", lowerBound as NSDate)
         let query = CKQuery(recordType: "RecordingBundle", predicate: predicate)
-        let records = try await performAllPages(
+        // A full scan lists every record (~10k): each page becomes summaries
+        // as it arrives, so the CKRecords never pile up all at once.
+        return try await performAllPages(
             query,
-            desiredKeys: ["syncId", "updatedAt", "isDeleted", "prefix"]
+            desiredKeys: ["syncId", "updatedAt", "isDeleted", "prefix"],
+            transform: Self.summary(of:)
         )
-        return records.compactMap { record in
-            guard let updatedAt = record["updatedAt"] as? Date else { return nil }
-            let rawID = record["syncId"] as? String ?? record.recordID.recordName
-            return RemoteRecordingSummary(
-                syncId: SyncRecordingID(rawValue: rawID),
-                updatedAt: updatedAt,
-                isDeleted: (record["isDeleted"] as? Int ?? 0) != 0,
-                filenamePrefix: record["prefix"] as? String ?? ""
-            )
-        }
+    }
+
+    static func summary(of record: CKRecord) -> RemoteRecordingSummary? {
+        guard let updatedAt = record["updatedAt"] as? Date else { return nil }
+        let rawID = record["syncId"] as? String ?? record.recordID.recordName
+        return RemoteRecordingSummary(
+            syncId: SyncRecordingID(rawValue: rawID),
+            updatedAt: updatedAt,
+            isDeleted: (record["isDeleted"] as? Int ?? 0) != 0,
+            filenamePrefix: record["prefix"] as? String ?? ""
+        )
     }
 
     public func fetchBundle(
@@ -265,8 +269,14 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
         }
     }
 
-    private func performAllPages(_ query: CKQuery, desiredKeys: [CKRecord.FieldKey]) async throws -> [CKRecord] {
-        var records: [CKRecord] = []
+    /// Every page of the query, each record mapped by `transform` as its page
+    /// arrives (nil drops it); only the mapped values are kept, in order.
+    private func performAllPages<Value>(
+        _ query: CKQuery,
+        desiredKeys: [CKRecord.FieldKey],
+        transform: (CKRecord) -> Value?
+    ) async throws -> [Value] {
+        var values: [Value] = []
         var page = try await database.records(
             matching: query,
             inZoneWith: nil,
@@ -274,10 +284,16 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
             resultsLimit: CKQueryOperation.maximumResults
         )
         while true {
-            for (_, result) in page.matchResults {
-                records.append(try result.get())
+            let next = page.queryCursor
+            try autoreleasepool {
+                for (_, result) in page.matchResults {
+                    let record = try result.get()
+                    if let value = transform(record) { values.append(value) }
+                }
             }
-            guard let cursor = page.queryCursor else { return records }
+            // Drop this page's records before waiting for the next one.
+            page = ([], nil)
+            guard let cursor = next else { return values }
             page = try await database.records(
                 continuingMatchFrom: cursor,
                 desiredKeys: desiredKeys,

@@ -926,6 +926,61 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertNil(RecordingSyncMetadata.readSyncID(for: recording))
     }
 
+    /// Every note gets `recordingId` when it is made, queued or not, and
+    /// `readSyncID` falls back to it: the catch-up scan must go by the ledger.
+    func testCatchUpQueuesNoteThatOnlyHasRecordingID() async throws {
+        let base = try makeEnvIsolatedBase()
+        defer { tearDownBase(base) }
+
+        // What the CLI's `create_note` leaves: a file and its id, no queue entry.
+        let note = try MarkdownNoteCapture.save(
+            title: "Saved by an agent", markdown: "Body",
+            directory: FileStore.recordingsDirectory(), date: Date())
+        let noteID = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: note))
+        XCTAssertNil(RecordingSyncMetadata.readExplicitSyncID(for: note))
+
+        let state = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
+        let service = CloudRecordingSyncService(stateStore: state, transport: FakeCloudTransport(remote: []))
+
+        let queued = await service.enqueueUntracked()
+        XCTAssertEqual(queued, 1)
+        let entry = await state.entry(for: noteID)
+        XCTAssertEqual(entry?.status, .pendingUpload)
+        XCTAssertEqual(entry.map { FileStore.resolveRelativePath($0.localRelativePath).lastPathComponent }, note.lastPathComponent)
+
+        // In the ledger now: the next scan leaves it alone.
+        let again = await service.enqueueUntracked()
+        XCTAssertEqual(again, 0)
+        let entries = await state.snapshot().entries
+        XCTAssertEqual(entries.count, 1)
+    }
+
+    func testCatchUpLeavesSplitOffNoteLocal() async throws {
+        let base = try makeEnvIsolatedBase()
+        defer { tearDownBase(base) }
+
+        for (name, key) in [("split.png", AttachmentSplitMigration.splitFromKey), ("same-base.png", SameBaseSplit.splitKey)] {
+            let file = FileStore.recordingsDirectory().appendingPathComponent(name)
+            try Data("image".utf8).write(to: file)
+            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
+                metadata[RecordingIdentity.metadataKey] = UUID().uuidString
+                metadata[key] = ["sidecar": "parent.meta.json"]
+                return true
+            }
+        }
+
+        let state = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
+        let service = CloudRecordingSyncService(stateStore: state, transport: FakeCloudTransport(remote: []))
+        let queued = await service.enqueueUntracked()
+        XCTAssertEqual(queued, 0)
+        let entries = await state.snapshot().entries
+        XCTAssertTrue(entries.isEmpty)
+
+        let summary = await RecordingSyncBackfillService(stateStore: state).run(options: RecordingSyncBackfillOptions(dryRun: true))
+        XCTAssertEqual(summary.splitOffLeft, 2)
+        XCTAssertEqual(summary.eligible, 0)
+    }
+
     func testBackfillSkipsRenderedPDFPreviewAsSeparateRecording() async throws {
         let base = try makeEnvIsolatedBase()
         defer { tearDownBase(base) }

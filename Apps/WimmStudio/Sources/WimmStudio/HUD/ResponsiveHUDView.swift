@@ -932,42 +932,15 @@ private struct HUDNoteRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(showsTooltip ? "Открыть заметку" : "")
+            .help(ifShown: showsTooltip, "Открыть заметку")
             .accessibilityLabel("Открыть заметку: \(note.studioTitle)")
         }
-        // Actions sit on the date line and only fade in: showing them never
-        // narrows the text (which made it rewrap and jump) and keeps them out
-        // of the list's top corner, where the collapse button lives.
+        // Actions sit on the date line and only appear on hover: showing them
+        // never narrows the text (which made it rewrap and jump) and keeps them
+        // out of the list's top corner, where the collapse button lives. They
+        // are built only while hovered, not kept in every row at zero opacity.
         .overlay(alignment: .bottomTrailing) {
-            HStack(spacing: 4) {
-                Button {
-                    onCopy(note.refinedText ?? note.text)
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 20, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .help("Copy note text")
-
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([note.fileURL])
-                } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 20, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .help("Reveal in Finder")
-            }
-            .foregroundStyle(.secondary)
-            .opacity(isHovered ? 1 : 0)
-            .allowsHitTesting(isHovered)
-            .accessibilityHidden(!isHovered)
+            if isHovered { hoverActions }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -982,6 +955,42 @@ private struct HUDNoteRow: View {
             Button("Открыть заметку", action: onOpen)
             Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([note.fileURL]) }
         }
+    }
+
+    private var hoverActions: some View {
+        HStack(spacing: 4) {
+            Button {
+                onCopy(note.refinedText ?? note.text)
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 20, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help("Copy note text")
+
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([note.fileURL])
+            } label: {
+                Image(systemName: "folder")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 20, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help("Reveal in Finder")
+        }
+        .foregroundStyle(.secondary)
+    }
+}
+
+private extension View {
+    /// A tooltip only when it is shown at all, instead of an empty `.help("")`.
+    @ViewBuilder func help(ifShown shown: Bool, _ text: LocalizedStringKey) -> some View {
+        if shown { help(text) } else { self }
     }
 }
 

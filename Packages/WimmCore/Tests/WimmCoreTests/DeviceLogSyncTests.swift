@@ -112,6 +112,38 @@ final class DeviceLogSyncTests: XCTestCase {
         XCTAssertEqual(again, [], "an unchanged file is not downloaded again")
     }
 
+    /// One collector across runs: an unchanged copy is not read and hashed
+    /// again; a copy changed on the Mac is read, found different, replaced.
+    func testCollectorRereadsALocalCopyOnlyWhenItChanged() async throws {
+        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n")
+        let cloud = FakeCloud()
+        try await phone(cloud).upload()
+        let collector = mac(cloud)
+
+        let first = try await collector.collect()
+        XCTAssertEqual(first.count, 1)
+        let afterFirst = await collector.localDigestReads
+        XCTAssertEqual(afterFirst, 0, "nothing local yet: nothing to read")
+
+        let second = try await collector.collect()
+        XCTAssertEqual(second, [])
+        let afterSecond = await collector.localDigestReads
+        XCTAssertEqual(afterSecond, 1, "the fresh copy is read once")
+
+        let third = try await collector.collect()
+        XCTAssertEqual(third, [])
+        let afterThird = await collector.localDigestReads
+        XCTAssertEqual(afterThird, 1, "an unchanged copy is not read again")
+
+        let copy = root.appendingPathComponent("mac/devices/iPhone17,1-phone-1/events_2026-11-19.jsonl")
+        try Data("{\"edited\":true}\n".utf8).write(to: copy)
+        let fourth = try await collector.collect()
+        XCTAssertEqual(fourth.map(\.lastPathComponent), ["events_2026-11-19.jsonl"])
+        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), "{\"a\":1}\n")
+        let afterFourth = await collector.localDigestReads
+        XCTAssertEqual(afterFourth, 2)
+    }
+
     func testPrivateModeSendsNothing() async throws {
         try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n")
         let cloud = FakeCloud()

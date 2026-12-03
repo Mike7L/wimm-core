@@ -27,7 +27,9 @@ actor StudioSessionImport {
 
     private let home: URL
     private let recordings: URL
-    private var imported: [UUID: URL]?
+    /// Session id → path of the note it was imported into. Paths, not URLs: the
+    /// map lives as long as Studio and a URL object per note is the heavier form.
+    private var imported: [UUID: String]?
     /// Log path → the version (modification date) that was read and gave nothing
     /// to write. Kept in the app's defaults: without it every launch parsed all
     /// such logs again (over 1 GB of JSON). A changed log has a new date and is read again.
@@ -66,7 +68,7 @@ actor StudioSessionImport {
                   let modified = modificationDate(file), modified <= cutoff,
                   ignoredVersions[file.path] != modified else { continue }
             // The note was written after its chat went idle; a newer log means the chat went on.
-            let note = imported?[id]
+            let note = imported?[id].map { URL(fileURLWithPath: $0, isDirectory: false) }
             if let note {
                 guard let written = modificationDate(note), modified > written else { continue }
             }
@@ -88,7 +90,7 @@ actor StudioSessionImport {
                     continue
                 }
                 let saved = try save(session, source: source, id: id)
-                imported?[id] = saved.file
+                imported?[id] = saved.file.path
                 if saved.isNew { files.append(saved.file) }
             } catch {
                 log("[SessionImport] \(source.rawValue) \(id): \(error.localizedDescription)")
@@ -148,13 +150,17 @@ actor StudioSessionImport {
     }
 
     /// The CLI batch imports carry the same session ID on the second nonempty line.
-    private func existingSessions() -> [UUID: URL] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: recordings, includingPropertiesForKeys: nil)) ?? []
-        var ids: [UUID: URL] = [:]
+    private func existingSessions() -> [UUID: String] {
+        // Names only: no resource values prefetched for the whole library folder.
+        let files = (try? FileManager.default.contentsOfDirectory(at: recordings, includingPropertiesForKeys: [])) ?? []
+        var ids: [UUID: String] = [:]
         for file in files where file.pathExtension == "txt" {
             // The same header the secretary uses to keep these journals out of its passes.
-            guard let header = SessionJournal.header(of: file), let found = SessionJournal.sessionID(header: header) else { continue }
-            ids[found.id] = file
+            let found = autoreleasepool {
+                SessionJournal.header(of: file).flatMap(SessionJournal.sessionID(header:))
+            }
+            guard let found else { continue }
+            ids[found.id] = file.path
         }
         return ids
     }
@@ -251,7 +257,8 @@ actor StudioSessionImport {
             while let newline = buffer.firstIndex(of: 10) {
                 let line = Data(buffer[..<newline])
                 buffer.removeSubrange(...newline)
-                if !line.isEmpty, try !consume(line) { return nil }
+                // Each line's parsed JSON and bridged strings go before the next line.
+                if !line.isEmpty, try !autoreleasepool(invoking: { try consume(line) }) { return nil }
             }
         }
         if !buffer.isEmpty, try !consume(buffer) { return nil }

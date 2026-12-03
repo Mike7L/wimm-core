@@ -51,8 +51,11 @@ public actor FileRepository: FileRepositoryProtocol {
         let primaryDir = directory ?? FileStore.recordingsDirectory()
         let legacyDir = FileStore.legacyRecordingsDirectory()
 
+        // No prefetched keys: nil fills a resource cache on every URL (tens of
+        // thousands of files), and nothing reads values off these URLs; a later
+        // `resourceValues(forKeys:)` still fetches what it asks for.
         func list(_ dir: URL) -> [URL] {
-            (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [], options: [.skipsHiddenFiles])) ?? []
         }
 
         // Fetch from new location; ensure we include legacy only if it exists

@@ -16,13 +16,24 @@ public enum RecordingSyncMetadata {
     public static let syncUpdatedAtKey = "syncUpdatedAt"
 
     public static func readSyncID(for recordingURL: URL) -> SyncRecordingID? {
+        facts(for: recordingURL)?.raw.map { SyncRecordingID(rawValue: $0) }
+    }
+
+    /// A note one of the split migrations made from another note's file
+    /// (`splitFrom`, `sameBaseSplit`). Each device makes it itself, under the
+    /// same id.
+    public static func isSplitOff(for recordingURL: URL) -> Bool {
+        facts(for: recordingURL)?.splitOff ?? false
+    }
+
+    private static func facts(for recordingURL: URL) -> (raw: String?, splitOff: Bool)? {
         let metaURL = FileStore.metadataURL(forRecordingURL: recordingURL)
         // Every sync pass asks this for every note in the ledger. Parsing each sidecar
         // (some hold megabytes of text) cost hundreds of MB per pass; an unchanged file
         // answers from its stamp instead.
         let stamp = SidecarStamp(path: metaURL.path)
         if let stamp, let cached = syncIDCache.withLock({ $0[metaURL.path] }), cached.stamp == stamp {
-            return cached.raw.map { SyncRecordingID(rawValue: $0) }
+            return (cached.raw, cached.splitOff)
         }
         guard let data = try? Data(contentsOf: metaURL),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -31,11 +42,12 @@ public enum RecordingSyncMetadata {
         let found = (json[syncIdKey] as? String)
             ?? (json[RecordingIdentity.metadataKey] as? String)
         let raw = found.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        let splitOff = json[AttachmentSplitMigration.splitFromKey] != nil || json[SameBaseSplit.splitKey] != nil
         // Only when the file did not change while it was being read.
         if let stamp, SidecarStamp(path: metaURL.path) == stamp {
-            syncIDCache.withLock { $0[metaURL.path] = (stamp, raw) }
+            syncIDCache.withLock { $0[metaURL.path] = (stamp, raw, splitOff) }
         }
-        return raw.map { SyncRecordingID(rawValue: $0) }
+        return (raw, splitOff)
     }
 
     private struct SidecarStamp: Equatable, Sendable {
@@ -48,7 +60,7 @@ public enum RecordingSyncMetadata {
         }
     }
 
-    private static let syncIDCache = OSAllocatedUnfairLock<[String: (stamp: SidecarStamp, raw: String?)]>(initialState: [:])
+    private static let syncIDCache = OSAllocatedUnfairLock<[String: (stamp: SidecarStamp, raw: String?, splitOff: Bool)]>(initialState: [:])
 
     /// Only the `syncId` key, without the note-id fallback: a note that was
     /// never synced has a note id but no record in the cloud to delete.

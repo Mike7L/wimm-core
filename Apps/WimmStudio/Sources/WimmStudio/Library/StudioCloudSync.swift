@@ -48,6 +48,9 @@ final class StudioCloudSync {
     var isAvailable: Bool { service != nil }
 
     @ObservationIgnored private let service: (any StudioSyncService)?
+    /// Light mode shows no note list, so nothing reads the badges: the ledger
+    /// is not walked for them after every pass and `cloudStates` stays nil.
+    @ObservationIgnored private let tracksCloudStates: Bool
     @ObservationIgnored private let uploadDelay: Duration
     @ObservationIgnored private let onRemoteChanges: @MainActor () -> Void
     @ObservationIgnored private let onDownloaded: @MainActor ([URL]) -> Void
@@ -71,8 +74,10 @@ final class StudioCloudSync {
     init(service: (any StudioSyncService)? = CloudRecordingSyncService.live(),
          uploadDelay: Duration = .seconds(2),
          onRemoteChanges: @escaping @MainActor () -> Void,
-         onDownloaded: @escaping @MainActor ([URL]) -> Void = { _ in }) {
+         onDownloaded: @escaping @MainActor ([URL]) -> Void = { _ in },
+         tracksCloudStates: Bool = true) {
         self.service = service
+        self.tracksCloudStates = tracksCloudStates
         self.uploadDelay = uploadDelay
         self.onRemoteChanges = onRemoteChanges
         self.onDownloaded = onDownloaded
@@ -243,7 +248,7 @@ final class StudioCloudSync {
     }
 
     func refreshCloudStates() async {
-        guard let service else { return }
+        guard tracksCloudStates, let service else { return }
         let states = await service.noteCloudStates()
         if states != cloudStates { cloudStates = states }
     }

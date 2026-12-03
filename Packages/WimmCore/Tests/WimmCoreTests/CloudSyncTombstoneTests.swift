@@ -110,6 +110,45 @@ final class CloudSyncTombstoneTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
     }
 
+    /// A tombstone for a record this device never held changes nothing here,
+    /// so it must not report remote changes (Studio reloads its library on them).
+    func testTombstoneForUnknownRecordReportsNoRemoteChanges() async throws {
+        let transport = TombstoneFakeTransport()
+        let service = makeService(transport)
+        transport.remote = [RemoteRecordingSummary(
+            syncId: SyncRecordingID(), updatedAt: Date(), isDeleted: true, filenamePrefix: "elsewhere"
+        )]
+        let first = try await service.downloadRemoteChanges(fullScan: true)
+        let second = try await service.downloadRemoteChanges(fullScan: true)
+        XCTAssertFalse(first)
+        XCTAssertFalse(second)
+        XCTAssertTrue(transport.fetched.isEmpty)
+        let ledger = await SyncStateStore(stateURL: stateURL).snapshot()
+        XCTAssertTrue(ledger.entries.isEmpty, "an unknown tombstone writes no ledger entry")
+    }
+
+    /// A tombstone for a note this device holds trashes it and reports it, once.
+    func testTombstoneForKnownNoteTrashesItAndReportsRemoteChanges() async throws {
+        let transport = TombstoneFakeTransport()
+        let service = makeService(transport)
+        let (note, syncId) = try await makeSyncedNote("deleted-elsewhere.m4a", service: service)
+        let stamp = Date().addingTimeInterval(60)
+        transport.remote = [RemoteRecordingSummary(
+            syncId: syncId, updatedAt: stamp, isDeleted: true, filenamePrefix: "deleted-elsewhere"
+        )]
+
+        let applied = try await service.downloadRemoteChanges(fullScan: true)
+        XCTAssertTrue(applied)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
+        let entry = await SyncStateStore(stateURL: stateURL).entry(for: syncId)
+        XCTAssertEqual(entry?.status, .downloaded)
+        XCTAssertEqual(entry?.localRelativePath, FileStore.relativePath(for: note),
+                       "the ledger keeps the old place, never the Trash copy")
+
+        let again = try await service.downloadRemoteChanges(fullScan: true)
+        XCTAssertFalse(again, "an already applied tombstone is not news")
+    }
+
     func testRestoreFromTrashUploadsTheNoteAgain() async throws {
         let transport = TombstoneFakeTransport()
         let service = makeService(transport)
