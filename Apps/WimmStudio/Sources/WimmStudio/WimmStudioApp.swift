@@ -627,6 +627,11 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             onDownloaded: { [weak self] files in self?.transcriptCatchUp.synced(files) })
         cloudSync = sync
         if sync.isAvailable {
+            // A phone that runs secretary passes itself works on a copy of this Mac's
+            // workspace and hands its result back (docs/Secretary_On_iPhone.md).
+            if let secretarySync = SecretaryWorkspaceSync.live(role: .mac(document: { PersonalDocumentLocation.current() })) {
+                CloudRecordingSyncService.addSyncCompanion { await secretarySync.syncNow() }
+            }
             sync.start()
             sync.subscribeToPushes()
         } else if capture.errorMessage == nil {

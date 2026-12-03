@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import AVFoundation
+import Combine
 import WimmDomain
 import WimmInfrastructure
 
@@ -91,10 +92,13 @@ enum RecordingAudioSession {
         return headsetPorts.first { ports.contains($0) }
     }
 
-    /// Pure: whether the recording screen offers the headset ↔ iPhone switch.
-    /// With the built-in-only plan Bluetooth is not allowed, so iOS does not list
-    /// AirPods among the inputs; the switch back then stays available (with no
-    /// headset it just keeps the iPhone mic).
+    /// Pure: whether a headset ↔ iPhone switch can change anything, by the saved
+    /// setting alone. With the built-in-only plan Bluetooth is not allowed, so
+    /// iOS does not list AirPods among the inputs; the switch back then stays
+    /// available (with no headset it just keeps the iPhone mic).
+    /// The recording screen does not go by this: it shows `MicrophoneSwitch`,
+    /// which also knows the session that keeps the iPhone mic while the setting
+    /// says headset (`useBuiltInMicKeepingSetting`).
     static func canSwitchMicrophone(preference: RecordingMicrophonePreference,
                                     availablePorts: [AVAudioSession.Port]) -> Bool {
         preference == .builtInOnly || availablePorts.contains { headsetPorts.contains($0) }
@@ -142,7 +146,9 @@ enum RecordingAudioSession {
             || session.categoryOptions != plan.options {
             try session.setCategory(plan.category, mode: plan.mode, options: plan.options)
         }
-        applyPreferredInput(plan: plan)
+        // The user asked for this microphone: name it again even if it is
+        // already the preferred one while another input records.
+        applyPreferredInput(plan: plan, insist: true)
         preference.save()
         log("[IOSRecording] mic switched to \(preference.rawValue) input=\(currentInputDescription())")
     }
@@ -191,17 +197,47 @@ enum RecordingAudioSession {
         (AVAudioSession.sharedInstance().availableInputs ?? []).map(\.portType)
     }
 
-    private static func applyPreferredInput(plan: Plan) {
+    /// Pure: whether `setPreferredInput` has to be called. Normally only when
+    /// the preferred input changes. `insist` (the user's own switch) also calls
+    /// it when the wanted input is already the preferred one but another input
+    /// records: on 2.12 the setting said headset, AirPods were listed and the
+    /// iPhone mic recorded, and the switch to the headset did nothing.
+    static func needsPreferredInput(preferred: String?, target: String?,
+                                    routed: String?, insist: Bool) -> Bool {
+        if preferred != target { return true }
+        return insist && target != nil && routed != target
+    }
+
+    private static func applyPreferredInput(plan: Plan, insist: Bool = false) {
         let session = AVAudioSession.sharedInstance()
         let inputs = session.availableInputs ?? []
         let port = preferredPort(for: plan, among: inputs.map(\.portType))
         let target = port.flatMap { port in inputs.first { $0.portType == port } }
-        guard session.preferredInput?.uid != target?.uid else { return }
+        guard needsPreferredInput(preferred: session.preferredInput?.uid, target: target?.uid,
+                                  routed: session.currentRoute.inputs.first?.uid,
+                                  insist: insist) else { return }
         do {
             try session.setPreferredInput(target)
         } catch {
             log("[IOSRecording] setPreferredInput failed: \(error.localizedDescription)")
         }
+    }
+
+    /// What the microphone switch needs to know, read from the session now.
+    /// Safe off the main thread; the name is a Bluetooth headset's only (a wired
+    /// headset's port is called "headset microphone", which is no name).
+    static func microphoneReading() -> MicrophoneSwitch.Reading {
+        let session = AVAudioSession.sharedInstance()
+        let inputs = session.availableInputs ?? []
+        let current = session.currentRoute.inputs.first
+        let bluetooth: [AVAudioSession.Port] = [.bluetoothHFP, .bluetoothLE]
+        let named = ([current].compactMap { $0 } + inputs).first { bluetooth.contains($0.portType) }
+        return MicrophoneSwitch.Reading(
+            preference: .load(),
+            bluetoothAllowed: session.categoryOptions.contains(.allowBluetoothHFP),
+            inputPort: current?.portType,
+            availablePorts: inputs.map(\.portType),
+            headsetName: named?.portName)
     }
 
     static func currentInputDescription() -> String {
@@ -219,6 +255,181 @@ enum RecordingAudioSession {
         case .noSuitableRouteForCategory: return "noSuitableRouteForCategory"
         case .routeConfigurationChange: return "routeConfigurationChange"
         default: return "unknown(\(reason.rawValue))"
+        }
+    }
+}
+
+/// The headset ↔ iPhone switch of the recording screen: whether it is there,
+/// which position is lit and what the headset side is called.
+///
+/// The lit position is the microphone that records now (the route's input),
+/// not the saved setting: after a refused or stalled headset the setting still
+/// says headset while the iPhone mic records. The headset's name comes only
+/// from a headset port; on 2.12 it was taken from whatever input recorded while
+/// the setting said headset, so the headset side read "iPhone-Mikrofon".
+struct MicrophoneSwitch: Equatable {
+    /// One reading of the audio session.
+    struct Reading: Equatable {
+        var preference: RecordingMicrophonePreference
+        /// The session's category lets iOS use a Bluetooth input. Without it
+        /// iOS lists no AirPods, so a headset missing from the inputs says nothing.
+        var bluetoothAllowed: Bool
+        /// Input of the current route; nil while iOS rebuilds the route.
+        var inputPort: AVAudioSession.Port?
+        var availablePorts: [AVAudioSession.Port]
+        /// Name of the Bluetooth headset among the inputs, if there is one.
+        var headsetName: String?
+    }
+
+    /// How long a tapped position stays lit before the route got there, and how
+    /// long a headset may be missing from the inputs right after Bluetooth was
+    /// allowed (iOS lists it a moment after the category change).
+    static let settleSeconds: TimeInterval = 4
+
+    private(set) var isOffered = false
+    /// The position that is lit; `.bluetoothWhenConnected` is the headset side.
+    private(set) var selected = RecordingMicrophonePreference.default
+    /// The headset's name as iOS gives it, kept while the iPhone mic records.
+    private(set) var headsetName: String?
+    /// The position the user tapped, until the route gets there.
+    private(set) var pending: RecordingMicrophonePreference?
+    /// End of the settle time; the owner reads the session again then.
+    private(set) var settlesAt: Date?
+    private var bluetoothWasAllowed = false
+
+    static func position(of port: AVAudioSession.Port) -> RecordingMicrophonePreference {
+        RecordingAudioSession.headsetPorts.contains(port) ? .bluetoothWhenConnected : .builtInOnly
+    }
+
+    /// The user tapped a position: it is lit at once, before the session moved.
+    mutating func tapped(_ position: RecordingMicrophonePreference, at now: Date) {
+        pending = position
+        selected = position
+        settlesAt = now.addingTimeInterval(Self.settleSeconds)
+    }
+
+    mutating func apply(_ reading: Reading, isRecording: Bool, now: Date) {
+        if let until = settlesAt, now >= until {
+            settlesAt = nil
+            pending = nil
+        }
+        let inputPosition = reading.inputPort.map(Self.position(of:))
+        if pending != nil, inputPosition == pending { pending = nil }
+
+        let headsetListed = inputPosition == .bluetoothWhenConnected
+            || reading.availablePorts.contains { RecordingAudioSession.headsetPorts.contains($0) }
+        if reading.bluetoothAllowed, !bluetoothWasAllowed, !headsetListed {
+            let until = now.addingTimeInterval(Self.settleSeconds)
+            settlesAt = max(settlesAt ?? until, until)
+        }
+        bluetoothWasAllowed = reading.bluetoothAllowed
+
+        if headsetListed {
+            isOffered = true
+        } else if !reading.bluetoothAllowed {
+            // A recording on the iPhone-only session: by the setting, or because
+            // the headset refused or stalled. The way to the headset stays open;
+            // between two notes the switch stays as it was.
+            if isRecording { isOffered = true }
+        } else if settlesAt == nil {
+            isOffered = false
+        }
+
+        if let name = reading.headsetName {
+            headsetName = name
+        } else if !isOffered {
+            headsetName = nil
+        }
+        selected = pending ?? inputPosition ?? reading.preference
+    }
+
+    /// The headset side's title; nil = the plain word for headphones.
+    var headsetTitle: String? { headsetName.flatMap(Self.shortHeadsetName) }
+
+    /// The headset's own name without its owner: "AirPods Pro von Mikhail",
+    /// "Mikhail’s AirPods Pro" and "AirPods Pro (Михаил)" all read "AirPods Pro".
+    static func shortHeadsetName(_ name: String) -> String? {
+        var short = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ownerPatterns = [
+            #"^[^'’]{1,40}['’]s?\s+"#,
+            #"\s+(von|de|di|van)\s+\S.*$"#,
+            #"\s*\([^)]*\)$"#,
+            #"\s+[-–—]\s+\S.*$"#,
+        ]
+        for pattern in ownerPatterns {
+            let cut = short.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if !cut.isEmpty { short = cut }
+        }
+        return short.isEmpty ? nil : short
+    }
+
+    /// SF Symbol of the headset side.
+    static func headsetSymbol(for name: String?) -> String {
+        let name = name?.lowercased() ?? ""
+        if name.contains("airpods max") { return "airpodsmax" }
+        if name.contains("airpods pro") { return "airpodspro" }
+        if name.contains("airpods") { return "airpods" }
+        return "headphones"
+    }
+}
+
+/// `MicrophoneSwitch` kept current for the recording screen. It reads the
+/// session itself on every route change, so the switch does not depend on which
+/// of the recorder's steps ran last, and reads it off the main thread: these
+/// calls can wait while iOS builds a Bluetooth route.
+@MainActor
+final class MicrophoneSwitchModel: ObservableObject {
+    @Published private(set) var state = MicrophoneSwitch()
+    private var isRecording = false
+    private var readCount = 0
+    private var routeObserver: AnyCancellable?
+    private var settleTask: Task<Void, Never>?
+
+    init() {
+        routeObserver = NotificationCenter.default
+            .publisher(for: AVAudioSession.routeChangeNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
+            }
+        refresh()
+    }
+
+    func recordingChanged(_ isRecording: Bool) {
+        self.isRecording = isRecording
+        refresh()
+    }
+
+    func tapped(_ position: RecordingMicrophonePreference) {
+        state.tapped(position, at: Date())
+        scheduleSettledRead()
+    }
+
+    func refresh() {
+        readCount += 1
+        let read = readCount
+        Task { [weak self] in
+            let reading = await Task.detached(priority: .userInitiated) {
+                RecordingAudioSession.microphoneReading()
+            }.value
+            // A newer read is on its way: this one may be older than the screen.
+            guard let self, read == self.readCount else { return }
+            var next = self.state
+            next.apply(reading, isRecording: self.isRecording, now: Date())
+            if next != self.state { self.state = next }
+            self.scheduleSettledRead()
+        }
+    }
+
+    private func scheduleSettledRead() {
+        settleTask?.cancel()
+        settleTask = nil
+        guard let settlesAt = state.settlesAt else { return }
+        settleTask = Task { [weak self] in
+            let wait = max(0, settlesAt.timeIntervalSinceNow) + 0.05
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.refresh()
         }
     }
 }

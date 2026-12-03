@@ -121,6 +121,8 @@ struct ModelSettingsView: View {
                     footer: L10n.iOS.Settings.openRouterFooter
                 )
 
+                SecretarySettingsSection()
+
                 BatteryDiagnosticsSection()
             }
             .navigationTitle(L10n.iOS.Settings.title)

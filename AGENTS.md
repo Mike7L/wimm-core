@@ -59,9 +59,17 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   before opening the mic. Reuse the existing silence event; read-only
   note/document tools reuse the secretary/MCP readers (whole-library search
   via `VikLibrary`: `mcp-build` child process, own cache, released when idle);
-  no implicit conversation history (her past replies are only the
-  on-demand `my_recent_replies` read, never attached by code), file edits or
-  command tools. One exception (trial):
+  no file edits or command tools. Her memory (user's decision 2026-12-03):
+  code attaches her last exchanges of the past day, at most five, to every
+  question, spoken or typed (`VikContextTools.recentExchanges` from
+  `VikReplyLog`; check-ins left out); there is no `my_recent_replies` tool.
+  Nothing older or larger is attached without a new decision.
+  Answer without the name (same decision): when her reply asked the user
+  something (`VikAssistant.asksTheUser`), the first note in which he speaks
+  within `answerWindow` (120 s) is the answer and all of it is the request
+  (`adoptAnswer`); one note only, never after a check-in, never in private
+  mode, and the standby microphone still opens only on the name. Outside
+  that window a note without «Алёна» never reaches a model. One exception (trial):
   «задача для кода» (short form «идея …» for the `idea-review` skill) opens
   a Claude Code draft by deep link, no model call; it
   must never auto-submit without a new user decision. Second exception: when
@@ -365,6 +373,21 @@ bookkeeping.
 - **No new paid experiments without explicit user approval.** Packet passes
   stay on Haiku for cost; format 2 is the sole supported format (format 1 and
   diff apply mode are removed).
+- Secretary on the iPhone (user's decision 2026-12-03,
+  `docs/Secretary_On_iPhone.md`): the phone runs packet passes itself through
+  the Claude API (`ClaudeAPIExecutor`, the owner's `AnthropicKey`, paid per
+  token; never the Claude Code subscription). Off by default
+  (`IOSSecretarySettings`); one packet per tap of the card in «Лента», never
+  by code alone, never in the background; refused in private mode, while a
+  note is recorded and while comment threads wait on the Mac. It works on a
+  copy of the Mac's workspace (`SecretaryPhoneWorkspace`, archive record
+  `wimm-secretary-workspace`) and hands its result back
+  (`wimm-secretary-result`). The Mac installs a result only while its
+  document, registry and queue are still the phone's base or a version of the
+  phone's own chain (`SecretaryPhoneResult`), after a backup; otherwise
+  nothing is written and the phone starts over from the Mac's copy. Never
+  merge the two texts, and never send the phone's pass boundary to the Mac
+  (the phone's library is not the Mac's): only the marks it set travel.
 
 ## Agent connection (MCP)
 
@@ -396,6 +419,11 @@ still apply.
   routed through OpenRouter. Use `ModelSampling` at request construction;
   keep older models' settings. Explicit thinking levels must survive tool
   continuations. Gemini 3.8 does not support `minimal`.
+- Claude requests (`ClaudeChatStream`) are prompt-cached: a `cache_control`
+  marker on the system block plus the top-level field, both in the request,
+  never written into the history. Nothing that changes per request (clock,
+  ids) may go into `system` or the tool list, or every request pays a cache
+  write and reads nothing.
 - Claude requests (`ClaudeChatStream`) send no sampling fields. Inside one
   exchange the history is append-only and every assistant block goes back as
   it came (thinking blocks with signatures, search results): never edit,
@@ -425,7 +453,10 @@ still apply.
   from the background. The recording screen has no pause.
 - iPhone document, feed and replies (screens 8–10): the phone only reads the
   document and `secretary/review_queue.md`, each published by the Mac as its
-  own fixed-name `RecordingBundle` record (`PersonalDocumentChannel`). A
+  own fixed-name `RecordingBundle` record (`PersonalDocumentChannel`). The
+  one writer on the phone is its own secretary (see Secretary), and only in
+  its copy: it never writes those two published snapshots; the screens show
+  the copy's newer text through `IOSDocumentCopy` while a pass waits for the Mac. A
   reply or reaction is an ordinary note whose sidecar `origin` carries the
   anchor (`DocumentReplyAnchor`); the phone never writes `threads.jsonl` or
   the document. Read marks stay on the phone. `StudioInbox` lives in

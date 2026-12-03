@@ -9,6 +9,8 @@ import WimmSecretary
 struct FeedView: View {
     @EnvironmentObject var appState: AppState
     @ObservedObject var feed: DocumentFeedModel
+    @ObservedObject private var secretary = IOSSecretaryModel.shared
+    @AppStorage(IOSSecretarySettings.enabledKey) private var secretaryEnabled = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var replyTarget: ReplyTarget?
     @State private var lastAnswer: (number: Int, id: UUID)?
@@ -17,6 +19,9 @@ struct FeedView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
+                if secretaryEnabled {
+                    SecretaryCard(model: secretary, isRecording: appState.isRecording)
+                }
                 if !feed.questions.isEmpty {
                     sectionTitle(L10n.iOS.Feed.questions)
                     ForEach(feed.questions) { question in
@@ -42,9 +47,12 @@ struct FeedView: View {
         .background(WimmTheme.paper)
         .navigationTitle(L10n.iOS.Tabs.feed)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await feed.reload(refresh: true) }
+        .refreshable {
+            await secretary.refresh(exchange: true)
+            await feed.reload(refresh: true)
+        }
         .overlay {
-            if feed.questions.isEmpty && feed.changes.isEmpty && !feed.isRefreshing {
+            if feed.questions.isEmpty && feed.changes.isEmpty && !feed.isRefreshing && !secretaryEnabled {
                 ContentUnavailableView(feed.document == nil ? L10n.iOS.Feed.noDocument : L10n.iOS.Feed.empty,
                                        systemImage: "tray")
             }
@@ -59,9 +67,16 @@ struct FeedView: View {
         )) {
             Button(L10n.Common.ok, role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
-        .task { await feed.reload(refresh: true) }
+        .task {
+            await feed.reload(refresh: true)
+            await secretary.refresh(exchange: true)
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await feed.reload(refresh: true) } }
+        }
+        // A pass made here, or a newer copy from the Mac, changed the document this screen shows.
+        .onChange(of: secretary.documentRevision) { _, _ in
+            Task { await feed.reload(refresh: false) }
         }
     }
 

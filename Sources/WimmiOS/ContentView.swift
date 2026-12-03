@@ -126,7 +126,7 @@
             try? await Task.sleep(for: .milliseconds(200))
             if Task.isCancelled { return }
             let hits = await Task.detached(priority: .userInitiated) { () -> [DocumentSearch.Hit] in
-                guard let snapshot = PersonalDocumentSnapshotCache().load() else { return [] }
+                guard let snapshot = IOSDocumentCopy.load() else { return [] }
                 return DocumentSearch.hits(in: PersonalDocument(text: snapshot.text), query: query, limit: 5)
             }.value
             if !Task.isCancelled { documentHits = hits }

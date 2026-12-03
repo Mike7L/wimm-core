@@ -175,10 +175,10 @@ struct IOSPersonalDocumentView: View {
         defer { isLoading = false }
         let sync = PersonalDocumentSync.live()
         let cache = sync?.cache ?? PersonalDocumentSnapshotCache()
-        showSynced(await Task.detached { cache.load() }.value)
+        showSynced(await Task.detached { IOSDocumentCopy.load(cache: cache) }.value)
         guard refreshSynced, let sync else { return }
         do {
-            if try await sync.refresh() { showSynced(await Task.detached { cache.load() }.value) }
+            if try await sync.refresh() { showSynced(await Task.detached { IOSDocumentCopy.load(cache: cache) }.value) }
         } catch where document != nil {
             // A stale copy is still worth reading; the next sync retries.
         } catch { errorMessage = error.localizedDescription }

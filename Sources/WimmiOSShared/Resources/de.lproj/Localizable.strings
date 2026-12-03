@@ -1354,6 +1354,28 @@
 
 /* iPhone new UI, build 3 */
 "ios.tabs.feed" = "Feed";
+"ios.secretary.title" = "Sekretär";
+"ios.secretary.enable" = "Sekretär auf dem iPhone";
+"ios.secretary.model" = "Modell";
+"ios.secretary.budget" = "Obergrenze für einen Durchgang";
+"ios.secretary.paste_key" = "Anthropic-API-Schlüssel";
+"ios.secretary.settings_footer" = "Das Telefon schickt neue Notizen selbst an die Claude API und trägt die Antwort ins Dokument ein; der Mac holt das Ergebnis später ab. Kostenpflichtig, nach Tokens Ihres Anthropic-Schlüssels. Ein Durchgang startet nur über die Taste im Feed. Im privaten Modus aus.";
+"ios.secretary.no_workspace" = "Die Werkstatt des Sekretärs ist noch nicht vom Mac angekommen. Öffnen Sie Studio auf dem Mac und warten Sie auf die Synchronisierung.";
+"ios.secretary.need_key" = "Ein Anthropic-API-Schlüssel wird gebraucht: Einstellungen → Sekretär.";
+"ios.secretary.nothing_waiting" = "Keine neuen Notizen für den Sekretär.";
+"ios.secretary.run" = "Durchgang starten";
+"ios.secretary.running" = "Der Sekretär liest die Notizen. Lassen Sie die App geöffnet.";
+"ios.secretary.rejected" = "Die Antwort wurde nicht angenommen:";
+"ios.secretary.cost_unknown" = "Kosten unbekannt: Die Preistabelle hat keine Zeile für das Modell.";
+"ios.secretary.recording_first" = "Beenden Sie zuerst die Aufnahme.";
+"ios.secretary.private_mode" = "Der private Modus ist an: Der Sekretär ist aus.";
+"ios.secretary.waiting" = "Warten auf den Sekretär: %1$d Notizen, etwa %2$d KB Text.";
+"ios.secretary.run_up_to" = "Durchgang starten · bis %@";
+"ios.secretary.unsent" = "Durchgänge, die der Mac noch nicht abgeholt hat: %d.";
+"ios.secretary.dropped" = "Der Mac hat das Dokument geändert, bevor er die Durchgänge des Telefons abgeholt hat (%d). Sie sind nicht im Dokument; ihre Notizen warten wieder.";
+"ios.secretary.open_threads" = "Auf dem Mac warten Kommentare auf Antwort (%d): Der Sekretär auf dem Mac beantwortet sie zuerst.";
+"ios.secretary.result" = "Ins Dokument eingetragen: %1$d Notizen; nichts hinzuzufügen: %2$d; zurückgestellt: %3$d.";
+"ios.secretary.cost" = "Kosten des Durchgangs: %@";
 "ios.feed.questions" = "Fragen der Sekretärin";
 "ios.feed.changes" = "Änderungen im Dokument";
 "ios.feed.mark_read" = "Gelesen";

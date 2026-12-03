@@ -57,7 +57,13 @@ final class VikClaudeLoopTests: XCTestCase {
                 XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "fixture-key-never-sent-to-network")
                 XCTAssertEqual(request.value(forHTTPHeaderField: "anthropic-version"), LLMTransport.anthropicVersion)
                 XCTAssertEqual(body["model"] as? String, "claude-sonnet-5-5")
-                XCTAssertEqual(body["system"] as? String, VikAssistant.prompt)
+                // Cached: the marker on the system block covers tools and prompt, the
+                // top-level field follows the end of the conversation.
+                let system = try XCTUnwrap(body["system"] as? [[String: Any]])
+                XCTAssertEqual(system.count, 1)
+                XCTAssertEqual(system[0]["text"] as? String, VikAssistant.prompt)
+                XCTAssertEqual((system[0]["cache_control"] as? [String: String])?["type"], "ephemeral")
+                XCTAssertEqual((body["cache_control"] as? [String: String])?["type"], "ephemeral")
                 XCTAssertEqual(body["stream"] as? Bool, true)
                 // The least thinking Sonnet 5.5 accepts; no sampling fields at all.
                 XCTAssertEqual((body["thinking"] as? [String: String])?["type"], "between_tools")
@@ -84,6 +90,10 @@ final class VikClaudeLoopTests: XCTestCase {
                 ]))
             default:
                 XCTAssertEqual(history.count, 3)
+                // Same prefix in the second round, and no marker written into the turns.
+                XCTAssertEqual((body["system"] as? [[String: Any]])?.first?["text"] as? String, VikAssistant.prompt)
+                XCTAssertNotNil(body["cache_control"])
+                XCTAssertTrue((history[0]["content"] as? String)?.contains("<now>") == true)
                 let turn = try XCTUnwrap(history[1]["content"] as? [[String: Any]])
                 XCTAssertEqual(history[1]["role"] as? String, "assistant")
                 XCTAssertEqual(turn.first?["type"] as? String, "thinking")
@@ -165,6 +175,32 @@ final class VikClaudeLoopTests: XCTestCase {
         for try await piece in chat("claude-fixture-without-effort").stream(system: "s", messages: [.init(role: .user, text: "да?")]) { answer += piece }
         XCTAssertEqual(answer, "Да.")
         XCTAssertEqual(step.withLock { $0 }, 2)
+    }
+
+    /// A model that refuses the cache fields still answers, uncached, and is not asked again.
+    func testRefusedCacheFieldsAreDroppedAndTheRequestIsRepeated() async throws {
+        let step = OSAllocatedUnfairLock(initialState: 0)
+        ScriptedClaude.handler = { request in
+            let body = try ScriptedClaude.body(request)
+            if step.withLock({ $0 += 1; return $0 }) == 1 {
+                XCTAssertNotNil(body["cache_control"])
+                return (400, Data("{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"cache_control: Extra inputs are not permitted\"}}".utf8))
+            }
+            XCTAssertNil(body["cache_control"])
+            XCTAssertEqual(body["system"] as? String, "s")
+            return ScriptedClaude.ok(try ScriptedClaude.sse([
+                ["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]],
+                ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": "Да."]],
+                ["type": "content_block_stop", "index": 0],
+                ["type": "message_delta", "delta": ["stop_reason": "end_turn"], "usage": ["output_tokens": 2]],
+            ]))
+        }
+        for _ in 0..<2 {
+            var answer = ""
+            for try await piece in chat("claude-fixture-without-cache").stream(system: "s", messages: [.init(role: .user, text: "да?")]) { answer += piece }
+            XCTAssertEqual(answer, "Да.")
+        }
+        XCTAssertEqual(step.withLock { $0 }, 3, "Refused once, then never sent again")
     }
 
     func testErrorStatusAndRefusalEndTheExchangeWithAMessage() async {

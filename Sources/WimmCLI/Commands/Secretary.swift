@@ -9,7 +9,7 @@ struct Secretary: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "secretary",
         abstract: "Run the secretary (an outside agent) on a workspace document",
-        subcommands: [BriefFiles.self, WarmLibrary.self, PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, GeminiReplay.self, GeminiBenchmark.self, ClaudePacket.self, TerraAPI.self, CommentsRun.self, PassRun.self, Registry.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
+        subcommands: [BriefFiles.self, WarmLibrary.self, PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, GeminiReplay.self, GeminiBenchmark.self, ClaudePacket.self, TerraAPI.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
     )
 
     struct BriefFiles: AsyncParsableCommand {

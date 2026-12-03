@@ -28,6 +28,7 @@ final class StoragePathsTestIsolationTests: XCTestCase {
     func testExplicitOverrideStillWins() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wimm-override-\(UUID().uuidString)")
         setenv("WIMM_BASE_DIR", dir.path, 1)
-        XCTAssertEqual(StoragePaths.baseDirectory().path, dir.resolvingSymlinksInPath().path)
+        XCTAssertEqual(StoragePaths.baseDirectory().lastPathComponent, dir.lastPathComponent)
+        XCTAssertEqual(StoragePaths.baseDirectory().path, StoragePaths.listingForm(of: dir).path)
     }
 }

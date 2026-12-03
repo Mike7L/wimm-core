@@ -751,7 +751,7 @@ extension SecretaryPacketFiles {
         }
         state.phase = "applying"; state.responseHash = digest
         try save(state, marks: marks) // A killed/partial apply must not be blindly replayed.
-        let executionName = codexExecution == nil ? "external-file" : (codexExecution?.model?.hasPrefix("gemini-") == true ? "gemini" : codexExecution?.model?.hasPrefix("claude-") == true ? "claude-code" : codexExecution?.model?.hasPrefix("openai/") == true ? "openrouter" : "codex")
+        let executionName = codexExecution == nil ? "external-file" : codexExecution?.executor ?? (codexExecution?.model?.hasPrefix("gemini-") == true ? "gemini" : codexExecution?.model?.hasPrefix("claude-") == true ? "claude-code" : codexExecution?.model?.hasPrefix("openai/") == true ? "openrouter" : "codex")
         var record = SecretaryRunRecord(id: state.id, kind: .pass, doc: task.workspace.doc, executor: executionName,
             threadIDs: [], startedAt: SecretaryClock.stamp(Date()))
         record.workflow = "file-packet"; record.hostQueues = packet.hostQueues
@@ -995,6 +995,24 @@ extension SecretaryPacketFiles {
                                        model: "haiku", effort: effort, marks: AgentMarkStore())
     }
 
+    /// Anthropic's Messages API with the owner's key, paid per token; `budgetUSD` bounds one packet.
+    public static func claudeAPI(runID: String, send: Bool = false, commit: Bool = false,
+                                 model: String = ClaudeAPIExecutor.defaultModel, effort: String? = nil,
+                                 budgetUSD: Double = 1) async throws -> Data {
+        try await claudeAPI(runID: runID, executor: send ? ClaudeAPIExecutor() : nil, commit: commit, model: model,
+                            effort: effort, budgetUSD: budgetUSD, marks: AgentMarkStore())
+    }
+
+    static func claudeAPI(runID: String, executor: ClaudeAPIExecutor?, commit: Bool, model: String, effort: String?,
+                          budgetUSD: Double, marks: AgentMarkStore, priceTable: PriceTable? = ModelPricing.loadTable(),
+                          recordings: (() async -> [URL])? = nil) async throws -> Data {
+        guard model.hasPrefix("claude-"), effort.map({ ClaudeAPIExecutor.efforts.contains($0) }) ?? true, budgetUSD > 0 else {
+            throw SecretaryPacket.Failure("The Claude API takes a full claude-… model id, effort low, medium or high and a positive budget.")
+        }
+        return try await executePacket(runID: runID, executor: executor, commit: commit, model: model, effort: effort,
+                                       marks: marks, priceTable: priceTable, budgetUSD: budgetUSD, recordings: recordings)
+    }
+
     public static func terraAPI(runID: String, send: Bool = false, commit: Bool = false) async throws -> Data {
         try await executePacket(runID: runID, executor: send ? TerraAPIExecutor() : nil, commit: commit,
                                 model: "openai/gpt-6.1-terra", effort: "medium", marks: AgentMarkStore())
@@ -1021,7 +1039,9 @@ extension SecretaryPacketFiles {
 
     static func executePacket(runID: String, executor: (any SecretaryExecutor)?, commit: Bool,
                                       model: String?, effort: String?, marks: AgentMarkStore,
-                                      priceTable: PriceTable? = ModelPricing.loadTable()) async throws -> Data {
+                                      priceTable: PriceTable? = ModelPricing.loadTable(),
+                                      budgetUSD: Double? = nil,
+                                      recordings: (() async -> [URL])? = nil) async throws -> Data {
         try requirePublicAccess()
         let workspace = try load(runID, marks: marks).packet().task.workspace
         let lock = try SecretaryRunLock.acquire(in: workspace.runsDirectory, runID: runID)
@@ -1053,11 +1073,12 @@ extension SecretaryPacketFiles {
             throw SecretaryPacket.Failure("The packet contains no source evidence.")
         }
 
-        let budget = executor.name == "claude-code" ? 1.0 : 0
-        // Only Claude Code has a dollar budget here; its one-turn request is refused before it is
-        // sent when the estimate does not fit (no attempt directory, nothing paid).
+        // Claude Code and the Claude API have a dollar budget here; a one-turn request is refused
+        // before it is sent when the estimate does not fit (no attempt directory, nothing paid).
+        let budgeted = executor.name == "claude-code" || executor.name == ClaudeAPIExecutor.executorName
+        let budget = budgeted ? (budgetUSD ?? 1.0) : 0
         let refusal = { (bytes: Int, remaining: Double) -> String? in
-            guard executor.name == "claude-code" else { return nil }
+            guard budgeted else { return nil }
             return SecretaryPacketCostEstimate.refusal(inputBytes: bytes, model: model, executor: executor.name,
                                                        table: priceTable, remainingUSD: remaining)
         }
@@ -1101,6 +1122,7 @@ extension SecretaryPacketFiles {
                 tokensOut: round == 1 ? current.tokensOut : execution.tokensOut.flatMap { total in current.tokensOut.map { total + $0 } },
                 turns: round == 1 ? current.turns : execution.turns.flatMap { total in current.turns.map { total + $0 } },
                 sessionID: current.sessionID, model: current.model, error: current.error)
+            execution.executor = executor.name
             try JSONEncoder().encode(execution).write(to: executionURL, options: .atomic)
             guard execution.exitStatus == 0, !execution.isError, let text = execution.finalText else {
                 throw SecretaryPacket.Failure("The secretary did not return a successful response. See \(executionURL.path)")
@@ -1135,7 +1157,7 @@ extension SecretaryPacketFiles {
         let validation: Data
         do {
             validation = try await apply(runID: runID, response: body, dryRun: !commit, marks: marks,
-                                         expectedInput: session.input, codexExecution: execution)
+                                         recordings: recordings, expectedInput: session.input, codexExecution: execution)
         } catch {
             throw SecretaryPacket.Failure("Secretary response saved at \(responseURL.path). Processing failed: \(error.localizedDescription)")
         }

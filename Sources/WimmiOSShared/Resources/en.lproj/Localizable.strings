@@ -1355,6 +1355,28 @@
 
 /* iPhone new UI, build 3 */
 "ios.tabs.feed" = "Feed";
+"ios.secretary.title" = "Secretary";
+"ios.secretary.enable" = "Secretary on iPhone";
+"ios.secretary.model" = "Model";
+"ios.secretary.budget" = "Ceiling for one pass";
+"ios.secretary.paste_key" = "Anthropic API key";
+"ios.secretary.settings_footer" = "The phone itself sends new notes to the Claude API and writes the answer into the document; the Mac picks the result up later. Paid per token with your Anthropic key. A pass starts only from the button in Feed. Off in private mode.";
+"ios.secretary.no_workspace" = "The secretary workspace has not arrived from the Mac yet. Open Studio on the Mac and wait for a sync.";
+"ios.secretary.need_key" = "An Anthropic API key is needed: Settings → Secretary.";
+"ios.secretary.nothing_waiting" = "No new notes for the secretary.";
+"ios.secretary.run" = "Run a pass";
+"ios.secretary.running" = "The secretary is reading the notes. Keep the app open.";
+"ios.secretary.rejected" = "The reply was not accepted:";
+"ios.secretary.cost_unknown" = "Cost unknown: the price table has no row for the model.";
+"ios.secretary.recording_first" = "Finish the recording first.";
+"ios.secretary.private_mode" = "Private mode is on: the secretary is off.";
+"ios.secretary.waiting" = "Waiting for the secretary: %1$d notes, about %2$d KB of text.";
+"ios.secretary.run_up_to" = "Run a pass · up to %@";
+"ios.secretary.unsent" = "Passes the Mac has not picked up yet: %d.";
+"ios.secretary.dropped" = "The Mac changed the document before it picked up the passes made on the phone (%d). They are not in the document; their notes wait again.";
+"ios.secretary.open_threads" = "Comments wait for an answer on the Mac (%d): the secretary on the Mac answers them first.";
+"ios.secretary.result" = "Entered into the document: %1$d notes; nothing to add: %2$d; put off: %3$d.";
+"ios.secretary.cost" = "Cost of the pass: %@";
 "ios.feed.questions" = "Secretary questions";
 "ios.feed.changes" = "Document changes";
 "ios.feed.mark_read" = "Read";

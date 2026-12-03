@@ -29,8 +29,8 @@ struct SketchCaptureView: View {
     /// Bumped by "Ещё одна": the toggle flashes "note sent".
     @State var sendCount: UInt64 = 0
     @State var shownGroup: CaptureFeedGroup?
-    /// The headset's name, kept while the iPhone microphone is the input.
-    @State private var headsetName: String?
+    /// The AirPods/iPhone switch: shown or not, the lit position, the headset's name.
+    @StateObject private var micSwitch = MicrophoneSwitchModel()
     @State var showUnavailableAlert = false
     @State var alertMessage = ""
 
@@ -77,15 +77,15 @@ struct SketchCaptureView: View {
             showAlert(message: L10n.HUD.Error.recordingFailed)
         }
         .onChange(of: audioRecorder.isRecording) { _, isRecording in
-            if isRecording { currentSegmentStart = Date() }
-        }
-        .onChange(of: audioRecorder.inputName) { _, name in
-            rememberHeadset(name)
+            guard isRecording else { return }
+            currentSegmentStart = Date()
+            sessionStart = Self.feedClockStart(
+                screenOpened: sessionStart, noteStarted: currentSegmentStart,
+                isFirstNote: completedSegments.isEmpty)
         }
         .onAppear {
             sessionStart = Date()
             currentSegmentStart = sessionStart
-            rememberHeadset(audioRecorder.inputName)
             if !audioRecorder.isRecording {
                 Task { await audioRecorder.startRecording() }
             }
@@ -135,55 +135,72 @@ struct SketchCaptureView: View {
     }
 
     /// AirPods / iPhone, two positions; absent without a headset (decision 16).
-    @ViewBuilder
+    /// The lit position is the microphone that records now, not the setting,
+    /// and the headset side carries the headset's own name (`MicrophoneSwitch`).
     private var microphoneSwitch: some View {
-        if audioRecorder.canSwitchMicrophone {
-            let current = audioRecorder.microphonePreference
-            HStack(spacing: 2) {
-                micOption(.bluetoothWhenConnected, title: headsetName ?? L10n.iOS.Capture.microphoneHeadset,
-                          systemImage: "headphones", selected: current == .bluetoothWhenConnected)
-                micOption(.builtInOnly, title: L10n.iOS.Capture.microphoneIPhoneShort,
-                          systemImage: "iphone", selected: current == .builtInOnly)
-            }
-            .padding(3)
-            .background(C.surface, in: Capsule())
-            .overlay(Capsule().strokeBorder(C.border, lineWidth: 1))
-            .contextMenu {
-                if audioRecorder.voiceProcessingActive {
-                    Button {
-                        RecordingAudioSession.showMicrophoneModes()
-                    } label: {
-                        Label(L10n.iOS.Capture.microphoneModes, systemImage: "waveform.badge.mic")
+        let state = micSwitch.state
+        let headset = state.headsetTitle ?? L10n.iOS.Capture.microphoneHeadset
+        let iPhone = L10n.iOS.Capture.microphoneIPhoneShort
+        // The container is there without the switch too, so the model keeps
+        // hearing about the recording.
+        return ZStack {
+            if state.isOffered {
+                HStack(spacing: 2) {
+                    micOption(.bluetoothWhenConnected, title: headset,
+                              systemImage: MicrophoneSwitch.headsetSymbol(for: state.headsetName),
+                              selected: state.selected == .bluetoothWhenConnected)
+                    micOption(.builtInOnly, title: iPhone, systemImage: "iphone",
+                              selected: state.selected == .builtInOnly)
+                        .fixedSize()
+                }
+                .padding(3)
+                .background(C.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(C.border, lineWidth: 1))
+                .contextMenu {
+                    if audioRecorder.voiceProcessingActive {
+                        Button {
+                            RecordingAudioSession.showMicrophoneModes()
+                        } label: {
+                            Label(L10n.iOS.Capture.microphoneModes, systemImage: "waveform.badge.mic")
+                        }
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(L10n.iOS.Capture.switchMicrophone)
+                .accessibilityValue(L10n.iOS.Capture.input(state.selected == .builtInOnly ? iPhone : headset))
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(L10n.iOS.Capture.switchMicrophone)
         }
+        .onChange(of: audioRecorder.isRecording, initial: true) { _, isRecording in
+            micSwitch.recordingChanged(isRecording)
+        }
+        .onChange(of: audioRecorder.inputName) { _, _ in micSwitch.refresh() }
+        .onChange(of: audioRecorder.canSwitchMicrophone) { _, _ in micSwitch.refresh() }
     }
 
-    private func micOption(_ preference: RecordingMicrophonePreference, title: String,
+    private func micOption(_ position: RecordingMicrophonePreference, title: String,
                            systemImage: String, selected: Bool) -> some View {
         Button {
-            guard !selected else { return }
-            audioRecorder.switchMicrophone(to: preference)
+            guard !selected, audioRecorder.isRecording else { return }
+            // The tapped position is lit at once; the recorder moves the audio
+            // session off the main thread and the route change brings the rest.
+            micSwitch.tapped(position)
+            audioRecorder.switchMicrophone(to: position)
         } label: {
-            Label(title, systemImage: systemImage)
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .foregroundStyle(selected ? WimmTheme.rgb(0x111315) : WimmTheme.rgb(0x9AA0A6))
-                .background(selected ? C.text : .clear, in: Capsule())
+            HStack(spacing: 5) {
+                // Cinnabar marks the microphone the recording comes from.
+                Image(systemName: systemImage)
+                    .foregroundStyle(selected ? WimmTheme.cinnabar : WimmTheme.rgb(0x9AA0A6))
+                Text(title)
+                    .lineLimit(1)
+                    .foregroundStyle(selected ? WimmTheme.rgb(0x111315) : WimmTheme.rgb(0x9AA0A6))
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(selected ? C.text : .clear, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func rememberHeadset(_ name: String?) {
-        guard let name, audioRecorder.microphonePreference == .bluetoothWhenConnected,
-              audioRecorder.canSwitchMicrophone else { return }
-        headsetName = name
     }
 
     // MARK: - Feed
@@ -219,6 +236,14 @@ struct SketchCaptureView: View {
             }
         }
         .frame(maxHeight: .infinity)
+    }
+
+    /// The feed's times count from the start of the first note, not from the
+    /// moment the screen opened: a start that took 4 s (AirPods refusing the
+    /// recorder, 2.12) left the first row at a standing "00:04", which read
+    /// as a clock that had stopped. They are start times, not a timer.
+    nonisolated static func feedClockStart(screenOpened: Date, noteStarted: Date, isFirstNote: Bool) -> Date {
+        isFirstNote ? noteStarted : screenOpened
     }
 
     private func offset(_ time: Date) -> String {

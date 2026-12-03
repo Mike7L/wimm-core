@@ -95,7 +95,10 @@ public struct RecordingBundleBuilder: Sendable {
         var result: [(URL, RecordingBundleFileRole)] = []
 
         func append(_ url: URL, role: RecordingBundleFileRole) {
-            let resolved = url.resolvingSymlinksInPath()
+            // The real path, spelled like the library: `resolvingSymlinksInPath()`
+            // drops `/private`, which left the iPhone's bundle files outside
+            // the library by name (an absolute `relativePath`).
+            let resolved = StoragePaths.listingForm(of: url)
             guard FileManager.default.fileExists(atPath: resolved.path) else { return }
             guard seen.insert(resolved.path).inserted else { return }
             result.append((resolved, role))

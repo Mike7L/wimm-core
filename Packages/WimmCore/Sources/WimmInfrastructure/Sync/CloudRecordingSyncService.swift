@@ -1,4 +1,5 @@
 import Foundation
+import os
 import WimmDomain
 #if canImport(CloudKit)
 import CloudKit
@@ -92,6 +93,15 @@ public actor CloudRecordingSyncService {
 
     private static let defaultContainerIdentifier = "iCloud.com.micha.wimm"
     private static let sharedLive = makeLive(containerIdentifier: defaultContainerIdentifier)
+    /// The live service's container; nil where there is no live sync.
+    static var liveContainerIdentifier: String? { sharedLive == nil ? nil : defaultContainerIdentifier }
+
+    /// Work another module hangs on every sync pass (the secretary workspace, which
+    /// lives above this module). Registered once at launch; runs after the document.
+    private static let companions = OSAllocatedUnfairLock(initialState: [@Sendable () async -> Void]())
+    public static func addSyncCompanion(_ companion: @escaping @Sendable () async -> Void) {
+        companions.withLock { $0.append(companion) }
+    }
 
     private static func makeLive(containerIdentifier: String) -> CloudRecordingSyncService? {
         #if canImport(CloudKit)
@@ -193,6 +203,9 @@ public actor CloudRecordingSyncService {
         try await uploadPending()
         await documentSync?.syncNow()
         await reviewQueueSync?.syncNow()
+        if documentSync != nil {
+            for companion in Self.companions.withLock({ $0 }) { await companion() }
+        }
 
         if let downloadError {
             throw downloadError
@@ -748,8 +761,11 @@ public actor CloudRecordingSyncService {
 
     /// A file inside Trash is never sent up as a live note.
     static func isInTrash(_ url: URL) -> Bool {
-        let trash = FileStore.trashDirectory().standardizedFileURL.resolvingSymlinksInPath().path
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        // Real paths on both sides: `resolvingSymlinksInPath()` drops
+        // `/private` only from a path that exists, so a file already gone
+        // from Trash did not match its own folder.
+        let trash = StoragePaths.listingForm(of: FileStore.trashDirectory().standardizedFileURL).path
+        let path = StoragePaths.listingForm(of: url.standardizedFileURL).path
         return path.hasPrefix(trash.hasSuffix("/") ? trash : trash + "/")
     }
 

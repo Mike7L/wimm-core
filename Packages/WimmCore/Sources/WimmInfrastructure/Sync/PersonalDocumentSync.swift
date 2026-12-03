@@ -21,18 +21,22 @@ public struct PersonalDocumentSnapshotInfo: Codable, Equatable, Sendable {
     public let fileName: String
     public let publishedAt: Date
     public let originDeviceId: String
+    /// What a reader needs to know before fetching the payload (the secretary
+    /// workspace's version ids); absent on the document and the review queue.
+    public var detail: [String: String]?
 
     public init(kind: String = Self.kind, sha256: String, byteCount: Int, fileName: String,
-                publishedAt: Date, originDeviceId: String) {
+                publishedAt: Date, originDeviceId: String, detail: [String: String]? = nil) {
         self.kind = kind
         self.sha256 = sha256
         self.byteCount = byteCount
         self.fileName = fileName
         self.publishedAt = publishedAt
         self.originDeviceId = originDeviceId
+        self.detail = detail
     }
 
-    static func digest(_ data: Data) -> String {
+    public static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }
@@ -51,6 +55,13 @@ public struct PersonalDocumentChannel: Sendable, Equatable {
     /// The secretary's open questions (screen 9 on the iPhone).
     public static let reviewQueue = PersonalDocumentChannel(
         kind: "reviewQueue", recordName: "wimm-review-queue", cacheName: "review_queue")
+    /// The Mac's secretary workspace as one archive, for a phone that runs passes
+    /// itself (`SecretaryWorkspaceSync` in `WimmSecretary`). The Mac writes it.
+    public static let secretaryWorkspace = PersonalDocumentChannel(
+        kind: "secretaryWorkspace", recordName: "wimm-secretary-workspace", cacheName: "secretary_workspace")
+    /// What the phone's own passes changed, on its way back to the Mac. The phone writes it.
+    public static let secretaryResult = PersonalDocumentChannel(
+        kind: "secretaryResult", recordName: "wimm-secretary-result", cacheName: "secretary_result")
 }
 
 public protocol PersonalDocumentSnapshotTransport: Sendable {
@@ -207,6 +218,17 @@ public actor PersonalDocumentSync {
     /// recording sync. The Mac publishes, every other platform reads.
     public static func live() -> PersonalDocumentSync? { CloudRecordingSyncService.live()?.documentSync }
     public static func liveReviewQueue() -> PersonalDocumentSync? { CloudRecordingSyncService.live()?.reviewQueueSync }
+
+    /// The cloud record of one channel, for sync code outside this module; nil
+    /// where the app has no live sync (tests, a build without CloudKit).
+    public static func liveTransport(channel: PersonalDocumentChannel) -> (any PersonalDocumentSnapshotTransport)? {
+        #if canImport(CloudKit)
+        guard let container = CloudRecordingSyncService.liveContainerIdentifier else { return nil }
+        return CloudKitPersonalDocumentTransport(containerIdentifier: container, channel: channel)
+        #else
+        return nil
+        #endif
+    }
 
     static func makeLive(containerIdentifier: String, channel: PersonalDocumentChannel = .document) -> PersonalDocumentSync? {
         #if canImport(CloudKit)

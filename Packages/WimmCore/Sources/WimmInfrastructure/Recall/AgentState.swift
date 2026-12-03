@@ -7,8 +7,10 @@ import WimmDomain
 /// last pass. Lives in `<base>/AgentState/`, **outside** the sidecars on
 /// purpose — a mark must not move a note's modification time or sha256 (it
 /// would show up in `changed_notes` as a change of the note), and it is the
-/// agent's bookkeeping, not note content: it is neither synced nor shown in
-/// the Reader. Losing the folder loses no note.
+/// agent's bookkeeping, not note content: it is not part of note sync and not
+/// shown in the Reader. Losing the folder loses no note. One copy does travel:
+/// a phone that runs secretary passes itself starts from the Mac's marks and
+/// hands back the ones it set (`exportData`, `importData`; docs/Secretary_On_iPhone.md).
 public struct AgentMarkStore: Sendable {
     public let directory: URL
 
@@ -113,6 +115,29 @@ public struct AgentMarkStore: Sendable {
     public func setPass(_ pass: PassBoundary) throws {
         try mutate { $0.pass = pass }
     }
+
+    /// The marks file as stored, for a copy on another device: a phone that runs
+    /// secretary passes itself works on the Mac's marks (`SecretaryWorkspaceSync`).
+    public func exportData() -> Data? { try? Data(contentsOf: url) }
+
+    /// Replaces every mark and the boundary with another device's marks file.
+    /// Bytes that are not a marks file are refused and nothing is written.
+    public func importData(_ data: Data) throws {
+        _ = try Self.decoder.decode(Document.self, from: data)
+        try AgentStateLock.withLock(in: directory, name: "marks") {
+            try data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// The marks in a marks file's bytes.
+    public static func marks(in data: Data) throws -> [String: Mark] {
+        try decoder.decode(Document.self, from: data).marks
+    }
+
+    /// Marks alone (no boundary), in the file's own date format: what one device
+    /// hands another after its passes.
+    public static func encode(marks: [String: Mark]) throws -> Data { try encoder.encode(marks) }
+    public static func decode(marks data: Data) throws -> [String: Mark] { try decoder.decode([String: Mark].self, from: data) }
 
     /// Decoded document, reused while the file is unchanged. `mark(forFile:)`
     /// sits in per-note loops and decoding all marks (MBs of JSON) each time

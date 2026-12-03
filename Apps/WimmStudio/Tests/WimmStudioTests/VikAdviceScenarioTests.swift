@@ -96,8 +96,8 @@ final class VikAdviceScenarioTests: XCTestCase {
         }
     }
 
-    /// Her question has no history behind it: the reply to it is a new exchange
-    /// that finds the question through `my_recent_replies`.
+    /// The reply to her question is a new exchange; her question reaches it in
+    /// `<recent_exchanges>`, attached by code.
     func testAnswerToHerQuestionContinuesTheSameMatter() async throws {
         try requireLive()
         let asked = Self.asked
@@ -160,7 +160,8 @@ final class VikAdviceScenarioTests: XCTestCase {
                                     isAllowed: { true }, files: { urls },
                                     load: { selected in RecallLibrary(selected.compactMap { byPath[$0.path] }) },
                                     library: { library }, replies: { _ in replies })
-        let message = VikAssistant.message(note: note, context: try await tools.preloaded(), query: query, now: asked)
+        let message = VikAssistant.message(note: note, context: try await tools.preloaded(), query: query,
+                                           recent: try await tools.recentExchanges(), now: asked)
         let model = Self.model
         let transport = LLMTransport(geminiRotator: APIKeyRotator())
         let messages = [GeminiChatStream.Message(role: .user, text: message)]

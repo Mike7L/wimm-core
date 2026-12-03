@@ -54,6 +54,175 @@ final class RecordingAudioSessionTests: XCTestCase {
             preference: .builtInOnly, availablePorts: [.builtInMic]))
     }
 
+    // MARK: - The switch on the recording screen
+
+    private func reading(preference: RecordingMicrophonePreference = .bluetoothWhenConnected,
+                         bluetoothAllowed: Bool = true,
+                         input: AVAudioSession.Port? = .builtInMic,
+                         ports: [AVAudioSession.Port] = [.builtInMic, .bluetoothHFP],
+                         headset: String? = "AirPods Pro von Mikhail") -> MicrophoneSwitch.Reading {
+        MicrophoneSwitch.Reading(preference: preference, bluetoothAllowed: bluetoothAllowed,
+                                 inputPort: input, availablePorts: ports, headsetName: headset)
+    }
+
+    /// Setting = headset, session without Bluetooth, so iOS lists no AirPods:
+    /// what `useBuiltInMicKeepingSetting` leaves after a refused or stalled headset.
+    private var keptOnIPhone: MicrophoneSwitch.Reading {
+        reading(bluetoothAllowed: false, input: .builtInMic, ports: [.builtInMic], headset: nil)
+    }
+
+    func testSwitchLightsTheMicrophoneThatRecordsNotTheSetting() {
+        // 2.12: the setting said headset, AirPods were listed, the iPhone mic
+        // recorded. The headset side was lit and called "iPhone-Mikrofon".
+        var state = MicrophoneSwitch()
+        state.apply(reading(), isRecording: true, now: Date())
+        XCTAssertTrue(state.isOffered)
+        XCTAssertEqual(state.selected, .builtInOnly)
+        XCTAssertEqual(state.headsetTitle, "AirPods Pro")
+
+        state.apply(reading(input: .bluetoothHFP), isRecording: true, now: Date())
+        XCTAssertEqual(state.selected, .bluetoothWhenConnected)
+        // The route is being rebuilt and has no input: the setting stands in.
+        state.apply(reading(input: nil), isRecording: true, now: Date())
+        XCTAssertEqual(state.selected, .bluetoothWhenConnected)
+    }
+
+    func testSwitchStaysWhenTheHeadsetWasRefusedOrStalled() {
+        let now = Date()
+        var state = MicrophoneSwitch()
+        state.apply(reading(input: .bluetoothHFP), isRecording: true, now: now)
+        state.apply(keptOnIPhone, isRecording: true, now: now)
+        XCTAssertTrue(state.isOffered)
+        XCTAssertEqual(state.selected, .builtInOnly)
+        XCTAssertEqual(state.headsetTitle, "AirPods Pro")
+        // Between two notes it stays as it was.
+        state.apply(keptOnIPhone, isRecording: false, now: now)
+        XCTAssertTrue(state.isOffered)
+
+        // A note that started on the iPhone mic before the screen saw the headset.
+        var fresh = MicrophoneSwitch()
+        fresh.apply(keptOnIPhone, isRecording: true, now: now)
+        XCTAssertTrue(fresh.isOffered)
+        XCTAssertNil(fresh.headsetTitle)
+    }
+
+    func testNoSwitchWithoutAHeadset() {
+        let now = Date()
+        let alone = reading(ports: [.builtInMic], headset: nil)
+        var state = MicrophoneSwitch()
+        // Bluetooth was just allowed: iOS may list the headset a moment later.
+        state.apply(alone, isRecording: true, now: now)
+        XCTAssertFalse(state.isOffered)
+        XCTAssertNotNil(state.settlesAt)
+        state.apply(alone, isRecording: true, now: now + MicrophoneSwitch.settleSeconds + 1)
+        XCTAssertFalse(state.isOffered)
+        XCTAssertNil(state.settlesAt)
+
+        // No recording and a session that does not list Bluetooth: nothing is known.
+        var idle = MicrophoneSwitch()
+        idle.apply(keptOnIPhone, isRecording: false, now: now)
+        XCTAssertFalse(idle.isOffered)
+    }
+
+    func testSwitchGoesWithTheHeadset() {
+        let now = Date()
+        var state = MicrophoneSwitch()
+        state.apply(reading(input: .bluetoothHFP), isRecording: true, now: now)
+        XCTAssertTrue(state.isOffered)
+        // AirPods back in the case: Bluetooth is allowed and lists nothing.
+        state.apply(reading(ports: [.builtInMic], headset: nil), isRecording: true, now: now + 30)
+        XCTAssertFalse(state.isOffered)
+        XCTAssertNil(state.headsetTitle)
+        XCTAssertEqual(state.selected, .builtInOnly)
+    }
+
+    func testTappedPositionIsLitAtOnceAndTheSwitchStaysWhileTheRouteIsRebuilt() {
+        let start = Date()
+        var state = MicrophoneSwitch()
+        state.apply(reading(preference: .builtInOnly, bluetoothAllowed: false, input: .builtInMic,
+                            ports: [.builtInMic], headset: nil), isRecording: true, now: start)
+        XCTAssertTrue(state.isOffered)
+        XCTAssertEqual(state.selected, .builtInOnly)
+        XCTAssertNil(state.headsetTitle)
+
+        state.tapped(.bluetoothWhenConnected, at: start)
+        XCTAssertEqual(state.selected, .bluetoothWhenConnected)
+        // Bluetooth is allowed now, but iOS lists no headset yet and has no route.
+        state.apply(reading(input: nil, ports: [.builtInMic], headset: nil),
+                    isRecording: true, now: start + 0.5)
+        XCTAssertTrue(state.isOffered)
+        XCTAssertEqual(state.selected, .bluetoothWhenConnected)
+
+        state.apply(reading(input: .bluetoothHFP), isRecording: true, now: start + 1)
+        XCTAssertTrue(state.isOffered)
+        XCTAssertEqual(state.selected, .bluetoothWhenConnected)
+        XCTAssertNil(state.pending)
+        XCTAssertEqual(state.headsetTitle, "AirPods Pro")
+    }
+
+    func testTappedHeadsetThatNeverRecordsGoesBackToTheMicrophoneThatDoes() {
+        let start = Date()
+        var state = MicrophoneSwitch()
+        state.apply(reading(), isRecording: true, now: start)
+        state.tapped(.bluetoothWhenConnected, at: start)
+        state.apply(reading(), isRecording: true, now: start + 1)
+        XCTAssertEqual(state.selected, .bluetoothWhenConnected)
+
+        state.apply(reading(), isRecording: true, now: start + MicrophoneSwitch.settleSeconds + 0.1)
+        XCTAssertEqual(state.selected, .builtInOnly)
+        XCTAssertTrue(state.isOffered)
+        XCTAssertNil(state.settlesAt)
+
+        // Tapped with no headset anywhere: the switch goes once that is certain.
+        var alone = MicrophoneSwitch()
+        alone.apply(reading(preference: .builtInOnly, bluetoothAllowed: false, input: .builtInMic,
+                            ports: [.builtInMic], headset: nil), isRecording: true, now: start)
+        alone.tapped(.bluetoothWhenConnected, at: start)
+        let nothing = reading(ports: [.builtInMic], headset: nil)
+        alone.apply(nothing, isRecording: true, now: start + 1)
+        XCTAssertTrue(alone.isOffered)
+        alone.apply(nothing, isRecording: true, now: start + MicrophoneSwitch.settleSeconds + 2)
+        XCTAssertFalse(alone.isOffered)
+    }
+
+    func testHeadsetNameLosesItsOwner() {
+        XCTAssertEqual(MicrophoneSwitch.shortHeadsetName("AirPods Pro von Mikhail"), "AirPods Pro")
+        XCTAssertEqual(MicrophoneSwitch.shortHeadsetName("Mikhail’s AirPods Pro"), "AirPods Pro")
+        XCTAssertEqual(MicrophoneSwitch.shortHeadsetName("Chris’ AirPods Max"), "AirPods Max")
+        XCTAssertEqual(MicrophoneSwitch.shortHeadsetName("AirPods Pro (Михаил)"), "AirPods Pro")
+        XCTAssertEqual(MicrophoneSwitch.shortHeadsetName("AirPods Pro de Ana María"), "AirPods Pro")
+        XCTAssertEqual(MicrophoneSwitch.shortHeadsetName("AirPods Pro"), "AirPods Pro")
+        XCTAssertEqual(MicrophoneSwitch.shortHeadsetName("WH-1000XM4"), "WH-1000XM4")
+        XCTAssertEqual(MicrophoneSwitch.shortHeadsetName("Jabra Elite 75t"), "Jabra Elite 75t")
+        // Nothing is cut down to an empty name.
+        XCTAssertEqual(MicrophoneSwitch.shortHeadsetName("(Михаил)"), "(Михаил)")
+        XCTAssertNil(MicrophoneSwitch.shortHeadsetName("  "))
+    }
+
+    func testHeadsetSymbol() {
+        XCTAssertEqual(MicrophoneSwitch.headsetSymbol(for: "AirPods Pro von Mikhail"), "airpodspro")
+        XCTAssertEqual(MicrophoneSwitch.headsetSymbol(for: "Mikhail’s AirPods Max"), "airpodsmax")
+        XCTAssertEqual(MicrophoneSwitch.headsetSymbol(for: "AirPods"), "airpods")
+        XCTAssertEqual(MicrophoneSwitch.headsetSymbol(for: "WH-1000XM4"), "headphones")
+        XCTAssertEqual(MicrophoneSwitch.headsetSymbol(for: nil), "headphones")
+    }
+
+    func testPreferredInputIsNamedAgainOnlyWhenTheUserInsists() {
+        XCTAssertTrue(RecordingAudioSession.needsPreferredInput(
+            preferred: "iphone", target: "airpods", routed: "iphone", insist: false))
+        XCTAssertTrue(RecordingAudioSession.needsPreferredInput(
+            preferred: "iphone", target: nil, routed: "iphone", insist: false))
+        // AirPods are the preferred input already, the iPhone mic records.
+        XCTAssertFalse(RecordingAudioSession.needsPreferredInput(
+            preferred: "airpods", target: "airpods", routed: "iphone", insist: false))
+        XCTAssertTrue(RecordingAudioSession.needsPreferredInput(
+            preferred: "airpods", target: "airpods", routed: "iphone", insist: true))
+        XCTAssertFalse(RecordingAudioSession.needsPreferredInput(
+            preferred: "airpods", target: "airpods", routed: "airpods", insist: true))
+        XCTAssertFalse(RecordingAudioSession.needsPreferredInput(
+            preferred: nil, target: nil, routed: "iphone", insist: true))
+    }
+
     func testRefusedHeadsetStartFallsBackToBuiltInMicOnlyForAHeadsetInput() {
         XCTAssertTrue(RecordingAudioSession.shouldStartOnBuiltInMic(
             preference: .bluetoothWhenConnected, input: .bluetoothHFP))

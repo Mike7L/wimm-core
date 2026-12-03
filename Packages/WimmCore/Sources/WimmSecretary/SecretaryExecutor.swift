@@ -71,6 +71,8 @@ public struct SecretaryExecution: Codable, Sendable, Equatable {
     public var sessionID: String?
     public var model: String?
     public var error: String?
+    /// The executor that ran a packet (`claude-api`, …); nil in records of older builds.
+    public var executor: String? = nil
 
     public init(exitStatus: Int32, isError: Bool = false, finalText: String? = nil, costUSD: Double? = nil,
                 tokensIn: Int? = nil, tokensOut: Int? = nil, turns: Int? = nil, sessionID: String? = nil,

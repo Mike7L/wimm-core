@@ -218,6 +218,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         setupInterruptionHandling()
         QuickRecord.register { [weak self] in await self?.startRecordingFromShortcut() }
         if cloudSyncService != nil {
+            IOSSecretaryModel.registerSync()
             let retry = SyncNetworkRetry { [weak self] in await self?.networkReturned() }
             retry.start()
             networkRetry = retry

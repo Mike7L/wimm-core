@@ -90,6 +90,15 @@ public struct ClaudeChatStream: Sendable {
     private static let plainDepth = OSAllocatedUnfairLock(initialState: Set<String>())
     /// Models (or an organization) that refused the search tool.
     private static let searchRefused = OSAllocatedUnfairLock(initialState: Set<String>())
+    /// Models that answered 400 to the cache fields: asked without them from then on.
+    private static let cacheRefused = OSAllocatedUnfairLock(initialState: Set<String>())
+
+    /// Prompt caching. Tools and the system prompt are the same in every round and every
+    /// exchange, so the marker on the system block gives them one read point; the
+    /// top-level field moves a second one to the end of the conversation, so a round
+    /// after tool results reads everything the round before it sent. Neither touches
+    /// the history: the markers live in the request, not in the turns.
+    static let cacheControl: [String: String] = ["type": "ephemeral"]
 
     /// The request fields for a depth. Claude Sonnet 5.5 rejects `disabled` and
     /// turns thinking off with `between_tools`; Haiku 5.5 takes `disabled`; the
@@ -221,11 +230,16 @@ public struct ClaudeChatStream: Sendable {
     ) async throws -> RoundResult {
         let searching = webSearch && !Self.searchRefused.withLock { $0.contains(model) }
         let plain = Self.plainDepth.withLock { $0.contains(model) }
+        let cached = !Self.cacheRefused.withLock { $0.contains(model) }
         var request = try transport.makeAnthropicRequest(timeout: timeout)
         var body: [String: Any] = [
             "model": model, "max_tokens": Self.maxTokens, "stream": true,
             "system": system, "messages": history,
         ]
+        if cached {
+            body["system"] = [["type": "text", "text": system, "cache_control": Self.cacheControl]]
+            body["cache_control"] = Self.cacheControl
+        }
         if !plain {
             let depth = Self.depth(effort, model: model)
             if let thinking = depth.thinking { body["thinking"] = thinking }
@@ -266,6 +280,13 @@ public struct ClaudeChatStream: Sendable {
                 if http.statusCode == 400, !plain, lowered.contains("thinking") || lowered.contains("effort") {
                     logRefusal("thinking or effort not accepted", message, system: system, user: loggedUser, cid: cid)
                     Self.plainDepth.withLock { _ = $0.insert(model) }
+                    return try await round(system: system, history: history, lastUser: lastUser, timeout: timeout,
+                                           effort: effort, tools: tools, allowCalls: allowCalls, webSearch: webSearch, yield: yield)
+                }
+                if http.statusCode == 400, cached, lowered.contains("cache_control") {
+                    // Never a reason to lose the answer: the same request goes again uncached.
+                    logRefusal("cache_control not accepted", message, system: system, user: loggedUser, cid: cid)
+                    Self.cacheRefused.withLock { _ = $0.insert(model) }
                     return try await round(system: system, history: history, lastUser: lastUser, timeout: timeout,
                                            effort: effort, tools: tools, allowCalls: allowCalls, webSearch: webSearch, yield: yield)
                 }

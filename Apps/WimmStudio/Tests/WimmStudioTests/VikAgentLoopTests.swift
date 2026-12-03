@@ -55,7 +55,7 @@ final class VikAgentLoopTests: XCTestCase {
                 XCTAssertTrue(first.contains("<now>") && first.contains("## Семья"), "Clock and preloaded outline go first")
                 let declared = ((body["tools"] as? [[String: Any]])?.first?["functionDeclarations"] as? [[String: Any]])?
                     .compactMap { $0["name"] as? String } ?? []
-                XCTAssertTrue(declared.contains("search_notes") && declared.contains("my_recent_replies"))
+                XCTAssertTrue(declared.contains("search_notes") && declared.contains("secretary_questions"))
                 return try ScriptedGemini.sse([["functionCall": ["name": "search_notes", "args": ["query": "Роза Киль"], "id": "s1"]]])
             case 2:
                 let result = try ScriptedGemini.lastResult(contents)
@@ -102,7 +102,7 @@ extension VikAgentLoopTests {
             XCTAssertEqual(config["includeServerSideToolInvocations"] as? Bool, true)
             XCTAssertEqual((config["functionCallingConfig"] as? [String: String])?["mode"], "VALIDATED")
             if step.withLock({ $0 += 1; return $0 }) == 1 {
-                return try ScriptedGemini.sse(searchParts + [["functionCall": ["name": "my_recent_replies", "args": [:], "id": "f1"]]])
+                return try ScriptedGemini.sse(searchParts + [["functionCall": ["name": "secretary_questions", "args": [:], "id": "f1"]]])
             }
             let contents = try XCTUnwrap(body["contents"] as? [[String: Any]])
             let echoed = try XCTUnwrap(contents[1]["parts"] as? [[String: Any]])

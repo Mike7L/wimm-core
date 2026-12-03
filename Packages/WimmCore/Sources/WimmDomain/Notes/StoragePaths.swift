@@ -10,7 +10,7 @@ public enum StoragePaths {
         if let override = ProcessInfo.processInfo.environment["WIMM_BASE_DIR"],
             !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
-            return URL(fileURLWithPath: override, isDirectory: true).resolvingSymlinksInPath()
+            return listingForm(of: URL(fileURLWithPath: override, isDirectory: true))
         }
 
         // A test process never defaults to the real library. Tests that did
@@ -22,21 +22,7 @@ public enum StoragePaths {
         }
 
         #if os(iOS)
-            // iOS: Try App Group for sharing with extensions, otherwise use Documents
-            if let container = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: "group.com.wimm.app"
-            ) {
-                return container.appendingPathComponent("Wimm", isDirectory: true).absoluteURL
-            }
-            // Fallback to Documents directory
-            if let documents = FileManager.default.urls(
-                for: .documentDirectory, in: .userDomainMask
-            ).first {
-                return documents.appendingPathComponent("Wimm", isDirectory: true).absoluteURL
-            }
-            // Last resort
-            return FileManager.default.temporaryDirectory
-                .appendingPathComponent("Wimm", isDirectory: true).absoluteURL
+            return deviceBaseDirectory
         #else
             // macOS: Store under ~/Library/Application Support/Wimm (platform-conventional)
             let fm = FileManager.default
@@ -50,6 +36,47 @@ public enum StoragePaths {
         #endif
     }
 
+    #if os(iOS)
+        /// The iPhone library, found once per process: the App Group
+        /// container (shared with the extensions), else Documents.
+        private static let deviceBaseDirectory: URL = {
+            let fm = FileManager.default
+            let parent = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.com.wimm.app")
+                ?? fm.urls(for: .documentDirectory, in: .userDomainMask).first
+                ?? fm.temporaryDirectory
+            return listingForm(of: parent.appendingPathComponent("Wimm", isDirectory: true).absoluteURL)
+        }()
+    #endif
+
+    /// `url` spelled the way a directory listing spells it: its real path.
+    ///
+    /// `FileManager.contentsOfDirectory(at:)` returns real paths
+    /// (`/private/var/…`), while `/var/…` names the same file through a
+    /// symlink, and `resolvingSymlinksInPath()` goes the wrong way: it drops
+    /// `/private`. A library spelled `/var/…` therefore gave one note two
+    /// URLs, the built one (`recordingsDirectory()` + name) and the listed
+    /// one, which are unequal as URLs and have different relative paths. The
+    /// library is always named by its real path, so the two agree; code that
+    /// has to resolve a symlink uses this, never `resolvingSymlinksInPath()`.
+    /// Parts that do not exist yet are kept as given.
+    public static func listingForm(of url: URL) -> URL {
+        var missing: [String] = []
+        var path = url.path
+        while true {
+            if let real = realpath(path, nil) {
+                defer { free(real) }
+                let whole = missing.reversed().reduce(String(cString: real)) {
+                    ($0 as NSString).appendingPathComponent($1)
+                }
+                return URL(fileURLWithPath: whole, isDirectory: url.hasDirectoryPath)
+            }
+            let parent = (path as NSString).deletingLastPathComponent
+            if parent == path || parent.isEmpty { return url }
+            missing.append((path as NSString).lastPathComponent)
+            path = parent
+        }
+    }
+
     /// XCTest is loaded, or the process runs with the `WIMM_TEST_MODE`
     /// mocks (e.g. a CLI child spawned by a test).
     public static var isTestProcess: Bool {
@@ -59,9 +86,8 @@ public enum StoragePaths {
     static let isRunningUnderXCTest: Bool = NSClassFromString("XCTestCase") != nil
 
     /// One empty directory per test process.
-    public static let isolatedTestBaseDirectory: URL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("wimm-test-library-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-        .resolvingSymlinksInPath()
+    public static let isolatedTestBaseDirectory: URL = listingForm(of: FileManager.default.temporaryDirectory
+        .appendingPathComponent("wimm-test-library-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true))
 
     public static func relativePath(for url: URL) -> String {
         let base = baseDirectory().path

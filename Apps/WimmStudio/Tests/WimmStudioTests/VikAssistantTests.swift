@@ -82,7 +82,12 @@ final class VikRequestTests: XCTestCase {
                                            now: now, calendar: calendar)
         XCTAssertTrue(message.contains("суббота, 21 ноября 2026, 14:05 (Europe/Berlin); ISO 2026-11-21"), message)
         XCTAssertTrue(message.contains("<current_note>") && message.contains("<question>\nчто вчера?\n</question>"))
-        XCTAssertTrue(VikAssistant.prompt.contains("search_notes") && VikAssistant.prompt.contains("my_recent_replies"))
+        XCTAssertTrue(VikAssistant.prompt.contains("search_notes") && VikAssistant.prompt.contains("<recent_exchanges>"))
+        XCTAssertFalse(message.contains("<recent_exchanges>"), "No earlier exchange, no block")
+        let followUp = VikAssistant.message(note: "да, звонил", context: "outline", query: "да, звонил",
+                                            recent: "3 декабря, 17:37 он: «что делать» ты: «Звонил в кассу?»", now: now, calendar: calendar)
+        let memory = try XCTUnwrap(followUp.range(of: "<recent_exchanges>")), question = try XCTUnwrap(followUp.range(of: "<question>"))
+        XCTAssertTrue(memory.lowerBound < question.lowerBound && followUp.contains("ты: «Звонил в кассу?»"))
     }
 }
 
@@ -570,7 +575,7 @@ final class VikAssistantTests: XCTestCase {
         // Reads and the three approved actions only: nothing that writes a note or the document.
         let allowed: Set<String> = ["previous_note", "notes_today", "notes_last_hour", "search_notes", "read_note",
                                     "document_outline", "document_find", "document_section", "document_blocks",
-                                    "my_recent_replies", "secretary_questions", "open_items"]
+                                    "secretary_questions", "open_items"]
         XCTAssertEqual(Set(h.calls[0].tools), allowed.union(VikAction.allCases.map(\.rawValue)))
         XCTAssertEqual(h.capture.stops, 1) // The note with the request is closed and saved before she answers.
     }
@@ -935,10 +940,10 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertTrue(h.assistant.ask(text: "  где ключи?  "))
         XCTAssertTrue(h.assistant.isTextExchange)
         await waitUntil { h.calls.count == 1 }
-        // Only the typed text: no note, no past replies (they stay an on-demand tool).
+        // Only the typed text stands in for the note.
         XCTAssertEqual(h.calls[0].query, "где ключи?")
         XCTAssertEqual(h.calls[0].note, "")
-        XCTAssertTrue(h.calls[0].tools.contains("my_recent_replies"))
+        XCTAssertFalse(h.calls[0].tools.contains("my_recent_replies"))
         h.reply?.yield("Ключи в куртке. ")
         h.reply?.finish()
         await waitUntil { h.assistant.phase == .idle }
@@ -958,6 +963,122 @@ final class VikAssistantTests: XCTestCase {
         let message = VikAssistant.message(note: nil, context: "outline", query: "где ключи?")
         XCTAssertFalse(message.contains("<current_note>"))
         XCTAssertTrue(message.contains("<typed>") && message.contains("<question>\nгде ключи?\n</question>"))
+    }
+
+    func testNoteAfterHerQuestionIsTheAnswerWithoutTheName() async throws {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        h.assistant.workClock = { now }
+        h.capture.isRecording = false
+        XCTAssertTrue(h.assistant.ask(text: "что делать"))
+        await waitUntil { h.calls.count == 1 }
+        h.reply?.yield("Ты уже звонил в кассу? Если да, скажи, чем кончилось. ")
+        h.reply?.finish()
+        await waitUntil { h.voice.lines.count == 2 }
+        h.voice.onStarted?(); h.voice.onIdle?()
+        await waitUntil { h.assistant.phase == .idle }
+        XCTAssertNotNil(h.assistant.answerWait, "Her question is in the middle of the reply, not at its end")
+        XCTAssertEqual(h.assistant.status, "Алёна ждёт ответа — можно без имени")
+
+        // A minute later he turns recording on and answers without the name.
+        now += 66
+        h.capture.userStart()
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .idle, "Nothing is said yet")
+        let said = "да звонил сказали подождать до следующей недели"
+        h.capture.liveText = said
+        h.capture.quietAfterSpeech = (2, 3)
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .listening)
+        XCTAssertNil(h.assistant.answerWait)
+        XCTAssertEqual(h.capture.stops, 0, "He is telling, not asking: a question's short pause does not send it")
+        h.capture.quietAfterSpeech = (VikAssistant.answerPauseSeconds, 3)
+        h.assistant.tick()
+        await waitUntil { h.calls.count == 2 }
+        XCTAssertEqual(h.calls[1].query, said)
+        XCTAssertEqual(h.calls[1].note, said, "The whole note is the answer")
+        XCTAssertEqual(h.capture.stops, 1)
+        h.reply?.yield("Тогда жди до понедельника. ")
+        h.reply?.finish()
+        await waitUntil { h.voice.lines.count == 3 }
+        h.voice.onStarted?(); h.voice.onIdle?()
+        await waitUntil { h.capture.starts == 1 }
+
+        // One note only: this reply asked nothing, so the next note is an ordinary one.
+        XCTAssertNil(h.assistant.answerWait)
+        h.capture.liveText = "просто мысль"
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .idle)
+        XCTAssertFalse(h.assistant.silenceDetected())
+        XCTAssertEqual(h.calls.count, 2)
+    }
+
+    func testAnswerWindowExpiresAndSkipsWhatWasHeardBeforeSheFinished() async {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        h.assistant.workClock = { now }
+        h.capture.isRecording = false
+        func exchange(_ reply: String) async {
+            let before = h.calls.count, spoken = h.voice.lines.count
+            XCTAssertTrue(h.assistant.ask(text: "что делать"))
+            await waitUntil { h.calls.count == before + 1 }
+            h.reply?.yield(reply)
+            h.reply?.finish()
+            await waitUntil { h.voice.lines.count == spoken + 1 }
+            h.voice.onStarted?(); h.voice.onIdle?()
+            await waitUntil { h.assistant.phase == .idle }
+        }
+        await exchange("Полдень. ")
+        XCTAssertNil(h.assistant.answerWait, "A reply that asks nothing waits for nothing")
+        XCTAssertTrue(VikAssistant.asksTheUser("Удалось поговорить? [b12]"))
+        XCTAssertFalse(VikAssistant.asksTheUser("Позвони в кассу [N:old-kiel]."))
+
+        await exchange("Удалось поговорить? ")
+        XCTAssertNotNil(h.assistant.answerWait)
+        now += VikAssistant.answerWindow + 1
+        h.capture.userStart()
+        h.capture.liveText = "мысль через три минуты"
+        h.assistant.tick()
+        XCTAssertNil(h.assistant.answerWait)
+        XCTAssertEqual(h.assistant.phase, .idle, "Too late to be an answer: an ordinary note")
+        h.capture.userStop()
+
+        // Open microphone: what the note held before she finished is not the answer; new speech is.
+        h.assistant.keepMicOpen = true
+        h.capture.userStart()
+        h.capture.liveText = "бормотал пока она говорила"
+        h.capture.quietAfterSpeech = (10, 1)
+        await exchange("Удалось поговорить? ")
+        XCTAssertEqual(h.assistant.answerWait?.heardText, "бормотал пока она говорила")
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .idle)
+        XCTAssertNotNil(h.assistant.answerWait)
+        h.capture.liveText = "бормотал пока она говорила да удалось"
+        h.capture.quietAfterSpeech = (1, 2)
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .listening)
+        XCTAssertEqual(h.assistant.request, "бормотал пока она говорила да удалось")
+        h.assistant.cancel()
+
+        // Her name in the note is an ordinary address, and private mode ends the wait.
+        h.capture.userStart()
+        h.capture.quietAfterSpeech = (10, 3)
+        await exchange("Удалось поговорить? ")
+        h.capture.quietAfterSpeech = (1, 4)
+        h.capture.liveText = "Алёна, который час"
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.request, "который час")
+        XCTAssertNil(h.assistant.answerWait)
+        h.assistant.cancel()
+        h.capture.userStart()
+        h.capture.quietAfterSpeech = (10, 5)
+        await exchange("Удалось поговорить? ")
+        XCTAssertNotNil(h.assistant.answerWait)
+        h.privateMode = true
+        h.assistant.tick()
+        XCTAssertNil(h.assistant.answerWait)
     }
 
     func testTypingReadsAheadOnlyBrieflyAndNeverAsksTheModel() async {
@@ -1326,6 +1447,7 @@ final class VikAssistantTests: XCTestCase {
         let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
         XCTAssertEqual(VikReplyLog.source(of: saved), VikWorkSession.checkInSource)
         XCTAssertEqual(h.capture.starts, 0, "a check-in never opens the microphone")
+        XCTAssertNil(h.assistant.answerWait, "nobody asked: her nudge does not send the next note to the model")
 
         now += 301
         h.assistant.tick()

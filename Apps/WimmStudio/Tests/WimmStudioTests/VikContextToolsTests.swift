@@ -146,8 +146,7 @@ final class VikContextToolsTests: XCTestCase {
         XCTAssertEqual(keyword["total"] as? Int, 60)
         XCTAssertEqual(keyword["nextOffset"] as? Int, VikContextTools.searchPageLimit)
 
-        let repliesDesc = try XCTUnwrap(tools.tools.first { $0.name == "my_recent_replies" }?.description)
-        XCTAssertTrue(repliesDesc.contains("да, звонил"), repliesDesc)
+        XCTAssertFalse(tools.tools.contains { $0.name == "my_recent_replies" }, "Her memory is attached, not asked for")
     }
 
     func testDeniedAccessNeverTouchesFiles() async {
@@ -226,15 +225,39 @@ final class VikContextToolsTests: XCTestCase {
         XCTAssertTrue(bad.hasPrefix("error:"))
     }
 
-    func testRecentRepliesAreReadOnlyOnRequest() async throws {
+    func testRecentExchangesAreAttachedOldestFirstWithTypedLinesMarked() async throws {
         let asked = Date()
-        let entry = VikReplyLog.Entry(date: asked.addingTimeInterval(-60), request: "где живёт Роза", answer: "В Киле [N:old-kiel].")
+        let entries = [
+            VikReplyLog.Entry(date: asked.addingTimeInterval(-60), request: "что делать", answer: "Позвони в кассу. Уже звонил?"),
+            VikReplyLog.Entry(date: asked.addingTimeInterval(-900), request: "договор подписал, в кассу иду завтра до двенадцати",
+                              answer: "Поняла.", isTyped: true),
+            VikReplyLog.Entry(date: asked.addingTimeInterval(-300), request: "Тишина 5 мин.", answer: "Как идёт?", isCheckIn: true),
+            VikReplyLog.Entry(date: asked.addingTimeInterval(-30), request: String(repeating: "я", count: 4_000), answer: "Да."),
+        ]
         let tools = VikContextTools(document: "", source: current, asOf: asked, isAllowed: { true }, files: { [] },
-                                    replies: { _ in [entry] })
+                                    replies: { _ in entries })
         let context = try await tools.preloaded()
-        XCTAssertFalse(context.contains("Роза"), "No implicit history: the first request carries no earlier exchange")
-        let read = try await tools.read("my_recent_replies", arguments: "{}")
-        XCTAssertTrue(read.contains("В Киле"))
+        XCTAssertFalse(context.contains("договор"), "The memory is its own block, not part of the preloaded reads")
+        let attached = try await tools.recentExchanges()
+        let recent = try XCTUnwrap(attached)
+        let lines = recent.split(separator: "\n")
+        XCTAssertEqual(lines.count, 3, "A check-in is nobody's exchange")
+        XCTAssertTrue(lines[0].contains("(набрано текстом, заметки нет) он: «договор подписал"), String(lines[0]))
+        XCTAssertTrue(lines[1].contains("он: «что делать» ты: «Позвони в кассу. Уже звонил?»"), String(lines[1]))
+        XCTAssertFalse(lines[1].contains("набрано"))
+        XCTAssertTrue(lines[2].contains(String(repeating: "я", count: VikContextTools.exchangeClip) + "…»"), "Clipped, not dropped")
+        let saved = await tools.transcript()
+        XCTAssertTrue(saved.contains("### recent_exchanges"), "The saved exchange shows what she was given")
+
+        // A work session's block already has its own replies: only the earlier ones are memory.
+        let before = try await tools.recentExchanges(excludingSince: asked.addingTimeInterval(-600))
+        XCTAssertEqual(before?.split(separator: "\n").count, 1)
+        let none = try await VikContextTools(document: "", source: current, asOf: asked, isAllowed: { true }, files: { [] },
+                                             replies: { _ in [] }).recentExchanges()
+        XCTAssertNil(none)
+        let denied = VikContextTools(document: "", source: current, asOf: asked, isAllowed: { false }, files: { [] },
+                                     replies: { _ in XCTFail("must not read"); return [] })
+        do { _ = try await denied.recentExchanges(); XCTFail("must refuse") } catch {}
     }
 
     func testReplyLogRoundTripsAndKeepsOnlyTheWindow() throws {
@@ -245,12 +268,21 @@ final class VikContextToolsTests: XCTestCase {
         let fresh = VikReplyLog.text(date: now.addingTimeInterval(-600), source: "a.m4a", request: "вопрос", answer: "ответ\n\nвторой абзац",
                                      note: "заметка **Алёна:** в тексте", context: "")
         try Data(fresh.utf8).write(to: dir.appendingPathComponent("1.md"))
-        let stale = VikReplyLog.text(date: now.addingTimeInterval(-3 * 3600), source: "b.m4a", request: "старый", answer: "старый ответ",
+        let stale = VikReplyLog.text(date: now.addingTimeInterval(-25 * 3600), source: "b.m4a", request: "старый", answer: "старый ответ",
                                      note: "", context: "")
         try Data(stale.utf8).write(to: dir.appendingPathComponent("2.md"))
         try Data("# Чужой файл".utf8).write(to: dir.appendingPathComponent("3.md"))
+        // Yesterday evening still counts: a day of memory, typed lines marked.
+        let typed = VikReplyLog.text(date: now.addingTimeInterval(-21 * 3600), source: VikReplyLog.typedSource, request: "набрал",
+                                     answer: "ок", note: VikReplyLog.noTypedNote, context: "")
+        try Data(typed.utf8).write(to: dir.appendingPathComponent("4.md"))
+        let checkIn = VikReplyLog.text(date: now.addingTimeInterval(-1200), source: VikWorkSession.checkInSource, request: "Тишина 5 мин.",
+                                       answer: "Как идёт?", note: VikWorkSession.noCheckInNote, context: "")
+        try Data(checkIn.utf8).write(to: dir.appendingPathComponent("5.md"))
         let entries = VikReplyLog.recent(before: now, directory: dir)
-        XCTAssertEqual(entries.map(\.request), ["вопрос"])
+        XCTAssertEqual(entries.map(\.request), ["вопрос", "Тишина 5 мин.", "набрал"])
+        XCTAssertEqual(entries.map(\.isTyped), [false, false, true])
+        XCTAssertEqual(entries.map(\.isCheckIn), [false, true, false])
         XCTAssertEqual(entries.first?.answer, "ответ\n\nвторой абзац")
     }
 

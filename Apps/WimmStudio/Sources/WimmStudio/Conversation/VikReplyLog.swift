@@ -3,15 +3,18 @@ import WimmDomain
 import WimmInfrastructure
 
 /// Alyona's saved exchanges (`Conversation/vik/<UUID>.md`): one writer, and the
-/// on-demand reader behind the `my_recent_replies` tool. Nothing here is
-/// attached to a request by itself: a follow-up («а подробнее?») makes the
-/// model ask for it, the same way a reference to the last note makes it read
-/// `previous_note`.
+/// reader of her memory. Code attaches the last exchanges of the past day to every
+/// question (`VikContextTools.recentExchanges`, user's decision 2026-12-03): a typed
+/// line is no note, so without them what the user told her was lost by the next question.
 enum VikReplyLog {
     struct Entry: Encodable, Equatable, Sendable {
         let date: Date
         let request: String
         let answer: String
+        /// Typed in the panel: the request is no note and exists nowhere but here.
+        var isTyped = false
+        /// A work session's check-in: nobody asked, `request` is only the silence label.
+        var isCheckIn = false
     }
 
     /// One saved exchange for the panel's feed (display only, never sent to a model).
@@ -42,8 +45,10 @@ enum VikReplyLog {
               let ask = text.range(of: "\n**Запрос:** "),
               let said = text.range(of: "\n\n**Алёна:** ", range: ask.upperBound..<text.endIndex) else { return nil }
         let end = text.range(of: "\n\n## Текущая заметка", range: said.upperBound..<text.endIndex)?.lowerBound ?? text.endIndex
+        let origin = source(of: text)
         return Entry(date: date, request: String(text[ask.upperBound..<said.lowerBound]),
-                     answer: String(text[said.upperBound..<end]))
+                     answer: String(text[said.upperBound..<end]),
+                     isTyped: origin == typedSource, isCheckIn: origin == VikWorkSession.checkInSource)
     }
 
     /// The `Источник:` line of a saved exchange.
@@ -66,24 +71,28 @@ enum VikReplyLog {
         }.compactMap { url -> Saved? in
             guard let text = try? String(contentsOf: url, encoding: .utf8), let entry = parse(text),
                   entry.date >= start, entry.date < end else { return nil }
-            return Saved(url: url, entry: entry, isTyped: source(of: text) == typedSource)
+            return Saved(url: url, entry: entry, isTyped: entry.isTyped)
         }.sorted { $0.entry.date == $1.entry.date ? $0.url.path < $1.url.path : $0.entry.date < $1.entry.date }
     }
 
-    /// Exchanges saved in `window` before `asOf`, newest first. Files are
-    /// picked by modification date before any is opened.
-    static func recent(before asOf: Date, window: TimeInterval = 2 * 3600, limit: Int = 5,
+    /// How far back and how many exchanges her memory reaches.
+    static let memoryWindow: TimeInterval = 24 * 3600
+    static let memoryLimit = 5
+
+    /// Exchanges saved in `window` before `asOf`, newest first by their own date. Files
+    /// are picked by modification date before any is opened.
+    static func recent(before asOf: Date, window: TimeInterval = memoryWindow, limit: Int = memoryLimit,
                        directory: URL = directory) -> [Entry] {
         let keys: [URLResourceKey] = [.contentModificationDateKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? []
         let since = asOf.addingTimeInterval(-window)
-        let candidates = files.filter { $0.pathExtension == "md" }.compactMap { url -> (URL, Date)? in
-            guard let modified = try? url.resourceValues(forKeys: Set(keys)).contentModificationDate,
-                  modified >= since else { return nil }
-            return (url, modified)
-        }.sorted { $0.1 > $1.1 }
-        return Array(candidates.lazy.compactMap { try? String(contentsOf: $0.0, encoding: .utf8) }
+        let candidates = files.filter { url in
+            guard url.pathExtension == "md",
+                  let modified = try? url.resourceValues(forKeys: Set(keys)).contentModificationDate else { return false }
+            return modified >= since
+        }
+        return Array(candidates.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
             .compactMap(parse).filter { $0.date >= since && $0.date <= asOf }
-            .prefix(limit))
+            .sorted { $0.date > $1.date }.prefix(limit))
     }
 }

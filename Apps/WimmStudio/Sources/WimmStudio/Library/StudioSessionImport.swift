@@ -33,7 +33,7 @@ actor StudioSessionImport {
     /// such logs again (over 1 GB of JSON). A changed log has a new date and is read again.
     private var ignoredVersions: [String: Date]
     private let defaults: UserDefaults?
-    private static let ignoredKey = "WimmStudio.sessionImport.ignoredVersions"
+    private static let ignoredKey = "WimmStudio.sessionImport.ignoredVersions.v2"
 
     init(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -287,15 +287,12 @@ actor StudioSessionImport {
     /// Reads only the fields known from real chats: step type 14 = user text (19.2),
     /// 15 = assistant text (20.1), time = 5.1.1 (epoch seconds).
     private func readAntigravity(_ file: URL) throws -> Session? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        guard let opened = openAntigravityStatement(file) else { return nil }
+        let (db, statement) = opened
+        defer {
+            sqlite3_finalize(statement)
             sqlite3_close(db)
-            return nil
         }
-        defer { sqlite3_close(db) }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT step_type, step_payload FROM steps WHERE step_type IN (14, 15) ORDER BY idx", -1, &statement, nil) == SQLITE_OK else { return nil }
-        defer { sqlite3_finalize(statement) }
 
         var dialogue: [String] = []
         var date: Date?
@@ -321,6 +318,30 @@ actor StudioSessionImport {
         guard let firstPrompt, let date else { return nil }
         let label = firstPrompt.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return Session(date: date, title: String(label.prefix(100)), dialogue: dialogue.joined(separator: "\n\n"))
+    }
+
+    /// Cleanly closed WAL-mode databases have no `-shm` file, so plain `SQLITE_OPEN_READONLY`
+    /// fails on `sqlite3_prepare_v2` with `SQLITE_CANTOPEN`; retry with `?immutable=1`.
+    private func openAntigravityStatement(_ file: URL) -> (OpaquePointer, OpaquePointer)? {
+        let query = "SELECT step_type, step_payload FROM steps WHERE step_type IN (14, 15) ORDER BY idx"
+        let attempts: [(String, Int32)] = [
+            (file.path, SQLITE_OPEN_READONLY),
+            (URL(fileURLWithPath: file.path).absoluteString + "?immutable=1", SQLITE_OPEN_READONLY | SQLITE_OPEN_URI),
+        ]
+        for (target, flags) in attempts {
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(target, &db, flags, nil) == SQLITE_OK, let db else {
+                sqlite3_close(db)
+                continue
+            }
+            var statement: OpaquePointer?
+            if sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK, let statement {
+                return (db, statement)
+            }
+            sqlite3_finalize(statement)
+            sqlite3_close(db)
+        }
+        return nil
     }
 
     /// Minimal protobuf reader: first occurrence of a field number, no schema.

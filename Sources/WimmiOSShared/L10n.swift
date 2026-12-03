@@ -1818,6 +1818,44 @@ internal enum L10n {
         }
 
         /// Screen 9, "Лента".
+        internal enum Secretary {
+            internal static let title = NSLocalizedString("ios.secretary.title", comment: "Secretary card and settings title")
+            internal static let enable = NSLocalizedString("ios.secretary.enable", comment: "Settings switch")
+            internal static let model = NSLocalizedString("ios.secretary.model", comment: "Settings picker")
+            internal static let budget = NSLocalizedString("ios.secretary.budget", comment: "Settings picker: dollar ceiling of one pass")
+            internal static let pasteKey = NSLocalizedString("ios.secretary.paste_key", comment: "Anthropic key field")
+            internal static let settingsFooter = NSLocalizedString("ios.secretary.settings_footer", comment: "Settings footer")
+            internal static let noWorkspace = NSLocalizedString("ios.secretary.no_workspace", comment: "Card: the Mac's copy has not arrived")
+            internal static let needKey = NSLocalizedString("ios.secretary.need_key", comment: "Card: no Anthropic key")
+            internal static let nothingWaiting = NSLocalizedString("ios.secretary.nothing_waiting", comment: "Card: no notes wait")
+            internal static let run = NSLocalizedString("ios.secretary.run", comment: "Card button")
+            internal static let running = NSLocalizedString("ios.secretary.running", comment: "Card: a pass is running")
+            internal static let rejected = NSLocalizedString("ios.secretary.rejected", comment: "Card: the reply was refused")
+            internal static let costUnknown = NSLocalizedString("ios.secretary.cost_unknown", comment: "Card: no price for the model")
+            internal static let recordingFirst = NSLocalizedString("ios.secretary.recording_first", comment: "Card: refused while recording")
+            internal static let privateMode = NSLocalizedString("ios.secretary.private_mode", comment: "Card: refused in private mode")
+            internal static func waiting(_ notes: Int, _ kilobytes: Int) -> String {
+                String(format: NSLocalizedString("ios.secretary.waiting", comment: "Card: notes and KB waiting"), notes, kilobytes)
+            }
+            internal static func runUpTo(_ dollars: String) -> String {
+                String(format: NSLocalizedString("ios.secretary.run_up_to", comment: "Card button with an upper cost estimate"), dollars)
+            }
+            internal static func unsent(_ passes: Int) -> String {
+                String(format: NSLocalizedString("ios.secretary.unsent", comment: "Card: passes the Mac has not installed"), passes)
+            }
+            internal static func dropped(_ passes: Int) -> String {
+                String(format: NSLocalizedString("ios.secretary.dropped", comment: "Card: passes the Mac refused"), passes)
+            }
+            internal static func openThreads(_ count: Int) -> String {
+                String(format: NSLocalizedString("ios.secretary.open_threads", comment: "Card: comments wait on the Mac"), count)
+            }
+            internal static func result(_ used: Int, _ reviewed: Int, _ unfinished: Int) -> String {
+                String(format: NSLocalizedString("ios.secretary.result", comment: "Card: outcome of a pass"), used, reviewed, unfinished)
+            }
+            internal static func cost(_ dollars: String) -> String {
+                String(format: NSLocalizedString("ios.secretary.cost", comment: "Card: cost of a pass"), dollars)
+            }
+        }
         internal enum Feed {
             internal static let questions = NSLocalizedString("ios.feed.questions", comment: "Feed section")
             internal static let changes = NSLocalizedString("ios.feed.changes", comment: "Feed section")

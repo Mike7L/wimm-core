@@ -478,25 +478,44 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         routeObserver = nil
     }
 
+    /// The user's switches, one after another in the order of the taps.
+    private var micSwitchTask: Task<Void, Never>?
+
     /// The user picked headset or iPhone mic on the recording screen. The file
-    /// keeps going; the switch is noted like any other input change.
+    /// keeps going; the switch is noted like any other input change. The audio
+    /// session is changed off the main thread: iOS can hold that call while it
+    /// builds the Bluetooth route, and the screen stood still meanwhile (2.12).
     func switchMicrophone(to preference: RecordingMicrophonePreference) {
         guard isRecording, let url = recordingURL else { return }
         headsetTask?.cancel()
-        let before = audioRecorder?.currentTime ?? 0
-        do {
-            try RecordingAudioSession.switchActiveSession(to: preference)
-        } catch {
-            log("[IOSRecording] mic switch to \(preference.rawValue) failed: \(error.localizedDescription)")
-        }
-        refreshMicrophoneState()
-        resumeRecorderIfStopped()
-        noteInputChange(reason: "userSwitch")
-        guard preference == .bluetoothWhenConnected,
-              RecordingAudioSession.currentInputPort().map(RecordingAudioSession.headsetPorts.contains) == true
-        else { return }
-        headsetTask = Task { @MainActor [weak self] in
-            await self?.keepRecordingIfHeadsetStalls(url: url, timeBefore: before)
+        let earlier = micSwitchTask
+        micSwitchTask = Task { @MainActor [weak self] in
+            await earlier?.value
+            guard let self, self.isRecording, self.recordingURL == url else { return }
+            let before = self.audioRecorder?.currentTime ?? 0
+            let failure = await Task.detached(priority: .userInitiated) { () -> String? in
+                do {
+                    try RecordingAudioSession.switchActiveSession(to: preference)
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            if let failure {
+                log("[IOSRecording] mic switch to \(preference.rawValue) failed: \(failure)")
+            }
+            // The note may have ended while the session moved.
+            guard self.isRecording, self.recordingURL == url else { return }
+            self.refreshMicrophoneState()
+            self.resumeRecorderIfStopped()
+            self.noteInputChange(reason: "userSwitch")
+            guard preference == .bluetoothWhenConnected,
+                  RecordingAudioSession.currentInputPort().map(RecordingAudioSession.headsetPorts.contains) == true
+            else { return }
+            self.headsetTask?.cancel()
+            self.headsetTask = Task { @MainActor [weak self] in
+                await self?.keepRecordingIfHeadsetStalls(url: url, timeBefore: before)
+            }
         }
     }
 
@@ -521,6 +540,9 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         resumeRecorderIfStopped()
         refreshMicrophoneState()
         noteInputChange(reason: RecordingAudioSession.describe(reason))
+        // After the file recorder: live text that gave up on the old route
+        // gets a new start on this one.
+        if liveTextStartedForRecording { streamingTranscriber?.audioRouteChanged() }
     }
 
     /// Record a new input in the sidecar (`audioInputChanges`) if it changed.
@@ -597,22 +619,30 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             
             if RecordingScreenWork.pollsLiveText(inBackground: isInBackground) { startLiveTextPolling() }
         } catch {
-            print("Failed to start streaming transcription: \(error)")
+            log("[IOSRecording] live text did not start: \(error.localizedDescription); file recording continues")
         }
     }
     
     /// Copy the live text to the screen once a second, only while Wimm is in
     /// the foreground. The autosave reads the transcriber directly
-    /// (`currentLiveText`), so stopping this poll loses nothing.
+    /// (`currentLiveText`), so stopping this poll loses nothing. It runs for
+    /// the whole recording, not only while the transcriber is transcribing:
+    /// live text that gave up comes back after a route change.
     private func startLiveTextPolling() {
-        guard let transcriber = streamingTranscriber else { return }
+        guard streamingTranscriber != nil else { return }
         transcriptionMonitorTask?.cancel()
         transcriptionMonitorTask = Task {
-            while !Task.isCancelled && transcriber.isTranscribing {
+            while Self.keepsPollingLiveText(cancelled: Task.isCancelled, isRecording: isRecording,
+                                            liveTextStarted: liveTextStartedForRecording) {
                 syncLiveText()
                 try? await Task.sleep(nanoseconds: RecordingScreenWork.liveTextPollNanoseconds)
             }
         }
+    }
+
+    nonisolated static func keepsPollingLiveText(cancelled: Bool, isRecording: Bool,
+                                                 liveTextStarted: Bool) -> Bool {
+        !cancelled && isRecording && liveTextStarted
     }
 
     private func stopLiveTextPolling() {

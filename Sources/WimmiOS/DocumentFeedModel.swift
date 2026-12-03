@@ -50,9 +50,12 @@ final class DocumentFeedModel: ObservableObject {
 
     nonisolated private static func loadCaches(_ store: DocumentFeedStore) async -> Loaded {
         await Task.detached(priority: .userInitiated) {
-            Loaded(document: PersonalDocumentSnapshotCache(channel: .document).load(),
-                   queue: PersonalDocumentSnapshotCache(channel: .reviewQueue).load()?.text,
-                   baseline: store.baseline(), state: store.state())
+            var queue = PersonalDocumentSnapshotCache(channel: .reviewQueue).load()?.text
+            // Passes the secretary made on this phone are newer than the Mac's published
+            // copies until the Mac installs them: show what this phone holds.
+            if IOSSecretarySettings.isEnabled, let ahead = IOSSecretaryModel.workspace.aheadTexts() { queue = ahead.queue ?? queue }
+            return Loaded(document: IOSDocumentCopy.load(cache: PersonalDocumentSnapshotCache(channel: .document)),
+                          queue: queue, baseline: store.baseline(), state: store.state())
         }.value
     }
 

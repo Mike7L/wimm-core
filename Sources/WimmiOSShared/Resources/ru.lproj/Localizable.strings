@@ -1353,6 +1353,28 @@
 
 /* iPhone new UI, build 3 */
 "ios.tabs.feed" = "Лента";
+"ios.secretary.title" = "Секретарь";
+"ios.secretary.enable" = "Секретарь на iPhone";
+"ios.secretary.model" = "Модель";
+"ios.secretary.budget" = "Потолок на один проход";
+"ios.secretary.paste_key" = "Ключ Anthropic API";
+"ios.secretary.settings_footer" = "Телефон сам отправляет новые заметки в Claude API и вносит ответ в документ; Mac потом забирает результат. Платно, по токенам вашего ключа Anthropic. Проход начинается только по кнопке в «Ленте». В приватном режиме не работает.";
+"ios.secretary.no_workspace" = "Мастерская секретаря ещё не пришла с Mac. Откройте Studio на Mac и дождитесь синхронизации.";
+"ios.secretary.need_key" = "Нужен ключ Anthropic API: Настройки → Секретарь.";
+"ios.secretary.nothing_waiting" = "Новых заметок для секретаря нет.";
+"ios.secretary.run" = "Запустить проход";
+"ios.secretary.running" = "Секретарь читает заметки. Не закрывайте приложение.";
+"ios.secretary.rejected" = "Ответ не принят:";
+"ios.secretary.cost_unknown" = "Цена неизвестна: для модели нет строки в таблице цен.";
+"ios.secretary.recording_first" = "Сначала закончите запись.";
+"ios.secretary.private_mode" = "Приватный режим включён: секретарь не работает.";
+"ios.secretary.waiting" = "Ждут секретаря: %1$d зам., около %2$d КБ текста.";
+"ios.secretary.run_up_to" = "Запустить проход · до %@";
+"ios.secretary.unsent" = "Проходов, которые Mac ещё не забрал: %d.";
+"ios.secretary.dropped" = "Mac изменил документ раньше, чем забрал проходы с телефона (%d). Они не вошли в документ; их заметки снова ждут.";
+"ios.secretary.open_threads" = "На Mac ждут ответа комментарии (%d): сначала секретарь на Mac отвечает на них.";
+"ios.secretary.result" = "В документ вошло: %1$d зам.; без дополнений: %2$d; отложено: %3$d.";
+"ios.secretary.cost" = "Стоимость прохода: %@";
 "ios.feed.questions" = "Вопросы секретаря";
 "ios.feed.changes" = "Изменения в документе";
 "ios.feed.mark_read" = "Прочитано";

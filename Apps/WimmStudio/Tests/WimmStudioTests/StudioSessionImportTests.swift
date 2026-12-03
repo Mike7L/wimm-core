@@ -124,7 +124,7 @@ final class StudioSessionImportTests: XCTestCase {
         let dbURL = conversations.appendingPathComponent("\(agID).db")
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
-        sqlite3_exec(db, "CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, step_payload blob)", nil, nil, nil)
+        sqlite3_exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, step_payload blob)", nil, nil, nil)
         for (idx, type, payload) in [(0, 14, time + user), (1, 15, time + model)] {
             var st: OpaquePointer?
             sqlite3_prepare_v2(db, "INSERT INTO steps VALUES (?,?,?)", -1, &st, nil)
@@ -132,7 +132,10 @@ final class StudioSessionImportTests: XCTestCase {
             payload.withUnsafeBytes { _ = sqlite3_bind_blob(st, 3, $0.baseAddress, Int32(payload.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
             sqlite3_step(st); sqlite3_finalize(st)
         }
+        sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil)
         sqlite3_close(db)
+        try? fm.removeItem(atPath: dbURL.path + "-wal")
+        try? fm.removeItem(atPath: dbURL.path + "-shm")
 
         let old = Date().addingTimeInterval(-7200)
         for url in [cursorLog, dbURL] { try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path) }

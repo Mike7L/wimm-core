@@ -37,7 +37,7 @@ final class RecordingBundleSnapshotTests: XCTestCase {
         var seen = Set<String>()
         var members: [(URL, RecordingBundleFileRole)] = []
         func append(_ url: URL, _ role: RecordingBundleFileRole) {
-            let resolved = url.resolvingSymlinksInPath()
+            let resolved = StoragePaths.listingForm(of: url)
             if FileManager.default.fileExists(atPath: resolved.path), seen.insert(resolved.path).inserted {
                 members.append((resolved, role))
             }

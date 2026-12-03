@@ -58,14 +58,23 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
-    /// Replaced on every route change: after AirPods come or go, the old
-    /// engine's input node can keep reporting the previous format while the
-    /// hardware already runs another one, and `installTap` then raises an
-    /// uncatchable NSException (TestFlight crash, 1.8.1).
+    /// Replaced for every recording and on every route change: after AirPods
+    /// come or go, the old engine's input node can keep reporting the previous
+    /// format while the hardware already runs another one, and `installTap`
+    /// then raises an uncatchable NSException (TestFlight crash, 1.8.1).
     private var audioEngine = AVAudioEngine()
+    /// Counts the engines made, so a configuration change reported by an
+    /// engine that was replaced meanwhile is not handled a second time.
+    private var engineSerial = 0
     /// Bumped on every route change and stop, so a delayed retry from an
     /// earlier change never restarts a newer engine or a stopped recording.
     private var routeChangeGeneration = 0
+    /// A recording is on and asked for live text; false again at stop.
+    /// `isTranscribing` goes false when the start attempts run out, this stays
+    /// true so the next route change can try again.
+    private var wantsLiveText = false
+    /// Generation of the start attempt that is waiting for its retry delay.
+    private var pendingStartGeneration: Int?
     
     private var startTime: Date?
     private var lastUpdateTime: Date?
@@ -199,15 +208,15 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
         // on: a note that started on the iPhone mic (48 kHz) after one on
         // AirPods (24 kHz) got no live text at all. Every recording starts
         // from a fresh engine.
-        audioEngine = AVAudioEngine()
+        replaceAudioEngine()
+        wantsLiveText = true
         isTranscribing = true
-        observeEngineConfigurationChanges()
 
         // The audio session is configured once by `RecordingAudioSession` (the
         // file recorder activates it before starting the transcriber). The
         // route can still be settling right after the recorder started, so a
         // failed first start is retried like one after a route change.
-        restartAfterRouteChange(generation: routeChangeGeneration, attempt: 0)
+        startLiveText(generation: routeChangeGeneration, attempt: 0)
     }
 
     /// Install the tap in the input's current format and start the engine.
@@ -258,6 +267,7 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
     /// start a fresh recognition session; finished text stays in the accumulator.
     private func observeEngineConfigurationChanges() {
         guard configurationObserver == nil else { return }
+        let serial = engineSerial
         // queue: nil so AVAudioEngine's internal notification thread never blocks
         // synchronously waiting on the main thread (avoids CoreAudio <-> MainActor deadlock).
         configurationObserver = NotificationCenter.default.addObserver(
@@ -265,7 +275,7 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
             object: audioEngine,
             queue: nil
         ) { [weak self] _ in
-            Task { @MainActor in self?.handleEngineConfigurationChange() }
+            Task { @MainActor in self?.handleEngineConfigurationChange(engine: serial) }
         }
     }
 
@@ -276,9 +286,30 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
         configurationObserver = nil
     }
 
-    private func handleEngineConfigurationChange() {
-        guard isTranscribing, !isStopping else { return }
+    private func handleEngineConfigurationChange(engine serial: Int) {
+        // The engine that reported it may be gone already: the session's route
+        // change (`audioRouteChanged`) can get here first.
+        guard serial == engineSerial, wantsLiveText, !isStopping else { return }
         log("[IOSStreaming] engine configuration changed input=\(RecordingAudioSession.currentInputDescription())")
+        restartOnCurrentRoute()
+    }
+
+    /// The file recorder saw the audio session's route change. A running
+    /// engine reports its own configuration change; this is for the recording
+    /// whose engine does not run: live text that gave up on an earlier route,
+    /// or an engine the change stopped without a notification.
+    func audioRouteChanged() {
+        guard Self.restartsOnRouteChange(
+            wanted: wantsLiveText, stopping: isStopping,
+            engineRunning: audioEngine.isRunning,
+            startPending: pendingStartGeneration == routeChangeGeneration) else { return }
+        log("[IOSStreaming] route changed with no engine running; starting live text again input=\(RecordingAudioSession.currentInputDescription())")
+        restartOnCurrentRoute()
+    }
+
+    /// End the running recognition session (its finished text stays in the
+    /// accumulator) and start again from a fresh engine on the current route.
+    private func restartOnCurrentRoute() {
         transcribedText = transcriptAccumulator.commitCurrentPartial()
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
@@ -286,7 +317,8 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
         recognitionRequest = nil
         routeChangeGeneration += 1
         replaceAudioEngine()
-        restartAfterRouteChange(generation: routeChangeGeneration, attempt: 0)
+        isTranscribing = true
+        startLiveText(generation: routeChangeGeneration, attempt: 0)
     }
 
     /// Tear the old engine down and start from a fresh one, which reads the
@@ -296,15 +328,18 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
         if audioEngine.isRunning { audioEngine.stop() }
         audioEngine.inputNode.removeTap(onBus: 0)
         audioEngine = AVAudioEngine()
+        engineSerial += 1
         observeEngineConfigurationChanges()
     }
 
     /// Start the engine and a recognition session: at the start of a recording
     /// and after every route change. The route can still be settling (format
     /// mismatch or zero rate), so retry a few times before giving up on live
-    /// text. File recording is separate and continues either way.
-    private func restartAfterRouteChange(generation: Int, attempt: Int) {
-        guard generation == routeChangeGeneration, isTranscribing, !isStopping,
+    /// text until the next route change. File recording is separate and
+    /// continues either way.
+    private func startLiveText(generation: Int, attempt: Int) {
+        if pendingStartGeneration == generation { pendingStartGeneration = nil }
+        guard generation == routeChangeGeneration, wantsLiveText, !isStopping,
               let speechRecognizer else { return }
         do {
             try startEngineWithTap()
@@ -314,12 +349,13 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
             replaceAudioEngine()
             if let delay = Self.routeChangeRetryDelay(afterAttempt: attempt) {
                 log("[IOSStreaming] start failed (attempt \(attempt + 1)): \(error.localizedDescription); retrying")
+                pendingStartGeneration = generation
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                    self?.restartAfterRouteChange(generation: generation, attempt: attempt + 1)
+                    self?.startLiveText(generation: generation, attempt: attempt + 1)
                 }
             } else {
-                log("[IOSStreaming] start failed: \(error.localizedDescription); live text stops, file recording continues")
+                log("[IOSStreaming] start failed: \(error.localizedDescription); no live text until the route changes, file recording continues")
                 isTranscribing = false
             }
             return
@@ -418,7 +454,9 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
     /// Stop transcription and clean up
     func stopTranscribing() {
         isStopping = true
+        wantsLiveText = false
         routeChangeGeneration += 1
+        pendingStartGeneration = nil
         stopObservingEngineConfigurationChanges()
 
         // Stop audio engine
@@ -443,11 +481,13 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
         isTranscribing = false
         progress = 1.0
         
-        // Log final stats
+        // Log final stats once per recording: the stop that opens the next
+        // start must not report the finished one again.
         if let startTime = startTime {
             let elapsed = Date().timeIntervalSince(startTime)
             log("[IOSStreaming] stopped elapsed=\(String(format: "%.1f", elapsed))s chars=\(transcribedText.count)")
         }
+        startTime = nil
     }
     
     /// Finish transcription naturally (called when recognition completes)
@@ -496,10 +536,19 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
             && tapSampleRate == hardwareSampleRate
     }
 
-    /// Delays between restart attempts after a route change; nil = give up.
+    /// Delays between start attempts (first start and after a route change);
+    /// nil = give up until the next route change.
     nonisolated static func routeChangeRetryDelay(afterAttempt attempt: Int) -> Double? {
         let delays: [Double] = [0.3, 0.7, 1.5]
         return attempt < delays.count ? delays[attempt] : nil
+    }
+
+    /// Whether the session's route change should start live text again: only
+    /// for a running recording whose engine is neither running (it reports
+    /// its own change) nor about to be started by a waiting retry.
+    nonisolated static func restartsOnRouteChange(wanted: Bool, stopping: Bool,
+                                                  engineRunning: Bool, startPending: Bool) -> Bool {
+        wanted && !stopping && !engineRunning && !startPending
     }
     
     /// Check if speech recognition is available

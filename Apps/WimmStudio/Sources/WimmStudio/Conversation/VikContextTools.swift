@@ -37,7 +37,7 @@ actor VikContextTools {
          files: @escaping Files = { await FileRepository().recordings() },
          load: @escaping Load = { await LibraryRecallSource.loadFiles($0) },
          library: @escaping Library = { nil },
-         replies: @escaping Replies = { VikReplyLog.recent(before: $0) },
+         replies: @escaping Replies = { VikReplyLog.recent(before: $0, limit: 3 * VikReplyLog.memoryLimit) },
          reviewQueue: @escaping @Sendable () -> String? = { nil }) {
         self.document = document; self.source = source; self.asOf = asOf; self.calendar = calendar
         self.isAllowed = isAllowed; self.files = files; self.load = load
@@ -56,7 +56,6 @@ actor VikContextTools {
             tool("document_section", "Read a section and its subsections using an exact heading ID from document_outline. Page with offset (blocks) and nextOffset.", properties: "\"id\":{\"type\":\"string\"}," + offset, required: ["id"]),
             tool("document_blocks", "Read exact document block IDs returned by section/outline/find/open_items. No guessing IDs.", properties: "\"ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"maxItems\":20}", required: ["ids"]),
             tool("open_items", "List the open matters of the personal document: every paragraph the secretary marked **[D12]**, in document order. Each item has the number, the block ID, the headings above it and the start of the paragraph; read whole paragraphs with document_blocks. The list is complete but only as fresh as the secretary's last pass: what happened since is in the notes. Use for «что мне делать», «что осталось», «что горит». Page with offset (items).", properties: offset),
-            tool("my_recent_replies", "Read your own last exchanges with the user (their question and your answer) from the two hours before this one, newest first. You have no conversation history: this is the only way to know what you said before. Use it whenever the question may continue the conversation: a follow-up («а подробнее», «повтори», «почему»), a short reply with no topic of its own («ответь», «нет»), an answer to a question you just asked («да, звонил», «нет, не успел», «всё выяснил»), an objection, or «что за …?» about a word absent from the current note.", properties: "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":5}"),
             tool("secretary_questions", "List the open questions the secretary is waiting for the user to answer (numbers Q…, text, answer options). Use when the user asks what the secretary asked or what is waiting for an answer. Page with offset (questions).", properties: offset),
         ]
     }
@@ -200,11 +199,6 @@ actor VikContextTools {
                 result = try encode(NotePage(id: note.id, date: note.date, text: page, totalCharacters: text.count,
                                              nextOffset: offset + page.count < text.count ? offset + page.count : nil))
             }
-        case "my_recent_replies":
-            let limit = min(5, max(1, args["limit"] as? Int ?? 3))
-            let entries = await replies(asOf).prefix(limit)
-            guard !entries.isEmpty else { return "not_found: no exchange with you in the two hours before this question" }
-            result = try encode(Array(entries))
         case "secretary_questions":
             guard let queue = reviewQueue() else { return "not_found: the secretary's question queue is not available" }
             let questions = SecretaryReviewQueue.openQuestions(in: queue)
@@ -223,10 +217,45 @@ actor VikContextTools {
         return result
     }
 
+    /// Her memory: the last exchanges of the past day (`VikReplyLog.recent`), oldest first,
+    /// attached by code to every question, spoken or typed (user's decision 2026-12-03).
+    /// A typed line is no note, so this is the only place it survives. Check-ins are left
+    /// out, and so is everything from `excludingSince` on: a work session's block has those.
+    func recentExchanges(excludingSince: Date? = nil, calendar: Calendar = .current) async throws -> String? {
+        try await checkAccess()
+        // More are read than attached, so a run of check-ins cannot crowd the memory out.
+        let entries = Array(await replies(asOf).filter { entry in
+            !entry.isCheckIn && excludingSince.map { entry.date < $0 } != false
+        }.sorted { $0.date > $1.date }.prefix(VikReplyLog.memoryLimit))
+        try await checkAccess()
+        guard !entries.isEmpty else { return nil }
+        let result = Self.exchangeLines(entries, calendar: calendar)
+        evidence.append("### recent_exchanges\n\n\(result)")
+        log("[VikContext] tool=recent_exchanges result_bytes=\(result.utf8.count) exchanges=\(entries.count)")
+        return result
+    }
+
+    /// One exchange is clipped, never dropped: a long typed text keeps its start.
+    static let exchangeClip = 1_500
+
+    nonisolated static func exchangeLines(_ entries: [VikReplyLog.Entry], calendar: Calendar = .current) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "ru_RU"); format.calendar = calendar; format.timeZone = calendar.timeZone
+        format.dateFormat = "d MMMM, HH:mm"
+        func clipped(_ text: String) -> String {
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.count > exchangeClip ? text.prefix(exchangeClip) + "…" : text
+        }
+        return entries.sorted { $0.date < $1.date }.map { entry in
+            "\(format.string(from: entry.date))\(entry.isTyped ? " (набрано текстом, заметки нет)" : "") " +
+                "он: «\(clipped(entry.request))» ты: «\(clipped(entry.answer))»"
+        }.joined(separator: "\n")
+    }
+
     /// A work session's log (`VikWorkSession`): every note recorded since it began, the
     /// current one excluded, whole texts oldest first, then her own replies in it. Code
-    /// attaches it to a question (spoken or typed) and to a check-in: the one exception to "no
-    /// implicit history" (user's decision 2026-12-02). When the notes outgrow the budget
+    /// attaches it to a question (spoken or typed) and to a check-in (user's decision
+    /// 2026-12-02). When the notes outgrow the budget
     /// the newest are kept and the rest are counted, not cut mid-note.
     func sessionLog(since: Date, byteLimit: Int = 24_000, calendar: Calendar = .current) async throws -> String {
         try await checkAccess()

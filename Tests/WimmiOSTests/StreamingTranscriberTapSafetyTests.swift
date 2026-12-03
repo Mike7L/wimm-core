@@ -25,6 +25,46 @@ final class StreamingTranscriberTapSafetyTests: XCTestCase {
         XCTAssertNil(IOSStreamingTranscriber.routeChangeRetryDelay(afterAttempt: 3))
     }
 
+    func testRouteChangeStartsLiveTextAgainOnlyWhenNoEngineRunsOrWaits() {
+        // Live text gave up on the old route (2.12: a note that fell back from
+        // AirPods to the iPhone mic): the next route change tries again.
+        XCTAssertTrue(IOSStreamingTranscriber.restartsOnRouteChange(
+            wanted: true, stopping: false, engineRunning: false, startPending: false))
+        // A running engine reports its own configuration change.
+        XCTAssertFalse(IOSStreamingTranscriber.restartsOnRouteChange(
+            wanted: true, stopping: false, engineRunning: true, startPending: false))
+        // A retry is already waiting: no second chain beside it.
+        XCTAssertFalse(IOSStreamingTranscriber.restartsOnRouteChange(
+            wanted: true, stopping: false, engineRunning: false, startPending: true))
+        // No recording, or one that is being stopped.
+        XCTAssertFalse(IOSStreamingTranscriber.restartsOnRouteChange(
+            wanted: false, stopping: false, engineRunning: false, startPending: false))
+        XCTAssertFalse(IOSStreamingTranscriber.restartsOnRouteChange(
+            wanted: true, stopping: true, engineRunning: false, startPending: false))
+    }
+
+    func testRouteChangeWithoutARecordingDoesNothing() {
+        let t = IOSStreamingTranscriber(locales: ["en-US"])
+        t.audioRouteChanged()
+        XCTAssertFalse(t.isTranscribing)
+        t.stopTranscribing()
+        t.audioRouteChanged()
+        XCTAssertFalse(t.isTranscribing)
+    }
+
+    func testLiveTextPollRunsForTheWholeRecording() {
+        // Not tied to the transcriber's own state: live text that gave up can
+        // come back after a route change and must reach the screen then.
+        XCTAssertTrue(IOSAudioRecorder.keepsPollingLiveText(
+            cancelled: false, isRecording: true, liveTextStarted: true))
+        XCTAssertFalse(IOSAudioRecorder.keepsPollingLiveText(
+            cancelled: true, isRecording: true, liveTextStarted: true))
+        XCTAssertFalse(IOSAudioRecorder.keepsPollingLiveText(
+            cancelled: false, isRecording: false, liveTextStarted: true))
+        XCTAssertFalse(IOSAudioRecorder.keepsPollingLiveText(
+            cancelled: false, isRecording: true, liveTextStarted: false))
+    }
+
     func testStopWithoutStartIsSafeRepeatedly() {
         let t = IOSStreamingTranscriber(locales: ["en-US"])
         t.stopTranscribing()

@@ -823,8 +823,8 @@ public enum AttachmentSplitMigration {
     /// another library location (a copy made for testing) is mapped by its
     /// path below `Wimm/`; anything else outside the library is refused.
     static func localize(_ url: URL, library: URL) -> URL? {
-        let base = library.resolvingSymlinksInPath().standardizedFileURL.path
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let base = realPath(library)
+        let path = realPath(url)
         if path.hasPrefix(base + "/") { return URL(fileURLWithPath: path) }
         for marker in ["/Library/Application Support/Wimm/"] {
             guard let range = path.range(of: marker) else { continue }
@@ -889,8 +889,16 @@ public enum AttachmentSplitMigration {
     }
 
     static func relativePath(_ url: URL, library: URL) -> String {
-        let base = library.resolvingSymlinksInPath().standardizedFileURL.path
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let base = realPath(library)
+        let path = realPath(url)
         return path.hasPrefix(base + "/") ? String(path.dropFirst(base.count + 1)) : path
+    }
+
+    /// One spelling for a file and its library, whether or not the file
+    /// still exists: `resolvingSymlinksInPath()` drops `/private` only from
+    /// a path that exists, so a moved file fell outside the library by name
+    /// (an absolute `source` in the split record).
+    private static func realPath(_ url: URL) -> String {
+        StoragePaths.listingForm(of: url.standardizedFileURL).path
     }
 }
