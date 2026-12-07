@@ -56,6 +56,9 @@ public actor CloudRecordingSyncService {
     /// (`SyncNetworkRetry`) instead of waiting for a push or the app's return.
     private var downloadAwaitsNetwork = false
     private var uploadAwaitsNetwork = false
+    /// Which file is the note, for ledger files that are gone or a preview;
+    /// kept from pass to pass while their directory is unchanged.
+    private var noteFiles = NoteFileIndex()
     /// The personal document's snapshot, carried along by every sync; only
     /// the live service has one, so tests never reach a real document.
     public nonisolated let documentSync: PersonalDocumentSync?
@@ -112,6 +115,9 @@ public actor CloudRecordingSyncService {
         }
         #endif
         return CloudRecordingSyncService(
+            // The app builds this on its main thread at launch; the ledger is
+            // read by the first pass instead.
+            stateStore: SyncStateStore(loadsLazily: true),
             transport: CloudKitRecordingSyncTransport(containerIdentifier: containerIdentifier),
             documentSync: PersonalDocumentSync.makeLive(containerIdentifier: containerIdentifier),
             reviewQueueSync: PersonalDocumentSync.makeLive(containerIdentifier: containerIdentifier, channel: .reviewQueue),
@@ -223,10 +229,13 @@ public actor CloudRecordingSyncService {
         _ = try await flushPendingDeletes()
         let pending = Self.uploadOrder(await stateStore.entries(with: [.pendingUpload, .failed]))
         uploadAwaitsNetwork = false
-        let directorySnapshot = RecordingBundleDirectorySnapshot()
-        var noteFiles = NoteFileIndex(snapshot: directorySnapshot)
-        for entry in pending {
-            var localURL = FileStore.resolveRelativePath(entry.localRelativePath)
+        let pendingURLs = pending.map { FileStore.resolveRelativePath($0.localRelativePath) }
+        // A local copy: this loop awaits, and another pass may use the index meanwhile.
+        var noteFiles = self.noteFiles
+        noteFiles.beginPass(expecting: pendingURLs)
+        defer { self.noteFiles = noteFiles }
+        for (entry, resolvedURL) in zip(pending, pendingURLs) {
+            var localURL = resolvedURL
             if Self.isInTrash(localURL) { continue }
             switch Self.resolveLedgerFile(entry, at: localURL, note: { noteFiles.note(for: localURL) }) {
             case .present:
@@ -259,7 +268,7 @@ public actor CloudRecordingSyncService {
             // overwrite this record in the cloud with someone else's note.
             if Self.isOwnedByAnotherRecord(localURL, syncId: entry.syncId) { continue }
             do {
-                let bundle = try builder.build(for: localURL, assignSyncID: true, directorySnapshot: directorySnapshot)
+                let bundle = try builder.build(for: localURL, assignSyncID: true)
                 // Read after build: ensureSyncID may have just touched the sidecar.
                 let version = Self.localVersion(of: localURL)
                 let started = Date()
@@ -336,29 +345,93 @@ public actor CloudRecordingSyncService {
         return entry.cloudChangeTag != nil ? .settled : .lost
     }
 
-    /// The library's own answer to "which file is the note", per directory,
-    /// listed once per pass.
+    /// The library's own answer to "which file is the note" for the files a
+    /// pass asks about. A directory is read once, as a sweep of its names that
+    /// keeps only the files of those notes: listing a folder of 29 000 files
+    /// as URLs and grouping all of them cost ~17 MB on every pass.
+    ///
+    /// The service keeps one index from pass to pass: the ledger names ~1 500
+    /// files that are gone, and asking about them swept the folder every two
+    /// minutes (and every 15 s for a failed upload whose file is gone). The
+    /// answer depends only on which names the directory holds, so a sweep
+    /// stands while the directory's own stamp is the one taken before it: any
+    /// file added, removed or renamed there (an atomic write too) moves it.
+    /// It answers only for the sessions it was built from; a session asked
+    /// for the first time sweeps again.
     struct NoteFileIndex {
-        var snapshot: RecordingBundleDirectorySnapshot?
-        private var byDirectory: [String: [String: URL]] = [:]
+        private struct Sweep {
+            /// The directory's stamp before its names were read; nil when it
+            /// could not be taken (never reused).
+            let stamp: RecordingSyncMetadata.SidecarStamp?
+            /// The session bases whose files were kept; for any other the
+            /// sweep has no answer.
+            let sessions: Set<String>
+            let notes: [String: URL]
+        }
 
-        init(snapshot: RecordingBundleDirectorySnapshot? = nil) { self.snapshot = snapshot }
+        /// The session bases a pass may ask about, per directory: the next
+        /// sweep of that directory keeps the files of all of them.
+        private var sessions: [String: Set<String>] = [:]
+        private var byDirectory: [String: Sweep] = [:]
+        /// How many times a directory's names were read (tests).
+        private(set) var sweeps = 0
+
+        /// `files`: what the pass may ask about, so that one sweep answers all of it.
+        init(for files: [URL] = []) {
+            expect(files)
+        }
+
+        /// Starts a pass: forgets every directory whose entries changed since
+        /// its sweep, then adds what this pass may ask about.
+        mutating func beginPass(expecting files: [URL]) {
+            byDirectory = byDirectory.filter { key, sweep in
+                sweep.stamp != nil && RecordingSyncMetadata.SidecarStamp(path: key) == sweep.stamp
+            }
+            sessions = sessions.filter { byDirectory[$0.key] != nil }
+            expect(files)
+        }
+
+        private mutating func expect(_ files: [URL]) {
+            for file in files {
+                let key = file.deletingLastPathComponent().standardizedFileURL.path
+                sessions[key, default: []].insert(FileRepository.canonicalSessionID(for: file))
+            }
+        }
 
         mutating func note(for file: URL) -> URL? {
             let directory = file.deletingLastPathComponent()
             let key = directory.standardizedFileURL.path
-            if byDirectory[key] == nil {
-                let files = (try? snapshot?.fileURLs(in: directory))
-                    ?? (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil))
-                    ?? []
-                byDirectory[key] = FileRepository.noteFiles(in: files)
+            let session = FileRepository.canonicalSessionID(for: file)
+            // Not "is it expected": `beginPass` adds a new pass's sessions to
+            // a kept sweep that never read their files.
+            if byDirectory[key]?.sessions.contains(session) != true {
+                sessions[key, default: []].insert(session)
+                let wanted = sessions[key] ?? [session]
+                sweeps += 1
+                // Before the names: a change during the sweep makes it stale.
+                let stamp = RecordingSyncMetadata.SidecarStamp(path: key)
+                byDirectory[key] = Sweep(stamp: stamp, sessions: wanted, notes: Self.noteFiles(in: directory, sessions: wanted))
             }
             // Rebuilt on the ledger's own directory: a listing may come back
             // with symlinks resolved (/private/var), which the ledger cannot
             // store as a library-relative path.
             return byDirectory[key]
-                .flatMap { FileRepository.noteFile(for: file, in: $0) }
-                .map { directory.appendingPathComponent($0.lastPathComponent) }
+                .flatMap { FileRepository.noteFile(for: file, in: $0.notes) }
+                .map { directory.appendingPathComponent($0.lastPathComponent, isDirectory: false) }
+        }
+
+        /// `FileRepository.noteFiles` over the files of `sessions` only. A
+        /// session's files all carry its base, so its group is the one the
+        /// whole listing would give.
+        private static func noteFiles(in directory: URL, sessions: Set<String>) -> [String: URL] {
+            var related: [URL] = []
+            LedgerDirectoryScan.forEachName(in: directory.path) { name in
+                autoreleasepool {
+                    let url = directory.appendingPathComponent(name, isDirectory: false)
+                    if sessions.contains(FileRepository.canonicalSessionID(for: url)) { related.append(url) }
+                }
+            }
+            return FileRepository.noteFiles(in: related)
         }
     }
 
@@ -449,58 +522,11 @@ public actor CloudRecordingSyncService {
     private func enqueueLocalChangesPersisted(limit: Int) async throws -> Int {
         try await stateStore.validatePersistence()
         let entries = await stateStore.entries(with: [.uploaded, .downloaded])
-        var baselines: [SyncRecordingID: Date] = [:]
-        var uploads: [(syncId: SyncRecordingID, localURL: URL, updatedAt: Date)] = []
-        var noteFiles = NoteFileIndex()
-        // Per pass, not per entry: each lookup reads the environment and
-        // resolves the trash folder's real path, ~10k times a pass.
-        let base = FileStore.baseDirectory()
-        let trashPrefix = Self.trashPathPrefix()
-        for entry in entries where uploads.count < limit {
-            // No await in here: the pool drains each entry's Foundation
-            // temporaries (paths, attribute dictionaries) before the next.
-            let check: LocalEditCheck = autoreleasepool {
-                let url = Self.resolveLedgerPath(entry.localRelativePath, base: base)
-                if Self.isInTrash(url, trashPrefix: trashPrefix) { return .skip }
-                if Self.isOwnedByAnotherRecord(url, syncId: entry.syncId) { return .skip }
-                // Sent up as another file of the note (its screenshot): send
-                // the file the library shows as the note this time.
-                if case .moved(let note) = Self.resolveLedgerFile(entry, at: url, note: { noteFiles.note(for: url) }) {
-                    return .upload(note)
-                }
-                guard let version = Self.localVersion(of: url) else { return .skip }
-                if let known = entry.localModifiedAt {
-                    return Self.isNewer(version, than: known) ? .upload(url) : .skip
-                }
-                // Ledger entries from before versions were tracked. An upload's
-                // `updatedAt` is when it went up, so anything written later is a
-                // real edit. A download's is the remote stamp, which says nothing
-                // about local writes — take the current state as the baseline.
-                let changed = entry.status == .uploaded
-                    && version.timeIntervalSince(entry.updatedAt) > Self.legacyEditSlack
-                return changed ? .upload(url) : .baseline(version)
-            }
-            switch check {
-            case .skip:
-                continue
-            case .upload(let url):
-                uploads.append((entry.syncId, url, Date()))
-            case .baseline(let version):
-                baselines[entry.syncId] = version
-            }
-        }
-        try await stateStore.enqueueUploads(uploads, localVersions: baselines)
-        let enqueued = uploads.count
+        let found = Self.localEdits(among: entries, limit: limit, noteFiles: &noteFiles)
+        try await stateStore.enqueueUploads(found.uploads, localVersions: found.baselines)
+        let enqueued = found.uploads.count
         if enqueued > 0 { log("[CloudSync] queued \(enqueued) locally changed notes") }
         return enqueued
-    }
-
-    /// What the local-edit scan does with one ledger entry.
-    private enum LocalEditCheck {
-        case skip
-        case upload(URL)
-        /// A legacy entry without a local version: record this one as its baseline.
-        case baseline(Date)
     }
 
     /// `FileStore.resolveRelativePath` with the library folder looked up once
@@ -639,7 +665,7 @@ public actor CloudRecordingSyncService {
         }
         // A failed item is retried next time only if the window still covers it.
         if failures == 0 {
-            try await stateStore.updateLastSyncAt(scanStartedAt)
+            try await stateStore.noteLastSyncAt(scanStartedAt)
         }
         return didApplyRemoteChanges
     }
@@ -698,19 +724,28 @@ public actor CloudRecordingSyncService {
         return manifest.files.first(where: { $0.role == .primary })?.fileName.deletingPathExtension ?? ""
     }
 
+    /// How many times the kept `NoteFileIndex` read a directory (tests).
+    func noteFileSweeps() -> Int { noteFiles.sweeps }
+
     /// syncId → primary file for every note in the recordings directory that
     /// carries one. Only built when the cloud lists a record the ledger lacks.
     static func indexLocalSyncIDs() -> [String: URL] {
+        RecordingSyncMetadata.loadPersistedCache()
         let directory = FileStore.recordingsDirectory()
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: nil
-        )) ?? []
+        let notes: [URL] = autoreleasepool {
+            let files = (try? FileManager.default.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: nil
+            )) ?? []
+            return FileRepository.noteFiles(in: files).values.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        }
         var index: [String: URL] = [:]
-        let notes = FileRepository.noteFiles(in: files).values.sorted { $0.lastPathComponent < $1.lastPathComponent }
         for url in notes {
-            if let syncId = RecordingSyncMetadata.readSyncID(for: url), index[syncId.rawValue] == nil {
-                index[syncId.rawValue] = url
+            // Per note: a sidecar that has to be read leaves nothing behind for the next.
+            autoreleasepool {
+                if let syncId = RecordingSyncMetadata.readSyncID(for: url), index[syncId.rawValue] == nil {
+                    index[syncId.rawValue] = url
+                }
             }
         }
         return index
@@ -726,6 +761,24 @@ public actor CloudRecordingSyncService {
     /// Per-note iCloud state for the note lists, from this engine's ledger.
     public func noteCloudStates() async -> NoteCloudStates {
         await stateStore.noteCloudStates()
+    }
+
+    /// The same with the ledger revision it was read at; nil while the ledger
+    /// is still at `revision` (nothing was queued, sent or received since).
+    public func noteCloudStates(unlessAt revision: UInt64?) async -> (states: NoteCloudStates, revision: UInt64)? {
+        await stateStore.noteCloudStates(unlessAt: revision)
+    }
+
+    /// The ledger could not be read or written. That stays so until the app
+    /// starts again, so every pass fails the same way: a caller on a timer
+    /// should slow down rather than fail every few seconds.
+    public func isLedgerUnusable() async -> Bool {
+        do {
+            try await stateStore.validatePersistence()
+            return false
+        } catch {
+            return true
+        }
     }
 
     /// The note was just moved to Trash. The syncId is read from the trashed

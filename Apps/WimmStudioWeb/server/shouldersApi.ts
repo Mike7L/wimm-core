@@ -742,13 +742,21 @@ export function triggerWimmCapture(
 }
 
 const TTS_CACHE_DIR = '/tmp/wimm-shoulders-tts-cache';
-const SUPERTONIC_VOICES = new Set(['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5']);
 const TERA_VOICES = new Set(['ru_f1', 'ru_f2', 'ru_m1', 'ru_m5']);
 
 /**
- * Synthesizes Russian speech on-device via `WimmCLI speak` and caches the WAV file by
- * (voice, speed, text). `ru_f1`/`ru_f2`/`ru_m1`/`ru_m5` are TeraTTSv2 voices; anything else
- * is a Supertonic-3 voice (`F1`…`M5`, default `F4`).
+ * A stored voice id as a TeraTTSv2 voice. Voices of the removed Supertonic-3 engine
+ * (`F1`…`F5`, `M1`…`M5`, still in old browser settings) read as the voice of the same sex.
+ */
+export function teraVoiceId(raw: string): string {
+  const requested = raw.trim();
+  if (TERA_VOICES.has(requested.toLowerCase())) return requested.toLowerCase();
+  return /^M[1-5]$/i.test(requested) ? 'ru_m5' : 'ru_f2';
+}
+
+/**
+ * Synthesizes Russian speech on-device via TeraTTSv2 and caches the WAV file by
+ * (voice, speed, text).
  */
 export async function synthesizeNeuralSpeechWav(opts: {
   text: string;
@@ -758,11 +766,8 @@ export async function synthesizeNeuralSpeechWav(opts: {
   const cleanText = opts.text.replace(/[*_#`~]+/g, '').trim();
   if (!cleanText) return null;
 
-  const requested = opts.voice.trim();
-  const engine = TERA_VOICES.has(requested.toLowerCase()) ? 'tera' : 'supertonic';
-  const voice = engine === 'tera'
-    ? requested.toLowerCase()
-    : SUPERTONIC_VOICES.has(requested.toUpperCase()) ? requested.toUpperCase() : 'F4';
+  const engine = 'tera';
+  const voice = teraVoiceId(opts.voice);
   const speed = Math.max(0.7, Math.min(1.8, Number(opts.speed) || 1.15));
 
   fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
@@ -780,7 +785,7 @@ export async function synthesizeNeuralSpeechWav(opts: {
   // Fast path: keep `WimmTera serve` resident across read-aloud chunks so each chunk
   // pays pure synthesis time (~0.3–0.6 s) instead of respawning WimmCLI (~6 s) and
   // survives WimmCLI rebuilds without invalidating macOS's per-executable ANE cache.
-  if (engine === 'tera' && sharedTeraWorker.isAvailable()) {
+  if (sharedTeraWorker.isAvailable()) {
     try {
       await sharedTeraWorker.synthesizeToWav({
         text: cleanText,

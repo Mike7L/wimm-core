@@ -99,4 +99,21 @@ final class WarmupOnceTests: XCTestCase {
             poll: .milliseconds(10))
         XCTAssertLessThan(Date().timeIntervalSince(started), 5)
     }
+
+    /// `await preload.value` ignores cancellation: the wait must still end on the condition.
+    func testWarmupOrderDoesNotWaitForWorkThatIgnoresCancellation() async {
+        let preload = Task.detached { try? await Task.sleep(for: .seconds(30)) }
+        defer { preload.cancel() }
+        let ready = Counter()
+        let started = Date()
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            await ready.bump()
+        }
+        await WarmupOrder.wait(
+            for: { await preload.value },
+            orUntil: { await ready.value > 0 },
+            poll: .milliseconds(10))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
 }

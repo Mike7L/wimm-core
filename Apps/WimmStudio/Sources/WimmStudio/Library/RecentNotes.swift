@@ -18,8 +18,15 @@ final class RecentNotes {
     @ObservationIgnored private let store: StudioLibraryStore
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var pendingReconcile = false
+    /// A reconcile wanted only if the library folder moved (`reloadIfLibraryMoved`).
+    @ObservationIgnored private var pendingCheck = false
     @ObservationIgnored private var pendingFiles: Set<URL> = []
     @ObservationIgnored private var pendingLimit = false
+    /// The last reconcile left notes to `StudioLibraryStore.buildMore`.
+    @ObservationIgnored private var unbuilt = false
+    /// An asked-for update is being run (not a `buildMore` step).
+    @ObservationIgnored private var runsRequest = false
+    @ObservationIgnored private var currentWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private let isHUDOnly: Bool
     /// `hudOnly`: the store's word that a note older than `notes` exists.
     private var hasOlderInStore = false
@@ -28,11 +35,18 @@ final class RecentNotes {
     let baseHUDLimit: Int
 
     /// `limit`: how many newest notes the HUD keeps in full besides today's
-    /// (`HUDNoteWindow`). `projection` applies when no `store` is given.
+    /// (`HUDNoteWindow`). `projection` applies when no `store` is given: the
+    /// library's own store, whose full projection is kept between launches
+    /// (`StudioLibraryCache`) and built in the background behind the HUD slice,
+    /// in steps that every save and HUD page gets in between.
+    /// A test gives a store with a cache of its own instead of sharing one file.
     init(limit: Int = HUDNoteWindow.page, projection: StudioLibraryStore.Projection = .full,
          store: StudioLibraryStore? = nil) {
         hudLimit = limit; baseHUDLimit = limit
-        let store = store ?? StudioLibraryStore(limit: limit, projection: projection)
+        let store = store ?? StudioLibraryStore(
+            limit: limit, projection: projection,
+            cache: projection == .full && !StoragePaths.isTestProcess ? StudioLibraryCache.standard : nil,
+            bulkPriority: .utility)
         self.store = store
         isHUDOnly = store.projection == .hudOnly
     }
@@ -64,31 +78,71 @@ final class RecentNotes {
         drain()
     }
 
-    private func drain() {
+    /// The app came to the front: notes other processes wrote (the web panel,
+    /// an agent, the CLI) must appear, but a reconcile is run only if the library
+    /// folder moved since the last one (`StudioLibraryStore.libraryMoved`).
+    func reloadIfLibraryMoved() {
+        pendingCheck = true
+        drain(showsLoading: false)
+    }
+
+    private func drain(showsLoading: Bool = true) {
+        if showsLoading, !isLoading { isLoading = true }
         guard task == nil else { return }
-        isLoading = true
         task = Task {
-            while pendingReconcile || !pendingFiles.isEmpty || pendingLimit {
-                let reconcile = pendingReconcile
+            while hasRequest || unbuilt {
+                var reconcile = pendingReconcile
+                let check = pendingCheck
                 let files = pendingFiles
                 let limit = pendingLimit ? hudLimit : nil
-                pendingReconcile = false; pendingFiles.removeAll(); pendingLimit = false
-                let snapshot = await store.update(changedFiles: reconcile ? nil : files, limit: limit,
+                pendingReconcile = false; pendingCheck = false; pendingFiles.removeAll(); pendingLimit = false
+                runsRequest = true
+                if !reconcile, check { reconcile = await store.libraryMoved() }
+                let snapshot: StudioLibraryStore.Snapshot
+                var step = false
+                if reconcile || !files.isEmpty || limit != nil {
+                    if !isLoading { isLoading = true }
+                    snapshot = await store.update(changedFiles: reconcile ? nil : files, limit: limit,
                                                   preview: { [weak self] snapshot in
-                    await self?.publishPreview(snapshot)
-                })
+                        await self?.publishPreview(snapshot)
+                    })
+                } else if hasRequest {
+                    continue
+                } else if unbuilt {
+                    // Every request so far is done; the rest of the library is not.
+                    runsRequest = false
+                    resumeCurrentWaiters()
+                    snapshot = await store.buildMore()
+                    step = true
+                } else {
+                    continue
+                }
+                unbuilt = snapshot.unbuilt > 0
                 if snapshot.entriesChanged {
                     allNotes = snapshot.entries
                     notesByURLPath = snapshot.notesByURLPath
                     notesByMetadataName = snapshot.notesByMetadataName
                 }
-                notes = snapshot.recent
+                // A step seldom moves the HUD: the slice was built first.
+                if !step || notes != snapshot.recent { notes = snapshot.recent }
                 if isHUDOnly, hasOlderInStore != snapshot.hasOlder { hasOlderInStore = snapshot.hasOlder }
-                lastDecodedCount = snapshot.decoded
+                // A step adds to what its reconcile built.
+                lastDecodedCount = step ? lastDecodedCount + snapshot.decoded : snapshot.decoded
                 revision = snapshot.revision
             }
-            isLoading = false; task = nil
+            runsRequest = false
+            if isLoading { isLoading = false }
+            task = nil
+            resumeCurrentWaiters()
         }
+    }
+
+    private var hasRequest: Bool { pendingReconcile || pendingCheck || !pendingFiles.isEmpty || pendingLimit }
+
+    private func resumeCurrentWaiters() {
+        let waiters = currentWaiters
+        currentWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
     }
 
     private func publishPreview(_ snapshot: StudioLibraryStore.Snapshot) {
@@ -99,7 +153,15 @@ final class RecentNotes {
         notesByMetadataName = snapshot.notesByMetadataName
     }
 
+    /// Until the whole library is built, including what a reconcile left for later.
     func waitUntilLoaded() async { await task?.value }
+
+    /// Until every reload asked so far is done (a saved note is in the indexes),
+    /// without waiting for the rest of a library build.
+    func waitUntilCurrent() async {
+        guard task != nil, hasRequest || runsRequest else { return }
+        await withCheckedContinuation { currentWaiters.append($0) }
+    }
 }
 
 extension Note {

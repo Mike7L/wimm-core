@@ -1,4 +1,5 @@
 import { liveSource } from './liveEvents';
+import { storedVoice } from './teraVoices';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -87,20 +88,14 @@ export interface VoicePresetOption {
 }
 
 const ANGEL_VOICE_OPTIONS: VoicePresetOption[] = [
-  { id: 'F4', label: 'Supertonic F4 — Светлый женский (по умолч.)', kind: 'neural' },
-  { id: 'F1', label: 'Supertonic F1 — Мягкий женский', kind: 'neural' },
-  { id: 'F2', label: 'Supertonic F2 — Спокойный женский', kind: 'neural' },
-  { id: 'F3', label: 'Supertonic F3 — Яркий женский', kind: 'neural' },
-  { id: 'F5', label: 'Supertonic F5 — Тёплый женский', kind: 'neural' },
+  { id: 'ru_f2', label: 'Tera ru_f2 — женский (по умолч.)', kind: 'neural' },
+  { id: 'ru_f1', label: 'Tera ru_f1 — женский', kind: 'neural' },
   { id: 'SYSTEM', label: 'Системный macOS (Milena)', kind: 'system' },
 ];
 
 const DEMON_VOICE_OPTIONS: VoicePresetOption[] = [
-  { id: 'M5', label: 'Supertonic M5 — Низкий мужской (по умолч.)', kind: 'neural' },
-  { id: 'M1', label: 'Supertonic M1 — Чёткий мужской', kind: 'neural' },
-  { id: 'M2', label: 'Supertonic M2 — Энергичный мужской', kind: 'neural' },
-  { id: 'M3', label: 'Supertonic M3 — Сухой ироничный мужской', kind: 'neural' },
-  { id: 'M4', label: 'Supertonic M4 — Мягкий баритон', kind: 'neural' },
+  { id: 'ru_m5', label: 'Tera ru_m5 — мужской (по умолч.)', kind: 'neural' },
+  { id: 'ru_m1', label: 'Tera ru_m1 — мужской', kind: 'neural' },
   { id: 'SYSTEM', label: 'Системный macOS (Milena, низкий питч)', kind: 'system' },
 ];
 
@@ -210,10 +205,10 @@ export function ShouldersPanel({
     return saved !== null ? saved === 'true' : true;
   });
   const [angelVoiceId, setAngelVoiceId] = useState<string>(() => {
-    return localStorage.getItem('WimmStudioWeb.shouldersAngelVoice') || 'F4';
+    return storedVoice(localStorage.getItem('WimmStudioWeb.shouldersAngelVoice'), 'ru_f2');
   });
   const [demonVoiceId, setDemonVoiceId] = useState<string>(() => {
-    return localStorage.getItem('WimmStudioWeb.shouldersDemonVoice') || 'M5';
+    return storedVoice(localStorage.getItem('WimmStudioWeb.shouldersDemonVoice'), 'ru_m5');
   });
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(() => {
     const saved = Number(localStorage.getItem('WimmStudioWeb.shouldersSpeedMultiplier'));
@@ -466,7 +461,7 @@ export function ShouldersPanel({
     activeUtterancesRef.current += 1;
     setIsSpeaking(true);
 
-    // An on-device Supertonic-3 voice (F1..F5, M1..M5) is read by Wimm Studio, which keeps the
+    // An on-device TeraTTSv2 voice (ru_*) is read by Wimm Studio, which keeps the
     // model loaded. The line is handed over at once, so Studio prepares it while the previous plays.
     const studioTurn = `${studioVoiceSessionRef.current}-${gen}`;
     if (useStudioVoice && studioVoiceRef.current.turn !== studioTurn) {

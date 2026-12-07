@@ -10,6 +10,9 @@ import WimmInfrastructure
 /// buffers stay in a bounded in-memory pre-roll ring while `OwnerVoiceWindowTracker` emits
 /// voiced 16 kHz windows through `ownerChecks`. Once the owner's voice matches, `activateFromPreRoll`
 /// flushes the pre-roll into the newly created library note so the owner's first words are kept.
+/// A commanded start uses the same path: the pre-roll is armed before the microphone opens and
+/// flushed by `activateFromPreRoll` when the note's file is attached, so no sound heard between
+/// engine start and file attach is lost.
 final class SilenceGate: @unchecked Sendable {
     struct OwnerCheckRequest: Sendable {
         let generation: UInt64
@@ -130,18 +133,6 @@ final class SilenceGate: @unchecked Sendable {
         return (min(quietFor, closeAfterSeconds), closeAfterSeconds)
     }
 
-    /// First note of a recording (normal mode: writes immediately).
-    func start(with newSink: AudioFileSink) {
-        lock.lock(); defer { lock.unlock() }
-        waitingForOwner = false
-        preRoll.removeAll(); preRollDuration = 0
-        heardSpeech = false; quietFor = 0; isQuiet = true
-        sink = newSink
-        speechRevision &+= 1
-        splitter.restart()
-        ownerTracker.reset()
-    }
-
     /// First turn of a recording in owner-voice-only mode: stays in memory until the owner speaks.
     func startWaitingForOwner() {
         lock.lock(); defer { lock.unlock() }
@@ -156,8 +147,11 @@ final class SilenceGate: @unchecked Sendable {
 
     /// Owner's voice matched (or mode was turned off / explicit anchor started): opens `newSink`
     /// and flushes the buffered pre-roll into both the file and live `SampleStore`.
+    /// `countsAsSpeech: false` (a commanded start) keeps the flushed sound out of the silence
+    /// split: the gap before the file is attached mostly holds the start cue, and a note with
+    /// nothing but the cue must never be sent.
     @discardableResult
-    func activateFromPreRoll(with newSink: AudioFileSink) -> Double {
+    func activateFromPreRoll(with newSink: AudioFileSink, countsAsSpeech: Bool = true) -> Double {
         lock.lock(); defer { lock.unlock() }
         let flushedDuration = preRollDuration
         var trailingQuiet = 0.0
@@ -165,8 +159,8 @@ final class SilenceGate: @unchecked Sendable {
             if chunk.rms < quietRMS { trailingQuiet += chunk.seconds }
             else { break }
         }
-        let hadSound = preRoll.contains { $0.rms >= quietRMS }
-        let lastQuiet = preRoll.last.map { $0.rms < quietRMS } ?? true
+        let hadSound = countsAsSpeech && preRoll.contains { $0.rms >= quietRMS }
+        let lastQuiet = countsAsSpeech ? (preRoll.last.map { $0.rms < quietRMS } ?? true) : true
         sink = newSink
         waitingForOwner = false
         speechRevision &+= 1

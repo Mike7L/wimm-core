@@ -38,14 +38,6 @@ public struct RecordingsDirectoryIndex: Sendable {
         entries[directory.standardizedFileURL.path]?.filenames.map { directory.appendingPathComponent($0) }
     }
 
-    /// `FileStore.allScreenshotURLs` for a directory this index covers (it
-    /// still asks the disk: case-insensitive names and broken symlinks behave
-    /// as there).
-    public func allScreenshotURLs(forRecordingURL recording: URL) -> [URL] {
-        guard covers(directoryOf: recording) else { return [] }
-        return FileStore.allScreenshotURLs(forRecordingURL: recording)
-    }
-
     /// Whether the index covers the directory containing `url`.
     public func covers(directoryOf url: URL) -> Bool {
         entries[url.deletingLastPathComponent().standardizedFileURL.path] != nil

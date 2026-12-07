@@ -38,8 +38,8 @@ public struct RecordingBundleBuilder: Sendable {
 
         let prefix = recordingURL.deletingPathExtension().lastPathComponent
         let snapshot = directorySnapshot ?? RecordingBundleDirectorySnapshot()
-        let files = try snapshot.withCurrentIndex(in: recordingURL.deletingLastPathComponent()) { index in
-            let files = try collectBundleURLs(for: recordingURL, directoryIndex: index).map { url, role in
+        let files = try snapshot.withUnchangedDirectory(recordingURL.deletingLastPathComponent()) {
+            let files = try collectBundleURLs(for: recordingURL).map { url, role in
                 try makeFile(url: url, role: role)
             }
             guard files.contains(where: { $0.descriptor.role == .primary }) else {
@@ -70,8 +70,8 @@ public struct RecordingBundleBuilder: Sendable {
         }
         let snapshot = directorySnapshot ?? RecordingBundleDirectorySnapshot()
         do {
-            return try snapshot.withCurrentIndex(in: recordingURL.deletingLastPathComponent()) { index in
-                let urls = collectBundleURLs(for: recordingURL, directoryIndex: index)
+            return try snapshot.withUnchangedDirectory(recordingURL.deletingLastPathComponent()) {
+                let urls = collectBundleURLs(for: recordingURL)
                 return RecordingBackfillCandidate(
                     recordingURL: recordingURL,
                     hasSyncId: RecordingSyncMetadata.readSyncID(for: recordingURL) != nil,
@@ -90,7 +90,7 @@ public struct RecordingBundleBuilder: Sendable {
         return !FileStore.isDerivedAudioFile(url)
     }
 
-    private func collectBundleURLs(for recordingURL: URL, directoryIndex: RecordingsDirectoryIndex) -> [(url: URL, role: RecordingBundleFileRole)] {
+    private func collectBundleURLs(for recordingURL: URL) -> [(url: URL, role: RecordingBundleFileRole)] {
         var seen = Set<String>()
         var result: [(URL, RecordingBundleFileRole)] = []
 
@@ -112,7 +112,7 @@ public struct RecordingBundleBuilder: Sendable {
         for screenshot in FileStore.legacyScreenshotURLs(forRecordingURL: recordingURL) {
             append(screenshot, role: .screenshot)
         }
-        for screenshot in directoryIndex.allScreenshotURLs(forRecordingURL: recordingURL) {
+        for screenshot in FileStore.allScreenshotURLs(forRecordingURL: recordingURL) {
             append(screenshot, role: .screenshot)
         }
         // No `.attachment` files: one note = one media. The role stays in the

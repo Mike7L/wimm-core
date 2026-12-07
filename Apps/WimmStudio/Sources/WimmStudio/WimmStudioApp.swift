@@ -136,7 +136,7 @@ private struct StudioAppCommands: Commands {
                         VikVoice.selectedVoice = $0
                         appDelegate.vik.prepareVoice()
                     }
-                ), defaultChoice: .supertonic("F4"))
+                ), defaultChoice: .tera(.defaultVoice), defersSystemVoices: true)
                 Button("Остановить ответ Алёны") { appDelegate.vik.cancel() }
                     .disabled(!appDelegate.vik.isResponding && appDelegate.vik.phase != .listening)
 
@@ -158,12 +158,12 @@ private struct StudioAppCommands: Commands {
                     TTSVoicePicker("Голос Ангела", selection: Binding(
                         get: { ShoulderSpeaker.angel.selectedVoiceID },
                         set: { UserDefaults.standard.set($0, forKey: ShoulderSpeaker.angelVoiceKey) }
-                    ), defaultChoice: ShoulderSpeaker.angel.defaultVoiceChoice)
+                    ), defaultChoice: ShoulderSpeaker.angel.defaultVoiceChoice, defersSystemVoices: true)
 
                     TTSVoicePicker("Голос Демона", selection: Binding(
                         get: { ShoulderSpeaker.demon.selectedVoiceID },
                         set: { UserDefaults.standard.set($0, forKey: ShoulderSpeaker.demonVoiceKey) }
-                    ), defaultChoice: ShoulderSpeaker.demon.defaultVoiceChoice)
+                    ), defaultChoice: ShoulderSpeaker.demon.defaultVoiceChoice, defersSystemVoices: true)
 
                     Divider()
 
@@ -256,8 +256,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private let eveningPresenter = EveningPresenter()
     private let friendPresenter = FriendPresenter()
     private let textInsertion = StudioTextInsertion()
-    /// Light: the HUD and capture only (`StudioLaunchMode`). Алёна, the document window,
-    /// the voices and the secretary's warm-up are never started in this process.
+    /// Light: the HUD and capture only (`StudioLaunchMode`). Алёна, the document window
+    /// and the voices are never started in this process.
     let mode = StudioLaunchMode.current
     private var isLight: Bool { mode == .light }
     /// Never touches the lazy `vik` in a light Studio.
@@ -293,8 +293,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     @ObservationIgnored private var cueTracker = HUDCueTracker()
     @ObservationIgnored private var hotKeyTokens: [HotKeyCenter.Token] = []
     @ObservationIgnored private var captureCommandObserver: NSObjectProtocol?
-    /// Reads the web panel's angel-and-demon lines aloud (the model stays loaded here).
-    /// Lazy: its player builds an audio engine graph that a light Studio never needs.
+    /// Reads the web panel's angel-and-demon lines aloud (the model loads here when the
+    /// panel starts or first asks). Lazy: its player builds an audio engine graph that a
+    /// light Studio never needs.
     @ObservationIgnored private lazy var externalShoulderVoice = ExternalShoulderVoice()
     /// Only a started voice is stopped, so a light Studio never constructs it.
     @ObservationIgnored private var externalShoulderVoiceStarted = false
@@ -306,7 +307,10 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private(set) var cloudSync: StudioCloudSync?
     @ObservationIgnored private let transcriptCatchUp = StudioTranscriptCatchUp()
     @ObservationIgnored private let imageTextCatchUp = StudioImageTextCatchUp()
-    @ObservationIgnored private var sessionImportTask: Task<Void, Never>?
+    @ObservationIgnored private var catchUpTask: Task<Void, Never>?
+    /// True while the launch preload of the live-text model runs; the image sweep waits on it.
+    @ObservationIgnored private var liveTextPreloadRunning = false
+    @ObservationIgnored private var menuTrackingObserver: NSObjectProtocol?
     var importsAgentSessions = UserDefaults.standard.object(forKey: "studioImportsAgentSessions") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(importsAgentSessions, forKey: "studioImportsAgentSessions")
@@ -427,10 +431,11 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private func monitorSecretaryBacklog() {
         guard !StoragePaths.isTestProcess, secretaryOfferTask == nil else { return }
         secretaryOfferTask = Task(priority: .utility) { [weak self] in
-            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            // The first check waits a whole interval too: the scan lists the library and
+            // reads changed notes, and the offer is not urgent in the first minute.
             while !Task.isCancelled {
-                await self?.checkSecretaryBacklog()
                 do { try await Task.sleep(for: .seconds(5 * 60)) } catch { return }
+                await self?.checkSecretaryBacklog()
             }
         }
     }
@@ -498,6 +503,16 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         StudioKeyWindowRepair.install()
+        // Capture first. A key pressed while the rest of launch runs used to go to the
+        // frontmost app: the hotkeys were registered last. Now the system queues it, and
+        // the handler runs after this method has returned, when the cues, the capture
+        // callbacks and (full mode) Алёна exist: nothing is built inside a handler.
+        // A document-profile run takes no hotkeys from the Studio beside it.
+        if !DocumentProfile.enabled {
+            registerHotKeys()
+            if !StoragePaths.isTestProcess { registerAirPodsPress() }
+            registerExternalCaptureCommandObserver()
+        }
         HUDSound.preload()
         capture.onRecordingStarting = { [weak self] in
             guard let self else { return }
@@ -508,7 +523,6 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             self.playCue(HUDCueTracker.stopCue(vik: self.loadedVik?.phase ?? .idle, headphones: self.headphones))
         }
         trackSoundCues()
-        if !DocumentProfile.enabled, !isLight { SecretaryLibraryWarmup.shared.start() }
 
         // Without Алёна the silence event and ⌥X simply send the note.
         if !isLight {
@@ -570,7 +584,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             // The owner voice model is small and gates a pressed button, so it loads before
             // Parakeet's long warm-up takes the local-inference queue (2026-12-01).
             let ownerVoiceWarmup = capture.warmOwnerVoice()
-            let parakeetPreload = Task(priority: .utility) {
+            liveTextPreloadRunning = true
+            let parakeetPreload = Task(priority: .utility) { [weak self] in
+                defer { self?.liveTextPreloadRunning = false }
                 await ownerVoiceWarmup?.value
                 let started = Date()
                 do {
@@ -584,10 +600,6 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             // live transcriber loaded is just as good a signal.
             // Nothing speaks in a light Studio, so no voice is loaded.
             if !isLight {
-                NeuralSpeech.shared.loadAfter {
-                    await WarmupOrder.wait(for: { await parakeetPreload.value },
-                                           orUntil: { await ParakeetTranscriptionAdapter.isLoaded() })
-                }
                 TeraSpeech.shared.loadAfter {
                     await WarmupOrder.wait(for: { await parakeetPreload.value },
                                            orUntil: { await ParakeetTranscriptionAdapter.isLoaded() })
@@ -603,32 +615,77 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         recentNotes.reload()
         let pendingNote = StudioLaunchMode.takePendingNote()
         if !isLight, let pendingNote { openHUDNote(pendingNote) }
-        if !StoragePaths.isTestProcess {
-            sessionImportTask = Task(priority: .utility) { [weak self, importer = StudioSessionImport()] in
-                while !Task.isCancelled {
-                    if self?.importsAgentSessions == true {
-                        let files = await importer.run()
-                        if !files.isEmpty { self?.noteChanged(files) }
-                    }
-                    do { try await Task.sleep(for: .seconds(15 * 60)) }
-                    catch { break }
-                }
-            }
-        }
-        registerHotKeys()
-        if !StoragePaths.isTestProcess { registerAirPodsPress() }
-        registerExternalCaptureCommandObserver()
         if !StoragePaths.isTestProcess, !isLight {
             externalShoulderVoiceStarted = true
             externalShoulderVoice.start()
+            webLauncher.onPanelStarting = { [weak self] in self?.externalShoulderVoice.panelStarting() }
+            // The menu's voice pickers list the Apple voices from the first time the menu
+            // bar is opened, not from launch (`TTSVoicePicker.defersSystemVoices`).
+            menuTrackingObserver = NotificationCenter.default.addObserver(
+                forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
+            ) { note in
+                MainActor.assumeIsolated {
+                    guard (note.object as? NSMenu) === NSApp.mainMenu else { return }
+                    SystemVoiceCatalog.shared.voices(languagePrefix: "ru")
+                }
+            }
         }
         showHUD()
-        // Requests left over from a quit mid-run, then recordings that never got text.
-        transcriptCatchUp.drain()
-        transcriptCatchUp.sweep(excluding: capture.recordingURL)
-        imageTextCatchUp.sweep()
+        startCatchUps()
         // One run-loop turn later, so launch has fully finished before CloudKit is touched.
         DispatchQueue.main.async { [weak self] in self?.startCloudSync() }
+    }
+
+    /// The first agent-chat import runs this long after launch: a chat is offered an hour
+    /// after it went quiet, so nothing needs it in the minutes when recording starts.
+    private static let firstSessionImportDelay: Duration = .seconds(5 * 60)
+    private static let sessionImportInterval: Duration = .seconds(15 * 60)
+    /// How soon the import looks again when a recording held it back.
+    private static let sessionImportRetry: Duration = .seconds(60)
+    /// The image sweep starts when live text is ready, or this long after launch when
+    /// non-stop capture keeps the preload waiting.
+    private static let imageSweepLatestDelay: Duration = .seconds(3 * 60)
+
+    /// The launch catch-ups, one after another in one utility task: each lists the library
+    /// folder once, and their listings overlap neither each other nor the first seconds.
+    /// Every wait is counted from launch, so a slow step cannot hold back the next for long.
+    private func startCatchUps() {
+        let launched = ContinuousClock.now
+        catchUpTask = Task(priority: .utility) { [weak self] in
+            // Requests left over from a quit mid-run, then recordings that never got text.
+            self?.transcriptCatchUp.drain()
+            self?.transcriptCatchUp.sweep(excluding: self?.capture.recordingURL)
+
+            // Reading pictures compiles Vision's models for the Neural Engine, as the
+            // Parakeet preload does for live text, and live text comes first.
+            await StudioImageTextCatchUp.wait(while: { self?.liveTextPreloadRunning == true },
+                                              until: launched + Self.imageSweepLatestDelay)
+            guard !Task.isCancelled else { return }
+            await self?.imageTextCatchUp.sweep()
+
+            guard !StoragePaths.isTestProcess else { return }
+            let importer = await Self.makeSessionImport()
+            do { try await Task.sleep(until: launched + Self.firstSessionImportDelay) } catch { return }
+            while !Task.isCancelled {
+                let pause = await self?.importAgentSessions(with: importer) ?? Self.sessionImportInterval
+                do { try await Task.sleep(for: pause) } catch { break }
+            }
+        }
+    }
+
+    /// Async, so the importer reads its saved state off the main actor.
+    private nonisolated static func makeSessionImport() async -> StudioSessionImport { StudioSessionImport() }
+
+    /// One import pass; returns how long to wait for the next. Never beside a recording:
+    /// it lists the library and parses whole chat logs.
+    private func importAgentSessions(with importer: StudioSessionImport) async -> Duration {
+        guard importsAgentSessions else { return Self.sessionImportInterval }
+        guard capture.phase == .idle else { return Self.sessionImportRetry }
+        let files = await importer.run(isRecording: { @MainActor [weak self] in
+            (self?.capture.phase ?? .idle) != .idle
+        })
+        if !files.isEmpty { noteChanged(files) }
+        return Self.sessionImportInterval
     }
 
     private func startCloudSync() {
@@ -809,7 +866,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         loadedVik?.shutdown()
         secretaryOfferTask?.cancel()
-        sessionImportTask?.cancel()
+        catchUpTask?.cancel()
         capture.finishForTermination()
         cloudSync?.stop()
         if externalShoulderVoiceStarted { externalShoulderVoice.stop() }
@@ -817,12 +874,13 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             DistributedNotificationCenter.default().removeObserver(obs)
             captureCommandObserver = nil
         }
+        if let menuTrackingObserver { NotificationCenter.default.removeObserver(menuTrackingObserver) }
         releaseHotKeys()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard !DocumentProfile.enabled else { return }
-        recentNotes.reload()
+        recentNotes.reloadIfLibraryMoved()
     }
 
     func showHUD() {
@@ -859,7 +917,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.recentNotes.reload(changedFiles: [file])
-            await self.recentNotes.waitUntilLoaded()
+            await self.recentNotes.waitUntilCurrent()
             if let entry = StudioNoteLink.resolve(file, in: self.recentNotes.notesByURLPath) {
                 self.openNote(entry)
             }

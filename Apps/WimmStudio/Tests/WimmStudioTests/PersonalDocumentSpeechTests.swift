@@ -38,20 +38,16 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         func increment() { count += 1 }
     }
 
-    func testNeuralSpeechDefaultStepsIsFour() {
-        XCTAssertEqual(NeuralSpeech.defaultSteps, 4)
-    }
-
-    func testUnsupportedOSFallsBackImmediatelyWithoutPrepare() async {
+    func testTeraUnavailableFallsBackImmediatelyWithoutPrepare() async {
         let fallback = MockFallbackSynthesizer()
         let prepareCalls = CallCounter()
         let synthCalls = CallCounter()
         let synth = NeuralPersonalDocumentSpeechSynthesizer(
             fallback: fallback,
-            isSupported: { false },
-            isReady: { _ in true },
-            prepareNeural: { _ in await prepareCalls.increment() },
-            synthesizeNeural: { _, _, _ in
+            isTeraAvailable: { false },
+            isTeraReady: { true },
+            prepareTera: { await prepareCalls.increment() },
+            synthesizeTera: { _, _, _ in
                 await synthCalls.increment()
                 return [0.1, 0.2]
             }
@@ -68,16 +64,16 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         XCTAssertEqual(s, 0)
     }
 
-    func testColdStartFallsBackImmediatelyAndTriggersSingleBackgroundPrepare() async {
+    func testColdStartFallsBackAndTriggersSingleBackgroundPrepare() async {
         let fallback = MockFallbackSynthesizer()
         let prepareCalls = CallCounter()
         let synthCalls = CallCounter()
         let synth = NeuralPersonalDocumentSpeechSynthesizer(
             fallback: fallback,
-            isSupported: { true },
-            isReady: { _ in false },
-            prepareNeural: { _ in await prepareCalls.increment() },
-            synthesizeNeural: { _, _, _ in
+            isTeraAvailable: { true },
+            isTeraReady: { false },
+            prepareTera: { await prepareCalls.increment() },
+            synthesizeTera: { _, _, _ in
                 await synthCalls.increment()
                 return [0.1]
             }
@@ -101,20 +97,20 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         XCTAssertEqual(s, 0)
     }
 
-    func testReadyNeuralSynthesizesAndAdvancesParagraphs() async {
+    func testReadyTeraSynthesizesAndAdvancesParagraphs() async {
         let fallback = MockFallbackSynthesizer()
-        var synthesized: [(text: String, voice: String, speed: Float)] = []
+        var synthesized: [(text: String, voice: TeraSpeech.Voice, speed: Float)] = []
         var playedSampleCounts: [Int] = []
         let finishedAll = expectation(description: "all paragraphs played")
 
         let synth = NeuralPersonalDocumentSpeechSynthesizer(
             fallback: fallback,
-            isSupported: { true },
-            isReady: { _ in true },
-            prepareNeural: { _ in XCTFail("prepare should not be called when already ready") },
-            synthesizeNeural: { text, voice, speed in
+            isTeraAvailable: { true },
+            isTeraReady: { true },
+            prepareTera: { XCTFail("prepare should not be called when already ready") },
+            synthesizeTera: { text, voice, speed in
                 await MainActor.run {
-                    synthesized.append((text, voice.name, speed))
+                    synthesized.append((text, voice, speed))
                 }
                 return [0.25, -0.25, 0.5]
             },
@@ -146,7 +142,7 @@ final class PersonalDocumentSpeechTests: XCTestCase {
             "Первый абзац документа на русском языке.",
             "Второй абзац документа на русском языке.",
         ])
-        XCTAssertEqual(synthesized.map(\.voice), ["F4", "F4"])
+        XCTAssertEqual(synthesized.map(\.voice), [.ruF2, .ruF2])
         XCTAssertEqual(synthesized[0].speed, 1.05, accuracy: 0.01)
         XCTAssertEqual(playedSampleCounts, [3, 3])
         XCTAssertFalse(speech.isSpeaking)
@@ -157,9 +153,9 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         let synthCalls = CallCounter()
         let synth = NeuralPersonalDocumentSpeechSynthesizer(
             fallback: fallback,
-            isSupported: { true },
-            isReady: { _ in true },
-            synthesizeNeural: { _, _, _ in
+            isTeraAvailable: { true },
+            isTeraReady: { true },
+            synthesizeTera: { _, _, _ in
                 await synthCalls.increment()
                 return [0.1]
             }
@@ -179,9 +175,9 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         let synthCalls = CallCounter()
         let synth = NeuralPersonalDocumentSpeechSynthesizer(
             fallback: fallback,
-            isSupported: { true },
-            isReady: { _ in true },
-            synthesizeNeural: { _, _, _ in
+            isTeraAvailable: { true },
+            isTeraReady: { true },
+            synthesizeTera: { _, _, _ in
                 await synthCalls.increment()
                 return [0.1]
             }
@@ -197,30 +193,13 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         XCTAssertEqual(s, 0)
     }
 
-    func testExplicitNeuralVoiceStripsCustomIdentifierWhenFallingBack() async {
-        let fallback = MockFallbackSynthesizer()
-        let synth = NeuralPersonalDocumentSpeechSynthesizer(
-            fallback: fallback,
-            isSupported: { true },
-            isReady: { _ in false },
-            prepareNeural: { _ in }
-        )
-        synth.voiceIdentifier = NeuralPersonalDocumentSpeechSynthesizer.neuralVoiceIdentifier
-
-        let done = expectation(description: "fallback done")
-        synth.speak("Русский текст при холодном старте нейросети.") { done.fulfill() }
-        await fulfillment(of: [done], timeout: 1)
-
-        XCTAssertEqual(fallback.recordedVoiceIdentifiers, [nil])
-    }
-
     func testSynthesisErrorFallsBackGracefully() async {
         let fallback = MockFallbackSynthesizer()
         let synth = NeuralPersonalDocumentSpeechSynthesizer(
             fallback: fallback,
-            isSupported: { true },
-            isReady: { _ in true },
-            synthesizeNeural: { _, _, _ in
+            isTeraAvailable: { true },
+            isTeraReady: { true },
+            synthesizeTera: { _, _, _ in
                 throw CocoaError(.fileReadUnknown)
             }
         )
@@ -241,9 +220,9 @@ final class PersonalDocumentSpeechTests: XCTestCase {
 
         let synth = NeuralPersonalDocumentSpeechSynthesizer(
             fallback: fallback,
-            isSupported: { true },
-            isReady: { _ in true },
-            synthesizeNeural: { _, _, _ in
+            isTeraAvailable: { true },
+            isTeraReady: { true },
+            synthesizeTera: { _, _, _ in
                 synthesisStarted.fulfill()
                 try await Task.sleep(for: .milliseconds(150))
                 return [0.2, 0.3]
@@ -289,44 +268,6 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         XCTAssertEqual(decoded, [0, 32767, -32767, 32767, -32767, 0])
     }
 
-    func testTeraSpeechPreferredWhenInstalledAndReady() async {
-        let fallback = MockFallbackSynthesizer()
-        let supertonicCalls = CallCounter()
-        var teraCalls: [(String, TeraSpeech.Voice, Float)] = []
-        let played = expectation(description: "tera audio played")
-
-        let synth = NeuralPersonalDocumentSpeechSynthesizer(
-            fallback: fallback,
-            isSupported: { true },
-            isReady: { _ in true },
-            synthesizeNeural: { _, _, _ in
-                await supertonicCalls.increment()
-                return [0.1]
-            },
-            isTeraAvailable: { true },
-            isTeraReady: { true },
-            synthesizeTera: { text, voice, speed in
-                await MainActor.run { teraCalls.append((text, voice, speed)) }
-                return [0.2, -0.2]
-            },
-            playSamples: { samples, onFinish in
-                XCTAssertEqual(samples, [0.2, -0.2])
-                onFinish()
-                played.fulfill()
-            }
-        )
-
-        synth.speak("Привет, проверяем TeraTTSv2 в приоритете.") {}
-        await fulfillment(of: [played], timeout: 1)
-
-        let st = await supertonicCalls.count
-        XCTAssertEqual(st, 0)
-        XCTAssertEqual(teraCalls.count, 1)
-        XCTAssertEqual(teraCalls[0].0, "Привет, проверяем TeraTTSv2 в приоритете.")
-        XCTAssertEqual(teraCalls[0].1, .ruF2)
-        XCTAssertTrue(fallback.spokenTexts.isEmpty)
-    }
-
     func testTeraExplicitVoiceRoutesRequestedVoiceAndStripsOnFallback() async {
         let fallback = MockFallbackSynthesizer()
         var recordedVoice: TeraSpeech.Voice?
@@ -334,7 +275,6 @@ final class PersonalDocumentSpeechTests: XCTestCase {
 
         let synth = NeuralPersonalDocumentSpeechSynthesizer(
             fallback: fallback,
-            isSupported: { false },
             isTeraAvailable: { true },
             isTeraReady: { true },
             synthesizeTera: { _, voice, _ in
@@ -354,7 +294,6 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         // When falling back (cold start), custom Tera voice id must be stripped to nil.
         let coldSynth = NeuralPersonalDocumentSpeechSynthesizer(
             fallback: fallback,
-            isSupported: { false },
             isTeraAvailable: { true },
             isTeraReady: { false },
             prepareTera: {}
@@ -364,40 +303,6 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         coldSynth.speak("Холодный старт мужского голоса.") { fellBack.fulfill() }
         await fulfillment(of: [fellBack], timeout: 1)
         XCTAssertEqual(fallback.recordedVoiceIdentifiers, [nil])
-    }
-
-    func testTeraColdStartTriggersPrepareAndFallsBackToReadySupertonic() async {
-        let fallback = MockFallbackSynthesizer()
-        let teraPrepareCalls = CallCounter()
-        let supertonicCalls = CallCounter()
-        let played = expectation(description: "supertonic fallback played")
-
-        let synth = NeuralPersonalDocumentSpeechSynthesizer(
-            fallback: fallback,
-            isSupported: { true },
-            isReady: { _ in true },
-            synthesizeNeural: { _, _, _ in
-                await supertonicCalls.increment()
-                return [0.3, -0.3]
-            },
-            isTeraAvailable: { true },
-            isTeraReady: { false },
-            prepareTera: { await teraPrepareCalls.increment() },
-            playSamples: { _, onFinish in
-                onFinish()
-                played.fulfill()
-            }
-        )
-
-        synth.speak("Пока TeraTTSv2 греется, озвучит Supertonic.") {}
-        await fulfillment(of: [played], timeout: 1)
-        try? await Task.sleep(for: .milliseconds(40))
-
-        let tp = await teraPrepareCalls.count
-        let st = await supertonicCalls.count
-        XCTAssertEqual(tp, 1)
-        XCTAssertEqual(st, 1)
-        XCTAssertTrue(fallback.spokenTexts.isEmpty)
     }
 
     func testRussianAccentorSQLiteDictionaryHomographsAndOOV() throws {
@@ -573,45 +478,23 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         try await tera.ensureInstalled(to: destDir, downloadURL: bundleArchive, expectedSHA256: bundleSHA)
     }
 
-    func testUnifiedTTSVoiceChoiceParsingAndExplicitSupertonicRouting() async {
+    func testUnifiedTTSVoiceChoiceParsingAndLegacySupertonicIDs() async {
         XCTAssertEqual(TTSVoiceChoice.parse("", default: .auto), .auto)
         XCTAssertEqual(TTSVoiceChoice.parse("tera:ru_f1"), .tera(.ruF1))
         XCTAssertEqual(TTSVoiceChoice.parse("tera:ru_m5"), .tera(.ruM5))
         XCTAssertEqual(TTSVoiceChoice.parse("wimm.neural.teratts2.ru_f2"), .tera(.ruF2))
-        XCTAssertEqual(TTSVoiceChoice.parse("supertonic:M3"), .supertonic("M3"))
-        XCTAssertEqual(TTSVoiceChoice.parse("wimm.neural.supertonic3.F4"), .supertonic("F4"))
-        XCTAssertEqual(TTSVoiceChoice.parse("M5"), .supertonic("M5"))
+        // Stored voices of the removed Supertonic-3 engine read as Tera of the same sex.
+        XCTAssertEqual(TTSVoiceChoice.parse("supertonic:M3"), .tera(.ruM5))
+        XCTAssertEqual(TTSVoiceChoice.parse("wimm.neural.supertonic3.F4"), .tera(.ruF2))
+        XCTAssertEqual(TTSVoiceChoice.parse("M5"), .tera(.ruM5))
+        XCTAssertEqual(TTSVoiceChoice.parse("f1"), .tera(.ruF2))
+        XCTAssertEqual(TTSVoiceChoice.parse("supertonic:X9", default: .auto), .auto)
         XCTAssertEqual(TTSVoiceChoice.parse("system:auto"), .system(identifier: nil))
         XCTAssertEqual(TTSVoiceChoice.parse("system:com.apple.voice.compact.ru-RU.Milena"),
                        .system(identifier: "com.apple.voice.compact.ru-RU.Milena"))
         XCTAssertEqual(TTSVoiceChoice.parse("com.apple.voice.compact.ru-RU.Milena"),
                        .system(identifier: "com.apple.voice.compact.ru-RU.Milena"))
         XCTAssertEqual(TTSVoiceChoice.parse("bogus", default: .auto), .auto)
-
-        // Selecting a specific Supertonic voice (e.g. M3) must route directly to that voice, not F4.
-        let fallback = MockFallbackSynthesizer()
-        var recordedVoice: String?
-        let played = expectation(description: "supertonic M3 played")
-        let synth = NeuralPersonalDocumentSpeechSynthesizer(
-            fallback: fallback,
-            isSupported: { true },
-            isReady: { $0.name == "M3" },
-            synthesizeNeural: { _, voice, _ in
-                await MainActor.run { recordedVoice = voice.name }
-                return [0.25, -0.25]
-            },
-            isTeraAvailable: { true },
-            isTeraReady: { true },
-            playSamples: { _, onFinish in
-                onFinish()
-                played.fulfill()
-            }
-        )
-        synth.voiceIdentifier = TTSVoiceChoice.supertonic("M3").rawID
-        synth.speak("Проверка выбора конкретного мужского голоса Supertonic.") {}
-        await fulfillment(of: [played], timeout: 1)
-        XCTAssertEqual(recordedVoice, "M3")
-        XCTAssertTrue(fallback.spokenTexts.isEmpty)
     }
 
     // MARK: - Pure-Swift ustar + gzip test fixture builder

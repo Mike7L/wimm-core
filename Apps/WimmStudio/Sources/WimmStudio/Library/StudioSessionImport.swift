@@ -36,19 +36,56 @@ actor StudioSessionImport {
     private var ignoredVersions: [String: Date]
     private let defaults: UserDefaults?
     private static let ignoredKey = "WimmStudio.sessionImport.ignoredVersions.v2"
+    /// Where `HeaderIndex` is kept; nil keeps nothing between launches.
+    private let headerIndex: URL?
+
+    /// What the header of each `.txt` note said when it was last read, so a launch opens
+    /// only the text notes that are new or changed since: reading all of them was about
+    /// five thousand file opens. Rebuildable: a missing, unreadable or other-version file,
+    /// or one written for another library folder, means every header is read again.
+    struct HeaderIndex: Codable, Equatable {
+        static let currentVersion = 1
+        var version = HeaderIndex.currentVersion
+        var recordings: String
+        /// File name → the file as it was read.
+        var notes: [String: Entry]
+
+        struct Entry: Codable, Equatable {
+            var size: Int64
+            var modifiedSeconds: Int
+            var modifiedNanoseconds: Int
+            /// The session id in the header; nil for a note that is not an imported chat.
+            var session: UUID?
+
+            func isSameFile(as other: Entry) -> Bool {
+                size == other.size && modifiedSeconds == other.modifiedSeconds
+                    && modifiedNanoseconds == other.modifiedNanoseconds
+            }
+        }
+    }
+
+    static var defaultHeaderIndex: URL {
+        StoragePaths.baseDirectory().appendingPathComponent("Cache/SessionImport/note-headers.json")
+    }
 
     init(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         recordings: URL = FileStore.recordingsDirectory(),
-        defaults: UserDefaults? = StoragePaths.isTestProcess ? nil : .standard
+        defaults: UserDefaults? = StoragePaths.isTestProcess ? nil : .standard,
+        headerIndex: URL? = StoragePaths.isTestProcess ? nil : StudioSessionImport.defaultHeaderIndex
     ) {
         self.home = home
         self.recordings = recordings
         self.defaults = defaults
+        self.headerIndex = headerIndex
         ignoredVersions = defaults?.dictionary(forKey: Self.ignoredKey) as? [String: Date] ?? [:]
+        // The map from before `.v2`: no code reads it, and it was most of the defaults file.
+        defaults?.removeObject(forKey: "WimmStudio.sessionImport.ignoredVersions")
     }
 
-    func run(now: Date = Date()) -> [URL] {
+    /// `isRecording` is asked before each log is read: a log can be tens of MB of JSON,
+    /// and it is never parsed beside a recording. What is left waits for the next run.
+    func run(now: Date = Date(), isRecording: @Sendable () async -> Bool = { false }) async -> [URL] {
         guard !PrivateMode.isEnabled else { return [] }
         if imported == nil { imported = existingSessions() }
 
@@ -72,6 +109,7 @@ actor StudioSessionImport {
             if let note {
                 guard let written = modificationDate(note), modified > written else { continue }
             }
+            if await isRecording() { break }
             do {
                 // The parsed JSON of one log is released before the next one is read.
                 let session = try autoreleasepool { try read(file, source: source) }
@@ -151,18 +189,52 @@ actor StudioSessionImport {
 
     /// The CLI batch imports carry the same session ID on the second nonempty line.
     private func existingSessions() -> [UUID: String] {
-        // Names only: no resource values prefetched for the whole library folder.
-        let files = (try? FileManager.default.contentsOfDirectory(at: recordings, includingPropertiesForKeys: [])) ?? []
+        // Names only: no URL object per file of the whole library folder.
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: recordings.path)) ?? [])
+            .filter { $0.hasSuffix(".txt") }
+        let known = loadHeaderIndex()
+        var notes: [String: HeaderIndex.Entry] = [:]
+        notes.reserveCapacity(names.count)
         var ids: [UUID: String] = [:]
-        for file in files where file.pathExtension == "txt" {
-            // The same header the secretary uses to keep these journals out of its passes.
-            let found = autoreleasepool {
-                SessionJournal.header(of: file).flatMap(SessionJournal.sessionID(header:))
+        for name in names {
+            let file = recordings.appendingPathComponent(name)
+            guard var entry = Self.fileEntry(file.path) else { continue }
+            if let read = known[name], read.isSameFile(as: entry) {
+                entry.session = read.session
+            } else {
+                // The same header the secretary uses to keep these journals out of its passes.
+                entry.session = autoreleasepool {
+                    SessionJournal.header(of: file).flatMap(SessionJournal.sessionID(header:))?.id
+                }
             }
-            guard let found else { continue }
-            ids[found.id] = file.path
+            notes[name] = entry
+            if let id = entry.session { ids[id] = file.path }
         }
+        if notes != known { saveHeaderIndex(notes) }
         return ids
+    }
+
+    /// Size and modification time by one `lstat`; the session is filled in by the caller.
+    private static func fileEntry(_ path: String) -> HeaderIndex.Entry? {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        return HeaderIndex.Entry(size: Int64(info.st_size), modifiedSeconds: info.st_mtimespec.tv_sec,
+                                 modifiedNanoseconds: info.st_mtimespec.tv_nsec, session: nil)
+    }
+
+    private func loadHeaderIndex() -> [String: HeaderIndex.Entry] {
+        guard let headerIndex, let data = try? Data(contentsOf: headerIndex),
+              let index = try? JSONDecoder().decode(HeaderIndex.self, from: data),
+              index.version == HeaderIndex.currentVersion, index.recordings == recordings.path else { return [:] }
+        return index.notes
+    }
+
+    private func saveHeaderIndex(_ notes: [String: HeaderIndex.Entry]) {
+        guard let headerIndex,
+              let data = try? JSONEncoder().encode(HeaderIndex(recordings: recordings.path, notes: notes)) else { return }
+        try? FileManager.default.createDirectory(at: headerIndex.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        try? data.write(to: headerIndex, options: .atomic)
     }
 
     private struct Session {

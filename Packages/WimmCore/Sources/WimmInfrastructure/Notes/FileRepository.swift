@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import WimmDomain
 
 /// Handles file listing and basic file operations for recordings.
@@ -38,6 +39,16 @@ public actor FileRepository: FileRepositoryProtocol {
         return list
     }
 
+    /// `recordings` as file paths, read fresh, with no `URL` made at all: a
+    /// reader that keeps strings (Studio's library store) would otherwise pay
+    /// for ~14k URL objects only to take `.path` of each.
+    public func recordingPaths(order: Order = .ascending, limit: Int? = nil) -> [String] {
+        var list = listNotesAscending().map(\.path)
+        if order == .descending { list.reverse() }
+        if let limit, limit < list.count { return Array(list.prefix(limit)) }
+        return list
+    }
+
     /// Thread-safe implementation of recordings listing (moved from FileStore for concurrency safety)
     private func listRecordingsAscending() -> [URL] {
         // Check cache validity
@@ -46,51 +57,12 @@ public actor FileRepository: FileRepositoryProtocol {
            Date().timeIntervalSince(timestamp) < cacheValidityDuration {
             return cached
         }
-        
-        let fm = fileManager
-        let primaryDir = directory ?? FileStore.recordingsDirectory()
-        let legacyDir = FileStore.legacyRecordingsDirectory()
 
-        // No prefetched keys: nil fills a resource cache on every URL (tens of
-        // thousands of files), and nothing reads values off these URLs; a later
-        // `resourceValues(forKeys:)` still fetches what it asks for.
-        func list(_ dir: URL) -> [URL] {
-            (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [], options: [.skipsHiddenFiles])) ?? []
+        // `NSURL` spells a file URL the way `contentsOfDirectory(at:)` does
+        // (`;` as `%3B`), so a listed note's URL stays what it always was.
+        let result = listNotesAscending().map {
+            NSURL(fileURLWithPath: $0.path, isDirectory: $0.isDirectory) as URL
         }
-
-        // Fetch from new location; ensure we include legacy only if it exists
-        var all: [URL] = []
-        let primary = list(primaryDir)
-        all.append(contentsOf: primary)
-
-        var isDir: ObjCBool = false
-        if directory == nil, fm.fileExists(atPath: legacyDir.path, isDirectory: &isDir), isDir.boolValue {
-            let legacy = list(legacyDir)
-            all.append(contentsOf: legacy)
-        }
-
-        // Filter to supported files: audio (skip generated _mini/_micro) and documents (e.g. .pdf)
-        all = all.filter(Self.isListed)
-
-        // Deduplicate by filename, preferring the new location when conflicts exist
-        var byName: [String: URL] = [:]
-        for url in all {
-            let name = url.lastPathComponent
-            if byName[name] == nil { byName[name] = url }
-        }
-        // If an item exists in both, override with primary version
-        for url in primary {
-            let name = url.lastPathComponent
-            let ext = url.pathExtension.lowercased()
-            if FileStore.supportedAudioExtensions.contains(ext) && !FileStore.isDerivedAudioFile(url) {
-                byName[name] = url
-            } else if FileStore.supportedDocumentExtensions.contains(ext) {
-                byName[name] = url
-            }
-        }
-
-        let unique = Array(byName.values)
-        let result = Self.sessionGroups(unique).compactMap { Self.anchor(in: $0.files, base: $0.base) }
 
         // Update cache
         cachedRecordings = result
@@ -99,22 +71,123 @@ public actor FileRepository: FileRepositoryProtocol {
         return result
     }
 
+    /// A note file found by the listing.
+    private struct Found: Sendable {
+        let folder: String
+        let name: String
+        let isDirectory: Bool
+        var path: String { folder + "/" + name }
+    }
+
+    /// The library's notes, oldest name first. Works on file names: a folder of
+    /// ~30k entries listed as `URL`s cost ~50 MB and half a second per call to
+    /// return ~14k notes, so a `URL` is made only for a note that is returned.
+    private func listNotesAscending() -> [Found] {
+        // The real path, as `contentsOfDirectory(at:)` names what it lists.
+        let primary = StoragePaths.listingForm(of: directory ?? FileStore.recordingsDirectory()).path
+        var files = Self.listedFiles(in: primary)
+
+        // Include legacy only if it exists; the new location wins a name conflict.
+        if directory == nil {
+            let legacyDir = FileStore.legacyRecordingsDirectory()
+            var isDir: ObjCBool = false
+            if fileManager.fileExists(atPath: legacyDir.path, isDirectory: &isDir), isDir.boolValue {
+                let legacy = StoragePaths.listingForm(of: legacyDir).path
+                if legacy != primary {
+                    let taken = Set(files.map(\.name))
+                    files += Self.listedFiles(in: legacy).filter { !taken.contains($0.name) }
+                }
+            }
+        }
+        return Self.groups(files).compactMap { Self.anchor(in: $0.files, base: $0.base)?.value }
+    }
+
+    /// The listed files of one folder (`isListed`), read with `readdir`. Hidden
+    /// files are left out as `.skipsHiddenFiles` leaves them out: a leading dot,
+    /// or the Finder's hidden flag.
+    private static func listedFiles(in folder: String) -> [Listed<Found>] {
+        guard let stream = opendir(folder) else { return [] }
+        defer { closedir(stream) }
+        let descriptor = dirfd(stream)
+        var result: [Listed<Found>] = []
+        while let entry = readdir(stream) {
+            let name = withUnsafePointer(to: entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+            }
+            guard !name.hasPrefix(".") else { continue }
+            let parts = NameParts(name: name)
+            guard isListed(parts) else { continue }
+            var info = stat()
+            guard fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  info.st_flags & UInt32(UF_HIDDEN) == 0 else { continue }
+            let found = Found(folder: folder, name: name, isDirectory: (info.st_mode & S_IFMT) == S_IFDIR)
+            result.append(Listed(name: name, parts: parts, value: found))
+        }
+        return result
+    }
+
+    // MARK: - Listing rules
+
+    /// A file name as the rules below read it: what stands before its
+    /// extension, and the extension in lower case.
+    struct NameParts: Sendable, Equatable {
+        let stem: String
+        let ext: String
+
+        /// What the `URL` API says about `url` (callers that hold URLs).
+        init(_ url: URL) {
+            stem = url.deletingPathExtension().lastPathComponent
+            ext = url.pathExtension.lowercased()
+        }
+
+        /// The same split for a bare file name, with no `URL`: the extension is
+        /// what follows the last dot. For every listed file (its extension is one
+        /// of the supported ones) both splits agree.
+        init(name: String) {
+            let bytes = name.utf8
+            guard let dot = bytes.lastIndex(of: UInt8(ascii: ".")), dot != bytes.startIndex,
+                  bytes.index(after: dot) != bytes.endIndex else {
+                stem = name; ext = ""
+                return
+            }
+            stem = String(name[..<dot])
+            ext = name[bytes.index(after: dot)...].lowercased()
+        }
+    }
+
+    /// A file under the listing rules, carrying whatever the caller lists by
+    /// (a `URL`, or a name in a folder).
+    private struct Listed<Value> {
+        let name: String
+        let parts: NameParts
+        let value: Value
+    }
+
     /// One note per session base (the file name without derived suffixes,
     /// `canonicalSessionID`): its media and the files derived from it, in
     /// name order (Wimm_YYYY-MM-DD_HH-mm-ss embeds the date), groups ordered
     /// by their first file. Hidden and unlisted files are left out.
     static func sessionGroups(_ files: [URL]) -> [(base: String, files: [URL])] {
-        let sorted = files
-            .filter { !$0.lastPathComponent.hasPrefix(".") && isListed($0) }
-            .map { (name: $0.lastPathComponent, url: $0) }
-            .sorted { $0.name < $1.name }
-            .map(\.url)
+        groups(listed(files)).map { ($0.base, $0.files.map(\.value)) }
+    }
+
+    private static func listed(_ files: [URL]) -> [Listed<URL>] {
+        files.compactMap { url in
+            let name = url.lastPathComponent
+            guard !name.hasPrefix(".") else { return nil }
+            let parts = NameParts(url)
+            return isListed(parts) ? Listed(name: name, parts: parts, value: url) : nil
+        }
+    }
+
+    /// `files`: listed, not hidden.
+    private static func groups<Value>(_ files: [Listed<Value>]) -> [(base: String, files: [Listed<Value>])] {
         var order: [String] = []
-        var groups: [String: [URL]] = [:]
-        for url in sorted {
-            let base = canonicalSessionID(for: url)
+        var groups: [String: [Listed<Value>]] = [:]
+        for file in files.sorted(by: { $0.name < $1.name }) {
+            let base = canonicalSessionID(stem: file.parts.stem)
             if groups[base] == nil { order.append(base) }
-            groups[base, default: []].append(url)
+            groups[base, default: []].append(file)
         }
         return order.map { ($0, groups[$0] ?? []) }
     }
@@ -124,8 +197,8 @@ public actor FileRepository: FileRepositoryProtocol {
     /// rule of their own once sent 84 audio notes up as their screenshots.
     public static func noteFiles(in files: [URL]) -> [String: URL] {
         var result: [String: URL] = [:]
-        for group in sessionGroups(files) {
-            if let note = anchor(in: group.files, base: group.base) { result[group.base] = note }
+        for group in groups(listed(files)) {
+            if let note = anchor(in: group.files, base: group.base) { result[group.base] = note.value }
         }
         return result
     }
@@ -138,22 +211,36 @@ public actor FileRepository: FileRepositoryProtocol {
 
     /// Files a listing considers at all: audio (not the derived copies) and documents.
     static func isListed(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        if FileStore.supportedAudioExtensions.contains(ext) {
-            return !FileStore.isDerivedAudioFile(url)
+        isListed(NameParts(url))
+    }
+
+    private static func isListed(_ parts: NameParts) -> Bool {
+        if FileStore.supportedAudioExtensions.contains(parts.ext) {
+            return !isDerivedAudio(stem: parts.stem)
         }
-        return FileStore.supportedDocumentExtensions.contains(ext)
+        return FileStore.supportedDocumentExtensions.contains(parts.ext)
+    }
+
+    /// `FileStore.isDerivedAudioFile` for a name already split: the stem ends
+    /// in one of the suffixes `strippingDerivedAudioSuffix` takes off.
+    private static func isDerivedAudio(stem: String) -> Bool {
+        FileStore.strippingDerivedAudioSuffix(stem) != stem
     }
 
     /// The file that stands for a session's group (name-sorted, listed files only).
     static func anchor(in group: [URL], base: String) -> URL? {
-        if let audio = group.first(where: { url in
-            url.pathExtension.lowercased() == "m4a" && !FileStore.isDerivedAudioFile(url)
-        }) {
+        anchor(in: group.map { Listed(name: $0.lastPathComponent, parts: NameParts($0), value: $0) }, base: base)?.value
+    }
+
+    private static func anchor<Value>(in group: [Listed<Value>], base: String) -> Listed<Value>? {
+        if let audio = group.first(where: { $0.parts.ext == "m4a" && !isDerivedAudio(stem: $0.parts.stem) }) {
             return audio
         }
-        if let primary = group.first(where: { url in
-            !FileStore.isDerivedPreviewImage(url, sessionBase: base)
+        // `FileStore.isDerivedPreviewImage`: a preview-shaped image of this session.
+        let previewExtensions = DefaultFileStore.shared.previewImageExtensions
+        if let primary = group.first(where: { file in
+            !(previewExtensions.contains(file.parts.ext)
+              && (strippingScreenSuffix(file.parts.stem) ?? file.parts.stem) == base)
         }) {
             return primary
         }
@@ -163,21 +250,26 @@ public actor FileRepository: FileRepositoryProtocol {
     }
 
     static func canonicalSessionID(for url: URL) -> String {
-        var base = url.deletingPathExtension().lastPathComponent
+        canonicalSessionID(stem: url.deletingPathExtension().lastPathComponent)
+    }
 
+    private static func canonicalSessionID(stem: String) -> String {
         // Only derived files join a session. A legacy clipboard file
         // ("{base}_paste_{id}_Text.txt") has its own sidecar and is its own
         // note: grouped under its parent it hid either itself or the parent.
-        if let range = base.range(of: "_screen", options: .backwards) {
-            let suffix = base[range.upperBound...]
-            if !suffix.isEmpty, suffix.allSatisfy(\.isNumber) {
-                base = String(base[..<range.lowerBound])
-            }
-        } else {
-            base = FileStore.strippingDerivedAudioSuffix(base)
+        // A name with `_screen` in it that is not a screenshot's is kept whole.
+        if stem.range(of: "_screen", options: .backwards) != nil {
+            return strippingScreenSuffix(stem) ?? stem
         }
+        return FileStore.strippingDerivedAudioSuffix(stem)
+    }
 
-        return base
+    /// `{base}_screenN` → `{base}`; nil for any other name.
+    private static func strippingScreenSuffix(_ stem: String) -> String? {
+        guard let range = stem.range(of: "_screen", options: .backwards) else { return nil }
+        let suffix = stem[range.upperBound...]
+        guard !suffix.isEmpty, suffix.allSatisfy(\.isNumber) else { return nil }
+        return String(stem[..<range.lowerBound])
     }
     
     /// Invalidate the recordings cache (call after file operations)

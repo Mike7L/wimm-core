@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { storedVoice } from './teraVoices';
 import { Eye, EyeOff, Mic, RotateCcw } from 'lucide-react';
 import { liveSource } from './liveEvents';
 import {
@@ -24,16 +25,10 @@ type Phase = 'idle' | 'speaking' | 'listening' | 'thinking' | 'ended';
 type Cue = 'listen' | 'heard' | 'end';
 
 const VOICE_OPTIONS = [
-  { id: 'F2', label: 'F2 — мягкий женский' },
-  { id: 'F1', label: 'F1' },
-  { id: 'F3', label: 'F3' },
-  { id: 'F4', label: 'F4' },
-  { id: 'F5', label: 'F5' },
-  { id: 'M1', label: 'M1 — мужской' },
-  { id: 'M2', label: 'M2' },
-  { id: 'M3', label: 'M3' },
-  { id: 'M4', label: 'M4' },
-  { id: 'M5', label: 'M5' },
+  { id: 'ru_f2', label: 'ru_f2 — женский' },
+  { id: 'ru_f1', label: 'ru_f1 — женский' },
+  { id: 'ru_m1', label: 'ru_m1 — мужской' },
+  { id: 'ru_m5', label: 'ru_m5 — мужской' },
   { id: 'SYSTEM', label: 'Голос браузера' },
 ];
 const VOICE_KEY = 'WimmStudioWeb.eyesVoice';
@@ -51,9 +46,9 @@ const PHASE_LABELS: Record<Phase, string> = {
 
 function readVoice(): string {
   try {
-    return localStorage.getItem(VOICE_KEY) || 'F2';
+    return storedVoice(localStorage.getItem(VOICE_KEY), 'ru_f2');
   } catch {
-    return 'F2';
+    return 'ru_f2';
   }
 }
 

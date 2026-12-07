@@ -162,10 +162,15 @@ No Thinking (по умолчанию: `minimal`, при 400 — бюджет 0) 
 Веб-панель больше не запускает `wimm-cli speak` на каждую реплику: это
 перезагружало модель голоса и давало 13–20 с до первого звука (весь ответ —
 32–38 с после конца речи). Теперь реплику читает Studio, где модель загружена.
+С 2026-12-07 Studio грузит голос не при запуске, а когда стартует панель
+или приходит первая команда `prepare`/`speak`. Голос — TeraTTSv2 (`ru_*`);
+Supertonic-3 удалён 2026-12-07, его старые выборы (`F*`/`M*`) читаются как
+Tera того же пола (`ru_f2`/`ru_m5`).
 
 - Сервер дописывает команды (`speak`, `stop`, `prepare`) в
   `Conversation/shoulders_voice_commands.jsonl` (`server/studioVoice.ts`).
-- Studio (`ExternalShoulderVoice.swift`) опрашивает файл каждые 100 мс, играет
+- Studio (`ExternalShoulderVoice.swift`) следит за файлом через DispatchSource
+  (с 2026-12-07; раньше опрос каждые 100 мс будил главный поток весь день), играет
   своим `ShoulderVoicePlayer` и отвечает в `shoulders_voice_events.jsonl`:
   `ack` (с `ready`), `started` с номером реплики, `idle`, `failed`.
 - Сервер пересылает события в браузер как `voice_line`; по ним панель

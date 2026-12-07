@@ -67,7 +67,7 @@ public enum CaptureMicrophoneMode: String, Equatable, Sendable {
 /// plus spoken comments cut at the document clicks made while it runs.
 ///
 /// The note it writes is an ordinary library note: `RecordingIdentity`
-/// sidecar before capture, and the live text stored the way the iPhone
+/// sidecar before the audio file, and the live text stored the way the iPhone
 /// recorder's is promoted (`transcript` == `localTranscript`), so a later
 /// file run in Wimm archives it correctly as the realtime copy.
 @MainActor @Observable
@@ -317,6 +317,7 @@ public final class CaptureSession {
 
     public func toggle() {
         guard phase == .idle || phase == .recording else { return }
+        let commanded = ContinuousClock.now
         let starting = phase == .idle
         actionRevision &+= 1
         onUserAction?(starting ? .start : .stop)
@@ -325,24 +326,26 @@ public final class CaptureSession {
         // with an already queued automatic resume.
         Task {
             guard actionRevision == revision else { return }
-            if starting { await startRecording() }
+            if starting { await startRecording(commandedAt: commanded) }
             else { await stopRecording() }
         }
     }
 
     public func start() async {
+        let commanded = ContinuousClock.now
         actionRevision &+= 1
         onUserAction?(.start)
-        await startRecording()
+        await startRecording(commandedAt: commanded)
     }
 
     /// A commanded start of one note that ends like a wake-opened one (`openedByWake`):
     /// silence, Send or the time limit close it and recording is off again. For a
     /// question asked by an outside trigger while nothing was recording.
     public func startSingleNote() async {
+        let commanded = ContinuousClock.now
         actionRevision &+= 1
         onUserAction?(.start)
-        await startRecording()
+        await startRecording(commandedAt: commanded)
         guard phase == .recording, let url = recordingURL else { return }
         openedByWake = true
         startWakeLimit(url)
@@ -350,11 +353,27 @@ public final class CaptureSession {
 
     public func start(ifUnchangedSince revision: UInt64) async {
         guard actionRevision == revision, phase == .idle else { return }
+        let commanded = ContinuousClock.now
         actionRevision &+= 1
-        await startRecording()
+        await startRecording(commandedAt: commanded)
     }
 
-    private func startRecording() async {
+    /// The last successful start, as written to the event log (`CaptureStartTiming.logLine`).
+    @ObservationIgnored private(set) var lastStartTiming: CaptureStartTiming?
+
+    /// The library whose folders this process has already made: a start makes them once,
+    /// not at every key press. A failed start forgets it, so the next one looks again.
+    private static var ensuredLibrary: String?
+
+    private static func ensureLibraryDirectories() throws {
+        let recordings = FileStore.recordingsDirectory().path
+        guard ensuredLibrary != recordings else { return }
+        try FileStore.ensureDirectoryExists()
+        ensuredLibrary = recordings
+    }
+
+    /// `commandedAt`: when the capture command reached this session; the start's timing line counts from it.
+    private func startRecording(commandedAt: ContinuousClock.Instant) async {
         guard phase == .idle else { return }
         let revision = actionRevision
         let waitForOwner = ownerVoiceOnly
@@ -373,13 +392,14 @@ public final class CaptureSession {
         anchors = []
         store = SampleStore()
         var pendingURL: URL?
+        var persisting: Task<ContinuousClock.Instant, Never>?
         var startsBeforeVoiceModel = false
+        var timing = CaptureStartTiming()
         do {
             // A commanded recording starts clean: the standby's microphone and pre-roll are dropped.
             await closeWake()
             guard actionRevision == revision else { throw CaptureSessionError.superseded }
-            try FileStore.ensureDirectoryExists()
-            try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
+            try Self.ensureLibraryDirectories()
             if waitForOwner {
                 let scorer = ownerScorerFactory()
                 // The voice model shares the local-inference queue with Parakeet's launch
@@ -401,14 +421,16 @@ public final class CaptureSession {
                 let identity = RecordingIdentity()
                 let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
                 pendingURL = url
-                await Task.detached(priority: .userInitiated) {
+                // Written beside the microphone start, not before it: a wait for the sidecar
+                // lock never holds the microphone back. It is on disk before the audio file
+                // is made (awaited below), and a failed start waits for it before removing it.
+                persisting = Task.detached(priority: .userInitiated) {
                     identity.persist(for: url)
-                }.value
-                guard actionRevision == revision else {
-                    throw CaptureSessionError.superseded
+                    return ContinuousClock.now
                 }
             }
             let first = makeSource()
+            timing.micRequestMs = Self.milliseconds(ContinuousClock.now - commandedAt)
             try await first.source.requestAccess()
             guard actionRevision == revision else {
                 throw CaptureSessionError.superseded
@@ -421,12 +443,13 @@ public final class CaptureSession {
                 speech: speech,
                 ownerGatePolicy: ownerGatePolicy
             )
-            if waitForOwner {
-                // Arm standby BEFORE opening the mic so even the first audio buffer stays in pre-roll.
-                gate.startWaitingForOwner()
-            }
+            // Armed BEFORE the microphone opens, so even the first buffer is kept in memory:
+            // until the owner speaks, or, for a commanded note, until its file is attached
+            // below. The note starts when the engine starts, not when the file is ready.
+            gate.startWaitingForOwner()
             self.gate = gate
             let (opened, format) = try await startAudioRetrying(first, revision: revision)
+            timing.engineMs = Self.milliseconds(ContinuousClock.now - commandedAt)
             input = opened
             self.format = format
             inputChanges = []
@@ -441,29 +464,39 @@ public final class CaptureSession {
                 startGateLoop(gate)
                 ensureOwnerVoiceLoop(gate)
                 startSystemAudio()
-                if startsBeforeVoiceModel { activateOwnerRecording(reason: "commandWhileVoiceModelLoads") }
+                if startsBeforeVoiceModel, activateOwnerRecording(reason: "commandWhileVoiceModelLoads") {
+                    timing.fileMs = Self.milliseconds(ContinuousClock.now - commandedAt)
+                }
             } else if let url = pendingURL {
-                gate.start(with: try AudioFileSink(url: url, format: format))
+                // The sidecar before the audio file: no other code may give the note another id.
+                if let persisting {
+                    timing.sidecarMs = Self.milliseconds(await persisting.value - commandedAt)
+                }
+                guard actionRevision == revision else { throw CaptureSessionError.superseded }
+                let preRollSeconds = gate.activateFromPreRoll(
+                    with: try AudioFileSink(url: url, format: format), countsAsSpeech: false)
+                timing.fileMs = Self.milliseconds(ContinuousClock.now - commandedAt)
+                timing.preRollMs = Int((preRollSeconds * 1000).rounded())
                 recordingURL = url
-                startedAt = Date()
+                startedAt = Date().addingTimeInterval(-preRollSeconds)
                 ownerVoiceStatus = .off
                 phase = .recording
                 updateActiveInputFromSource()
                 stampInputDevice()
                 stampLocation()
                 refreshMicrophoneModes()
-                startLive()
+                startLive(origin: .command, since: commandedAt)
                 startLevel()
                 startGateLoop(gate)
                 startSystemAudio()
             }
             onRecordingChanged?(true)
+            // Written after the fact and off the main actor: measuring adds nothing to the start.
+            timing.transport = activeInputDevice?.transport ?? "unknown"
+            lastStartTiming = timing
+            let line = timing.logLine
+            Task.detached(priority: .utility) { log(line) }
         } catch {
-            // No audio was opened: drop the identity sidecar so no empty note remains.
-            if let pendingURL, recordingURL != pendingURL,
-               !FileManager.default.fileExists(atPath: pendingURL.path) {
-                try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: pendingURL))
-            }
             input?.close()
             input = nil
             activeInputDevice = nil
@@ -478,6 +511,14 @@ public final class CaptureSession {
             ownerScorer = nil
             ownerVoiceStatus = .off
             speech = nil
+            Self.ensuredLibrary = nil
+            // No audio was opened: drop the identity sidecar so no empty note remains.
+            // Its write may still be under way, and removing it first would leave it behind.
+            _ = await persisting?.value
+            if let pendingURL, recordingURL != pendingURL,
+               !FileManager.default.fileExists(atPath: pendingURL.path) {
+                try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: pendingURL))
+            }
             phase = .idle
             refreshMicrophoneModes()
             if case CaptureSessionError.superseded? = error as? CaptureSessionError { return }
@@ -817,7 +858,7 @@ public final class CaptureSession {
         let previousText = liveText
         liveText = ""
         startedAt = Date()
-        startLive()
+        startLive(origin: .rollover)
         await Self.finishSink(finishedSink)
         finalizeNoteInBackground(url: oldURL, live: oldLive, loop: oldLoop,
                                  tail: tail, fallbackText: previousText, revision: actionRevision)
@@ -896,7 +937,7 @@ public final class CaptureSession {
         stampInputDevice()
         stampLocation()
         refreshMicrophoneModes()
-        startLive()
+        startLive(origin: .preroll)
         log(String(format: "[Capture] opened note %@ from pre-roll (reason=%@, preRoll=%.1fs)",
                    url.lastPathComponent, reason, preRollSeconds))
         return true
@@ -1007,11 +1048,11 @@ public final class CaptureSession {
         let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
         let sink: AudioFileSink
         do {
-            try FileStore.ensureDirectoryExists()
-            try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
+            try Self.ensureLibraryDirectories()
             identity.persist(for: url)
             sink = try AudioFileSink(url: url, format: standby.format)
         } catch {
+            Self.ensuredLibrary = nil
             try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: url))
             log("[Capture] wake note did not open: \(error.localizedDescription)")
             closeWakeNow()
@@ -1043,7 +1084,7 @@ public final class CaptureSession {
         stampInputDevice()
         stampLocation()
         refreshMicrophoneModes()
-        startLive()
+        startLive(origin: .preroll)
         startLevel()
         startGateLoop(standby.gate)
         startSystemAudio()
@@ -1206,18 +1247,36 @@ public final class CaptureSession {
 
     // MARK: - Live text
 
-    private func startLive() {
+    /// How a note came to be open; names the first-live-text line of the event log.
+    private enum LiveOrigin: String {
+        /// A capture command: its live text is timed from the command.
+        case command
+        /// A send (manual or by silence) rolled the recording over into it.
+        case rollover
+        /// Opened from the in-memory pre-roll (owner's voice, wake phrase).
+        case preroll
+    }
+
+    /// The live text is re-read this often.
+    nonisolated static let liveRefreshInterval: Duration = .seconds(1)
+    /// Before a note's first words the reader looks this often, for `firstTextWindow`
+    /// at most: a note that begins in silence or noise goes on at the ordinary pace.
+    nonisolated static let firstTextInterval: Duration = .milliseconds(250)
+    nonisolated static let firstTextWindow: Duration = .seconds(3)
+
+    /// `since`: what the note's first live text is timed from (the capture command, else now).
+    private func startLive(origin: LiveOrigin, since: ContinuousClock.Instant = .now) {
         let live = liveFactory()
         self.live = live
         let store = self.store
         loop = Task { [weak self] in
-            let requested = Date()
+            let requested = ContinuousClock.now
             do {
                 try await live.prepare()
-                let waited = Date().timeIntervalSince(requested)
+                let waited = Self.seconds(ContinuousClock.now - requested)
                 if waited >= 2 { log(String(format: "[Capture] Parakeet live transcriber ready after %.1fs", waited)) }
             } catch {
-                let waited = Date().timeIntervalSince(requested)
+                let waited = Self.seconds(ContinuousClock.now - requested)
                 // The note was sent or stopped before the model was ready: not a Parakeet fault,
                 // and no error for the user. The file run after the note still transcribes it.
                 if error is CancellationError || Task.isCancelled {
@@ -1246,6 +1305,16 @@ public final class CaptureSession {
                 }
                 return
             }
+            let readyMs = Self.milliseconds(ContinuousClock.now - requested)
+            // One read needs half a second of sound, so an earlier one returns nothing: wait
+            // for the missing part once. A source that delivered nothing gives no clock to wait by.
+            let unread = store.unreadForLive
+            if unread > 0, unread < ParakeetLiveTranscriber.minimumSamples {
+                let missing = Double(ParakeetLiveTranscriber.minimumSamples - unread) / SampleStore.sampleRate
+                try? await Task.sleep(for: .seconds(missing))
+            }
+            let quickUntil = ContinuousClock.now + Self.firstTextWindow
+            var hasText = false
             while !Task.isCancelled {
                 await live.append(store.takeForLive())
                 let text = try? await live.refresh()
@@ -1255,9 +1324,31 @@ public final class CaptureSession {
                     if let text { self.liveText = text }
                     if self.listeningAnchor == nil { store.release(before: store.total) }
                 }
-                try? await Task.sleep(for: .seconds(1))
+                if !hasText, let text, !text.isEmpty {
+                    hasText = true
+                    let line = Self.firstLiveTextLine(
+                        ms: Self.milliseconds(ContinuousClock.now - since), readyMs: readyMs, origin: origin.rawValue)
+                    Task.detached(priority: .utility) { log(line) }
+                }
+                let quick = !hasText && ContinuousClock.now < quickUntil
+                try? await Task.sleep(for: quick ? Self.firstTextInterval : Self.liveRefreshInterval)
             }
         }
+    }
+
+    /// `ms`: from the capture command (`origin=command`), else from the moment the note was
+    /// opened; `ready_ms`: how long the live transcriber took to get ready, within that.
+    nonisolated static func firstLiveTextLine(ms: Int, readyMs: Int, origin: String) -> String {
+        "[Capture] first live text ms=\(ms) ready_ms=\(readyMs) origin=\(origin)"
+    }
+
+    nonisolated static func milliseconds(_ duration: Duration) -> Int {
+        let parts = duration.components
+        return Int(parts.seconds) * 1000 + Int(parts.attoseconds / 1_000_000_000_000_000)
+    }
+
+    private nonisolated static func seconds(_ duration: Duration) -> Double {
+        Double(milliseconds(duration)) / 1000
     }
 
     /// Exact digital zero this long means the input stopped delivering sound
@@ -1282,6 +1373,7 @@ public final class CaptureSession {
         // The meter needs more than the 1 s text refresh to look alive.
         levelMeter.resetSilence()
         levelLoop = Task { [weak self] in
+            var ticks = 0
             var failingSince: ContinuousClock.Instant?
             var silentRestarts = 0
             var silenceWarning: String?
@@ -1290,7 +1382,9 @@ public final class CaptureSession {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled, let self else { return }
-                self.refreshMicrophoneModes()
+                // The mode changes only when the user changes it: once a second, not ten times.
+                ticks += 1
+                if ticks % 10 == 0 { self.refreshMicrophoneModes() }
                 if self.isSwitchingInput { continue }
                 let microphone = self.microphone
                 let stopped = microphone.map { !$0.isRunning } ?? false
@@ -1657,6 +1751,30 @@ public final class CaptureSession {
             ["offsetSeconds": (offset * 10).rounded() / 10,
              "name": name, "transport": transport, "reason": reason]
         }
+    }
+}
+
+/// One capture start in milliseconds after the capture command reached `CaptureSession`
+/// (monotonic clock). Written to the event log once the start is over; durations and the
+/// input's transport only. -1: that step did not happen in this start.
+struct CaptureStartTiming: Equatable, Sendable {
+    /// The microphone was asked for (permission, then the engine).
+    var micRequestMs = -1
+    /// The engine runs and the main actor knows it.
+    var engineMs = -1
+    /// The note's file is attached and sound is being written. -1 for a start that waits
+    /// in memory for the owner's voice.
+    var fileMs = -1
+    /// The identity sidecar was on disk; it is written beside the microphone start.
+    var sidecarMs = -1
+    /// Sound heard between engine start and file attach, written into the file first:
+    /// the note begins this much before `fileMs`.
+    var preRollMs = 0
+    var transport = "unknown"
+
+    var logLine: String {
+        "[Capture] start timing mic_request_ms=\(micRequestMs) engine_ms=\(engineMs) file_ms=\(fileMs)"
+            + " sidecar_ms=\(sidecarMs) preroll_ms=\(preRollMs) transport=\(transport)"
     }
 }
 

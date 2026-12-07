@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import WimmDomain
 #if canImport(CloudKit)
 import CloudKit
@@ -298,14 +299,46 @@ public enum PersonalDocumentLocation {
         guard !StoragePaths.isTestProcess else { return nil }
         for key in bookmarkKeys {
             guard let data = defaults.data(forKey: key) else { continue }
+            let known = resolved.withLock { $0.url(for: data, now: Date()) }
+            if let known { return known }
             var stale = false
             if let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &stale) {
+                resolved.withLock { $0.remember(url, for: data, now: Date()) }
                 return url
             }
         }
         let conventional = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Projects/_ME/docs/me_structured.md")
         return FileManager.default.fileExists(atPath: conventional.path) ? conventional : nil
+    }
+
+    private static let resolved = OSAllocatedUnfairLock(initialState: ResolvedBookmark())
+
+    /// The last bookmark resolved and where it led. One sync pass asks for the
+    /// document three times within a moment (the document, the review queue,
+    /// the secretary workspace) and each resolution is a round trip to the
+    /// system's bookmark service: the answer is kept for those few seconds.
+    /// Short enough that a renamed or moved document is found by the next
+    /// pass, and never used for another bookmark or once the file is gone.
+    struct ResolvedBookmark: Sendable {
+        static let lifetime: TimeInterval = 10
+
+        private var bookmark: Data?
+        private var location: URL?
+        private var resolvedAt = Date.distantPast
+
+        func url(for bookmark: Data, now: Date) -> URL? {
+            guard let location, self.bookmark == bookmark,
+                  now >= resolvedAt, now.timeIntervalSince(resolvedAt) < Self.lifetime,
+                  FileManager.default.fileExists(atPath: location.path) else { return nil }
+            return location
+        }
+
+        mutating func remember(_ url: URL, for bookmark: Data, now: Date) {
+            self.bookmark = bookmark
+            location = url
+            resolvedAt = now
+        }
     }
 
     /// `secretary/review_queue.md` of the workspace that holds the document

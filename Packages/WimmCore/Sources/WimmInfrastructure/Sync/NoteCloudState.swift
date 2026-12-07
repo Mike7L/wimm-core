@@ -65,11 +65,16 @@ public struct NoteCloudStates: Sendable, Equatable {
     public init(_ state: RecordingSyncState) {
         for entry in state.entries.values {
             guard let cloud = Self.cloudState(of: entry) else { continue }
-            let url = URL(fileURLWithPath: entry.localRelativePath)
-            let name = url.lastPathComponent
-            guard !name.isEmpty else { continue }
+            // The name comes from the string. A URL made from the ledger's
+            // library-relative path asked the system for the working directory
+            // and probed the disk, six calls per entry for ~10 000 entries.
+            let name = (entry.localRelativePath as NSString).lastPathComponent
+            guard !name.isEmpty, name != "/" else { continue }
             byName[name] = cloud
-            bases.insert(FileStore.previewImageSessionBase(url) ?? url.deletingPathExtension().lastPathComponent)
+            bases.insert(autoreleasepool {
+                let file = URL(fileURLWithPath: "/" + name, isDirectory: false)
+                return FileStore.previewImageSessionBase(file) ?? file.deletingPathExtension().lastPathComponent
+            })
         }
     }
 
@@ -93,4 +98,13 @@ public struct NoteCloudStates: Sendable, Equatable {
 
 extension SyncStateStore {
     public func noteCloudStates() -> NoteCloudStates { NoteCloudStates(snapshot()) }
+
+    /// The states with the ledger revision they were built from, or nil while
+    /// the ledger is still at `revision`: a pass that changed no entry (most
+    /// 15 s polls) then costs the list nothing.
+    public func noteCloudStates(unlessAt revision: UInt64?) -> (states: NoteCloudStates, revision: UInt64)? {
+        let current = entriesRevision()
+        if current == revision { return nil }
+        return (NoteCloudStates(snapshot()), current)
+    }
 }

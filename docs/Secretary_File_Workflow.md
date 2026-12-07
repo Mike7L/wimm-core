@@ -454,11 +454,10 @@ subsequent loads. Larger changes or an older changed base trigger compaction.
 Unchanged loads do not rewrite it. Deleting this disposable cache is safe; the
 next load rebuilds it. There is no automatic retention/cleanup policy yet.
 
-Mac Wimm and Studio schedule a disposable CLI prewarm 45 seconds after launch
-and debounce sidecar notifications by 15 seconds, **only after a cache already
-exists**. They retain no large recall library in the app and start no model.
-Tests and private mode skip it; iOS does not run a process. The standalone CLI
-must be current for this background path to expose `secretary warm`.
+Studio no longer prewarms this cache (removed 2026-12-07: a child process
+restored and often rewrote the 229 MB file after every note to save seconds
+of a pass that takes minutes). `wimm-cli secretary warm` remains a manual
+command; a pass builds what changed itself.
 
 ### Minute target and its limits
 

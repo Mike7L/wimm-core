@@ -19,7 +19,8 @@ public actor ParakeetLiveTranscriber {
     private var liveSession: UUID?
 
     /// A model call needs at least 300 ms; shorter tails just wait for more audio.
-    private static let minimumSamples = 8_000
+    /// Public so a caller can wait for this much sound instead of asking in vain.
+    public static let minimumSamples = 8_000
 
     public init(modelIdentifier: String = ParakeetModel.ultra, language: String = "Auto",
                 segmenter: LiveTranscriptSegmenter = LiveTranscriptSegmenter()) {

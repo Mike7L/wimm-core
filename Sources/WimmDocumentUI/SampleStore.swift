@@ -31,6 +31,12 @@ public final class SampleStore: @unchecked Sendable {
         return base + samples.count
     }
 
+    /// How many samples the live transcriber has not taken yet.
+    public var unreadForLive: Int {
+        lock.lock(); defer { lock.unlock() }
+        return base + samples.count - drained
+    }
+
     /// New samples for the live transcriber since the previous call.
     public func takeForLive() -> [Float] {
         lock.lock(); defer { lock.unlock() }

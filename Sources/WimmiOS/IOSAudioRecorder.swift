@@ -537,19 +537,32 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         guard isRecording, let recorder = audioRecorder else { return }
         RecordingAudioSession.reapplyPreferredInput()
         log("[IOSRecording] route change reason=\(RecordingAudioSession.describe(reason)) input=\(RecordingAudioSession.currentInputDescription()) recording=\(recorder.isRecording)")
+        let timeBefore = recorder.currentTime
         resumeRecorderIfStopped()
         refreshMicrophoneState()
-        noteInputChange(reason: RecordingAudioSession.describe(reason))
+        let inputChanged = noteInputChange(reason: RecordingAudioSession.describe(reason))
+        // AirPods that join mid-recording can leave the file standing still
+        // while `isRecording` stays true (6.12: 15 s lost until the stop): the
+        // same check as after a fallback start, back to the iPhone mic.
+        if inputChanged, let url = recordingURL,
+           let port = RecordingAudioSession.currentInputPort(),
+           RecordingAudioSession.headsetPorts.contains(port) {
+            headsetTask?.cancel()
+            headsetTask = Task { @MainActor [weak self] in
+                await self?.keepRecordingIfHeadsetStalls(url: url, timeBefore: timeBefore)
+            }
+        }
         // After the file recorder: live text that gave up on the old route
         // gets a new start on this one.
         if liveTextStartedForRecording { streamingTranscriber?.audioRouteChanged() }
     }
 
     /// Record a new input in the sidecar (`audioInputChanges`) if it changed.
-    private func noteInputChange(reason: String) {
+    @discardableResult
+    private func noteInputChange(reason: String) -> Bool {
         guard let url = recordingURL,
               let input = AVAudioSession.sharedInstance().currentRoute.inputs.first,
-              input.portName != inputName else { return }
+              input.portName != inputName else { return false }
         inputName = input.portName
         inputChanges.append(RecordingInputChange(
             offset: Date().timeIntervalSince(recordingStartedAt),
@@ -558,6 +571,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         FileStore.upsertMetadata(for: url, updates: [
             RecordingInputChange.metadataKey: inputChanges.map(\.sidecarValue)
         ])
+        return true
     }
     
     private func startLevelMonitoring() {

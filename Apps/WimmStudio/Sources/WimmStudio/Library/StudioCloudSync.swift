@@ -12,12 +12,21 @@ protocol StudioSyncService: Sendable {
     func uploadPending() async throws
     func drainFreshlyDownloaded() async -> [URL]
     func noteCloudStates() async -> NoteCloudStates
+    /// The same, unless the ledger is still at `revision`: then nil, and
+    /// nothing is rebuilt.
+    func noteCloudStates(unlessAt revision: UInt64?) async -> (states: NoteCloudStates, revision: UInt64)?
     /// The last pass stopped because the network was gone.
     func isAwaitingNetwork() async -> Bool
+    /// The ledger cannot be read or written, so every pass fails the same way.
+    func isLedgerUnusable() async -> Bool
 }
 
 extension StudioSyncService {
+    func noteCloudStates(unlessAt revision: UInt64?) async -> (states: NoteCloudStates, revision: UInt64)? {
+        (await noteCloudStates(), (revision ?? 0) &+ 1)
+    }
     func isAwaitingNetwork() async -> Bool { false }
+    func isLedgerUnusable() async -> Bool { false }
 }
 
 extension CloudRecordingSyncService: StudioSyncService {}
@@ -43,7 +52,8 @@ final class StudioCloudSync {
     private(set) var lastSyncAt: Date?
     private(set) var lastError: String?
     /// Whether each note reached iCloud (the note list's badge); nil until
-    /// first read and while sync is off. Reread after every pass and upload.
+    /// first read and while sync is off. Asked for after every pass and
+    /// upload, rebuilt only when the ledger changed since.
     private(set) var cloudStates: NoteCloudStates?
     var isAvailable: Bool { service != nil }
 
@@ -52,6 +62,15 @@ final class StudioCloudSync {
     /// is not walked for them after every pass and `cloudStates` stays nil.
     @ObservationIgnored private let tracksCloudStates: Bool
     @ObservationIgnored private let uploadDelay: Duration
+    /// How long after `start` the launch pass begins. It walks the whole
+    /// library; the first seconds belong to the app coming up and to a
+    /// recording started right away. A note saved meanwhile goes up at once
+    /// (`noteChanged`), and a push is still pulled.
+    @ObservationIgnored private let launchDelay: Duration
+    /// The ledger revision `cloudStates` was built from.
+    @ObservationIgnored private var cloudStatesRevision: UInt64?
+    /// Passes in a row that failed on an unusable ledger (`pollDelay`).
+    @ObservationIgnored private(set) var ledgerFailures = 0
     @ObservationIgnored private let onRemoteChanges: @MainActor () -> Void
     @ObservationIgnored private let onDownloaded: @MainActor ([URL]) -> Void
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -61,6 +80,11 @@ final class StudioCloudSync {
     /// A quick pull asked for while a pass ran (a push, the sync button);
     /// it runs as soon as that pass ends.
     @ObservationIgnored private var quickPullRequested = false
+    /// A full pass asked for while another pass ran (the launch pass behind a
+    /// push's pull, the half-hour one); it runs as soon as that pass ends.
+    @ObservationIgnored private var fullPassRequested = false
+    /// The running pass is a full one: a full pass asked for now adds nothing.
+    @ObservationIgnored private var runningFullPass = false
     @ObservationIgnored private var followUpTask: Task<Void, Never>?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
     /// Runs a pass when the network comes back after one stopped offline
@@ -75,10 +99,12 @@ final class StudioCloudSync {
          uploadDelay: Duration = .seconds(2),
          onRemoteChanges: @escaping @MainActor () -> Void,
          onDownloaded: @escaping @MainActor ([URL]) -> Void = { _ in },
-         tracksCloudStates: Bool = true) {
+         tracksCloudStates: Bool = true,
+         launchDelay: Duration = .seconds(5)) {
         self.service = service
         self.tracksCloudStates = tracksCloudStates
         self.uploadDelay = uploadDelay
+        self.launchDelay = launchDelay
         self.onRemoteChanges = onRemoteChanges
         self.onDownloaded = onDownloaded
     }
@@ -95,14 +121,25 @@ final class StudioCloudSync {
         }
         retry.start()
         networkRetry = retry
-        pollTask = Task { [weak self] in
+        // The launch pass follows shortly, so coming to the front before it
+        // starts no pass of its own (as when the pass began at once).
+        lastPullAt = Date()
+        // Nobody waits for the timer's passes: they and all they await (the
+        // ledger, the library scans, CloudKit) run below anything the user
+        // started. A saved note, a push and the sync button keep their own
+        // tasks, and a caller of higher priority raises a pass it waits behind.
+        let launchDelay = self.launchDelay
+        pollTask = Task(priority: .utility) { [weak self] in
             // The badges need not wait for the first full pass.
             await self?.refreshCloudStates()
+            try? await Task.sleep(for: launchDelay)
+            guard !Task.isCancelled else { return }
             await self?.sync(fullScan: true)
             var lastFullScan = Date()
             var lastIncrementalScan = Date()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(Self.pollInterval))
+                let delay = self?.pollDelay ?? Self.pollInterval
+                try? await Task.sleep(for: .seconds(delay))
                 guard let self, !Task.isCancelled else { return }
                 // Records from older builds carry their file time, not their
                 // upload time, so only a full pass is sure to see them.
@@ -174,18 +211,35 @@ final class StudioCloudSync {
         activationObserver = nil
     }
 
-    /// One two-way pass. Runs never overlap. Returns whether remote changes
-    /// were applied to the library.
+    /// One two-way pass. Runs never overlap: a full pass asked for during a
+    /// lesser one follows it (the launch pass behind a push's pull must not
+    /// wait half an hour), anything else is dropped. Returns whether remote
+    /// changes were applied to the library.
     @discardableResult
     func sync(fullScan: Bool, recentOnly: Bool = false) async -> Bool {
-        guard service != nil, !isSyncing else { return false }
+        guard service != nil else { return false }
+        guard !isSyncing else {
+            if fullScan, !runningFullPass { fullPassRequested = true }
+            return false
+        }
         isSyncing = true
-        defer { isSyncing = false }
+        defer { isSyncing = false; runningFullPass = false }
         quickPullRequested = false
-        var applied = await runPass(fullScan: fullScan, recentOnly: recentOnly)
-        while quickPullRequested {
+        var next: (full: Bool, recentOnly: Bool)? = (fullScan, recentOnly)
+        var applied = false
+        while let pass = next {
+            runningFullPass = pass.full
+            if pass.full { fullPassRequested = false }
+            applied = await runPass(fullScan: pass.full, recentOnly: pass.recentOnly) || applied
+            // A full pass also pulls what a quick one would.
+            if fullPassRequested {
+                next = (true, false)
+            } else if quickPullRequested {
+                next = (false, true)
+            } else {
+                next = nil
+            }
             quickPullRequested = false
-            applied = await runPass(fullScan: false, recentOnly: true) || applied
         }
         return applied
     }
@@ -198,9 +252,21 @@ final class StudioCloudSync {
             applied = try await service.syncNow(fullScan: fullScan, recentOnly: recentOnly)
             lastError = nil
             lastSyncAt = Date()
+            ledgerFailures = 0
         } catch {
             lastError = error.localizedDescription
-            log("[CloudSync] sync failed: \(error)")
+            if await service.isLedgerUnusable() {
+                // The same failure until the app starts again: said on
+                // failures 1, 2, 3, 5, 9…, not every pass (a full disk once
+                // got this line 10 000 times in three days).
+                if Self.shouldLogLedgerFailure(after: ledgerFailures) {
+                    log("[CloudSync] sync failed, ledger unusable until relaunch (\(ledgerFailures + 1) in a row): \(error)")
+                }
+                ledgerFailures += 1
+            } else {
+                ledgerFailures = 0
+                log("[CloudSync] sync failed: \(error)")
+            }
         }
         // Drained every pass, failed ones too, so the hand-off list cannot grow.
         let downloaded = await service.drainFreshlyDownloaded()
@@ -211,6 +277,21 @@ final class StudioCloudSync {
             onRemoteChanges()
         }
         return applied
+    }
+
+    /// The wait before the timer's next pass: the poll interval, doubled for
+    /// every pass in a row that failed on an unusable ledger, up to the full
+    /// pass's half hour. Such a pass cannot succeed in this process.
+    var pollDelay: TimeInterval { Self.pollDelay(afterLedgerFailures: ledgerFailures) }
+
+    static func pollDelay(afterLedgerFailures failures: Int) -> TimeInterval {
+        guard failures > 0 else { return pollInterval }
+        // 2^7 × 15 s is already past the cap.
+        return min(pollInterval * TimeInterval(1 << min(failures, 7)), fullScanInterval)
+    }
+
+    static func shouldLogLedgerFailure(after earlier: Int) -> Bool {
+        earlier <= 0 || earlier & (earlier - 1) == 0
     }
 
     func activate() async {
@@ -249,7 +330,10 @@ final class StudioCloudSync {
 
     func refreshCloudStates() async {
         guard tracksCloudStates, let service else { return }
-        let states = await service.noteCloudStates()
-        if states != cloudStates { cloudStates = states }
+        // nil: the ledger is where the last read left it. A quiet poll used to
+        // rebuild all 10 700 badges and compare them here, on the main actor.
+        guard let read = await service.noteCloudStates(unlessAt: cloudStatesRevision) else { return }
+        cloudStatesRevision = read.revision
+        if read.states != cloudStates { cloudStates = read.states }
     }
 }

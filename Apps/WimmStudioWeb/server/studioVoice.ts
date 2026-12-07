@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 /**
- * Speech through Wimm Studio. Studio keeps the Supertonic-3 model loaded, so a
- * line starts in about a second; `wimm-cli speak` reloaded it per line and took
- * 13–20 s (measured 2026-11-10). The server appends commands to one file and
- * Studio answers in another (`ExternalShoulderVoice.swift`).
+ * Speech through Wimm Studio. Studio loads the TeraTTSv2 model when this panel
+ * starts (or at the first prepare/speak command) and keeps it, so a line starts in
+ * about a second; `wimm-cli speak` reloaded it per line and took 13–20 s (measured
+ * 2026-11-10). Until the model is ready Studio answers `ready: false` and the CLI
+ * path reads. The server appends commands to one file and Studio answers in
+ * another (`ExternalShoulderVoice.swift`).
  */
 const CONVERSATION_DIR = path.join(
   os.homedir(),
@@ -17,7 +19,7 @@ const CONVERSATION_DIR = path.join(
 );
 const COMMANDS_PATH = path.join(CONVERSATION_DIR, 'shoulders_voice_commands.jsonl');
 const EVENTS_PATH = path.join(CONVERSATION_DIR, 'shoulders_voice_events.jsonl');
-/** Studio polls every 100 ms; no answer in this long means it is not there. */
+/** Studio watches the command file (no polling); no answer in this long means it is not there. */
 const ACK_TIMEOUT_MS = 600;
 const POLL_MS = 50;
 

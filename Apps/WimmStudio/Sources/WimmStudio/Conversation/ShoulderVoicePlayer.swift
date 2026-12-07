@@ -10,15 +10,16 @@ extension ShoulderSpeaker {
     static let speedMultiplierKey = "WimmStudio.shouldersSpeedMultiplier"
     static let autoRecordAfterTurnKey = "WimmStudio.shouldersAutoRecordAfterTurn"
 
-    static let availableFemaleVoices = TTSVoiceChoice.supertonicFemaleVoices
-    static let availableMaleVoices = TTSVoiceChoice.supertonicMaleVoices
-
     var defaultVoiceChoice: TTSVoiceChoice {
-        self == .angel ? .supertonic("F4") : .supertonic("M5")
+        .tera(defaultTeraVoice)
+    }
+
+    var defaultTeraVoice: TeraSpeech.Voice {
+        self == .angel ? .ruF2 : .ruM5
     }
 
     /// Unified TTS choice stored in UserDefaults (`WimmStudio.shouldersAngelVoice` /
-    /// `WimmStudio.shouldersDemonVoice`). Supports TeraTTSv2, Supertonic-3, and system voices.
+    /// `WimmStudio.shouldersDemonVoice`): TeraTTSv2 or a system voice.
     var voiceChoice: TTSVoiceChoice {
         let key = self == .angel ? Self.angelVoiceKey : Self.demonVoiceKey
         return TTSVoiceChoice.parse(UserDefaults.standard.string(forKey: key), default: defaultVoiceChoice)
@@ -28,12 +29,10 @@ extension ShoulderSpeaker {
         voiceChoice.rawID
     }
 
-    /// Supertonic-3 voice used when Supertonic is active (or as default fallback voice id).
-    var neuralVoice: NeuralSpeech.Voice {
-        if case .supertonic(let name) = voiceChoice {
-            return .init(name)
-        }
-        return self == .angel ? .init("F4") : .init("M5")
+    /// The TeraTTSv2 voice this speaker reads with when a neural voice is used.
+    var teraVoice: TeraSpeech.Voice {
+        if case .tera(let voice) = voiceChoice { return voice }
+        return defaultTeraVoice
     }
 
     /// +10% quicker than before (was 1.05 / 1.10 -> 1.16 / 1.21), scaled by optional multiplier.
@@ -45,9 +44,9 @@ extension ShoulderSpeaker {
     }
 }
 
-/// Reads angel-and-demon lines in the on-device Supertonic-3 voices. Lines are
+/// Reads angel-and-demon lines in the on-device TeraTTSv2 voices. Lines are
 /// synthesized one after another as they arrive, so the next one is ready while
-/// the current one plays; the first sound comes about half a second after a line.
+/// the current one plays.
 @MainActor
 final class ShoulderVoicePlayer {
     /// A line started playing (its index in the dialogue).
@@ -56,16 +55,13 @@ final class ShoulderVoicePlayer {
     var onIdle: (() -> Void)?
     /// The queue could not synthesize or play a line. Hosts may show the text.
     var onFailure: (() -> Void)?
-    /// The model and both voices are loaded; until then the system voice reads.
+    /// TeraTTSv2 is loaded and warmed; until then the system voice reads.
     private(set) var isReady = false
-    /// TeraTTSv2 (`ru_f2`) is loaded and warmed; until then the system voice reads.
-    private(set) var isTeraReady = false
 
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
-    private let format = AVAudioFormat(standardFormatWithSampleRate: NeuralSpeech.sampleRate, channels: 1)!
+    private let format = AVAudioFormat(standardFormatWithSampleRate: TeraSpeech.sampleRate, channels: 1)!
     private var preparing: Task<Void, Never>?
-    private var preparingTera: Task<Void, Never>?
     /// Bumped by `stop()`; work from an older generation is dropped.
     private var generation = 0
     /// The last line's synthesis, which the next one waits for to keep the order.
@@ -92,64 +88,30 @@ final class ShoulderVoicePlayer {
         engine.connect(player, to: engine.mainMixerNode, format: format)
     }
 
-    /// Loads the model in the background; the first time it downloads and compiles (~40 s).
+    /// Loads TeraTTSv2 in the background (downloads once if needed, never in private mode).
     func prepare() {
-        guard !isReady, preparing == nil else { return }
-        let allVoices = (ShoulderSpeaker.availableFemaleVoices + ShoulderSpeaker.availableMaleVoices).map { NeuralSpeech.Voice($0) }
+        guard !isReady, preparing == nil, TeraSpeech.canPrepare else { return }
         preparing = Task { [weak self] in
             do {
-                try await NeuralSpeech.shared.prepare(voices: allVoices)
+                try await TeraSpeech.shared.prepare()
                 self?.isReady = true
                 self?.lastSynthesis = Date()
             } catch {
-                log("[ShoulderVoice] Supertonic-3 unavailable, system voice stays: \(error.localizedDescription)")
+                log("[ShoulderVoice] TeraSpeech unavailable, system voice stays: \(error.localizedDescription)")
                 self?.preparing = nil
             }
         }
     }
 
-    /// Runs a throwaway phrase when the model has been quiet for a while. After 47 minutes
-    /// of silence the first line took 13.9 s instead of 0.5 s (measured 2026-11-10): the
-    /// system had unloaded the model. Call it when a reply is on its way, not on a timer.
+    /// Runs a throwaway phrase when the model has been quiet for a while: after a long
+    /// silence the system may have unloaded it (measured 2026-11-10). Call it when a reply
+    /// is on its way, not on a timer.
     func warmUp() {
         guard isReady, synthesizing == 0, Date().timeIntervalSince(lastSynthesis) > Self.coldAfter else { return }
         lastSynthesis = Date()
         let serial = generation
         let previous = chain
         // In the chain, so a line that arrives meanwhile waits instead of competing.
-        chain = Task { [weak self] in
-            await previous?.value
-            let started = Date()
-            // About as long as a real line: a one-word phrase may not wake the same model shapes (my guess).
-            _ = try? await NeuralSpeech.shared.synthesize(
-                "Проверка голоса перед разговором, чтобы первая реплика не ждала.",
-                voice: ShoulderSpeaker.angel.neuralVoice, speed: ShoulderSpeaker.angel.neuralSpeed)
-            log(String(format: "[ShoulderVoice] warm-up after quiet: %.2fs", Date().timeIntervalSince(started)))
-            guard let self, self.generation == serial else { return }
-            self.lastSynthesis = Date()
-        }
-    }
-
-    /// Loads TeraTTSv2 (`ru_f2`) in the background (downloads once if needed, never in private mode).
-    func prepareTera() {
-        guard !isTeraReady, preparingTera == nil, TeraSpeech.canPrepare else { return }
-        preparingTera = Task { [weak self] in
-            do {
-                try await TeraSpeech.shared.prepare()
-                self?.isTeraReady = true
-                self?.lastSynthesis = Date()
-            } catch {
-                log("[ShoulderVoice] TeraSpeech unavailable, system voice stays: \(error.localizedDescription)")
-                self?.preparingTera = nil
-            }
-        }
-    }
-
-    func warmUpTera() {
-        guard isTeraReady, synthesizing == 0, Date().timeIntervalSince(lastSynthesis) > Self.coldAfter else { return }
-        lastSynthesis = Date()
-        let serial = generation
-        let previous = chain
         chain = Task { [weak self] in
             await previous?.value
             let started = Date()
@@ -161,17 +123,11 @@ final class ShoulderVoicePlayer {
     }
 
     func enqueue(_ text: String, speaker: ShoulderSpeaker, index: Int,
-                 voice: NeuralSpeech.Voice? = nil, speed: Float? = nil) {
-        let resolvedVoice = voice ?? speaker.neuralVoice
+                 voice: TeraSpeech.Voice? = nil, speed: Float? = nil) {
+        let resolvedVoice = voice ?? speaker.teraVoice
         let resolvedSpeed = speed ?? speaker.neuralSpeed
-        enqueueSamples(index: index, label: "Supertonic") {
-            try await NeuralSpeech.shared.synthesize(text, voice: resolvedVoice, speed: resolvedSpeed)
-        }
-    }
-
-    func enqueueTera(_ text: String, voice: TeraSpeech.Voice = .defaultVoice, index: Int, speed: Float) {
-        enqueueSamples(index: index, label: "TeraSpeech(\(voice.rawValue))") {
-            try await TeraSpeech.shared.synthesize(text, voice: voice, speed: speed)
+        enqueueSamples(index: index, label: "TeraSpeech(\(resolvedVoice.rawValue))") {
+            try await TeraSpeech.shared.synthesize(text, voice: resolvedVoice, speed: resolvedSpeed)
         }
     }
 
@@ -194,7 +150,7 @@ final class ShoulderVoicePlayer {
             self.synthesizing -= 1
             self.lastSynthesis = Date()
             log(String(format: "[ShoulderVoice] %@ line %d: %.2fs for %.1fs of audio", label, index,
-                       Date().timeIntervalSince(started), Double(samples.count) / NeuralSpeech.sampleRate))
+                       Date().timeIntervalSince(started), Double(samples.count) / TeraSpeech.sampleRate))
             if samples.isEmpty { self.onFailure?(); self.finishIfIdle() }
             else { self.play(samples, index: index) }
         }
@@ -211,7 +167,7 @@ final class ShoulderVoicePlayer {
     }
 
     private func play(_ samples: [Float], index: Int) {
-        let frames = samples.count + Int(NeuralSpeech.sampleRate * Self.pause)
+        let frames = samples.count + Int(TeraSpeech.sampleRate * Self.pause)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
               let channel = buffer.floatChannelData?[0] else {
             onFailure?()

@@ -85,10 +85,25 @@ public actor TeraSpeech {
     private var activeDownloads: [String: Task<Void, Error>] = [:]
     private let modelLoad = SingleFlight()
     private let warmUp = SingleFlight()
-    private let startGate = NeuralSpeech.StartGate()
+    private let startGate = StartGate()
 
     public nonisolated func loadAfter(_ gate: @escaping @Sendable () async -> Void) {
         startGate.set(gate)
+    }
+
+    /// Holds the gate set by `loadAfter`. Set synchronously at launch, before any player
+    /// asks for the voice, so no actor hop can reorder the two.
+    final class StartGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var gate: (@Sendable () async -> Void)?
+        func set(_ gate: @escaping @Sendable () async -> Void) {
+            lock.lock(); defer { lock.unlock() }
+            self.gate = gate
+        }
+        var current: (@Sendable () async -> Void)? {
+            lock.lock(); defer { lock.unlock() }
+            return gate
+        }
     }
 
     public var isReady: Bool {

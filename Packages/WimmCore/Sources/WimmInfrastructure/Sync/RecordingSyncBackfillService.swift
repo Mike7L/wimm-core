@@ -93,22 +93,41 @@ public actor RecordingSyncBackfillService {
         var prepared: [URL] = []
         let maxCount = min(options.limit ?? Int.max, options.batchSize)
         let tracked = options.onlyUntracked ? Set(await stateStore.snapshot().entries.keys) : []
+        // Unchanged sidecars answer from the last run's stamps, not from a parse.
+        RecordingSyncMetadata.loadPersistedCache()
+        var askedEveryNote = true
 
         for url in candidates {
-            guard processed < maxCount else { break }
+            guard processed < maxCount else {
+                askedEveryNote = false
+                break
+            }
             if options.onlyUntracked {
-                // Skip what the ledger holds (queued, sent or received) before
-                // collecting bundle contents.
-                if let id = RecordingSyncMetadata.readSyncID(for: url), tracked.contains(id.rawValue) {
+                // No await in here: the pool drains what one sidecar read left
+                // behind before the next. Without it a first pass over 13 500
+                // notes held ~290 MB until the loop ended.
+                let standing: LedgerStanding = autoreleasepool {
+                    // Skip what the ledger holds (queued, sent or received) before
+                    // collecting bundle contents.
+                    if let id = RecordingSyncMetadata.readSyncID(for: url), tracked.contains(id.rawValue) {
+                        return .tracked
+                    }
+                    // Split-off notes stay local (user's decision 2026-12-04): each
+                    // device made its own under the same ids, thousands of them.
+                    if RecordingSyncMetadata.isSplitOff(for: url) {
+                        return .splitOff
+                    }
+                    return .untracked
+                }
+                switch standing {
+                case .tracked:
                     summary.skipped += 1
                     continue
-                }
-                // Split-off notes stay local, as they always were: both devices
-                // hold thousands under the same ids, and whether they go up is
-                // the user's decision, not this scan's.
-                if RecordingSyncMetadata.isSplitOff(for: url) {
+                case .splitOff:
                     summary.splitOffLeft += 1
                     continue
+                case .untracked:
+                    break
                 }
             }
             if options.dryRun {
@@ -143,7 +162,9 @@ public actor RecordingSyncBackfillService {
         // Applied backfill collects and stats each bundle only once.
         for url in prepared {
             do {
-                let bundle = try builder.build(for: url, assignSyncID: false, directorySnapshot: snapshot)
+                let bundle = try autoreleasepool {
+                    try builder.build(for: url, assignSyncID: false, directorySnapshot: snapshot)
+                }
                 summary.totalBytes += bundle.manifest.files.reduce(UInt64(0)) { $0 + $1.byteSize }
                 try await stateStore.enqueueUpload(
                     syncId: bundle.manifest.syncId,
@@ -157,32 +178,58 @@ public actor RecordingSyncBackfillService {
             }
         }
 
+        // A pass that stopped early, looked only at recent files or did not
+        // ask each note's id (`onlyUntracked` off) saw part of the library: it
+        // may add to the saved stamps, never drop from them. A dry run writes
+        // nothing at all.
+        if !options.dryRun {
+            RecordingSyncMetadata.savePersistedCache(
+                complete: askedEveryNote && options.onlyUntracked && options.since == nil)
+        }
         return summary
     }
 
-    private func recordingCandidates(since: Date?, directorySnapshot: RecordingBundleDirectorySnapshot) -> [URL] {
-        let dir = FileStore.recordingsDirectory()
-        let contents = ((try? directorySnapshot.fileURLs(in: dir)) ?? [])
-            .filter { !$0.lastPathComponent.hasPrefix(".") }
+    /// Where one note file stands with the ledger (`onlyUntracked`).
+    private enum LedgerStanding {
+        case tracked
+        case splitOff
+        case untracked
+    }
 
-        // Exactly the files the library lists as notes. A PDF's rendered first
-        // page ("{base}.heic") or a HUD screen grab offered on its own would go
-        // up as a primary under the owner's syncId (the sidecar is shared):
-        // the record then carried the screenshot without the audio.
-        let primaries = FileRepository.noteFiles(in: contents).values
-            .filter { (try? $0.resourceValues(forKeys: [.isHiddenKey]).isHidden) != true }
-        let dated: [(url: URL, modified: Date)] = primaries.map {
-            (url: $0, modified: FileStore.fileModificationDate($0))
-        }
-        let eligible = dated.filter { candidate in
-            guard let since else { return true }
-            return candidate.modified >= since
-        }
-        return eligible.sorted { lhs, rhs in
-            if lhs.modified == rhs.modified {
-                return lhs.url.lastPathComponent < rhs.url.lastPathComponent
+    private func recordingCandidates(since: Date?, directorySnapshot: RecordingBundleDirectorySnapshot) -> [URL] {
+        // The listing's ~29 000 URLs are gone before the caller's loop starts.
+        autoreleasepool {
+            let dir = FileStore.recordingsDirectory()
+            let contents = ((try? directorySnapshot.fileURLs(in: dir)) ?? [])
+                .filter { !$0.lastPathComponent.hasPrefix(".") }
+
+            // Exactly the files the library lists as notes. A PDF's rendered first
+            // page ("{base}.heic") or a HUD screen grab offered on its own would go
+            // up as a primary under the owner's syncId (the sidecar is shared):
+            // the record then carried the screenshot without the audio.
+            let primaries = FileRepository.noteFiles(in: contents).values
+            // One `fstatat` per note answers both "hidden" and "modified when";
+            // a file it cannot see is asked the long way, as before.
+            let files = LedgerDirectoryScan(path: dir.path)
+            var dated: [(url: URL, modified: Date)] = []
+            dated.reserveCapacity(primaries.count)
+            for url in primaries {
+                if let file = files?.file(named: url.lastPathComponent) {
+                    if !file.isHidden { dated.append((url: url, modified: file.modified)) }
+                } else if (try? url.resourceValues(forKeys: [.isHiddenKey]).isHidden) != true {
+                    dated.append((url: url, modified: FileStore.fileModificationDate(url)))
+                }
             }
-            return lhs.modified < rhs.modified
-        }.map { $0.url }
+            let eligible = dated.filter { candidate in
+                guard let since else { return true }
+                return candidate.modified >= since
+            }
+            return eligible.sorted { lhs, rhs in
+                if lhs.modified == rhs.modified {
+                    return lhs.url.lastPathComponent < rhs.url.lastPathComponent
+                }
+                return lhs.modified < rhs.modified
+            }.map { $0.url }
+        }
     }
 }

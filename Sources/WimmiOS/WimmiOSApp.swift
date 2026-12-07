@@ -23,7 +23,13 @@ final class WimmPushDelegate: NSObject, UIApplicationDelegate {
                      didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         guard let service = CloudRecordingSyncService.live() else { return .noData }
         do {
-            return try await service.syncNow() ? .newData : .noData
+            // A push says another device uploaded: pull the newest uploads only,
+            // as Studio does. The full pass checks every ledger entry (~10k
+            // sidecar reads); arriving while a note records in the background it
+            // ran over iOS's CPU limit and the app was killed mid-recording
+            // (6.12, twice). Local edits go up on the next app-open or
+            // background-task pass.
+            return try await service.syncNow(recentOnly: true) ? .newData : .noData
         } catch {
             print("[CloudSync] push sync failed: \(error)")
             return .failed
@@ -716,13 +722,13 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// Cold launch fires both init-drain and scenePhase .active — don't overlap.
     var shareInboxDrainInFlight = false
 
-    func syncNow(fullScan: Bool = false) async {
+    func syncNow(fullScan: Bool = false, recentOnly: Bool = false) async {
         // Cold launch fires both init-sync and scenePhase .active — don't overlap.
         guard let cloudSyncService, !syncInFlight else { return }
         syncInFlight = true
         defer { syncInFlight = false }
         do {
-            try await cloudSyncService.syncNow(fullScan: fullScan)
+            try await cloudSyncService.syncNow(fullScan: fullScan, recentOnly: recentOnly)
             lastSyncAt = Date()
             lastSyncFailed = false
             // The sync fetched the Mac's document and queue: refresh the feed's counter.
@@ -738,6 +744,13 @@ class AppState: ObservableObject, ProcessingPerformer {
     func networkReturned() async {
         guard let cloudSyncService, await cloudSyncService.isAwaitingNetwork() else { return }
         log("[CloudSync] network is back: retrying the pass that stopped offline")
+        // While a note records (often in the background), only what waits to
+        // go up and the newest uploads: the full pass and the list reload are
+        // the CPU bursts iOS kills a background app for.
+        if audioRecorder.isRecording {
+            await syncNow(recentOnly: true)
+            return
+        }
         await syncNow()
         await loadRecordings()
     }

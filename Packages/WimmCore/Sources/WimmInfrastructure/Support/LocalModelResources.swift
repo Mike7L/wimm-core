@@ -1,5 +1,6 @@
 import Foundation
 import Dispatch
+import WimmDomain
 
 /// Idle eviction always takes the same permit as inference/loading. Live sessions reserve
 /// the permit between refreshes, and a completed split is never interrupted or discarded.
@@ -23,6 +24,27 @@ public enum LocalModelResources {
         }
     }
     public static func loadedModels() async -> [String] { await registry.ids }
+
+    /// Critical memory pressure: everything idle goes, except what `pressureProtectedPrefix` keeps.
+    static func releaseUnderPressure() async throws {
+        try await LocalInferenceScheduler.shared.withPermit(priority: .live) {
+            let live = await LocalInferenceScheduler.shared.hasLiveSessions
+            await registry.evict(force: true, protectedPrefix: pressureProtectedPrefix(liveSession: live),
+                                 reason: "memory pressure")
+        }
+    }
+
+    /// What memory pressure may not unload. On the Mac Parakeet always stays: unloading it
+    /// returned about 20 MB (it lives in the helper process) and the next recording's live
+    /// text then waited 0.3–134 s for the reload. On the iPhone it lives inside the app,
+    /// so only a running live session keeps it.
+    static func pressureProtectedPrefix(liveSession: Bool) -> String? {
+        #if os(macOS)
+        return "parakeet:"
+        #else
+        return liveSession ? "parakeet:" : nil
+        #endif
+    }
 }
 
 actor IdleModelRegistry {
@@ -44,16 +66,22 @@ actor IdleModelRegistry {
         schedule()
     }
     /// Called while the global inference permit is held, including awaits in release callbacks.
-    func evict(force: Bool, now: Date = Date(), protectedPrefix: String? = nil) async {
+    /// Returns the ids it unloaded; each one is a line in the event log.
+    @discardableResult
+    func evict(force: Bool, now: Date = Date(), protectedPrefix: String? = nil,
+               reason: String? = nil) async -> [String] {
         let expired = entries.filter {
             if let protectedPrefix, $0.key.hasPrefix(protectedPrefix) { return false }
             return force || now.timeIntervalSince($0.value.used) >= idleSeconds
         }
-        for (id, entry) in expired {
+        let ids = expired.keys.sorted()
+        for id in ids {
             entries.removeValue(forKey: id)
-            await entry.release()
+            log("[Models] unloading \(id) (\(reason ?? (force ? "forced" : "idle")))")
+            await expired[id]?.release()
         }
         schedule()
+        return ids
     }
     private func schedule() {
         timer?.cancel(); timer = nil
@@ -72,7 +100,7 @@ private final class ModelMemoryPressure: @unchecked Sendable {
     private init() {
         source = DispatchSource.makeMemoryPressureSource(eventMask: [.critical], queue: .global(qos: .utility))
         source.setEventHandler {
-            Task { try? await LocalModelResources.releaseUnused(force: true) }
+            Task { try? await LocalModelResources.releaseUnderPressure() }
         }
         source.resume()
     }

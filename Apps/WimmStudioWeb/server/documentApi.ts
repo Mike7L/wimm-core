@@ -1481,13 +1481,13 @@ export function createStudioApi(): StudioApi {
             const body = await readJsonBody(req);
             const wavPath = await synthesizeNeuralSpeechWav({
               text: String(body.text || ''),
-              voice: String(body.voice || 'F4'),
+              voice: String(body.voice || 'ru_f2'),
               speed: Number(body.speed || 1.15),
             });
             if (!wavPath || !fs.existsSync(wavPath)) {
               res.statusCode = 503;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
-              res.end(JSON.stringify({ error: 'Supertonic-3 TTS unavailable' }));
+              res.end(JSON.stringify({ error: 'TeraTTSv2 unavailable' }));
               return;
             }
             const stat = fs.statSync(wavPath);

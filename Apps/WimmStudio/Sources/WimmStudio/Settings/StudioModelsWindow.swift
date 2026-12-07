@@ -152,12 +152,12 @@ struct ModelsWindowView: View {
                     }
                 }
 
-                role("Голос", note: "TeraTTSv2 и Supertonic-3 работают локально на устройстве (пока нейросеть загружается, звучит системный русский голос). Системные голоса macOS отвечают сразу.") {
+                role("Голос", note: "TeraTTSv2 работает локально на устройстве (пока нейросеть загружается, звучит системный русский голос). Системные голоса macOS отвечают сразу.") {
                     TTSVoicePicker("Голос", selection: Binding(get: { vikVoice }, set: {
                         VikVoice.selectedVoice = $0
                         vikVoice = VikVoice.selectedVoice
                         vik.prepareVoice()
-                    }), defaultChoice: .supertonic("F4"))
+                    }), defaultChoice: .tera(.defaultVoice))
                     HStack(spacing: 10) {
                         Text("Скорость")
                         Slider(value: Binding(get: { vikVoiceSpeed }, set: {

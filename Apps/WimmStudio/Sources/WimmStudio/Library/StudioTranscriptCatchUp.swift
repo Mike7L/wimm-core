@@ -14,7 +14,7 @@ final class StudioTranscriptCatchUp {
     /// Called with each note the queue finished, so the library can refresh it.
     var onNoteTranscribed: (@MainActor @Sendable (URL) -> Void)?
 
-    private let queue = RetranscriptionQueue()
+    private let queue: RetranscriptionQueue
     private var draining = false
     private var drainAgain = false
 
@@ -25,6 +25,12 @@ final class StudioTranscriptCatchUp {
     /// A recording this fresh may still be getting its live text.
     nonisolated static let minimumAge: TimeInterval = 3 * 60
 
+    init(queue: RetranscriptionQueue = RetranscriptionQueue()) {
+        self.queue = queue
+    }
+
+    /// Called at every note boundary. Under silence split the next note is starting at
+    /// this very moment, so nothing here touches the queue file on the main actor.
     func transcriptMissing(_ file: URL) {
         enqueue([file], reason: "studio: local file run after recording")
     }
@@ -32,15 +38,14 @@ final class StudioTranscriptCatchUp {
     /// Recent recordings without text that the queue has never seen.
     func sweep(excluding active: URL?) {
         let queue = self.queue
-        Task.detached(priority: .utility) {
-            // No prefetched resource values: only names are needed here, and the
-            // folder lists every note, sidecar and derived file (tens of thousands).
-            let listed = (try? FileManager.default.contentsOfDirectory(
-                at: FileStore.recordingsDirectory(), includingPropertiesForKeys: [], options: [.skipsHiddenFiles])) ?? []
-            let files = Self.needingRun(listed, excluding: active, queue: queue, minimumAge: Self.minimumAge)
-            await MainActor.run { [weak self] in
-                self?.enqueue(files, reason: "studio: recording without a transcript at launch")
-            }
+        Task.detached(priority: .utility) { [weak self] in
+            // Names, not URLs: the folder lists every note, sidecar and derived file
+            // (tens of thousands), and only a few recent recordings can need a run.
+            let directory = FileStore.recordingsDirectory()
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+            let files = Self.needingRun(Self.recentAudio(named: names, in: directory), excluding: active,
+                                        queue: queue, minimumAge: Self.minimumAge)
+            await self?.enqueue(files, reason: "studio: recording without a transcript at launch")
         }
     }
 
@@ -50,11 +55,32 @@ final class StudioTranscriptCatchUp {
     func synced(_ files: [URL]) {
         guard !files.isEmpty else { return }
         let queue = self.queue
-        Task.detached(priority: .utility) {
+        Task.detached(priority: .utility) { [weak self] in
             let files = Self.needingRun(files, queue: queue, minimumAge: 0)
-            await MainActor.run { [weak self] in
-                self?.enqueue(files, reason: "studio: recording synced in without a transcript")
+            await self?.enqueue(files, reason: "studio: recording synced in without a transcript")
+        }
+    }
+
+    /// The audio files of a folder listing that the date in their name does not already
+    /// rule out, as URLs. A coarse first cut by name alone: `needingRun` applies the exact
+    /// rules to what is left. A name the cut cannot read is kept.
+    nonisolated static func recentAudio(named names: [String], in directory: URL, now: Date = Date()) -> [URL] {
+        // One day more than the window, so the exact check alone decides at its edge.
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let oldestDay = formatter.string(from: now.addingTimeInterval(-Double(sweepDays + 1) * 86_400))
+        let audioExtensions = FileStore.supportedAudioExtensions
+        return names.compactMap { name in
+            guard !name.hasPrefix("."),
+                  audioExtensions.contains((name as NSString).pathExtension.lowercased())
+            else { return nil }
+            if name.hasPrefix("Wimm_") {
+                let day = Array(name.utf8.dropFirst("Wimm_".utf8.count).prefix(10))
+                if day.count == 10, day[4] == UInt8(ascii: "-"), day[7] == UInt8(ascii: "-"),
+                   String(decoding: day, as: UTF8.self) < oldestDay { return nil }
             }
+            return directory.appendingPathComponent(name)
         }
     }
 
@@ -88,8 +114,18 @@ final class StudioTranscriptCatchUp {
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
     }
 
+    /// The queue's file transaction (lock, read, rewrite) runs off the main actor; the
+    /// queue's own lock keeps two notes that close together in order.
     private func enqueue(_ files: [URL], reason: String) {
         guard !files.isEmpty else { return }
+        let queue = self.queue
+        Task.detached(priority: .utility) { [weak self] in
+            Self.request(files, reason: reason, in: queue)
+            await self?.drain()
+        }
+    }
+
+    private nonisolated static func request(_ files: [URL], reason: String, in queue: RetranscriptionQueue) {
         let now = Date()
         let requests = files.map { file in
             RetranscriptionQueue.Entry(
@@ -104,17 +140,20 @@ final class StudioTranscriptCatchUp {
         } catch {
             log("[Transcribe] could not queue \(files.count) recording(s): \(error.localizedDescription)")
         }
-        drain()
     }
 
     /// Works the queue off in the background; a call while it runs makes it
     /// look once more when done.
     func drain() {
         guard !draining else { drainAgain = true; return }
-        guard queue.hasQueued else { return }
         draining = true
         let queue = self.queue, notify = onNoteTranscribed
         Task.detached(priority: .utility) { [weak self] in
+            // Reading the queue file is part of the background work too.
+            guard queue.hasQueued else {
+                await self?.drainFinished()
+                return
+            }
             do {
                 let done = try await RetranscriptionWorker.drain(
                     queue: queue, origin: "WimmStudio.TranscriptCatchUp",

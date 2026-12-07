@@ -70,8 +70,6 @@ final class ChatModelMenuTests: XCTestCase {
         VikVoice.speed = 0.1
         XCTAssertEqual(VikVoice.speed, VikVoice.speedRange.lowerBound, accuracy: 0.001)
 
-        XCTAssertEqual(VikVoice.displayName(for: "F4"), "Supertonic F4 · женский")
-        XCTAssertEqual(VikVoice.displayName(for: "M5"), "Supertonic M5 · мужской")
         XCTAssertTrue(VikVoice.displayName(for: VikVoiceKind.teraID).hasPrefix("TeraTTSv2 ru_f2"))
         XCTAssertTrue(VikVoice.displayName(for: "tera:ru_m1").hasPrefix("TeraTTSv2 ru_m1"))
         XCTAssertEqual(VikVoice.displayName(for: VikVoiceKind.systemAutoID), "Системный (лучший)")
@@ -80,12 +78,12 @@ final class ChatModelMenuTests: XCTestCase {
         XCTAssertEqual(VikVoiceKind.parse("tera:ru_f1"), .tera(.ruF1))
         XCTAssertEqual(VikVoiceKind.parse("tera:ru_m1"), .tera(.ruM1))
         XCTAssertEqual(VikVoiceKind.parse("tera:ru_m5"), .tera(.ruM5))
-        XCTAssertEqual(VikVoiceKind.parse("F4"), .supertonic("F4"))
-        XCTAssertEqual(VikVoiceKind.parse("supertonic:M5"), .supertonic("M5"))
+        XCTAssertEqual(VikVoiceKind.parse("F4"), .tera(.ruF2))
+        XCTAssertEqual(VikVoiceKind.parse("supertonic:M5"), .tera(.ruM5))
         XCTAssertEqual(VikVoiceKind.parse(VikVoiceKind.systemAutoID), .system(identifier: nil))
         XCTAssertEqual(VikVoiceKind.parse("system:com.apple.voice.enhanced.ru-RU.Milena"),
                        .system(identifier: "com.apple.voice.enhanced.ru-RU.Milena"))
-        XCTAssertEqual(VikVoiceKind.parse("unknown-voice"), .supertonic("F4"))
+        XCTAssertEqual(VikVoiceKind.parse("unknown-voice"), .tera(.ruF2))
     }
 }
 

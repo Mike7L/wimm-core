@@ -23,7 +23,6 @@ extension VikVoicePlaying {
 /// representation stored in `WimmStudio.vikVoice`.
 enum VikVoiceKind: Equatable {
     case tera(TeraSpeech.Voice)
-    case supertonic(String)
     case system(identifier: String?)
 
     static let teraID = TTSVoiceChoice.tera(.defaultVoice).rawID
@@ -31,10 +30,9 @@ enum VikVoiceKind: Equatable {
     static let systemPrefix = TTSVoiceChoice.systemPrefix
 
     static func parse(_ raw: String) -> VikVoiceKind {
-        switch TTSVoiceChoice.parse(raw, default: .supertonic("F4")) {
+        switch TTSVoiceChoice.parse(raw, default: .tera(.defaultVoice)) {
         case .auto: return .tera(.defaultVoice)
         case .tera(let voice): return .tera(voice)
-        case .supertonic(let name): return .supertonic(name)
         case .system(let id): return .system(identifier: id)
         }
     }
@@ -42,7 +40,6 @@ enum VikVoiceKind: Equatable {
     var choice: TTSVoiceChoice {
         switch self {
         case .tera(let voice): return .tera(voice)
-        case .supertonic(let name): return .supertonic(name)
         case .system(let id): return .system(identifier: id)
         }
     }
@@ -50,8 +47,8 @@ enum VikVoiceKind: Equatable {
     var rawID: String { choice.rawID }
 }
 
-/// Speaks Alyona's replies using TeraSpeech (`ru_f1`/`ru_f2`/`ru_m1`/`ru_m5`),
-/// local Supertonic-3 (`F1`…`M5`), or a built-in macOS voice. A cold neural turn
+/// Speaks Alyona's replies using TeraSpeech (`ru_f1`/`ru_f2`/`ru_m1`/`ru_m5`)
+/// or a built-in macOS voice. A cold neural turn
 /// stays on the installed Russian system voice; subsequent turns use the selected
 /// warmed neural voice.
 @MainActor
@@ -60,12 +57,10 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
     static let speedKey = "WimmStudio.vikVoiceSpeed"
     static let defaultSpeed: Double = 1.16
     static let speedRange: ClosedRange<Double> = 0.8...1.6
-    nonisolated static let supertonicVoices = TTSVoiceChoice.supertonicVoices
-    nonisolated static let voices = supertonicVoices
 
     static var selectedVoice: String {
         get {
-            let raw = UserDefaults.standard.string(forKey: voiceKey) ?? "F4"
+            let raw = UserDefaults.standard.string(forKey: voiceKey) ?? VikVoiceKind.teraID
             return VikVoiceKind.parse(raw).rawID
         }
         set { UserDefaults.standard.set(VikVoiceKind.parse(newValue).rawID, forKey: voiceKey) }
@@ -100,7 +95,6 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
 
     private enum ActiveMode {
         case tera(TeraSpeech.Voice)
-        case supertonic(String)
         case system(String?)
     }
 
@@ -123,16 +117,14 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
 
     func prepare() {
         switch Self.selectedKind {
-        case .tera: neural.prepareTera()
-        case .supertonic: neural.prepare()
+        case .tera: neural.prepare()
         case .system: break
         }
     }
 
     func warmUp() {
         switch Self.selectedKind {
-        case .tera: neural.warmUpTera()
-        case .supertonic: neural.warmUp()
+        case .tera: neural.warmUp()
         case .system: break
         }
     }
@@ -141,15 +133,8 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
         if activeMode == nil {
             switch Self.selectedKind {
             case .tera(let voice):
-                if neural.isTeraReady {
-                    activeMode = .tera(voice)
-                } else {
-                    neural.prepareTera()
-                    activeMode = .system(nil)
-                }
-            case .supertonic(let name):
                 if neural.isReady {
-                    activeMode = .supertonic(name)
+                    activeMode = .tera(voice)
                 } else {
                     neural.prepare()
                     activeMode = .system(nil)
@@ -162,11 +147,7 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
         let spoken = VikAssistant.withoutCitations(text)
         switch activeMode ?? .system(nil) {
         case .tera(let voice):
-            neural.enqueueTera(spoken, voice: voice, index: index, speed: Float(Self.speed))
-            index += 1
-        case .supertonic(let name):
-            neural.enqueue(spoken, speaker: .demon, index: index,
-                           voice: .init(name), speed: Float(Self.speed))
+            neural.enqueue(spoken, speaker: .angel, index: index, voice: voice, speed: Float(Self.speed))
             index += 1
         case .system(let identifier):
             let utterance = AVSpeechUtterance(string: spoken)

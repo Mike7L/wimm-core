@@ -3,7 +3,7 @@ import Foundation
 /// Runs a piece of one-time async work once for all callers. Callers that arrive while it
 /// runs wait for the same run; after a success later calls return at once; after a failure
 /// the next call starts a fresh run. Actor reentrancy made a plain `if !done { await …;
-/// done = true }` run twice when two callers came together (NeuralSpeech, 2026-11-16).
+/// done = true }` run twice when two callers came together (the old Supertonic voice, 2026-11-16).
 actor SingleFlight {
     private var running: Task<Void, Error>?
     private(set) var isDone = false
@@ -43,15 +43,69 @@ public enum WarmupOrder {
         orUntil isSatisfied: @escaping @Sendable () async -> Bool,
         poll: Duration = .seconds(1)
     ) async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await work() }
-            group.addTask {
-                while !Task.isCancelled, !(await isSatisfied()) {
-                    do { try await Task.sleep(for: poll) } catch { return }
-                }
+        // Not a task group: a group waits for every child, and `work` (for example
+        // `await preloadTask.value`) need not react to cancellation, so the condition
+        // could never cut the wait short. The loser is cancelled, never awaited.
+        let race = Race()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                race.install(continuation)
+                race.add(Task {
+                    await work()
+                    race.finish()
+                })
+                race.add(Task {
+                    while !Task.isCancelled, !(await isSatisfied()) {
+                        do { try await Task.sleep(for: poll) } catch { return }
+                    }
+                    race.finish()
+                })
             }
-            await group.next()
-            group.cancelAll()
+        } onCancel: {
+            race.finish()
+        }
+    }
+
+    /// Resumes the waiter once, on the first `finish`, and cancels both racers.
+    private final class Race: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var tasks: [Task<Void, Never>] = []
+        private var done = false
+
+        func install(_ continuation: CheckedContinuation<Void, Never>) {
+            lock.lock()
+            if done {
+                lock.unlock()
+                continuation.resume()
+                return
+            }
+            self.continuation = continuation
+            lock.unlock()
+        }
+
+        func add(_ task: Task<Void, Never>) {
+            lock.lock()
+            if done {
+                lock.unlock()
+                task.cancel()
+                return
+            }
+            tasks.append(task)
+            lock.unlock()
+        }
+
+        func finish() {
+            lock.lock()
+            guard !done else { lock.unlock(); return }
+            done = true
+            let continuation = self.continuation
+            self.continuation = nil
+            let tasks = self.tasks
+            self.tasks = []
+            lock.unlock()
+            tasks.forEach { $0.cancel() }
+            continuation?.resume()
         }
     }
 }

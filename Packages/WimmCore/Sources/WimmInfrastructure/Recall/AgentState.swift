@@ -85,6 +85,18 @@ public struct AgentMarkStore: Sendable {
 
     private var url: URL { directory.appendingPathComponent("marks.json") }
 
+    /// The marks file as it is on disk now: nil while there is none. Every write is an
+    /// atomic rename, so an equal stamp means the same marks and the same boundary, and a
+    /// reader that kept an answer computed from them may keep it without reading anything.
+    public struct FileStamp: Sendable, Equatable {
+        let inode: UInt64
+        let size: Int64
+        let seconds: Int
+        let nanoseconds: Int
+    }
+
+    public func fileStamp() -> FileStamp? { Self.stamp(url.path) }
+
     public func marks() -> [String: Mark] { read().marks }
 
     public func mark(forFile fileName: String) -> Mark? { read().marks[fileName] }
@@ -142,24 +154,24 @@ public struct AgentMarkStore: Sendable {
     /// Decoded document, reused while the file is unchanged. `mark(forFile:)`
     /// sits in per-note loops and decoding all marks (MBs of JSON) each time
     /// cost ~20 ms a call. Writes are atomic renames, so another process's
-    /// write changes the inode/size/mtime stamp and invalidates this.
+    /// write changes the inode/size/mtime stamp and invalidates this: the file
+    /// is decoded again only when its stamp moved, never on a timer.
     private final class DocumentCache: @unchecked Sendable {
         private let lock = NSLock()
-        private var entries: [String: (stamp: Stamp, document: Document)] = [:]
-        struct Stamp: Equatable { let inode: UInt64; let size: Int64; let seconds: Int; let nanoseconds: Int }
-        func get(_ path: String, _ stamp: Stamp) -> Document? {
+        private var entries: [String: (stamp: FileStamp, document: Document)] = [:]
+        func get(_ path: String, _ stamp: FileStamp) -> Document? {
             lock.lock(); defer { lock.unlock() }
             guard let entry = entries[path], entry.stamp == stamp else { return nil }
             return entry.document
         }
-        func set(_ path: String, _ stamp: Stamp, _ document: Document) {
+        func set(_ path: String, _ stamp: FileStamp, _ document: Document) {
             lock.lock(); defer { lock.unlock() }
             entries[path] = (stamp, document)
         }
     }
     private static let cache = DocumentCache()
 
-    private static func stamp(_ path: String) -> DocumentCache.Stamp? {
+    private static func stamp(_ path: String) -> FileStamp? {
         var info = stat()
         guard stat(path, &info) == 0 else { return nil }
         return .init(inode: UInt64(info.st_ino), size: Int64(info.st_size),
@@ -284,14 +296,17 @@ public struct NoteFingerprint: Sendable, Equatable, Codable {
         make(RecallSidecar(sidecar), typed: nil)
     }
 
-    /// The pass queue only compares text and analysis. Check the qualifying
-    /// change and compute those hashes from the same parsed sidecar.
-    public static func changedForPass(_ mediaURL: URL, since: Date, mark: AgentMarkStore.Mark) -> Bool {
-        let meta = RecallSidecar.load(forRecordingURL: mediaURL)?.sidecar ?? RecallSidecar([:])
-        let kinds = NoteChangeKind.kinds(meta, since: since,
-                                         typedFileChanged: NoteChangeKind.typedFileChanged(mediaURL, since: since))
-        guard kinds.contains(.transcript) || kinds.contains(.edited) else { return false }
-        let now = make(meta, typed: typedText(at: mediaURL), includeWording: settled(mark))
+    /// Raise it with any change that gives an unchanged note different pass facts
+    /// (`NotePassFacts`, `needsPass`): the pass planner saves its per-note answers under
+    /// this. The library builder's version is part of it because that one is already
+    /// raised for `NoteFingerprint` and `NoteContent`, which those answers are made of.
+    public static let passFactsVersion = "1.\(LibraryRecallSource.cacheBuilderVersion)"
+
+    /// `needsPass` for the note on disk, from a sidecar the caller already parsed
+    /// (`[:]` when there is none). The pass queue only compares text and analysis,
+    /// so the wording is hashed only for a mark that can use it.
+    public static func needsPass(_ mediaURL: URL, sidecar: [String: Any], mark: AgentMarkStore.Mark) -> Bool {
+        let now = make(RecallSidecar(sidecar), typed: typedText(at: mediaURL), includeWording: settled(mark))
         return needsPass(mark: mark, now: now)
     }
 
@@ -382,13 +397,54 @@ public enum NoteChangeKind: String, Sendable, CaseIterable {
             return date >= since
         }
         var out: [NoteChangeKind] = []
-        if atOrAfter(meta.transcribedAt) || meta.previousRuns.contains(where: { atOrAfter($0.replacedAt) }) || meta.imageEvidenceDates.contains(where:atOrAfter) {
-            out.append(.transcript)
-        }
+        if transcriptStamps(meta).contains(where: atOrAfter) { out.append(.transcript) }
         if atOrAfter(meta.processedAt) { out.append(.analysis) }
         if atOrAfter(meta.refinedEditedAt) || typedFileChanged { out.append(.edited) }
         if atOrAfter(meta.syncUpdatedAt) { out.append(.sync) }
         return out.isEmpty ? [.metadata] : out
+    }
+
+    /// The stamps `kinds` reads `.transcript` from.
+    private static func transcriptStamps(_ meta: RecallSidecar) -> [String?] {
+        var stamps: [String?] = [meta.transcribedAt]
+        stamps += meta.previousRuns.map(\.replacedAt)
+        stamps += meta.imageEvidenceDates.map { Optional($0) }
+        return stamps
+    }
+
+    /// The newest transcript or human-edit stamp in the sidecar: `kinds` reports
+    /// `.transcript` or `.edited` from the sidecar exactly when this is at or after `since`.
+    fileprivate static func newestContentStamp(_ meta: RecallSidecar) -> Date? {
+        (transcriptStamps(meta) + [meta.refinedEditedAt]).compactMap { $0.flatMap(ISO8601.parseEither) }.max()
+    }
+}
+
+/// What the pass planner needs from one parsed sidecar besides the fingerprint. Two small
+/// values a note, so a scan can keep them and leave an unchanged sidecar unread
+/// (`SecretaryPassPlanner.scan`); the boundary they are compared with may move freely.
+public struct NotePassFacts: Sendable, Equatable {
+    /// The newest transcript-run or human-edit stamp the sidecar holds.
+    public var contentStamp: Date?
+    /// A canceled recording: the library builds no note for it.
+    public var isCanceled: Bool
+
+    public init(contentStamp: Date?, isCanceled: Bool) {
+        self.contentStamp = contentStamp
+        self.isCanceled = isCanceled
+    }
+
+    /// `sidecar` is the note's parsed `.meta.json`, `[:]` when it has none.
+    public init(sidecar: [String: Any]) {
+        let meta = RecallSidecar(sidecar)
+        contentStamp = NoteChangeKind.newestContentStamp(meta)
+        isCanceled = meta.isCanceled
+    }
+
+    /// Whether `NoteChangeKind.kinds` since `since` holds `.transcript` or `.edited`,
+    /// the two changes that bring a marked note back into a pass.
+    public func hasContentChange(_ mediaURL: URL, since: Date) -> Bool {
+        if let contentStamp, contentStamp >= since { return true }
+        return NoteChangeKind.typedFileChanged(mediaURL, since: since)
     }
 }
 

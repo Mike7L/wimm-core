@@ -1,20 +1,23 @@
 import Foundation
 
-/// Short-lived, batch-owned directory listings. A directory's mtime/identity is
-/// checked on every use (including after collection); additions/removals refresh
-/// the grouping. File contents and sidecar attachment lists are never cached.
+/// Batch-owned view of a recordings directory. Its entries are checked for
+/// change (mtime/identity) around every use, so a bundle is never collected
+/// from a directory that changed meanwhile. The names are listed only for a
+/// caller that asks for them (the backfill's candidates): collecting one bundle
+/// needs none, and listing the whole folder for each one cost ~29 000 names
+/// per saved note. File contents and sidecars are never cached.
 public final class RecordingBundleDirectorySnapshot: @unchecked Sendable {
     private struct Version: Equatable {
         let modified: Date
         let inode: UInt64
     }
-    private struct Entry {
+    private struct Listing {
         let version: Version
-        let index: RecordingsDirectoryIndex
+        let names: [String]
     }
 
     private let lock = NSLock()
-    private var entries: [String: Entry] = [:]
+    private var listings: [String: Listing] = [:]
     private var enumerationCount = 0
 
     public init() {}
@@ -26,11 +29,21 @@ public final class RecordingBundleDirectorySnapshot: @unchecked Sendable {
         return enumerationCount
     }
 
+    /// The directory's files, listed once per directory version.
     func fileURLs(in directory: URL) throws -> [URL] {
-        try withCurrentIndex(in: directory) { $0.fileURLs(in: directory) ?? [] }
+        try stable(in: directory, listing: true) { names in
+            // The hint spares a `stat` per name that only asks "is it a folder".
+            names.map { directory.appendingPathComponent($0, isDirectory: false) }
+        }
     }
 
-    func withCurrentIndex<T>(in directory: URL, _ body: (RecordingsDirectoryIndex) throws -> T) throws -> T {
+    /// Runs `body` and returns its result only if no entry of `directory` was
+    /// added, removed or renamed while it ran.
+    func withUnchangedDirectory<T>(_ directory: URL, _ body: () throws -> T) throws -> T {
+        try stable(in: directory, listing: false) { _ in try body() }
+    }
+
+    private func stable<T>(in directory: URL, listing: Bool, _ body: ([String]) throws -> T) throws -> T {
         lock.lock()
         defer { lock.unlock() }
         let key = directory.standardizedFileURL.path
@@ -38,18 +51,19 @@ public final class RecordingBundleDirectorySnapshot: @unchecked Sendable {
         // Bound retries under constant churn; the normal sync retry will try again.
         for _ in 0..<3 {
             let before = try version(of: directory)
-            let index: RecordingsDirectoryIndex
-            if let entry = entries[key], entry.version == before {
-                index = entry.index
-            } else {
-                enumerationCount += 1
-                let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-                index = RecordingsDirectoryIndex(directoryFilenames: [directory: names])
-                guard try version(of: directory) == before else { continue }
-                entries[key] = Entry(version: before, index: index)
+            var names: [String] = []
+            if listing {
+                if let cached = listings[key], cached.version == before {
+                    names = cached.names
+                } else {
+                    enumerationCount += 1
+                    names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+                    guard try version(of: directory) == before else { continue }
+                    listings[key] = Listing(version: before, names: names)
+                }
             }
             do {
-                let result = try body(index)
+                let result = try body(names)
                 guard try version(of: directory) == before else { continue }
                 return result
             } catch {
@@ -58,7 +72,7 @@ public final class RecordingBundleDirectorySnapshot: @unchecked Sendable {
                 throw error
             }
         }
-        entries.removeValue(forKey: key)
+        listings.removeValue(forKey: key)
         throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "Recording directory changed during bundle collection; retry required"])
     }
 

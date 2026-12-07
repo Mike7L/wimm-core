@@ -34,7 +34,7 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   and global hotkeys with the old Wimm app: **never run both on one Mac.**
 - Studio light mode (`StudioLaunchMode`, defaults `WimmStudio.launchMode`): the
   HUD, capture, hotkeys, quick notes, catch-ups and sync, with no SwiftUI scene,
-  document window, Алёна, voices or secretary warm-up. Light and full are one
+  document window, Алёна or voices. Light and full are one
   bundle and never run together: switching is a relaunch (`switchMode`), refused
   while a note is recorded. The mode travels in defaults, never in arguments
   (`make_studio.sh` finds the running app by its bare executable path). Code a
@@ -44,6 +44,15 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   quiet audio stays in the file. A silent-only note is never sent. Logic:
   `SilenceSplitter` (`WimmInfrastructure/Audio/`) and `SilenceGate`
   (`WimmDocumentUI`). Threshold is fixed ≈ −54 dBFS buffer RMS. No settings UI.
+- Studio capture start outranks memory: nothing new runs on the main actor or
+  takes the sidecar lock at a key press. A commanded note's audio begins at
+  engine start (the gate's pre-roll is flushed into the file when it is
+  attached; that sound never counts as speech for the split). The identity
+  sidecar is written beside the microphone start and awaited before the audio
+  file is created. Every start logs `[Capture] start timing mic_request_ms=…
+  engine_ms=… file_ms=… sidecar_ms=… preroll_ms=… transport=…` and the first
+  text `[Capture] first live text ms=… ready_ms=… origin=…`: check these after
+  any change near capture.
 - Studio "Ангел и Демон" (⌘⇧D) runs its own streamed Gemini conversation via
   `GeminiChatStream` (through `LLMTransport`, refuses in private mode); the
   agent-driven "Друг" path is `friend.md` + the `wimm-conversation` skill's
@@ -238,6 +247,15 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   (`CloudRecordingSyncService.markTrashed`/`markDeleted`, queued as ledger
   `pendingDelete`, retried offline); a restore re-uploads (`markRestored`).
   The ledger path never points into Trash.
+- The sync catch-up (`enqueueUntracked`, every full scan) queues each note the
+  ledger does not hold. "Has an id" never means "synced": `recordingId` is
+  written when a note is made. It leaves split-off notes (`splitFrom`,
+  `sameBaseSplit`) local (user's decision 2026-12-04): each device made its
+  own under the same ids; do not queue them in bulk without a new decision.
+  The ids come from a rebuildable stamp cache, `sync/sync_id_cache.tsv`
+  (trusted only while the sidecar's inode, size and mtime are unchanged).
+  The 120 s local-edit scan is never gated on the folder's mtime: some writers
+  change files in place.
 - Body version history lives in `NoteHistory/` (local, not synced), not in the
   sidecar.
 - Repairs/audits (`audit-transcripts`, OCR, backfills) are read-only or
@@ -271,7 +289,9 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
 - `parakeet:ultra` is on-device. **`ModelRouter` must keep `parakeet:` under
   the Gemini fallback** and model checks go by prefix
   (`TranscriptKind.ofModel`), or a note silently goes to the cloud. Parakeet
-  reads the ORIGINAL, never `_micro`. Don't swap in FluidAudio's
+  reads the ORIGINAL, never `_micro`. On the Mac critical memory pressure never
+  unloads `parakeet:` (`LocalModelResources.releaseUnderPressure`): a reload
+  delays live text by up to minutes. Don't swap in FluidAudio's
   `SlidingWindowAsrManager` for live text. Speaker split runs detached after
   the job and writes only if the transcript is unchanged; catch-up is
   `SpeakerTurnsBackfill` (an interrupted split counts too, at most
@@ -369,7 +389,14 @@ bookkeeping.
   `LibraryRecallSource.cacheBuilderVersion`, not by the executable: raise it
   with any change that builds an unchanged note file into different content
   (`NoteBuilder`, `NoteContent`, `RecallNote`, folding, `NoteFingerprint`),
-  or installed builds keep serving the old form.
+  or installed builds keep serving the old form. It also versions the
+  backlog-scan memo (`AgentState/SecretaryPassScan/`, `SecretaryPassMemo`);
+  a change to `NotePassFacts`/`needsPass` raises
+  `NoteFingerprint.passFactsVersion`. Studio's library projection
+  (`Cache/StudioLibrary/projection.bin`) has its own
+  `StudioLibraryCache.projectionVersion`: raise it with any change that
+  projects an unchanged note into a different `StudioLibraryNote` (title,
+  label, timeline kind/minutes, date, id).
 - **No new paid experiments without explicit user approval.** Packet passes
   stay on Haiku for cost; format 2 is the sole supported format (format 1 and
   diff apply mode are removed).

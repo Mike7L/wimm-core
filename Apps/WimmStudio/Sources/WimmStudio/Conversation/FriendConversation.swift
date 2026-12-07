@@ -50,7 +50,7 @@ final class FriendConversation: NSObject {
     }
 
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
-    /// Supertonic-3 voices for the dialogue; the system voice reads until they are loaded.
+    /// TeraTTSv2 voices for the dialogue; the system voice reads until they are loaded.
     @ObservationIgnored private let neuralVoices = ShoulderVoicePlayer()
     @ObservationIgnored private var poll: Task<Void, Never>?
     @ObservationIgnored private var lastModified: Date?
@@ -316,13 +316,8 @@ final class FriendConversation: NSObject {
     private func prepareSelectedVoices() {
         for speaker in [ShoulderSpeaker.angel, .demon] {
             switch speaker.voiceChoice {
-            case .tera:
-                neuralVoices.prepareTera()
-            case .supertonic:
+            case .tera, .auto:
                 neuralVoices.prepare()
-            case .auto:
-                if TeraSpeech.canPrepare { neuralVoices.prepareTera() }
-                if NeuralSpeech.isSupportedOnCurrentOS { neuralVoices.prepare() }
             case .system:
                 break
             }
@@ -335,28 +330,12 @@ final class FriendConversation: NSObject {
         // A turn the system voice already started reading stays with it.
         if utteranceLines.isEmpty {
             switch choice {
-            case .tera(let voice):
-                if neuralVoices.isTeraReady {
-                    neuralVoices.enqueueTera(spoken, voice: voice, index: index, speed: line.speaker.neuralSpeed)
-                    return
-                }
-                neuralVoices.prepareTera()
-            case .supertonic(let name):
-                if neuralVoices.isReady {
-                    neuralVoices.enqueue(spoken, speaker: line.speaker, index: index, voice: .init(name))
-                    return
-                }
-                neuralVoices.prepare()
-            case .auto:
-                if neuralVoices.isTeraReady {
-                    let v: TeraSpeech.Voice = line.speaker == .angel ? .ruF2 : .ruM1
-                    neuralVoices.enqueueTera(spoken, voice: v, index: index, speed: line.speaker.neuralSpeed)
-                    return
-                }
+            case .tera, .auto:
                 if neuralVoices.isReady {
                     neuralVoices.enqueue(spoken, speaker: line.speaker, index: index)
                     return
                 }
+                neuralVoices.prepare()
             case .system:
                 break
             }

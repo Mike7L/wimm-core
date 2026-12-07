@@ -24,6 +24,9 @@ final class StudioWebLauncher {
 
     private var process: Process?
     private var task: Task<Void, Never>?
+    /// The service runs or was just started: what the panel will need from Studio (its
+    /// voice model) can start loading while the server comes up and the browser opens.
+    var onPanelStarting: (() -> Void)?
 
     var directory: URL {
         if let path = UserDefaults.standard.string(forKey: Self.directoryDefaultsKey), !path.isEmpty {
@@ -43,8 +46,10 @@ final class StudioWebLauncher {
         task = Task { [weak self] in
             guard let self else { return }
             defer { self.task = nil }
-            if await !Self.isUp() {
-                guard self.startService() else { return }
+            let running = await Self.isUp()
+            guard running || self.startService() else { return }
+            self.onPanelStarting?()
+            if !running {
                 guard await self.waitUntilUp() else {
                     var message = "Веб-сервис не ответил на порту \(Self.port)."
                     if let tail = self.logTail() {

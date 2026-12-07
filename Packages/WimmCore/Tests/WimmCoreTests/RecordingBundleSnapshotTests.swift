@@ -101,7 +101,8 @@ final class RecordingBundleSnapshotTests: XCTestCase {
             XCTAssertFalse(bundle.manifest.files.contains { $0.role == .attachment || $0.fileName.contains("_Attach_") },
                            primary.lastPathComponent)
         }
-        XCTAssertEqual(snapshot.directoryEnumerationCount, 1)
+        // Collecting a bundle asks for its files by name: the folder is never listed.
+        XCTAssertEqual(snapshot.directoryEnumerationCount, 0)
         XCTAssertThrowsError(try builder.build(for: recordings.appendingPathComponent("orphan_micro.m4a"), assignSyncID: true))
     }
 
@@ -114,7 +115,6 @@ final class RecordingBundleSnapshotTests: XCTestCase {
         let sidecarData = try Data(contentsOf: sidecar)
         _ = try builder.build(for: primary, assignSyncID: true, directorySnapshot: snapshot)
         XCTAssertEqual(try Data(contentsOf: sidecar), sidecarData) // no sync timestamp rewrite
-        XCTAssertEqual(snapshot.directoryEnumerationCount, 1)
         let newMain = try touch("live.heic")
         let newScreen = try touch("live_screen1.heic")
         let added = try builder.build(for: primary, assignSyncID: true, directorySnapshot: snapshot)
@@ -133,23 +133,47 @@ final class RecordingBundleSnapshotTests: XCTestCase {
         try FileStore.mutateSidecar(at: sidecar) { $0["attachments"] = [["url": external.absoluteString]]; return true }
         let edited = try builder.build(for: primary, assignSyncID: false, directorySnapshot: snapshot)
         XCTAssertFalse(edited.files.contains { $0.url == external })
-        XCTAssertEqual(snapshot.directoryEnumerationCount, 4)
+        XCTAssertEqual(snapshot.directoryEnumerationCount, 0)
     }
 
     func testMutationDuringCollectionRetriesAndContinuousChurnFails() throws {
         let snapshot = RecordingBundleDirectorySnapshot()
         var attempts = 0
-        let names: Set<String> = try snapshot.withCurrentIndex(in: recordings) { index in
+        let names: Set<String> = try snapshot.withUnchangedDirectory(recordings) {
             attempts += 1
             if attempts == 1 { try touch("arrived_file.txt") }
-            return Set((index.fileURLs(in: recordings) ?? []).map(\.lastPathComponent))
+            return Set(try FileManager.default.contentsOfDirectory(atPath: recordings.path))
         }
         XCTAssertEqual(attempts, 2)
         XCTAssertTrue(names.contains("arrived_file.txt"))
-        XCTAssertEqual(snapshot.directoryEnumerationCount, 2)
-        XCTAssertThrowsError(try snapshot.withCurrentIndex(in: recordings) { _ in
+        XCTAssertThrowsError(try snapshot.withUnchangedDirectory(recordings) {
             try touch("churn-\(UUID().uuidString).txt")
         })
+        XCTAssertEqual(snapshot.directoryEnumerationCount, 0)
+    }
+
+    /// The names are listed for the one caller that needs them all, once per
+    /// version of the directory.
+    func testFileURLsAreListedOncePerDirectoryVersion() throws {
+        try touch("first.txt")
+        let snapshot = RecordingBundleDirectorySnapshot()
+        XCTAssertTrue(try snapshot.fileURLs(in: recordings).contains { $0.lastPathComponent == "first.txt" })
+        _ = try snapshot.fileURLs(in: recordings)
+        XCTAssertEqual(snapshot.directoryEnumerationCount, 1)
+        try touch("second.txt")
+        let names = Set(try snapshot.fileURLs(in: recordings).map(\.lastPathComponent))
+        XCTAssertTrue(names.isSuperset(of: ["first.txt", "second.txt"]))
+        XCTAssertEqual(snapshot.directoryEnumerationCount, 2)
+    }
+
+    /// A listed file is named as a file, so nothing has to ask the disk
+    /// whether it is a folder.
+    func testListedURLsAreFileURLsWithoutATrailingSlash() throws {
+        try touch("plain.txt")
+        let listed = try RecordingBundleDirectorySnapshot().fileURLs(in: recordings)
+        let plain = try XCTUnwrap(listed.first { $0.lastPathComponent == "plain.txt" })
+        XCTAssertFalse(plain.hasDirectoryPath)
+        XCTAssertEqual(plain.path, recordings.appendingPathComponent("plain.txt").path)
     }
 
     func testBackfillKeepsPrimaryAnchorsAndQueuesPreparedBatch() async throws {
@@ -158,7 +182,7 @@ final class RecordingBundleSnapshotTests: XCTestCase {
         let service = RecordingSyncBackfillService(builder: builder, stateStore: state)
         let snapshot = RecordingBundleDirectorySnapshot()
         let result = await service.run(options: RecordingSyncBackfillOptions(dryRun: false), directorySnapshot: snapshot)
-        XCTAssertEqual(snapshot.directoryEnumerationCount, 2) // candidates, then the prepared batch
+        XCTAssertEqual(snapshot.directoryEnumerationCount, 1) // the candidates; a build lists nothing
         XCTAssertEqual(result.scanned, 3)
         XCTAssertEqual(result.enqueued, 3)
         XCTAssertEqual(result.failed, 0)
@@ -212,8 +236,8 @@ final class RecordingBundleSnapshotTests: XCTestCase {
             }
             newTimes.append(Date().timeIntervalSince(start))
             XCTAssertEqual(oldCount, 400)
-            XCTAssertEqual(snapshot.directoryEnumerationCount, 1)
+            XCTAssertEqual(snapshot.directoryEnumerationCount, 0)
         }
-        print("SYNC_BUNDLE_BENCHMARK files=15399 batch=200 legacy_discovery_seconds=\(oldTimes) indexed_build_seconds=\(newTimes) listings=400->1")
+        print("SYNC_BUNDLE_BENCHMARK files=15399 batch=200 legacy_discovery_seconds=\(oldTimes) indexed_build_seconds=\(newTimes) listings=400->0")
     }
 }

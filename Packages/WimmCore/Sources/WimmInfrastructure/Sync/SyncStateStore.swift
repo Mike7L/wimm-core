@@ -77,9 +77,22 @@ public actor SyncStateStore {
     private var journalRecords = 0
     private var persistenceError: Error?
     private var statistics = PersistenceStatistics()
+    /// The ledger is still unread (`loadsLazily`); whatever touches it first reads it.
+    private var awaitsLoad: Bool
+    /// Moves with every added, changed or removed entry (never for
+    /// `lastSyncAt`), so a reader that kept the number knows whether to look again.
+    private var revision: UInt64 = 0
+    /// A `lastSyncAt` newer than the one on disk (`noteLastSyncAt`).
+    private var unsavedLastSyncAt: Date?
+    private var lastSyncAtSavedAt: Date?
+    private let boundarySaveInterval: TimeInterval
 
     static let checkpointRecordLimit = 256
     static let checkpointByteLimit = 1_048_576
+    /// How long `lastSyncAt` may live in memory only. Well under the quick
+    /// pull's ten-minute lookback, and an older value on disk can only widen
+    /// the next window.
+    public static let lastSyncAtSaveInterval: TimeInterval = 5 * 60
 
     struct PersistenceStatistics: Sendable {
         var journalWrites = 0
@@ -101,20 +114,58 @@ public actor SyncStateStore {
         case cannotCreateJournal
     }
 
-    public init(stateURL: URL = FileStore.baseDirectory().appendingPathComponent("sync/state.json")) {
+    /// `loadsLazily`: the ledger is read by the first call instead of here.
+    /// The app builds its one store on the main thread at launch, and reading
+    /// there meant decoding ~4 MB (10 700 entries) before the first run-loop
+    /// turn was over; every call into the store already runs off that thread.
+    public init(
+        stateURL: URL = FileStore.baseDirectory().appendingPathComponent("sync/state.json"),
+        loadsLazily: Bool = false,
+        lastSyncAtSaveInterval: TimeInterval = SyncStateStore.lastSyncAtSaveInterval
+    ) {
+        let journalURL = Self.journalURL(for: stateURL)
+        let loaded = loadsLazily ? Loaded() : Self.load(stateURL: stateURL, journalURL: journalURL)
         self.stateURL = stateURL
-        self.journalURL = Self.journalURL(for: stateURL)
-        self.state = RecordingSyncState()
+        self.journalURL = journalURL
+        self.boundarySaveInterval = lastSyncAtSaveInterval
+        self.awaitsLoad = loadsLazily
+        self.state = loaded.state
+        self.journalBytes = loaded.journalBytes
+        self.journalRecords = loaded.journalRecords
+        self.persistenceError = loaded.error
+    }
+
+    private struct Loaded {
+        var state = RecordingSyncState()
+        var journalBytes = 0
+        var journalRecords = 0
+        var error: Error?
+    }
+
+    private static func load(stateURL: URL, journalURL: URL) -> Loaded {
+        var loaded = Loaded()
         do {
-            self.state = try Self.loadSnapshot(from: stateURL)
-            let recovered = try Self.replay(journalURL, into: &state)
-            self.journalBytes = recovered.bytes
-            self.journalRecords = recovered.records
+            loaded.state = try loadSnapshot(from: stateURL)
+            let recovered = try replay(journalURL, into: &loaded.state)
+            loaded.journalBytes = recovered.bytes
+            loaded.journalRecords = recovered.records
         } catch {
             // Never turn a damaged ledger into an empty, writable one.
-            self.persistenceError = error
+            loaded.error = error
             log("[CloudSync] ledger recovery failed: \(error)")
         }
+        return loaded
+    }
+
+    private func ensureLoaded() {
+        guard awaitsLoad else { return }
+        awaitsLoad = false
+        let loaded = Self.load(stateURL: stateURL, journalURL: journalURL)
+        state = loaded.state
+        journalBytes = loaded.journalBytes
+        journalRecords = loaded.journalRecords
+        persistenceError = loaded.error
+        revision &+= 1
     }
 
     static func journalURL(for stateURL: URL) -> URL {
@@ -122,21 +173,31 @@ public actor SyncStateStore {
     }
 
     public func validatePersistence() throws {
+        ensureLoaded()
         if let persistenceError { throw persistenceError }
     }
 
     public func snapshot() -> RecordingSyncState {
-        state
+        ensureLoaded()
+        return state
+    }
+
+    /// See `revision`.
+    public func entriesRevision() -> UInt64 {
+        ensureLoaded()
+        return revision
     }
 
     public func entries(with statuses: Set<RecordingSyncStatus>) -> [RecordingSyncEntry] {
-        state.entries.values
+        ensureLoaded()
+        return state.entries.values
             .filter { statuses.contains($0.status) }
             .sorted { $0.updatedAt < $1.updatedAt }
     }
 
     public func entry(for syncId: SyncRecordingID) -> RecordingSyncEntry? {
-        state.entries[syncId.rawValue]
+        ensureLoaded()
+        return state.entries[syncId.rawValue]
     }
 
     public func enqueueUpload(syncId: SyncRecordingID, localURL: URL, updatedAt: Date = Date()) throws {
@@ -148,6 +209,7 @@ public actor SyncStateStore {
         _ uploads: [(syncId: SyncRecordingID, localURL: URL, updatedAt: Date)],
         localVersions: [SyncRecordingID: Date] = [:]
     ) throws {
+        ensureLoaded()
         var changed: [String: RecordingSyncEntry] = [:]
         for (syncId, version) in localVersions {
             guard var entry = state.entries[syncId.rawValue] else { continue }
@@ -172,6 +234,7 @@ public actor SyncStateStore {
     }
 
     public func markUploaded(_ syncId: SyncRecordingID, changeTag: String? = nil, updatedAt: Date = Date(), localModifiedAt: Date? = nil) throws {
+        ensureLoaded()
         var entry = state.entries[syncId.rawValue] ?? RecordingSyncEntry(
             syncId: syncId,
             localRelativePath: "",
@@ -206,6 +269,7 @@ public actor SyncStateStore {
     }
 
     public func markFailed(_ syncId: SyncRecordingID, error: Error, updatedAt: Date = Date()) throws {
+        ensureLoaded()
         var entry = state.entries[syncId.rawValue] ?? RecordingSyncEntry(
             syncId: syncId,
             localRelativePath: "",
@@ -226,6 +290,7 @@ public actor SyncStateStore {
         updatedAt: Date = Date()
     ) throws {
         guard !deletions.isEmpty else { try validatePersistence(); return }
+        ensureLoaded()
         var changed: [String: RecordingSyncEntry] = [:]
         for deletion in deletions {
             var entry = state.entries[deletion.syncId.rawValue] ?? RecordingSyncEntry(
@@ -247,6 +312,7 @@ public actor SyncStateStore {
     /// A tombstone that did not reach the cloud stays queued; only the error
     /// and the attempt count change.
     public func markDeleteFailed(_ syncId: SyncRecordingID, error: Error) throws {
+        ensureLoaded()
         guard var entry = state.entries[syncId.rawValue], entry.status == .pendingDelete else { return }
         entry.lastError = String(describing: error)
         entry.retryCount += 1
@@ -272,10 +338,27 @@ public actor SyncStateStore {
             persistenceError = error
             throw error
         }
+        revision &+= 1
         return removed
     }
 
     public func updateLastSyncAt(_ date: Date) throws {
+        try commit(entries: [], lastSyncAt: date)
+    }
+
+    /// `updateLastSyncAt` for the end of a pass. The boundary only says where
+    /// the next incremental pull starts, so it need not survive a crash: it
+    /// stays in memory and is written with the next entry change, or by itself
+    /// once `lastSyncAtSaveInterval` has passed since it was last written. A
+    /// quiet 15 s poll used to append and fsync a record every time and
+    /// rewrite the whole ledger every 256 of them, about hourly.
+    public func noteLastSyncAt(_ date: Date) throws {
+        try validatePersistence()
+        if let lastSyncAtSavedAt, Date().timeIntervalSince(lastSyncAtSavedAt) < boundarySaveInterval {
+            state.lastSyncAt = date
+            unsavedLastSyncAt = date
+            return
+        }
         try commit(entries: [], lastSyncAt: date)
     }
 
@@ -286,6 +369,8 @@ public actor SyncStateStore {
         if journalRecords >= Self.checkpointRecordLimit || journalBytes >= Self.checkpointByteLimit {
             try checkpoint()
         }
+        // A boundary kept in memory rides along with the next record.
+        let lastSyncAt = lastSyncAt ?? unsavedLastSyncAt
         let change = Change(sequence: (state.journalSequence ?? 0) + 1, entries: entries, lastSyncAt: lastSyncAt)
         var data = try JSONEncoder.wimmSyncJournalEncoder.encode(change)
         data.append(0x0A)
@@ -310,7 +395,12 @@ public actor SyncStateStore {
             throw error
         }
         for entry in entries { state.entries[entry.syncId.rawValue] = entry }
-        if let lastSyncAt { state.lastSyncAt = lastSyncAt }
+        if !entries.isEmpty { revision &+= 1 }
+        if let lastSyncAt {
+            state.lastSyncAt = lastSyncAt
+            unsavedLastSyncAt = nil
+            lastSyncAtSavedAt = Date()
+        }
         state.journalSequence = change.sequence
         journalBytes += data.count
         journalRecords += 1
@@ -337,6 +427,11 @@ public actor SyncStateStore {
         try snapshot.synchronize()
         statistics.snapshotWrites += 1
         statistics.snapshotBytes += data.count
+        // The snapshot holds the in-memory boundary too.
+        if unsavedLastSyncAt != nil {
+            unsavedLastSyncAt = nil
+            lastSyncAtSavedAt = Date()
+        }
         if FileManager.default.fileExists(atPath: journalURL.path) {
             let journal = try FileHandle(forWritingTo: journalURL)
             defer { try? journal.close() }
