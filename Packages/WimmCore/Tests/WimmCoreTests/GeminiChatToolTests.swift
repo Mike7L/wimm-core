@@ -64,6 +64,33 @@ final class GeminiChatToolTests: XCTestCase {
         XCTAssertEqual(executed.withLock { $0 }, 1)
     }
 
+    func testTextBeforeAToolCallAndAfterItIsJoinedWithASpace() async throws {
+        let requests = OSAllocatedUnfairLock(initialState: 0)
+        ChatFixtureProtocol.handler = { _ in
+            let step = requests.withLock { $0 += 1; return $0 }
+            if step == 1 {
+                return try Self.sse(parts: [["text": "Открываю черновик."],
+                                            ["functionCall": ["name": "previous_note", "args": [:], "id": "call-1"]]])
+            }
+            return try Self.sse(parts: [["text": "Черновик открыт."]])
+        }
+        let tool = GeminiChatStream.Tool(name: "previous_note", description: "Read", parametersJSON: "{\"type\":\"object\"}") { _ in "ok" }
+        let output = try await Self.collect(chat(model: "gemini-3.8-flash").stream(system: "s", messages: [.init(role: .user, text: "q")], temperature: nil, thinking: .mediumLevel, tools: [tool]))
+        XCTAssertEqual(output, "Открываю черновик. Черновик открыт.")
+    }
+
+    func testRoundTextAddsNoSpaceWithinARoundOrAfterWhitespace() {
+        var text = GeminiChatStream.RoundText()
+        text.startRound()
+        XCTAssertEqual(text.piece("Один"), "Один")
+        XCTAssertEqual(text.piece("два."), "два.")
+        text.startRound()
+        XCTAssertEqual(text.piece(""), "")
+        XCTAssertEqual(text.piece("Три"), " Три")
+        text.startRound()
+        XCTAssertEqual(text.piece("\nЧетыре"), "\nЧетыре")
+    }
+
     func testExplicitTemperatureRemainsAvailableToOtherCallers() async throws {
         ChatFixtureProtocol.handler = { request in
             let config = try XCTUnwrap(try Self.body(request)["generationConfig"] as? [String: Any])

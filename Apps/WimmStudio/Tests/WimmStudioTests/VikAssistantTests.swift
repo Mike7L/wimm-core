@@ -1504,6 +1504,8 @@ final class VikAssistantTests: XCTestCase {
         for silent in ["", " \n", "ТИШИНА", "Тишина.", "«тишина»"] { XCTAssertTrue(VikWorkSession.isSilent(silent), silent) }
         for said in ["Тишина в доме?", "Как идёт справка?"] { XCTAssertFalse(VikWorkSession.isSilent(said), said) }
         XCTAssertTrue(VikAssistant.prompt.contains("start_work_session") && VikAssistant.prompt.contains(VikWorkSession.silentReply))
+        XCTAssertTrue(VikAssistant.prompt.contains("что считаем готовым") && VikAssistant.prompt.contains("что сделано и что осталось"))
+        XCTAssertTrue(VikAssistant.prompt.contains("Перед вызовом любого инструмента ничего не пиши"))
     }
 }
 

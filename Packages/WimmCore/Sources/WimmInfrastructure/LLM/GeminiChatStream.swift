@@ -152,8 +152,10 @@ public struct GeminiChatStream: Sendable {
         let deadline = Date().addingTimeInterval(timeout)
         var calls = 0
         var nextThinking = thinking
+        var text = RoundText()
         for step in 0..<Self.maxRounds {
             try Task.checkCancellation()
+            text.startRound()
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0 else { throw URLError(.timedOut) }
             // The last round, or one after the read budget is spent, may not call
@@ -163,7 +165,7 @@ public struct GeminiChatStream: Sendable {
             let result = try await round(system: system, contents: contents, lastUser: lastUser,
                                          temperature: temperature, timeout: remaining,
                                          thinking: nextThinking, tools: tools, allowCalls: !final,
-                                         webSearch: webSearch != nil, yield: yield)
+                                         webSearch: webSearch != nil, yield: { yield(text.piece($0)) })
             // Keep both the caller's explicit level and any provider fallback
             // for the entire exchange, including every tool continuation.
             nextThinking = result.thinking
@@ -211,6 +213,25 @@ public struct GeminiChatStream: Sendable {
     /// Model requests per exchange and tool calls across them.
     static let maxRounds = 8
     static let maxCalls = 16
+
+    /// Streamed text of successive tool rounds, read as one reply: a round's first
+    /// piece gets a space when the text before it ended without one
+    /// («…черновик.Черновик…»). Shared by both providers.
+    struct RoundText {
+        private var last: Character?
+        private var newRound = false
+
+        mutating func startRound() { newRound = last != nil }
+
+        mutating func piece(_ text: String) -> String {
+            guard let first = text.first else { return text }
+            var out = text
+            if newRound, let last, !last.isWhitespace, !first.isWhitespace { out = " " + text }
+            newRound = false
+            last = out.last
+            return out
+        }
+    }
 
     private static var toolLimitError: NSError {
         NSError(domain: "GeminiChatStream", code: 2,

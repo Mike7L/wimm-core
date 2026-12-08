@@ -21,20 +21,21 @@ struct VikPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
-            if let offer = vik.secretaryOffer, vik.enabled {
-                offerBanner(offer)
-                Divider()
-            }
-            if let work = vik.workSession, vik.enabled {
-                workBanner(work)
-                Divider()
+            Divider().opacity(0.6)
+            if vik.enabled, vik.secretaryOffer != nil || vik.workSession != nil {
+                VStack(spacing: 8) {
+                    if let offer = vik.secretaryOffer { offerBanner(offer) }
+                    if let work = vik.workSession { workBanner(work) }
+                }
+                .frame(maxWidth: Self.columnWidth)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
             }
             stream
-            Divider()
             inputBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.35))
         .background(WindowVisibilityReader { panels.setAlyonaOnScreen($0) })
         .onDisappear { panels.setAlyonaOnScreen(false) }
         .task(id: vik.savedReply) { await reloadFeed() }
@@ -47,83 +48,97 @@ struct VikPanel: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: phaseIcon)
-                .foregroundStyle(vik.phase == .failed ? Color.orange : Color.accentColor)
-                .frame(width: 18)
-            Text(vik.enabled ? vik.status : "Алёна выключена")
-                .font(.system(size: 12, weight: .semibold))
-                .lineLimit(2)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
+        HStack(spacing: 10) {
+            AlyonaAvatar(size: 30, active: vik.isResponding || vik.phase == .listening)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Алёна")
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                HStack(spacing: 4) {
+                    Image(systemName: phaseIcon)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .symbolEffect(.variableColor.iterative, isActive: phaseAnimates)
+                    Text(vik.enabled ? vik.status : "выключена")
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(vik.phase == .failed ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                .help(vik.enabled ? vik.status : "Алёна выключена")
+            }
+            Spacer(minLength: 8)
             if vik.phase == .listening, !vik.request.isEmpty {
-                Button { vik.sendNow() } label: { Image(systemName: "paperplane.fill") }
-                    .buttonStyle(.borderless)
-                    .help("Отправить запрос Алёне")
+                HeaderButton(symbol: "paperplane.fill", tint: .accentColor, help: "Отправить запрос Алёне") {
+                    vik.sendNow()
+                }
             }
             if vik.isResponding || vik.phase == .listening {
-                Button { vik.cancel() } label: { Image(systemName: "stop.circle") }
-                    .buttonStyle(.borderless)
-                    .help("Остановить Алёну")
+                HeaderButton(symbol: "stop.fill", help: "Остановить Алёну") { vik.cancel() }
             }
-            Button(action: openModelsWindow) {
-                Image(systemName: "gearshape")
+            HeaderButton(symbol: "gearshape", help: "Настройки Алёны (⌘,)", action: openModelsWindow)
+            HeaderButton(symbol: capture.isRecording ? "stop.circle.fill" : "mic.fill", tint: .red,
+                         filled: capture.isRecording,
+                         help: capture.isRecording
+                             ? "Остановить запись (⌥W)"
+                             : "Начать запись (⌥W): вопрос голосом начинается со слова «Алёна»") {
+                capture.toggle()
             }
-            .buttonStyle(.borderless)
-            .help("Настройки Алёны (⌘,)")
-            Button { capture.toggle() } label: {
-                Image(systemName: capture.isRecording ? "stop.circle.fill" : "mic.fill")
-                    .foregroundStyle(.red)
-            }
-            .buttonStyle(.borderless)
             .disabled(capture.isBusy || capture.isSending)
-            .help(capture.isRecording ? "Остановить запись (⌥W)" : "Начать запись (⌥W): вопрос голосом начинается со слова «Алёна»")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(.bar)
     }
 
     private var phaseIcon: String {
         switch vik.phase {
-        case .idle: return "sparkles"
+        case .idle: return "circle.fill"
         case .listening: return "waveform"
-        case .finishing, .thinking: return "ellipsis.bubble"
+        case .finishing, .thinking: return "ellipsis"
         case .speaking: return "speaker.wave.2.fill"
-        case .failed: return "exclamationmark.bubble"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var phaseAnimates: Bool {
+        switch vik.phase {
+        case .listening, .speaking, .thinking, .finishing: return true
+        case .idle, .failed: return false
         }
     }
 
     private func offerBanner(_ offer: VikSecretaryOffer) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(offer.question, systemImage: "tray.full")
-                .font(.system(size: 12, weight: .medium))
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Запустить") { vik.answerSecretaryOffer(.run) }
-                    .buttonStyle(.borderedProminent)
-                Button("Не сейчас") { vik.answerSecretaryOffer(.decline) }
+        BannerCard(symbol: "tray.full.fill") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(offer.question)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button("Запустить") { vik.answerSecretaryOffer(.run) }
+                        .buttonStyle(.borderedProminent)
+                    Button("Не сейчас") { vik.answerSecretaryOffer(.decline) }
+                }
+                .controlSize(.small)
             }
-            .controlSize(.small)
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.1))
     }
 
     /// «Работаем вместе»: the task and the one control, ending it.
     private func workBanner(_ work: VikWorkSession) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Label("Вместе с \(work.startedAt.formatted(date: .omitted, time: .shortened)): \(work.task)",
-                  systemImage: "person.2")
-                .font(.system(size: 12, weight: .medium))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button("Закончить") { vik.endWorkSession() }
-                .controlSize(.small)
+        BannerCard(symbol: "person.2.fill") {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Работаем вместе с \(work.startedAt.formatted(date: .omitted, time: .shortened))")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(work.task)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button("Закончить") { vik.endWorkSession() }
+                    .controlSize(.small)
+            }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.1))
     }
 
     // MARK: Feed
@@ -131,27 +146,28 @@ struct VikPanel: View {
     private var stream: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     if feed.isEmpty, !showsCurrent {
-                        Text("Сегодня вопросов не было. Скажи «Алёна» во время записи или напиши вопрос ниже.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 8)
+                        emptyState
+                    } else {
+                        dayLabel
                     }
                     ForEach(feed) { saved in
                         exchange(time: saved.entry.date, typed: saved.isTyped, request: saved.entry.request,
-                                 answer: saved.entry.answer, error: nil)
+                                 answer: saved.entry.answer, error: nil, live: false)
                             .id(saved.url)
                     }
                     if showsCurrent {
                         exchange(time: nil, typed: vik.isTextExchange,
                                  request: vik.request.isEmpty && vik.phase == .listening ? "…" : vik.request,
-                                 answer: vik.answer, error: vik.errorMessage)
+                                 answer: vik.answer, error: vik.errorMessage, live: true)
                             .id(Self.currentID)
                     }
                 }
-                .padding(12)
+                .frame(maxWidth: Self.columnWidth)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
             }
             .onChange(of: scrollKey) { _, _ in
                 withAnimation(.easeOut(duration: 0.15)) {
@@ -165,68 +181,162 @@ struct VikPanel: View {
     private static let currentID = "vik-current"
 
     /// The exchange in progress, or a finished one the feed does not hold (not saved, failed, stopped).
+    /// A saved one shows only in the feed, also while its last sentences are still spoken.
     private var showsCurrent: Bool {
-        if vik.phase != .idle { return true }
-        guard !vik.request.isEmpty else { return false }
-        guard let saved = vik.savedReply else { return true }
-        return !feed.contains { $0.url == saved }
+        if let saved = vik.savedReply, feed.contains(where: { $0.url == saved }) { return false }
+        return vik.phase != .idle || !vik.request.isEmpty
     }
 
     private var scrollKey: String { "\(feed.count)|\(vik.phase)|\(vik.answer.count)" }
 
-    private func exchange(time: Date?, typed: Bool, request: String, answer: String, error: String?) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
-                Image(systemName: typed ? "keyboard" : "waveform")
-                    .font(.system(size: 9, weight: .bold))
-                Text(time.map { $0.formatted(.dateTime.hour().minute()) } ?? "сейчас")
-            }
+    /// Width of the reading column: long answers stay readable in a wide window.
+    private static let columnWidth: CGFloat = 760
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            AlyonaAvatar(size: 52)
+            Text("Сегодня вопросов не было")
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+            Text("Скажи «Алёна» во время записи или напиши вопрос ниже.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+    }
+
+    private var dayLabel: some View {
+        Text("Сегодня")
             .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(.quaternary.opacity(0.6), in: Capsule())
+            .frame(maxWidth: .infinity)
+    }
+
+    private func exchange(time: Date?, typed: Bool, request: String, answer: String, error: String?,
+                          live: Bool) -> some View {
+        let stamp = time.map { $0.formatted(.dateTime.hour().minute()) } ?? "сейчас"
+        return VStack(alignment: .leading, spacing: 8) {
             if !request.isEmpty {
-                Text(request)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(request)
+                        .font(.system(size: 12.5))
+                        .lineSpacing(2)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.accentColor.opacity(0.18),
+                                    in: UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14,
+                                                               bottomTrailingRadius: 4, topTrailingRadius: 14))
+                    HStack(spacing: 4) {
+                        Image(systemName: typed ? "keyboard" : "waveform")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text(stamp)
+                    }
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .padding(.trailing, 4)
+                }
+                .padding(.leading, 60)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            if !answer.isEmpty {
-                Text(VikReplyText.attributed(answer, noteLabel: noteLabel))
-                    .font(.system(size: 12.5))
-                    .textSelection(.enabled)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-            }
-            if let error {
-                Text(error)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+            let thinking = live && answer.isEmpty && error == nil && vik.isResponding
+            if !answer.isEmpty || thinking || error != nil {
+                HStack(alignment: .top, spacing: 8) {
+                    AlyonaAvatar(size: 24, active: live && vik.phase == .speaking)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !answer.isEmpty {
+                            Text(VikReplyText.attributed(answer, noteLabel: noteLabel))
+                                .font(.system(size: 13))
+                                .lineSpacing(3)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 9)
+                                .background(answerBubble)
+                        } else if thinking {
+                            TypingDots()
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .background(answerBubble)
+                        }
+                        if let error {
+                            Label(error, systemImage: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 40)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var answerBubble: some View {
+        UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 14,
+                               bottomTrailingRadius: 14, topTrailingRadius: 14)
+            .fill(Color(nsColor: .controlBackgroundColor))
+            .overlay(
+                UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 14,
+                                       bottomTrailingRadius: 14, topTrailingRadius: 14)
+                    .strokeBorder(Color.primary.opacity(0.07))
+            )
+            .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+    }
+
     // MARK: Input
 
     private var inputBar: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            HStack(alignment: .bottom, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 8) {
                 TextField("Спросить Алёну текстом…", text: $draft, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(1...5)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .lineLimit(1...6)
                     .focused($fieldFocused)
                     .onChange(of: draft) { _, text in if !text.isEmpty { vik.typingStarted() } }
                     .onSubmit(send)
-                Button(action: send) { Image(systemName: "paperplane.fill") }
-                    .buttonStyle(.borderless)
-                    .disabled(!canSend)
-                    .help("Отправить вопрос (↩). Микрофон и запись не трогаются.")
+                    .padding(.vertical, 5)
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(canSend ? Color.accentColor : Color.secondary.opacity(0.35)))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .help("Отправить вопрос (↩). Микрофон и запись не трогаются.")
             }
+            .padding(.leading, 14)
+            .padding(.trailing, 5)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(fieldFocused ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.1),
+                                  lineWidth: fieldFocused ? 1.5 : 1)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture { fieldFocused = true }
             .disabled(!vik.enabled)
             ChatModelMenu(role: .vik, openModelsWindow: openModelsWindow)
                 .foregroundStyle(.secondary)
+                .padding(.leading, 10)
         }
-        .padding(10)
+        .frame(maxWidth: Self.columnWidth)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
     }
 
     private var canSend: Bool {
@@ -272,6 +382,100 @@ struct VikPanel: View {
     private func reloadFeed() async {
         let loaded = await Task.detached(priority: .utility) { VikReplyLog.saved(on: Date()) }.value
         if loaded != feed { feed = loaded }
+    }
+}
+
+// MARK: Pieces
+
+/// Alyona's round mark: a warm gradient with her initial; a soft ring while she listens or answers.
+private struct AlyonaAvatar: View {
+    var size: CGFloat
+    var active = false
+
+    var body: some View {
+        ZStack {
+            Circle().fill(LinearGradient(
+                colors: [Color(red: 1.0, green: 0.62, blue: 0.45), Color(red: 0.80, green: 0.38, blue: 0.86)],
+                startPoint: .topLeading, endPoint: .bottomTrailing))
+            Text("А")
+                .font(.system(size: size * 0.46, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+        .overlay(
+            Circle()
+                .strokeBorder(Color(red: 0.80, green: 0.38, blue: 0.86).opacity(active ? 0.55 : 0), lineWidth: 2)
+                .padding(-3.5)
+                .animation(.easeInOut(duration: 0.25), value: active)
+        )
+        .accessibilityHidden(true)
+    }
+}
+
+/// A small round icon button for the header.
+private struct HeaderButton: View {
+    let symbol: String
+    var tint: Color = .secondary
+    var filled = false
+    let help: String
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Color.primary.opacity(hovered || filled ? 0.08 : 0)))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(help)
+    }
+}
+
+/// A rounded card above the feed (secretary offer, work session).
+private struct BannerCard<Content: View>: View {
+    let symbol: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 18)
+                .padding(.top, 1)
+            content
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+    }
+}
+
+/// Three pulsing dots while the answer has not started.
+private struct TypingDots: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { i in
+                    let phase = (sin((t * 5) - Double(i) * 0.9) + 1) / 2
+                    Circle()
+                        .fill(Color.secondary)
+                        .frame(width: 6, height: 6)
+                        .opacity(0.3 + 0.6 * phase)
+                        .offset(y: -2 * phase)
+                }
+            }
+        }
+        .frame(height: 10)
+        .accessibilityLabel("Алёна думает")
     }
 }
 

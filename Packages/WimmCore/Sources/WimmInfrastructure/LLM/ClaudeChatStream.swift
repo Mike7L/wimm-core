@@ -126,8 +126,10 @@ public struct ClaudeChatStream: Sendable {
         let lastUser = messages.last(where: { $0.role == .user })?.text ?? ""
         let deadline = Date().addingTimeInterval(timeout)
         var calls = 0
+        var text = GeminiChatStream.RoundText()
         for step in 0..<GeminiChatStream.maxRounds {
             try Task.checkCancellation()
+            text.startRound()
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0 else { throw URLError(.timedOut) }
             // The last round, or one after the read budget is spent, may not call
@@ -135,7 +137,7 @@ public struct ClaudeChatStream: Sendable {
             let final = step == GeminiChatStream.maxRounds - 1 || calls >= GeminiChatStream.maxCalls
             let result = try await round(system: system, history: history, lastUser: lastUser, timeout: remaining,
                                          effort: effort, tools: tools, allowCalls: !final,
-                                         webSearch: webSearch != nil, yield: yield)
+                                         webSearch: webSearch != nil, yield: { yield(text.piece($0)) })
             if let webSearch {
                 let queries = Self.searchQueries(in: result.blocks)
                 if !queries.isEmpty { await webSearch.onQueries(queries) }
