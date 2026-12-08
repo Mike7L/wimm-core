@@ -136,24 +136,29 @@ struct TrashDayGroup: Identifiable, Sendable {
         return L10n.iOS.Trash.deletedOn(id.formatted(.dateTime.day().month(.wide)))
     }
 
+    /// One sidecar parse per note: the dates, the duration, the text and the
+    /// facets all come from the same dictionary.
     static func load() -> [TrashDayGroup] {
         let files = TrashTombstoneBackfill.trashedNotes(in: FileStore.trashDirectory())
+        let dates = ISO8601DateFormatter()
         let items = files.map { url -> TrashItem in
             let sidecarURL = FileStore.metadataURL(forRecordingURL: url)
             let sidecar = (try? Data(contentsOf: sidecarURL))
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             let fileDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            let deletedAt = (sidecar["trashedAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+            let deletedAt = (sidecar["trashedAt"] as? String).flatMap { dates.date(from: $0) }
                 ?? fileDate ?? .distantPast
-            let metadata = try? RecordingMetadata.load(for: url)
+            // `RecordingMetadata`'s own keys, read from the dictionary above.
+            let timestamp = (sidecar["timestamp"] as? String).flatMap { dates.date(from: $0) }
+            let duration = (sidecar["duration"] as? Double) ?? 0
             let body = NoteContent.load(anchor: url, sidecar: sidecar).body ?? ""
             let preview = String(body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+            let facets = RecordingFacets.read(url, sidecar: sidecar)
             let recording = Recording(
                 id: url.lastPathComponent, fileURL: url,
-                timestamp: metadata?.timestamp ?? fileDate ?? deletedAt,
-                durationSeconds: metadata?.duration ?? 0, note: nil, titlePreview: preview)
-            return TrashItem(url: url, deletedAt: deletedAt, recording: recording,
-                             facets: RecordingFacets.read(url))
+                timestamp: timestamp ?? fileDate ?? deletedAt,
+                durationSeconds: duration, note: nil, titlePreview: preview, facets: facets)
+            return TrashItem(url: url, deletedAt: deletedAt, recording: recording, facets: facets)
         }
         let calendar = Calendar.current
         let byDay = Dictionary(grouping: items) { calendar.startOfDay(for: $0.deletedAt) }

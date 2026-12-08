@@ -21,6 +21,19 @@ final class DocumentFeedModel: ObservableObject {
     private var state = DocumentFeedState()
     private var queueText = ""
     private let store = DocumentFeedStore()
+    /// The files the shown feed was computed from (or is being computed from).
+    /// A reload that finds the same files changes nothing and parses nothing:
+    /// the ~850 KB document is parsed and diffed only when something changed.
+    private var shownInputs: Inputs?
+    private var showGeneration = 0
+
+    private struct Inputs: Equatable {
+        var info: PersonalDocumentSnapshotInfo?
+        var text: String?
+        var queue: String?
+        var baseline: String?
+        var state: DocumentFeedState
+    }
 
     /// The "Лента" tab's counter: questions plus unread changes (decision 18).
     var badgeCount: Int { questions.count + changes.count }
@@ -59,39 +72,81 @@ final class DocumentFeedModel: ObservableObject {
         }.value
     }
 
+    /// The parse and the diff of one document copy, made off the main actor.
+    private struct Parsed: Sendable {
+        /// Nil when the shown document already has this text.
+        var document: PersonalDocument?
+        var paths: [Int: [String]]?
+        var changes: [StudioInbox.Change]
+    }
+
     private func show(_ loaded: Loaded) async {
-        state = loaded.state
-        queueText = loaded.queue ?? queueText
+        let inputs = Inputs(info: loaded.document?.info, text: loaded.document?.text,
+                            queue: loaded.queue, baseline: loaded.baseline, state: loaded.state)
+        guard inputs != shownInputs else { return }
+        shownInputs = inputs
+        showGeneration += 1
+        let generation = showGeneration
+        let stateAtStart = state
+        var parsed: Parsed?
         if let snapshot = loaded.document {
-            let current = PersonalDocument(text: snapshot.text)
-            document = current
-            documentInfo = snapshot.info
-            paths = DocumentFeed.headingPaths(in: current)
             // First look: nothing is new yet; later Mac copies are compared with this one.
             let baseline = loaded.baseline ?? snapshot.text
-            if loaded.baseline == nil { store.saveBaseline(snapshot.text) }
-            let diff = StudioInbox.diff(baseline: baseline, current: current)
-            changes = DocumentFeed.unread(diff, current: current, seen: state.seenBlocks)
-            if changes.isEmpty, baseline != snapshot.text {
+            let seen = loaded.state.seenBlocks
+            let shown = document.flatMap { $0.text == snapshot.text ? $0 : nil }
+            parsed = await Task.detached(priority: .userInitiated) { () -> Parsed in
+                let current = shown ?? PersonalDocument(text: snapshot.text)
+                let diff = StudioInbox.diff(baseline: baseline, current: current)
+                return Parsed(document: shown == nil ? current : nil,
+                              paths: shown == nil ? DocumentFeed.headingPaths(in: current) : nil,
+                              changes: DocumentFeed.unread(diff, current: current, seen: seen))
+            }.value
+            // A newer reload started meanwhile: its result is the one to show.
+            guard generation == showGeneration else { return }
+        }
+        // A tap (read, answer) while the copy was parsed already wrote its state.
+        var newState = state == stateAtStart ? loaded.state : state
+        var baselineOnDisk = loaded.baseline
+        if let snapshot = loaded.document, let parsed {
+            // Info first: the document reader takes both when `document` changes.
+            if documentInfo != snapshot.info { documentInfo = snapshot.info }
+            if let current = parsed.document { document = current }
+            if let paths = parsed.paths { self.paths = paths }
+            let baseline = loaded.baseline ?? snapshot.text
+            if loaded.baseline == nil {
+                store.saveBaseline(snapshot.text)
+                baselineOnDisk = snapshot.text
+            }
+            let unread = parsed.changes.filter { !newState.seenBlocks.contains($0.hash) }
+            if unread != changes { changes = unread }
+            if unread.isEmpty, baseline != snapshot.text {
                 // Everything read: the current copy becomes the new baseline.
                 store.saveBaseline(snapshot.text)
-                state.seenBlocks = []
+                baselineOnDisk = snapshot.text
+                newState.seenBlocks = []
             }
         }
-        if loaded.queue != nil { state.answers = DocumentFeed.pruned(state.answers, queue: queueText) }
-        questions = DocumentFeed.openQuestions(queue: queueText, answered: state.answers)
-        store.saveState(state)
+        queueText = loaded.queue ?? queueText
+        if loaded.queue != nil { newState.answers = DocumentFeed.pruned(newState.answers, queue: queueText) }
+        state = newState
+        let open = DocumentFeed.openQuestions(queue: queueText, answered: state.answers)
+        if open != questions { questions = open }
+        if state != loaded.state { store.saveState(state) }
+        // What the files now hold: the next reload of the same files stops at the guard.
+        shownInputs = Inputs(info: loaded.document?.info, text: loaded.document?.text,
+                             queue: loaded.queue, baseline: baselineOnDisk, state: state)
     }
 
     func markRead(_ change: StudioInbox.Change) {
         state.seenBlocks.insert(change.hash)
         changes.removeAll { $0.id == change.id }
-        store.saveState(state)
         if changes.isEmpty, let text = document?.text {
             store.saveBaseline(text)
+            shownInputs?.baseline = text
             state.seenBlocks = []
-            store.saveState(state)
         }
+        store.saveState(state)
+        shownInputs?.state = state
     }
 
     func block(_ id: Int) -> PersonalDocument.Block? {
@@ -106,6 +161,7 @@ final class DocumentFeedModel: ObservableObject {
         state.answers[question.number] = .init(text: text, noteFile: url.lastPathComponent)
         questions.removeAll { $0.number == question.number }
         store.saveState(state)
+        shownInputs?.state = state
         return url
     }
 
@@ -114,6 +170,7 @@ final class DocumentFeedModel: ObservableObject {
     func undoAnswer(_ number: Int, appState: AppState) async {
         guard let answer = state.answers.removeValue(forKey: number) else { return }
         store.saveState(state)
+        shownInputs?.state = state
         if let recording = appState.recordings.first(where: { $0.id == answer.noteFile }) {
             await appState.deleteRecording(recording)
         }

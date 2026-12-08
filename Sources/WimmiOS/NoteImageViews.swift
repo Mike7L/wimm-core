@@ -20,12 +20,69 @@ enum ImageDownsampler {
     }
 }
 
+/// Decoded list thumbnails (photos and scan pages), so a row scrolled back
+/// into view shows its picture without decoding the file again. The key holds
+/// the path, the file's modification date and the pixel size: a rewritten
+/// file never meets an old entry. Main actor only; decoding stays detached.
+@MainActor
+enum NoteThumbnailCache {
+    private final class Entry {
+        let image: UIImage?
+        let pageCount: Int?
+
+        init(image: UIImage?, pageCount: Int?) {
+            self.image = image
+            self.pageCount = pageCount
+        }
+    }
+
+    private static let cache: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 400
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
+    }()
+
+    /// Nil when the file is missing: nothing is cached for it.
+    static func key(for url: URL, maxPixel: CGFloat) -> String? {
+        guard let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        else { return nil }
+        return "\(url.path)|\(date.timeIntervalSinceReferenceDate)|\(Int(maxPixel.rounded()))"
+    }
+
+    static func image(forKey key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)?.image
+    }
+
+    static func store(_ image: UIImage, forKey key: String) {
+        cache.setObject(Entry(image: image, pageCount: nil), forKey: key as NSString, cost: cost(of: image))
+    }
+
+    /// A scan's first page and its page count, as the list's scan square shows them.
+    static func scanPage(forKey key: String) -> (image: UIImage?, pageCount: Int?)? {
+        guard let entry = cache.object(forKey: key as NSString) else { return nil }
+        return (entry.image, entry.pageCount)
+    }
+
+    static func storeScanPage(_ image: UIImage?, pageCount: Int?, forKey key: String) {
+        cache.setObject(Entry(image: image, pageCount: pageCount), forKey: key as NSString,
+                        cost: image.map(cost(of:)) ?? 64)
+    }
+
+    private static func cost(of image: UIImage) -> Int {
+        guard let cgImage = image.cgImage else { return 64 }
+        return max(64, cgImage.bytesPerRow * cgImage.height)
+    }
+}
+
 /// Small async-loaded photo thumbnail used in the journal list.
 struct NoteThumbnailView: View {
     let url: URL
     let side: CGFloat
 
     @State private var image: UIImage?
+    /// The file `image` was decoded from: a row that reappears keeps it.
+    @State private var loadedURL: URL?
 
     var body: some View {
         ZStack {
@@ -44,11 +101,21 @@ struct NoteThumbnailView: View {
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .task(id: url) {
+            if image != nil, loadedURL == url { return }
             let target = side * UIScreen.main.scale
+            let key = NoteThumbnailCache.key(for: url, maxPixel: target)
+            if let key, let cached = NoteThumbnailCache.image(forKey: key) {
+                image = cached
+                loadedURL = url
+                return
+            }
             let path = url
-            image = await Task.detached(priority: .utility) {
+            let decoded = await Task.detached(priority: .utility) {
                 ImageDownsampler.image(at: path, maxPixel: target)
             }.value
+            if let decoded, let key { NoteThumbnailCache.store(decoded, forKey: key) }
+            image = decoded
+            loadedURL = url
         }
     }
 }

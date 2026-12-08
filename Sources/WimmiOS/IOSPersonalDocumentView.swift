@@ -5,8 +5,9 @@ import WimmDocumentUI
 import WimmInfrastructure
 
 /// A small reader over the personal document. By default it shows the copy the
-/// Mac publishes through CloudKit (`PersonalDocumentSync`); a user-selected file,
-/// including one in iCloud Drive, is the alternative. It never writes to either.
+/// Mac publishes through CloudKit (`PersonalDocumentSync`), as the feed model
+/// (`appState.documentFeed`) has parsed it; a user-selected file, including one
+/// in iCloud Drive, is the alternative. It never writes to either.
 ///
 /// Screen 8: the text alone, section after section, in a large size — no
 /// cards, question markers or change marks. A tap on a paragraph opens the
@@ -51,7 +52,7 @@ struct IOSPersonalDocumentView: View {
                                     .foregroundStyle(WimmTheme.graphite)
                                     .padding(.top, level <= 2 ? 14 : 6)
                             case .body:
-                                Text(DocumentText.attributed(DocumentFeed.readingMarkdown(block.markdown)))
+                                Text(DocumentText.reading(block.markdown))
                                     .font(.system(size: 18))
                                     .lineSpacing(6)
                                     .foregroundStyle(WimmTheme.graphite)
@@ -64,8 +65,11 @@ struct IOSPersonalDocumentView: View {
                             .background((focused == block.id || speech.speakingBlockID == block.id) ? WimmTheme.cobalt.opacity(0.10) : .clear,
                                         in: RoundedRectangle(cornerRadius: 6))
                             .contextMenu {
-                                if PersonalDocumentSpeech.spokenText(for: block, in: document) != nil {
+                                // Built with the row: whether the block has spoken text is
+                                // checked on the tap, not on every body pass.
+                                if !StudioInbox.isHidden(block) {
                                     Button(L10n.PersonalDocument.Speech.readFromHere, systemImage: "speaker.wave.2") {
+                                        guard PersonalDocumentSpeech.spokenText(for: block, in: document) != nil else { return }
                                         speech.start(from: block.id, in: document)
                                     }
                                 }
@@ -98,7 +102,9 @@ struct IOSPersonalDocumentView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $replyTarget) { target in
             ParagraphReplySheet(target: target, docName: docName,
-                                path: DocumentFeed.headingPaths(in: target.document)[target.block.id] ?? [])
+                                path: (source == "synced" && target.document.text == appState.documentFeed.document?.text
+                                       ? appState.documentFeed.paths[target.block.id]
+                                       : DocumentFeed.headingPaths(in: target.document)[target.block.id]) ?? [])
                 .environmentObject(appState)
         }
         .overlay { if isLoading { ProgressView() } }
@@ -142,10 +148,13 @@ struct IOSPersonalDocumentView: View {
             case .failure(let error): errorMessage = error.localizedDescription
             }
         }
-        .task { await load(refreshSynced: true) }
+        // The cloud copy is fetched by every sync and by pull-to-refresh; here the
+        // feed's parsed copy is shown, and followed as it changes.
+        .task { await load() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await load(refreshSynced: true) } }
+            if phase == .active { Task { await load() } }
         }
+        .onReceive(appState.documentFeed.$document) { showSynced($0) }
         .alert(L10n.PersonalDocument.title, isPresented: Binding(
             get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
         )) {
@@ -165,31 +174,31 @@ struct IOSPersonalDocumentView: View {
         }
     }
 
-    /// The Mac's copy: show what the library holds at once, then ask the cloud
-    /// for a newer one. Offline, the cached copy simply stays.
+    /// The Mac's copy: the feed model's parsed one (one parse for both tabs);
+    /// `refreshSynced` also asks the cloud for a newer one. Offline, the cached
+    /// copy simply stays.
     @MainActor
     private func load(refreshSynced: Bool = false, selectedURL: URL? = nil) async {
         guard selectedURL == nil, source == "synced" else { return await loadFile(selectedURL: selectedURL) }
+        let feed = appState.documentFeed
+        showSynced(feed.document)
         guard !isLoading else { return }
         isLoading = document == nil
         defer { isLoading = false }
-        let sync = PersonalDocumentSync.live()
-        let cache = sync?.cache ?? PersonalDocumentSnapshotCache()
-        showSynced(await Task.detached { IOSDocumentCopy.load(cache: cache) }.value)
-        guard refreshSynced, let sync else { return }
-        do {
-            if try await sync.refresh() { showSynced(await Task.detached { IOSDocumentCopy.load(cache: cache) }.value) }
-        } catch where document != nil {
-            // A stale copy is still worth reading; the next sync retries.
-        } catch { errorMessage = error.localizedDescription }
+        await feed.reload(refresh: refreshSynced)
+        showSynced(feed.document)
     }
 
+    /// `documentInfo` is set before `document` (`DocumentFeedModel.show`), so a
+    /// new document arrives with its own info.
     @MainActor
-    private func showSynced(_ snapshot: (info: PersonalDocumentSnapshotInfo, text: String)?) {
-        guard let snapshot else { return }
-        document = PersonalDocument(text: snapshot.text)
-        syncedAt = snapshot.info.publishedAt
-        docName = snapshot.info.fileName
+    private func showSynced(_ current: PersonalDocument?) {
+        guard source == "synced", let current else { return }
+        if document?.text != current.text { document = current }
+        if let info = appState.documentFeed.documentInfo {
+            if syncedAt != info.publishedAt { syncedAt = info.publishedAt }
+            if docName != info.fileName { docName = info.fileName }
+        }
     }
 
     @MainActor

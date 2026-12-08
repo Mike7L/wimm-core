@@ -1,6 +1,8 @@
 #if os(iOS)
 import BackgroundTasks
 import Foundation
+import os
+import WimmDomain
 import WimmInfrastructure
 
 /// Schedules a BGProcessingTask that uploads pending recordings (and pulls
@@ -17,12 +19,19 @@ enum BackgroundSync {
         }
     }
 
+    /// The earliest a background run may start after it is asked for. Without
+    /// one, each run asked for the next at once and the app was relaunched
+    /// about every 30 minutes all night. A note made in between goes up when
+    /// it is finished, and pushes pull other devices' notes.
+    static let minimumInterval: TimeInterval = 3 * 3600
+
     /// Ask the system for a background run. Safe to call repeatedly —
     /// resubmitting the same identifier replaces the pending request.
     static func schedule() {
         let request = BGProcessingTaskRequest(identifier: taskIdentifier)
         request.requiresNetworkConnectivity = true
         request.requiresExternalPower = false
+        request.earliestBeginDate = Date(timeIntervalSinceNow: minimumInterval)
         do {
             try BGTaskScheduler.shared.submit(request)
             print("[BackgroundSync] scheduled \(taskIdentifier)")
@@ -33,6 +42,7 @@ enum BackgroundSync {
     }
 
     private static func handle(task: BGProcessingTask) {
+        ProcessWake.note("background task")
         // Chain the next run before doing any work.
         schedule()
 
@@ -54,6 +64,21 @@ enum BackgroundSync {
         task.expirationHandler = {
             work.cancel()
         }
+    }
+}
+
+/// Why this process is running, logged once: a background task, a push, a
+/// record shortcut or the user opening the app. Only the app opened runs
+/// the launch work (`AppState.cameToForeground`).
+enum ProcessWake {
+    private static let noted = OSAllocatedUnfairLock(initialState: false)
+
+    static func note(_ reason: String) {
+        let first = noted.withLock { done -> Bool in
+            defer { done = true }
+            return !done
+        }
+        if first { log("[Launch] process woken by \(reason)") }
     }
 }
 #endif

@@ -123,10 +123,20 @@ public actor DeviceLogSync {
     }
 
     /// Runs with every recording sync, at most once per `minInterval`;
-    /// a failure only waits for the next one.
+    /// a failure only waits for the next one. The uploader's interval holds
+    /// across processes too: a new launch (the iPhone is launched in the
+    /// background many times a day) reads the last upload from the published
+    /// record instead of sending today's file again at once.
     public func syncNow(force: Bool = false) async {
         let started = now()
-        if !force, let lastRun, started.timeIntervalSince(lastRun) < minInterval { return }
+        if !force {
+            if let lastRun, started.timeIntervalSince(lastRun) < minInterval { return }
+            if lastRun == nil, role == .uploader, let sent = lastPublishedUpload(),
+               Self.isWithin(minInterval, since: sent, now: started) {
+                lastRun = sent
+                return
+            }
+        }
         lastRun = started
         do {
             switch role {
@@ -197,6 +207,17 @@ public actor DeviceLogSync {
     }
 
     private var publishedURL: URL { stateDirectory.appendingPathComponent("device_logs_published.json") }
+
+    /// When this device last sent a file, by its own published record.
+    private func lastPublishedUpload() -> Date? {
+        loadPublished()?.files.map(\.uploadedAt).max()
+    }
+
+    /// A time ahead of `now` (the clock was set back) does not hold runs off.
+    static func isWithin(_ interval: TimeInterval, since earlier: Date, now: Date) -> Bool {
+        let elapsed = now.timeIntervalSince(earlier)
+        return elapsed >= 0 && elapsed < interval
+    }
 
     private func loadPublished() -> DeviceLogIndex? {
         guard let data = try? Data(contentsOf: publishedURL) else { return nil }

@@ -522,6 +522,14 @@ extension FileStore {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         mutateTranscription(for: recordingURL) { transcription in
+            // The iPhone autosave stores the same live text every few seconds: an unchanged
+            // value is no write (and no new mtime for sync to pick up).
+            if transcription["localTranscript"] as? String == trimmed,
+               transcription["provider"] != nil
+                || (transcription["transcript"] as? String == trimmed
+                    && transcription["speechStatus"] as? String == TranscriptionSpeechStatus.speech.rawValue) {
+                return false
+            }
             transcription["localTranscript"] = trimmed
             if transcription["provider"] == nil {
                 transcription["transcript"] = trimmed

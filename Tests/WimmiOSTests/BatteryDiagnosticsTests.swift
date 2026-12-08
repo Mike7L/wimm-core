@@ -15,7 +15,7 @@ final class BatteryDiagnosticsTests: XCTestCase {
         XCTAssertFalse(s.log)
         XCTAssertFalse(s.disableLiveText)
         XCTAssertFalse(s.disableLevelMeter)
-        XCTAssertFalse(s.quietLiveLog)
+        XCTAssertFalse(s.verboseLiveLog, "the per-partial log line stays off by default")
         XCTAssertFalse(s.slowAutosave)
         XCTAssertEqual(s.autosaveInterval, 5, "default autosave cadence must stay 5 s")
         XCTAssertEqual(s.variant, "default")
@@ -34,13 +34,42 @@ final class BatteryDiagnosticsTests: XCTestCase {
         XCTAssertEqual(s.variant, "noLive+slowSave")
     }
 
+    func testVerboseLiveLogIsOptIn() {
+        let d = freshDefaults()
+        d.set(true, forKey: BatteryDiagnosticsSettings.verboseLiveLogKey)
+        let s = BatteryDiagnosticsSettings(defaults: d)
+        XCTAssertTrue(s.verboseLiveLog)
+        XCTAssertEqual(s.variant, "verboseLog")
+    }
+
     func testScreenOnlyWorkStopsInBackground() {
-        XCTAssertTrue(RecordingScreenWork.runsLevelMeter(inBackground: false, disabledForDiagnostics: false))
-        XCTAssertFalse(RecordingScreenWork.runsLevelMeter(inBackground: true, disabledForDiagnostics: false))
-        XCTAssertFalse(RecordingScreenWork.runsLevelMeter(inBackground: false, disabledForDiagnostics: true))
+        XCTAssertTrue(RecordingScreenWork.runsLevelMeter(inBackground: false, captureScreenVisible: true,
+                                                         disabledForDiagnostics: false))
+        XCTAssertFalse(RecordingScreenWork.runsLevelMeter(inBackground: true, captureScreenVisible: true,
+                                                          disabledForDiagnostics: false))
+        XCTAssertFalse(RecordingScreenWork.runsLevelMeter(inBackground: false, captureScreenVisible: true,
+                                                          disabledForDiagnostics: true))
+        XCTAssertFalse(RecordingScreenWork.runsLevelMeter(inBackground: false, captureScreenVisible: false,
+                                                          disabledForDiagnostics: false),
+                       "a closed recording screen shows no meter")
         XCTAssertTrue(RecordingScreenWork.pollsLiveText(inBackground: false))
         XCTAssertFalse(RecordingScreenWork.pollsLiveText(inBackground: true))
         XCTAssertEqual(RecordingScreenWork.liveTextPollNanoseconds, 1_000_000_000)
+    }
+
+    func testAutosaveSkipsOnlyAnUnchangedTickWithinTheHeartbeat() {
+        XCTAssertTrue(ReliableRecorder.skipsUnchangedSave(isComplete: false, sameNote: true, sameText: true,
+                                                          sinceLastWrite: 5))
+        XCTAssertFalse(ReliableRecorder.skipsUnchangedSave(isComplete: false, sameNote: true, sameText: true,
+                                                           sinceLastWrite: 60), "heartbeat")
+        XCTAssertFalse(ReliableRecorder.skipsUnchangedSave(isComplete: false, sameNote: true, sameText: false,
+                                                           sinceLastWrite: 5), "new live text")
+        XCTAssertFalse(ReliableRecorder.skipsUnchangedSave(isComplete: false, sameNote: false, sameText: true,
+                                                           sinceLastWrite: 5), "first save of a new note")
+        XCTAssertFalse(ReliableRecorder.skipsUnchangedSave(isComplete: true, sameNote: true, sameText: true,
+                                                           sinceLastWrite: 5), "final save")
+        XCTAssertFalse(ReliableRecorder.skipsUnchangedSave(isComplete: false, sameNote: true, sameText: true,
+                                                           sinceLastWrite: nil))
     }
 
     func testCPUPercent() {

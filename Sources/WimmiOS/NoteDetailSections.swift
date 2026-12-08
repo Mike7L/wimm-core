@@ -10,44 +10,62 @@ import WimmInfrastructure
 
 /// Speaker turns with their start times; a tap starts the player there.
 /// `[P003]` is the voice's card, evidence about the voice only.
+///
+/// Only this wrapper reads the playback clock (10 ticks a second while
+/// playing); the rows below get just the playing turn's index, so they are
+/// rebuilt when the highlight moves, not on every tick.
 struct SpeakerTurnsList: View {
     let record: SpeakerTurnsRecord
     let player: AudioPlayerController
     let url: URL
 
     var body: some View {
+        SpeakerTurnRows(record: record, currentIndex: currentIndex, player: player, url: url)
+            .equatable()
+    }
+
+    private var currentIndex: Int? {
+        guard player.isPlaying else { return nil }
+        return Self.turnIndex(at: player.currentTime, in: record.turns)
+    }
+
+    /// The turn playing at `time`: the last one starting at or before it, if it
+    /// has not ended yet. Turns are built in time order (`SpeakerTurns`).
+    static func turnIndex(at time: Double, in turns: [SpeakerTurns.Turn]) -> Int? {
+        var low = 0
+        var high = turns.count
+        while low < high {
+            let mid = (low + high) / 2
+            if turns[mid].start <= time { low = mid + 1 } else { high = mid }
+        }
+        let index = low - 1
+        guard index >= 0, time < turns[index].end else { return nil }
+        return index
+    }
+}
+
+private struct SpeakerTurnRows: View, Equatable {
+    let record: SpeakerTurnsRecord
+    let currentIndex: Int?
+    let player: AudioPlayerController
+    let url: URL
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.currentIndex == rhs.currentIndex && lhs.player === rhs.player
+            && lhs.url == rhs.url && lhs.record == rhs.record
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(record.turns.enumerated()), id: \.offset) { _, turn in
-                let isCurrent = player.isPlaying && player.currentTime >= turn.start && player.currentTime < turn.end
-                Button {
-                    player.seek(to: turn.start)
-                    if !player.isPlaying { player.play(url: url) }
-                } label: {
-                    HStack(alignment: .top, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(speaker(turn.speaker))
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(record.card(forVoice: turn.speaker) != nil
-                                                 ? WimmTheme.cobalt : WimmTheme.secondaryText)
-                            Text(Duration.seconds(turn.start.rounded(.down)).formatted(.time(pattern: .minuteSecond)))
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(WimmTheme.secondaryText)
-                        }
-                        .frame(width: 52, alignment: .leading)
-                        Text(turn.text)
-                            .font(.system(size: 15))
-                            .lineSpacing(3)
-                            .foregroundStyle(WimmTheme.graphite)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(isCurrent ? WimmTheme.card : .clear,
-                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(L10n.iOS.Note.playFromHere)
+            ForEach(Array(record.turns.enumerated()), id: \.offset) { index, turn in
+                SpeakerTurnRow(
+                    turn: turn,
+                    speaker: speaker(turn.speaker),
+                    isTagged: record.card(forVoice: turn.speaker) != nil,
+                    isCurrent: index == currentIndex,
+                    player: player,
+                    url: url)
+                .equatable()
             }
         }
         .padding(.horizontal, -10)
@@ -56,6 +74,51 @@ struct SpeakerTurnsList: View {
 
     private func speaker(_ voice: Int) -> String {
         record.card(forVoice: voice).map { "[\($0)]" } ?? L10n.iOS.Note.voice(voice)
+    }
+}
+
+private struct SpeakerTurnRow: View, Equatable {
+    let turn: SpeakerTurns.Turn
+    let speaker: String
+    let isTagged: Bool
+    let isCurrent: Bool
+    let player: AudioPlayerController
+    let url: URL
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.isCurrent == rhs.isCurrent && lhs.turn == rhs.turn && lhs.speaker == rhs.speaker
+            && lhs.isTagged == rhs.isTagged && lhs.player === rhs.player && lhs.url == rhs.url
+    }
+
+    var body: some View {
+        Button {
+            player.seek(to: turn.start)
+            if !player.isPlaying { player.play(url: url) }
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(speaker)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(isTagged ? WimmTheme.cobalt : WimmTheme.secondaryText)
+                    Text(Duration.seconds(turn.start.rounded(.down)).formatted(.time(pattern: .minuteSecond)))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(WimmTheme.secondaryText)
+                }
+                .frame(width: 52, alignment: .leading)
+                Text(turn.text)
+                    .font(.system(size: 15))
+                    .lineSpacing(3)
+                    .foregroundStyle(WimmTheme.graphite)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(isCurrent ? WimmTheme.card : .clear,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(L10n.iOS.Note.playFromHere)
     }
 }
 

@@ -154,6 +154,29 @@ final class PersonalDocumentSyncTests: XCTestCase {
         XCTAssertEqual(fetches, 1, "an unchanged document must not download its text again")
     }
 
+    /// An unchanged copy is checked by its size, not read and hashed again; a
+    /// copy that lost its text (or part of it) is fetched again.
+    func testReaderFetchesAgainWhenItsCopyLostItsText() async throws {
+        let cloud = FakeCloud()
+        _ = try await publisher(cloud, source: try makeDocument("# Я\n\nТекст.\n")).publishIfChanged()
+        let phone = reader(cloud)
+        _ = try await phone.refresh()
+
+        let text = root.appendingPathComponent("phone").appendingPathComponent("snapshot.md")
+        try Data("# Я".utf8).write(to: text)
+        let fetchedAgain = try await phone.refresh()
+        XCTAssertTrue(fetchedAgain)
+        XCTAssertEqual(phone.cache.load()?.text, "# Я\n\nТекст.\n")
+
+        try FileManager.default.removeItem(at: text)
+        let fetchedOnceMore = try await phone.refresh()
+        XCTAssertTrue(fetchedOnceMore)
+        let unchanged = try await phone.refresh()
+        XCTAssertFalse(unchanged)
+        let fetches = await cloud.snapshotFetches
+        XCTAssertEqual(fetches, 3)
+    }
+
     func testReaderRejectsTextThatDoesNotMatchItsHash() async throws {
         let cloud = FakeCloud()
         _ = try await publisher(cloud, source: try makeDocument("# Я\n")).publishIfChanged()

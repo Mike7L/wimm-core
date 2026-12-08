@@ -3,6 +3,9 @@ import WimmDomain
 #if canImport(FluidAudio)
 @preconcurrency import FluidAudio
 #endif
+#if os(iOS)
+import CoreML
+#endif
 
 /// On-device "who spoke when" (FluidAudio's offline pyannote pipeline), run after a recording
 /// ends, never live: ~160× realtime and ~700 MB peak on an M1, and on 6 real Russian
@@ -16,7 +19,6 @@ public enum LocalSpeakerDiarizer {
 
     /// Diarizes the file and matches the given words to speakers.
     public static func record(for file: URL, words: [SpeakerTurns.Word]) async throws -> SpeakerTurnsRecord {
-        let started = Date()
         let spans = try await spans(for: file)
         let turns = SpeakerTurns.turns(words: words, spans: spans)
         let speakers = Set(spans.map(\.speaker)).count
@@ -26,9 +28,7 @@ public enum LocalSpeakerDiarizer {
         // Same rule for the person profiles: no profiles or no usable audio means no tags.
         let voices = await PersonVoiceProfiles.tags(file: file, turns: speakers > 1 ? turns : [], spans: spans)
         try Task.checkCancellation()
-        log(String(format: "[Diarization] %@ speakers=%d spans=%d turns=%d tagged=%d took=%.1fs",
-                   file.lastPathComponent, speakers, spans.count, turns.count,
-                   voices.filter { $0.card != nil }.count, Date().timeIntervalSince(started)))
+        // Callers log the outcome: one line per split.
         return SpeakerTurnsRecord(
             speakers: speakers, engine: engine,
             turns: speakers > 1 ? turns : [], speechClassification: classification, voices: voices)
@@ -105,7 +105,16 @@ actor OfflineDiarizerCache {
             return manager
         }
         let manager = OfflineDiarizerManager(config: .default)
+        #if os(iOS)
+        // FluidAudio's default is `.all`; iOS denies the GPU to a backgrounded app, so a split
+        // run in the background failed after all its work. The Neural Engine stays usable
+        // there (Parakeet runs fine). The Mac keeps the default and its measured speed.
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .cpuAndNeuralEngine
+        try await manager.prepareModels(configuration: configuration)
+        #else
         try await manager.prepareModels()
+        #endif
         self.manager = manager
         await LocalModelResources.used("diarizer") { await self.unload() }
         return manager

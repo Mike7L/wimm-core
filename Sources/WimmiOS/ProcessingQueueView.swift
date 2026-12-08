@@ -39,6 +39,7 @@ struct ProcessingQueueView: View {
     private var finishedJobs: [ProcessingJob] { queue.jobs.filter { !$0.state.isActive }.reversed() }
 
     var body: some View {
+        let titles = jobTitles
         NavigationStack {
             List {
                 Section {
@@ -63,7 +64,7 @@ struct ProcessingQueueView: View {
                     // Section-scoped ids: a job finishing must read as a delete
                     // here and an insert below, never as a cross-section move.
                     ForEach(activeJobs, id: \.activeRowID) { job in
-                        row(job)
+                        row(job, titles: titles)
                             .swipeActions {
                                 if job.state != .running {
                                     Button(L10n.Common.delete, role: .destructive) { queue.remove(job.id) }
@@ -79,7 +80,7 @@ struct ProcessingQueueView: View {
                 if !finishedJobs.isEmpty {
                     Section {
                         ForEach(finishedJobs, id: \.finishedRowID) { job in
-                            row(job)
+                            row(job, titles: titles)
                                 .swipeActions {
                                     if case .failed = job.state {
                                         Button(L10n.iOS.Queue.retry) { queue.retry(job.id) }.tint(.orange)
@@ -142,12 +143,13 @@ struct ProcessingQueueView: View {
         if found.isEmpty { showNothingFound = true } else { showAddConfirmation = true }
     }
 
-    private func row(_ job: ProcessingJob) -> some View {
+    private func row(_ job: ProcessingJob, titles: [String: String]) -> some View {
         HStack(alignment: .top, spacing: 12) {
             stateIcon(job.state)
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title(for: job)).lineLimit(1)
+                Text(titles[job.url.lastPathComponent] ?? job.url.deletingPathExtension().lastPathComponent)
+                    .lineLimit(1)
                 Text(kindLabel(job.kind))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -172,13 +174,16 @@ struct ProcessingQueueView: View {
         }
     }
 
-    /// Same wording as the note list, so a job is recognisable at a glance.
-    private func title(for job: ProcessingJob) -> String {
-        let name = job.url.lastPathComponent
-        guard let recording = appState.recordings.first(where: { $0.fileURL.lastPathComponent == name }) else {
-            return job.url.deletingPathExtension().lastPathComponent
+    /// Same wording as the note list, so a job is recognisable at a glance; one
+    /// pass over the list per body (a note's id is its file name), not one per row.
+    private var jobTitles: [String: String] {
+        let names = Set(queue.jobs.map { $0.url.lastPathComponent })
+        guard !names.isEmpty else { return [:] }
+        var titles: [String: String] = [:]
+        for recording in appState.recordings where names.contains(recording.id) && titles[recording.id] == nil {
+            titles[recording.id] = recording.displayTitle
         }
-        return recording.displayTitle
+        return titles
     }
 
     private func kindLabel(_ kind: ProcessingJobKind) -> String {

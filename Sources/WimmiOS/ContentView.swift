@@ -224,11 +224,16 @@
                 try? await Task.sleep(for: .milliseconds(150))
                 if Task.isCancelled { return }
             }
-            if !key.query.isEmpty || key.filter != .all, appState.hasMoreRecordings {
-                // Search and filters see the whole library; the load bumps the
-                // revision, which runs this refresh again with every note.
-                await appState.showAllRecordings()
-                if Task.isCancelled { return }
+            if !key.query.isEmpty || key.filter != .all {
+                if appState.hasMoreRecordings {
+                    // Search and filters see the whole library; the load bumps the
+                    // revision, which runs this refresh again with every note.
+                    await appState.showAllRecordings()
+                    if Task.isCancelled { return }
+                }
+            } else {
+                // Plain list again: later loads build only the paged rows.
+                appState.restorePagedList()
             }
             let recordings = appState.recordings
             guard let result = await searchIndex.groups(recordings: recordings, key: key),
@@ -588,14 +593,23 @@
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(caption.map { "\(kindLabel), \($0)" } ?? kindLabel)
             .task(id: recording.id) {
-                guard facets.kind == .scan else { return }
+                guard facets.kind == .scan, pageImage == nil else { return }
                 let url = recording.fileURL
                 let side = 56 * UIScreen.main.scale
+                let key = NoteThumbnailCache.key(for: url, maxPixel: side)
+                if let key, let cached = NoteThumbnailCache.scanPage(forKey: key) {
+                    pageImage = cached.image
+                    pageCount = cached.pageCount
+                    return
+                }
                 let (image, count) = await Task.detached(priority: .utility) { () -> (UIImage?, Int?) in
                     guard let document = PDFDocument(url: url) else { return (nil, nil) }
                     let image = document.page(at: 0)?.thumbnail(of: CGSize(width: side, height: side), for: .mediaBox)
                     return (image, document.pageCount)
                 }.value
+                if let key, image != nil || count != nil {
+                    NoteThumbnailCache.storeScanPage(image, pageCount: count, forKey: key)
+                }
                 pageImage = image
                 pageCount = count
             }

@@ -45,8 +45,18 @@ public enum SessionJournal {
     }
 
     public static func isJournal(_ mediaURL: URL) -> Bool {
-        if RecallSidecar.load(forRecordingURL: mediaURL)?.sidecar.originSource == Self.originSource { return true }
+        isJournal(mediaURL, sidecar: RecallSidecar.load(forRecordingURL: mediaURL)?.sidecar.dict ?? [:])
+    }
+
+    /// The same test with the sidecar the caller has already parsed (`[:]` when none).
+    public static func isJournal(_ mediaURL: URL, sidecar: [String: Any]) -> Bool {
+        if hasJournalOrigin(sidecar) { return true }
         return header(of: mediaURL).flatMap(sessionID(header:)) != nil
+    }
+
+    /// The sidecar half of `isJournal`: no file is read.
+    public static func hasJournalOrigin(_ sidecar: [String: Any]) -> Bool {
+        RecallSidecar(sidecar).originSource == Self.originSource
     }
 
     /// How long a journal must stay unchanged before the secretary is offered it.

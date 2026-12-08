@@ -12,7 +12,7 @@ struct BatteryDiagnosticsSettings: Equatable {
     static let logKey = "debug.battery.log"
     static let disableLiveTextKey = "debug.battery.disableLiveText"
     static let disableLevelMeterKey = "debug.battery.disableLevelMeter"
-    static let quietLiveLogKey = "debug.battery.quietLiveLog"
+    static let verboseLiveLogKey = "debug.battery.verboseLiveLog"
     static let slowAutosaveKey = "debug.battery.slowAutosave"
 
     /// Write one CSV sample per minute while recording (and for a while after).
@@ -21,17 +21,18 @@ struct BatteryDiagnosticsSettings: Equatable {
     var disableLiveText = false
     /// Do not run the 10 Hz level timer that feeds the waveform.
     var disableLevelMeter = false
-    /// Do not write a log line for every live-text partial result.
-    var quietLiveLog = false
+    /// Write a log line for every live-text partial result (by default only the
+    /// first partial and the counts at stop are logged).
+    var verboseLiveLog = false
     /// Save the recording's metadata every 60 s instead of every 5 s.
     var slowAutosave = false
 
     init(log: Bool = false, disableLiveText: Bool = false, disableLevelMeter: Bool = false,
-         quietLiveLog: Bool = false, slowAutosave: Bool = false) {
+         verboseLiveLog: Bool = false, slowAutosave: Bool = false) {
         self.log = log
         self.disableLiveText = disableLiveText
         self.disableLevelMeter = disableLevelMeter
-        self.quietLiveLog = quietLiveLog
+        self.verboseLiveLog = verboseLiveLog
         self.slowAutosave = slowAutosave
     }
 
@@ -39,7 +40,7 @@ struct BatteryDiagnosticsSettings: Equatable {
         log = defaults.bool(forKey: Self.logKey)
         disableLiveText = defaults.bool(forKey: Self.disableLiveTextKey)
         disableLevelMeter = defaults.bool(forKey: Self.disableLevelMeterKey)
-        quietLiveLog = defaults.bool(forKey: Self.quietLiveLogKey)
+        verboseLiveLog = defaults.bool(forKey: Self.verboseLiveLogKey)
         slowAutosave = defaults.bool(forKey: Self.slowAutosaveKey)
     }
 
@@ -52,25 +53,27 @@ struct BatteryDiagnosticsSettings: Equatable {
         var parts: [String] = []
         if disableLiveText { parts.append("noLive") }
         if disableLevelMeter { parts.append("noMeter") }
-        if quietLiveLog { parts.append("quietLog") }
+        if verboseLiveLog { parts.append("verboseLog") }
         if slowAutosave { parts.append("slowSave") }
         return parts.isEmpty ? "default" : parts.joined(separator: "+")
     }
 }
 
-/// Recording work that exists only for the screen: the waveform level meter
-/// and the copy of the live text shown there. In the background (screen locked
-/// or Wimm minimized) neither runs; on return the text is shown at once. The
-/// autosave reads live text from the transcriber itself, so it does not depend
-/// on this poll.
+/// Recording work that exists only for the screen: the level meter (with the
+/// speech detector it feeds) and the copy of the live text shown there. In the
+/// background (screen locked or Wimm minimized) neither runs; on return the
+/// text is shown at once. The meter runs only while the recording screen is
+/// open: nothing else shows it. The autosave reads live text from the
+/// transcriber itself, so it does not depend on this poll.
 enum RecordingScreenWork {
     /// Once a second while Wimm is on screen.
     static let liveTextPollNanoseconds: UInt64 = 1_000_000_000
 
     static func pollsLiveText(inBackground: Bool) -> Bool { !inBackground }
 
-    static func runsLevelMeter(inBackground: Bool, disabledForDiagnostics: Bool) -> Bool {
-        !inBackground && !disabledForDiagnostics
+    static func runsLevelMeter(inBackground: Bool, captureScreenVisible: Bool,
+                               disabledForDiagnostics: Bool) -> Bool {
+        !inBackground && captureScreenVisible && !disabledForDiagnostics
     }
 }
 

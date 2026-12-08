@@ -18,12 +18,17 @@
             let sidecar = FileStore.metadataURL(forRecordingURL: url)
             let meta = (try? Data(contentsOf: sidecar))
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            return read(url, sidecar: meta)
+        }
+
+        /// The same, from a sidecar the caller has already parsed (`[:]` when none).
+        static func read(_ url: URL, sidecar meta: [String: Any]) -> RecordingFacets {
             switch NoteContent.kind(of: url) {
             case .audio:
                 return RecordingFacets(kind: .voice, needsRun: TranscriptRuns.needsFileRun(file: url, sidecar: meta))
             case .image: return RecordingFacets(kind: .photo, needsRun: false)
             case .pdf: return RecordingFacets(kind: .scan, needsRun: false)
-            case .text: return RecordingFacets(kind: SessionJournal.isJournal(url) ? .chat : .text, needsRun: false)
+            case .text: return RecordingFacets(kind: SessionJournal.isJournal(url, sidecar: meta) ? .chat : .text, needsRun: false)
             case .document: return RecordingFacets(kind: .text, needsRun: false)
             }
         }
@@ -86,8 +91,26 @@
     actor RecordingSearchIndex {
         private var revision: UInt64?
         private var haystacks: [String] = []
-        /// Facets by note id, with the sidecar date they were read at.
+        /// Folded fields by note id, with the fields they were folded from: a new
+        /// revision refolds only the rows whose text changed.
+        private var haystackCache: [String: Folded] = [:]
+        /// Facets by note id, with the sidecar date they were read at (rows a
+        /// list load did not build carry no facets of their own).
         private var facetCache: [String: (facets: RecordingFacets, stamp: Date?)] = [:]
+
+        private struct Folded {
+            let title: String
+            let summary: String?
+            let refined: String?
+            let haystack: String
+
+            /// Strings shared with the row compare by storage first, so an
+            /// unchanged row costs no character comparison.
+            func folds(_ recording: Recording) -> Bool {
+                title == recording.titlePreview && summary == recording.note?.summary
+                    && refined == recording.note?.refined_text
+            }
+        }
 
         /// Same folding as Reader's `ReaderSearchCorpus.normalize`.
         nonisolated static func normalize(_ text: String) -> String {
@@ -112,13 +135,18 @@
             return (try? sidecar.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         }
 
-        /// Facets for every recording, re-read only where the sidecar changed.
+        /// Facets for every recording: the row's own from its list load, else
+        /// read from the sidecar, again only where the sidecar changed.
         private func refreshFacets(_ recordings: [Recording]) -> [String: RecordingFacets]? {
             var result: [String: RecordingFacets] = [:]
             result.reserveCapacity(recordings.count)
             var cache: [String: (facets: RecordingFacets, stamp: Date?)] = [:]
             for (index, recording) in recordings.enumerated() {
                 if index & 255 == 0, Task.isCancelled { return nil }
+                if let facets = recording.facets {
+                    result[recording.id] = facets
+                    continue
+                }
                 let stamp = Self.stamp(recording.fileURL)
                 if let cached = facetCache[recording.id], cached.stamp == stamp {
                     cache[recording.id] = cached
@@ -140,11 +168,23 @@
             if !query.isEmpty, revision != key.revision || haystacks.count != recordings.count {
                 var built: [String] = []
                 built.reserveCapacity(recordings.count)
+                var cache: [String: Folded] = [:]
+                cache.reserveCapacity(recordings.count)
                 for (index, recording) in recordings.enumerated() {
                     if index & 255 == 0, Task.isCancelled { return nil }
-                    built.append(Self.haystack(for: recording))
+                    let folded: Folded
+                    if let cached = haystackCache[recording.id], cached.folds(recording) {
+                        folded = cached
+                    } else {
+                        folded = Folded(title: recording.titlePreview, summary: recording.note?.summary,
+                                        refined: recording.note?.refined_text,
+                                        haystack: Self.haystack(for: recording))
+                    }
+                    cache[recording.id] = folded
+                    built.append(folded.haystack)
                 }
                 haystacks = built
+                haystackCache = cache
                 revision = key.revision
             }
             for (index, recording) in recordings.enumerated() {

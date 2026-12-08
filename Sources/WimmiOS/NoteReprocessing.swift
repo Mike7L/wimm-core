@@ -100,10 +100,14 @@ extension AppState {
     }
 
     /// Starts queued work unless a recording is running or the user paused the queue.
+    /// Also the activation's resume and the recorder's stop: the queue waits out every recording.
     func startQueueAfterCapture() {
         guard !audioRecorder.isRecording, !processingQueue.isPaused else { return }
         processingQueue.start()
     }
+
+    /// `ProcessingPerformer`: the queue starts no next job while a note records.
+    var isCapturing: Bool { audioRecorder.isRecording }
 
     // MARK: - Queue
 

@@ -77,15 +77,22 @@ final class IOSSecretaryModel: ObservableObject {
         }
     }
 
-    /// `exchange`: also send what waits for the Mac and fetch its newer copy now.
-    func refresh(exchange: Bool) async {
+    /// How recent an exchange may be for opening "Лента" to skip another one.
+    static let tabExchangeInterval: TimeInterval = 180
+    /// When the last exchange of this launch succeeded.
+    private var lastExchangeAt: Date?
+
+    /// `exchange`: also send what waits for the Mac and fetch its newer copy now,
+    /// unless one succeeded less than `skipExchangeWithin` seconds ago.
+    func refresh(exchange: Bool, skipExchangeWithin: TimeInterval = 0) async {
         guard IOSSecretarySettings.isEnabled, !isRefreshing, !isRunning else { return }
         isRefreshing = true
         defer { isRefreshing = false }
         let before = status
-        if exchange, let sync = Self.sync {
+        let recent = lastExchangeAt.map { Date().timeIntervalSince($0) < skipExchangeWithin } ?? false
+        if exchange, !recent, let sync = Self.sync {
             // Offline: the copy this phone holds stays; the next sync retries.
-            _ = try? await sync.exchangeNow()
+            if (try? await sync.exchangeNow()) != nil { lastExchangeAt = Date() }
         }
         await readState()
         if before != nil, before?.adoptedAt != status?.adoptedAt { documentRevision += 1 }

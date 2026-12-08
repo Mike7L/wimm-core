@@ -105,6 +105,15 @@ public struct PersonalDocumentSnapshotCache: Sendable {
 
     public var info: PersonalDocumentSnapshotInfo? { Self.read(infoURL) }
 
+    /// Whether the text file is there at the size `info` names: one `stat`,
+    /// without reading and hashing the copy (`load` does that).
+    func holdsText(of info: PersonalDocumentSnapshotInfo) -> Bool {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: textURL.path))?[.size] as? NSNumber else {
+            return false
+        }
+        return size.intValue == info.byteCount
+    }
+
     /// Text first, info last: a reader that sees the new info finds the new text.
     func store(_ info: PersonalDocumentSnapshotInfo, text: Data) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -211,7 +220,8 @@ public actor PersonalDocumentSync {
     @discardableResult
     public func refresh() async throws -> Bool {
         guard let remote = try await transport.fetchInfo(), remote.kind == channel.kind else { return false }
-        if cache.info?.sha256 == remote.sha256, cache.load() != nil { return false }
+        // The copy was hash-checked when stored; an unchanged one is not read again.
+        if let local = cache.info, local.sha256 == remote.sha256, cache.holdsText(of: local) { return false }
         guard let (info, data) = try await transport.fetchSnapshot() else { return false }
         guard PersonalDocumentSnapshotInfo.digest(data) == info.sha256 else {
             throw RecordingSyncError.invalidCloudPayload("personal document hash mismatch")

@@ -56,6 +56,29 @@ public actor CloudRecordingSyncService {
     /// (`SyncNetworkRetry`) instead of waiting for a push or the app's return.
     private var downloadAwaitsNetwork = false
     private var uploadAwaitsNetwork = false
+    /// One `syncNow` pass at a time (see there). Passes used to interleave
+    /// on this actor at every await: a push, the background task and the
+    /// app each ran their own over the same ledger.
+    private var syncPassRunning = false
+    /// The running pass has asked the cloud for its changes.
+    private var syncPassDownloadStarted = false
+    /// Callers the running pass answers.
+    private var syncPassWaiters: [UUID: CheckedContinuation<Bool, Error>] = [:]
+    /// Asked for after the running pass had gone too far: one more pass.
+    private var syncFollowUp: SyncRequest?
+    /// Passes that applied remote changes, over the process. A caller whose own request
+    /// was merged into another pass compares it before and after to know whether the
+    /// list changed meanwhile.
+    private var remoteChangePasses: UInt64 = 0
+    private var syncFollowUpWaiters: [UUID: CheckedContinuation<Bool, Error>] = [:]
+    /// One `uploadPending` pass at a time; a call meanwhile asks for one
+    /// more pass after it (`uploadAgain`) and waits for that one.
+    private var uploadPassRunning = false
+    private var uploadAgain = false
+    private var uploadAgainWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    /// CloudKit said when to try again (`retryAfterSeconds`): upload passes
+    /// send nothing before then, which only prolonged the throttle.
+    private var uploadThrottledUntil: Date?
     /// Which file is the note, for ledger files that are gone or a preview;
     /// kept from pass to pass while their directory is unchanged.
     private var noteFiles = NoteFileIndex()
@@ -183,8 +206,105 @@ public actor CloudRecordingSyncService {
     /// `fullScan` reconciles against every cloud record instead of the recent
     /// window — cheap (no assets). `recentOnly` narrows the window to
     /// `quickLookback`, for frequent polls that only need fresh uploads.
+    ///
+    /// One pass at a time. A call while a pass runs (a push, the background
+    /// task, the app, a timer) starts no second pass beside it: a quick pull
+    /// the running pass has not reached its download for rides along with
+    /// it; anything else waits for one more pass after it, shared by every
+    /// caller that arrived meanwhile and doing what all of them asked.
     @discardableResult
     public func syncNow(fullScan: Bool = false, recentOnly: Bool = false) async throws -> Bool {
+        let request = SyncRequest(fullScan: fullScan, recentOnly: recentOnly)
+        guard syncPassRunning else { return try await runSyncPasses(request) }
+        if request.recentOnly, !request.fullScan, !syncPassDownloadStarted {
+            return try await awaitSyncPass(followUp: false)
+        }
+        syncFollowUp = syncFollowUp.map { $0.merged(with: request) } ?? request
+        return try await awaitSyncPass(followUp: true)
+    }
+
+    /// How many passes so far applied remote changes (see `remoteChangePasses`).
+    public func remoteChangeCount() -> UInt64 { remoteChangePasses }
+
+    /// What a caller asked of `syncNow`; requests that wait are merged.
+    struct SyncRequest: Equatable, Sendable {
+        var fullScan: Bool
+        var recentOnly: Bool
+
+        /// One pass that does everything both ask for.
+        func merged(with other: SyncRequest) -> SyncRequest {
+            SyncRequest(fullScan: fullScan || other.fullScan, recentOnly: recentOnly && other.recentOnly)
+        }
+    }
+
+    /// Runs the caller's own pass. A follow-up goes to a task of its own:
+    /// the caller (a background task with a deadline) waits only for the
+    /// pass it asked for, and its cancellation never reaches other callers.
+    private func runSyncPasses(_ request: SyncRequest) async throws -> Bool {
+        syncPassRunning = true
+        let result = await syncPassResult(request)
+        if syncFollowUp != nil {
+            Task { await self.runSyncFollowUps() }
+        } else {
+            syncPassRunning = false
+        }
+        return try result.get()
+    }
+
+    private func runSyncFollowUps() async {
+        while let next = syncFollowUp {
+            syncFollowUp = nil
+            syncPassWaiters.merge(syncFollowUpWaiters) { current, _ in current }
+            syncFollowUpWaiters = [:]
+            _ = await syncPassResult(next)
+        }
+        syncPassRunning = false
+    }
+
+    /// One pass; answers every caller waiting on it.
+    private func syncPassResult(_ request: SyncRequest) async -> Result<Bool, Error> {
+        syncPassDownloadStarted = false
+        let result: Result<Bool, Error>
+        do {
+            result = .success(try await runSyncPass(fullScan: request.fullScan, recentOnly: request.recentOnly))
+        } catch {
+            result = .failure(error)
+        }
+        if case .success(true) = result { remoteChangePasses &+= 1 }
+        // Over: whoever comes now needs a pass of its own.
+        syncPassDownloadStarted = true
+        let waiters = syncPassWaiters
+        syncPassWaiters = [:]
+        for waiter in waiters.values { waiter.resume(with: result) }
+        return result
+    }
+
+    /// Waits for the running pass (`followUp` false) or the one after it.
+    /// A cancelled caller stops waiting at once; the pass goes on for the rest.
+    private func awaitSyncPass(followUp: Bool) async throws -> Bool {
+        let id = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Bool, Error>) in
+                if Task.isCancelled {
+                    waiter.resume(throwing: CancellationError())
+                } else if followUp {
+                    syncFollowUpWaiters[id] = waiter
+                } else {
+                    syncPassWaiters[id] = waiter
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelSyncWaiter(id) }
+        }
+    }
+
+    private func cancelSyncWaiter(_ id: UUID) {
+        let waiter = syncPassWaiters.removeValue(forKey: id) ?? syncFollowUpWaiters.removeValue(forKey: id)
+        waiter?.resume(throwing: CancellationError())
+    }
+
+    /// The pass itself (`syncNow`).
+    private func runSyncPass(fullScan: Bool, recentOnly: Bool) async throws -> Bool {
         do {
             try await stateStore.validatePersistence()
             if fullScan { await enqueueUntracked() }
@@ -198,6 +318,8 @@ public actor CloudRecordingSyncService {
         }
         var downloadError: Error?
         var didApplyRemoteChanges = false
+        // From here a quick pull asked for now would miss what this one lists.
+        syncPassDownloadStarted = true
         do {
             didApplyRemoteChanges = try await downloadRemoteChanges(fullScan: fullScan, recentOnly: recentOnly)
         } catch {
@@ -224,9 +346,77 @@ public actor CloudRecordingSyncService {
         downloadAwaitsNetwork || uploadAwaitsNetwork
     }
 
+    /// Sends queued tombstones, then queued notes. One pass at a time: a
+    /// call while one runs gets one more pass after it (its `pending` list
+    /// was read before this call's note was queued), shared by every caller
+    /// that arrived meanwhile. Tombstones go out in that pass too.
     public func uploadPending() async throws {
+        guard uploadPassRunning else { return try await runUploadPasses() }
+        uploadAgain = true
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    waiter.resume(throwing: CancellationError())
+                } else {
+                    uploadAgainWaiters[id] = waiter
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelUploadWaiter(id) }
+        }
+    }
+
+    /// The caller's own pass; another one goes to a task of its own (see `runSyncPasses`).
+    private func runUploadPasses() async throws {
+        uploadPassRunning = true
+        let result: Result<Void, Error>
+        do {
+            try await uploadPendingOnce()
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        if uploadAgain {
+            Task { await self.runUploadReruns() }
+        } else {
+            uploadPassRunning = false
+        }
+        try result.get()
+    }
+
+    private func runUploadReruns() async {
+        while uploadAgain {
+            uploadAgain = false
+            let waiters = uploadAgainWaiters
+            uploadAgainWaiters = [:]
+            let result: Result<Void, Error>
+            do {
+                try await uploadPendingOnce()
+                result = .success(())
+            } catch {
+                result = .failure(error)
+            }
+            for waiter in waiters.values { waiter.resume(with: result) }
+        }
+        uploadPassRunning = false
+    }
+
+    private func cancelUploadWaiter(_ id: UUID) {
+        uploadAgainWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+    }
+
+    private func uploadPendingOnce() async throws {
         try await stateStore.validatePersistence()
         _ = try await flushPendingDeletes()
+        if let until = uploadThrottledUntil {
+            let wait = until.timeIntervalSinceNow
+            if wait > 0 {
+                log("[CloudSync] upload pass skipped: CloudKit asked to retry in \(Int(wait.rounded(.up))) s")
+                return
+            }
+            uploadThrottledUntil = nil
+        }
         let pending = Self.uploadOrder(await stateStore.entries(with: [.pendingUpload, .failed]))
         uploadAwaitsNetwork = false
         let pendingURLs = pending.map { FileStore.resolveRelativePath($0.localRelativePath) }
@@ -264,6 +454,10 @@ public actor CloudRecordingSyncService {
                 log("[CloudSync] upload \(entry.syncId): file gone before it reached iCloud; not retried until it is back (sync prune-failed)")
                 continue
             }
+            // Still being recorded: the growing file went up cut off, or
+            // failed ("Asset File Modified") and stopped the pass for every
+            // note behind it. It stays queued; finishing it uploads it.
+            if CaptureInProgress.contains(localURL) { continue }
             // Never send another record's file under this id: it would
             // overwrite this record in the cloud with someone else's note.
             if Self.isOwnedByAnotherRecord(localURL, syncId: entry.syncId) { continue }
@@ -300,7 +494,12 @@ public actor CloudRecordingSyncService {
                 // them; the next pass — or the network's return — sends them.
                 if Self.stopsPass(error) {
                     if Self.isNetworkLoss(error) { uploadAwaitsNetwork = true }
-                    log("[CloudSync] upload pass stopped: CloudKit throttled or network lost; \(pending.count) note(s) in the queue wait")
+                    var wait = ""
+                    if let seconds = Self.retryAfter(error) {
+                        uploadThrottledUntil = Date().addingTimeInterval(seconds)
+                        wait = ", retry after \(Int(seconds.rounded(.up))) s"
+                    }
+                    log("[CloudSync] upload pass stopped: CloudKit throttled or network lost; \(pending.count) note(s) in the queue wait\(wait)")
                     return
                 }
             }
@@ -523,8 +722,11 @@ public actor CloudRecordingSyncService {
         try await stateStore.validatePersistence()
         let entries = await stateStore.entries(with: [.uploaded, .downloaded])
         let found = Self.localEdits(among: entries, limit: limit, noteFiles: &noteFiles)
-        try await stateStore.enqueueUploads(found.uploads, localVersions: found.baselines)
-        let enqueued = found.uploads.count
+        // A note being recorded changes every few seconds; it is queued when
+        // it is finished (`enqueueNewRecording`), not as it grows.
+        let uploads = found.uploads.filter { !CaptureInProgress.contains($0.localURL) }
+        try await stateStore.enqueueUploads(uploads, localVersions: found.baselines)
+        let enqueued = uploads.count
         if enqueued > 0 { log("[CloudSync] queued \(enqueued) locally changed notes") }
         return enqueued
     }
@@ -676,6 +878,13 @@ public actor CloudRecordingSyncService {
         guard let error = error as? CKError else { return false }
         return [.requestRateLimited, .serviceUnavailable, .zoneBusy,
                 .networkFailure, .networkUnavailable].contains(error.code)
+    }
+
+    /// How long CloudKit asked to wait before the next request, capped at an
+    /// hour; nil when it named no time (the pass just stops, as before).
+    static func retryAfter(_ error: Error) -> TimeInterval? {
+        guard let seconds = (error as? CKError)?.retryAfterSeconds, seconds > 0 else { return nil }
+        return min(seconds, 3600)
     }
 
     /// The device has no usable network — the case a returning network fixes

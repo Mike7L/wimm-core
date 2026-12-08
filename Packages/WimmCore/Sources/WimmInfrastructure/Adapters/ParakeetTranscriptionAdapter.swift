@@ -169,6 +169,10 @@ public struct ParakeetTranscriptionAdapter: FileTranscriptionPort, Sendable {
             throw NSError(domain: "ParakeetTranscriptionAdapter", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Unknown Parakeet variant: \(variant)"])
         }
+        // A speaker-backfill re-read only feeds the split its word timings; it is not a
+        // transcription of the note, so it stays out of the ledger (free and on-device anyway).
+        let backfill = priority == .background
+        let tag = backfill ? " backfill" : ""
         #if os(macOS)
         if await ParakeetWorkerClient.shared.isAvailable {
             let reply = try await ParakeetWorkerClient.shared.transcribeFile(
@@ -180,14 +184,16 @@ public struct ParakeetTranscriptionAdapter: FileTranscriptionPort, Sendable {
                 Self.logLoaded(variant: variant, viaHelper: true, timings: timings)
             }
             let transcript = reply.transcript
-            log(String(format: "[Parakeet] %@ confidence=%.3f words=%d audio=%.1fs took=%.1fs",
+            log(String(format: "[Parakeet] %@ confidence=%.3f words=%d audio=%.1fs took=%.1fs%@",
                        fileURL.lastPathComponent, transcript.confidence,
-                       transcript.words, transcript.audioSeconds, reply.processingTime))
-            TranscriptionCostLog.local(
-                engine: "parakeet/\(variant)",
-                noteFile: fileURL.lastPathComponent,
-                audioSeconds: transcript.audioSeconds,
-                text: transcript.text)
+                       transcript.words, transcript.audioSeconds, reply.processingTime, tag))
+            if !backfill {
+                TranscriptionCostLog.local(
+                    engine: "parakeet/\(variant)",
+                    noteFile: fileURL.lastPathComponent,
+                    audioSeconds: transcript.audioSeconds,
+                    text: transcript.text)
+            }
             return transcript
         }
         #endif
@@ -197,15 +203,17 @@ public struct ParakeetTranscriptionAdapter: FileTranscriptionPort, Sendable {
         let result = try await manager.transcribe(
             fileURL, decoderState: &state, language: Self.scriptLanguage(for: language))
         let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        log(String(format: "[Parakeet] %@ confidence=%.3f words=%d audio=%.1fs took=%.1fs",
+        log(String(format: "[Parakeet] %@ confidence=%.3f words=%d audio=%.1fs took=%.1fs%@",
                    fileURL.lastPathComponent, result.confidence,
-                   text.split(whereSeparator: \.isWhitespace).count, result.duration, result.processingTime))
-        // Costs nothing, but still belongs in the ledger, like WhisperKit.
-        TranscriptionCostLog.local(
-            engine: "parakeet/\(variant)",
-            noteFile: fileURL.lastPathComponent,
-            audioSeconds: result.duration,
-            text: text)
+                   text.split(whereSeparator: \.isWhitespace).count, result.duration, result.processingTime, tag))
+        // Costs nothing, but still belongs in the ledger, like WhisperKit (backfill re-reads aside).
+        if !backfill {
+            TranscriptionCostLog.local(
+                engine: "parakeet/\(variant)",
+                noteFile: fileURL.lastPathComponent,
+                audioSeconds: result.duration,
+                text: text)
+        }
         return ParakeetTranscript(
             text: text, confidence: result.confidence, audioSeconds: result.duration,
             timedWords: Self.timedWords(from: result))

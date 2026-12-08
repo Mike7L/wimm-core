@@ -41,8 +41,11 @@ struct RecordingDetailView: View {
         recording.mediaKind
     }
 
+    /// Checked once per load (`reloadNote`); until then a direct check.
+    @State private var knownFileExists: Bool?
+
     private var fileExists: Bool {
-        FileManager.default.fileExists(atPath: recording.fileURL.path)
+        knownFileExists ?? FileManager.default.fileExists(atPath: recording.fileURL.path)
     }
 
     /// The note body shown front and center: refined text when present,
@@ -116,7 +119,8 @@ struct RecordingDetailView: View {
                     photoCard
                 case .audio:
                     if fileExists {
-                        playerCard
+                        NotePlayerCard(player: player, url: recording.fileURL,
+                                       fallbackDuration: recording.durationSeconds)
                     }
                 case .text:
                     EmptyView()
@@ -270,12 +274,18 @@ struct RecordingDetailView: View {
     // MARK: - Re-run with external models
 
     private func reloadNote() async {
-        let repository = MetadataRepository()
-        card = await repository.existingNoteCard(for: recording.fileURL) ?? recording.note
-        if let meta = try? RecordingMetadata.load(for: recording.fileURL) {
-            transcription = meta.transcription
+        let url = recording.fileURL
+        // One sidecar parse gives the card and the fields below.
+        let (metadata, sidecarCard) = await MetadataRepository().metadataAndNoteCard(for: url)
+        card = sidecarCard ?? recording.note
+        // Kept for its exact rules (and the legacy `.metadata.json` migration),
+        // off the main thread.
+        if let text = await Task.detached(priority: .userInitiated, operation: {
+            (try? RecordingMetadata.load(for: url))?.transcription
+        }).value {
+            transcription = text
         }
-        let metadata = await repository.metadata(for: recording.fileURL)
+        knownFileExists = FileManager.default.fileExists(atPath: url.path)
         originText = NoteOrigin.displayString(
             metadata: metadata,
             fileName: recording.fileURL.lastPathComponent
@@ -640,82 +650,8 @@ struct RecordingDetailView: View {
     /// Turns replace the plain body unless the text was edited by hand.
     private var showsTurns: Bool { !isUserEdited }
 
-    private var playerCard: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 28) {
-                Button {
-                    player.seek(to: max(0, player.currentTime - 15))
-                } label: {
-                    Image(systemName: "gobackward.15")
-                        .font(.system(size: 22, weight: .medium))
-                }
-                .disabled(player.duration <= 0)
-
-                Button {
-                    togglePlayback()
-                } label: {
-                    Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 56))
-                        .symbolRenderingMode(.hierarchical)
-                }
-
-                Button {
-                    player.seek(to: min(player.duration, player.currentTime + 15))
-                } label: {
-                    Image(systemName: "goforward.15")
-                        .font(.system(size: 22, weight: .medium))
-                }
-                .disabled(player.duration <= 0)
-
-                Button {
-                    player.skipSilence.toggle()
-                } label: {
-                    Image(systemName: player.skipSilence ? "forward.end.fill" : "forward.end")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(player.skipSilence ? WimmTheme.cinnabar : WimmTheme.rgb(0x9AA0A6))
-                }
-                .accessibilityLabel("Skip silence")
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(WimmTheme.Capture.text)
-
-            VStack(spacing: 4) {
-                Slider(
-                    value: Binding(
-                        get: { player.currentTime },
-                        set: { player.seek(to: $0) }
-                    ),
-                    in: 0...max(player.duration, 0.01)
-                )
-                .disabled(player.duration <= 0)
-
-                HStack {
-                    Text(formatDuration(player.currentTime))
-                    Spacer()
-                    Text(formatDuration(player.duration > 0 ? player.duration : recording.durationSeconds))
-                }
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(WimmTheme.rgb(0x9AA0A6))
-            }
-            .tint(WimmTheme.Capture.text)
-        }
-        .padding(16)
-        .background(WimmTheme.rgb(0x111315))
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
-
-    private func togglePlayback() {
-        if player.isPlaying {
-            player.pause()
-        } else {
-            player.play(url: recording.fileURL)
-        }
-    }
-
     private func formatDuration(_ seconds: Double) -> String {
-        let minutes = Int(seconds) / 60
-        let secs = Int(seconds) % 60
-        return String(format: "%d:%02d", minutes, secs)
+        NotePlayerCard.formatDuration(seconds)
     }
 }
 #endif

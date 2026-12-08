@@ -12,7 +12,7 @@ private struct BatteryDiagnosticsSection: View {
     @AppStorage(BatteryDiagnosticsSettings.logKey) private var logOn = false
     @AppStorage(BatteryDiagnosticsSettings.disableLiveTextKey) private var noLiveText = false
     @AppStorage(BatteryDiagnosticsSettings.disableLevelMeterKey) private var noMeter = false
-    @AppStorage(BatteryDiagnosticsSettings.quietLiveLogKey) private var quietLog = false
+    @AppStorage(BatteryDiagnosticsSettings.verboseLiveLogKey) private var verboseLog = false
     @AppStorage(BatteryDiagnosticsSettings.slowAutosaveKey) private var slowSave = false
     @State private var logs: [URL] = []
 
@@ -21,7 +21,7 @@ private struct BatteryDiagnosticsSection: View {
             Toggle("Журнал батареи (раз в минуту)", isOn: $logOn)
             Toggle("Без живого текста", isOn: $noLiveText)
             Toggle("Без индикатора уровня (10 Гц)", isOn: $noMeter)
-            Toggle("Без строки лога на каждый фрагмент", isOn: $quietLog)
+            Toggle("Строка лога на каждый фрагмент", isOn: $verboseLog)
             Toggle("Автосохранение раз в 60 с", isOn: $slowSave)
             ForEach(logs, id: \.self) { url in
                 ShareLink(item: url) {

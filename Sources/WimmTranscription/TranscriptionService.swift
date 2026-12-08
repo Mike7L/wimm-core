@@ -571,8 +571,14 @@ public struct TranscriptionService: Sendable {
                     // Detached: the note already has its text, and the split (a second model,
                     // tens of seconds on a first load) must not hold the job or its analysis.
                     // On iOS it holds background time, so a split already computing is written
-                    // rather than frozen with the app.
+                    // rather than frozen with the app. It starts only while the iPhone's gate
+                    // allows it (app in front, no recording); otherwise nothing is written and
+                    // the catch-up (`SpeakerTurnsBackfill`) splits the note in the foreground.
                     Task.detached(priority: .utility) {
+                        guard SpeakerTurnsBackfill.mayRunNow else {
+                            log("[Diarization] \(originalFile.lastPathComponent) deferred: app not in front or recording")
+                            return
+                        }
                         await SpeakerTurnsBackfill.withBackgroundTime("Wimm speaker split") {
                             await Self.recordSpeakerTurns(for: originalFile, transcript: result)
                         }
@@ -789,8 +795,9 @@ public struct TranscriptionService: Sendable {
             let record = try await LocalSpeakerDiarizer.record(for: file, words: transcript.timedWords)
             let took = Date().timeIntervalSince(started)
             let stored = SpeakerTurnsBackfill.store(record, for: file, ifTranscriptIs: transcript.text)
-            log(String(format: "[Diarization] %@ speakers=%d audio=%.1fs took=%.1fs%@",
-                       file.lastPathComponent, record.speakers, transcript.audioSeconds, took,
+            log(String(format: "[Diarization] %@ speakers=%d turns=%d tagged=%d audio=%.1fs took=%.1fs%@",
+                       file.lastPathComponent, record.speakers, record.turns.count,
+                       record.voices.filter { $0.card != nil }.count, transcript.audioSeconds, took,
                        stored ? "" : " skipped=transcript-changed"))
         } catch {
             SpeakerTurnsBackfill.markFailedAttempt(file, transcript: transcript.text, error: error)

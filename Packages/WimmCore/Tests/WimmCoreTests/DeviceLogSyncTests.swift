@@ -52,14 +52,15 @@ final class DeviceLogSyncTests: XCTestCase {
         try Data(text.utf8).write(to: events.appendingPathComponent(name))
     }
 
-    private func phone(_ cloud: FakeCloud, privateMode: Flag = Flag()) -> DeviceLogSync {
-        DeviceLogSync(
+    private func phone(_ cloud: FakeCloud, privateMode: Flag = Flag(), at time: Date? = nil) -> DeviceLogSync {
+        let clock = time ?? today
+        return DeviceLogSync(
             transport: cloud, role: .uploader,
             eventsDirectory: events,
             stateDirectory: root.appendingPathComponent("phone/sync"),
             collectDirectory: root.appendingPathComponent("phone/devices"),
             deviceID: "phone-1", deviceLabel: "iPhone17,1-phone-1",
-            now: { [today] in today }, privateMode: { privateMode.on }
+            now: { clock }, privateMode: { privateMode.on }
         )
     }
 
@@ -181,5 +182,32 @@ final class DeviceLogSyncTests: XCTestCase {
         await sync.syncNow(force: true)
         uploads = await cloud.uploads
         XCTAssertEqual(uploads.count, 2)
+    }
+
+    func testThrottleHoldsAcrossLaunches() async throws {
+        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n")
+        let cloud = FakeCloud()
+        await phone(cloud).syncNow()
+        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n{\"a\":2}\n")
+
+        // A new process ten minutes later: the published record holds it off.
+        await phone(cloud, at: today.addingTimeInterval(10 * 60)).syncNow()
+        var uploads = await cloud.uploads
+        XCTAssertEqual(uploads.count, 1)
+
+        // Forced, or once the interval has passed, it sends the grown file.
+        await phone(cloud, at: today.addingTimeInterval(10 * 60)).syncNow(force: true)
+        uploads = await cloud.uploads
+        XCTAssertEqual(uploads.count, 2)
+        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n")
+        await phone(cloud, at: today.addingTimeInterval(41 * 60)).syncNow()
+        uploads = await cloud.uploads
+        XCTAssertEqual(uploads.count, 3)
+    }
+
+    func testThrottleIgnoresAnUploadTimeAhead() {
+        XCTAssertTrue(DeviceLogSync.isWithin(1800, since: today, now: today.addingTimeInterval(60)))
+        XCTAssertFalse(DeviceLogSync.isWithin(1800, since: today, now: today.addingTimeInterval(1800)))
+        XCTAssertFalse(DeviceLogSync.isWithin(1800, since: today.addingTimeInterval(60), now: today))
     }
 }

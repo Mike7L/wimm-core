@@ -42,6 +42,8 @@ struct ProcessingJob: Identifiable, Codable, Equatable {
 @MainActor
 protocol ProcessingPerformer: AnyObject {
     func perform(_ kind: ProcessingJobKind, url: URL) async throws -> ProcessingOutcome
+    /// A note is being recorded: no next job starts until it stops.
+    var isCapturing: Bool { get }
 }
 
 /// The phone's visible queue for cloud transcription and analysis.
@@ -51,7 +53,8 @@ protocol ProcessingPerformer: AnyObject {
 /// only when the user asks: each costs a model call. The one automatic job is
 /// the on-device run after a recording (`transcribeAfterRecording`). When the app goes to
 /// the background mid-queue it asks iOS for the usual extra half minute; if
-/// that runs out the current job goes back to "queued", not "failed".
+/// that runs out the current job goes back to "queued", not "failed". While a note records
+/// no next job starts: the running one finishes, the rest wait for the recording's end.
 @MainActor
 final class ProcessingQueue: ObservableObject {
     @Published private(set) var jobs: [ProcessingJob] = []
@@ -64,6 +67,9 @@ final class ProcessingQueue: ObservableObject {
     private var runTask: Task<Void, Never>?
     private var waiters: [UUID: [CheckedContinuation<ProcessingJob.State, Never>]] = [:]
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    /// Finished (done/skipped) jobs kept as history; failed jobs are all kept.
+    static let keptFinishedJobs = 50
 
     static var defaultStoreURL: URL {
         StoragePaths.baseDirectory().appendingPathComponent("processing_queue.json")
@@ -108,14 +114,15 @@ final class ProcessingQueue: ObservableObject {
     /// The note menu's path: jump the queue, run, and report how it ended.
     func run(_ url: URL, kind: ProcessingJobKind) async -> ProcessingJob.State {
         let id = enqueue(url, kind: kind, atFront: true)
-        isPaused = false
         start()
         return await waitForEnd(of: id)
     }
 
     func start() {
-        isPaused = false
-        persist()
+        if isPaused {
+            isPaused = false
+            persist()
+        }
         guard runTask == nil, jobs.contains(where: { $0.state == .queued }) else { return }
         // Set here, not inside the task: the UI must not see "stopped"
         // between the tap and the task's first turn.
@@ -139,6 +146,7 @@ final class ProcessingQueue: ObservableObject {
     func retry(_ id: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }), !jobs[index].state.isActive else { return }
         jobs[index].state = .queued
+        persist()
         start()
     }
 
@@ -168,7 +176,7 @@ final class ProcessingQueue: ObservableObject {
             persist()
         }
 
-        while !isPaused, !Task.isCancelled, let performer,
+        while !isPaused, !Task.isCancelled, let performer, !performer.isCapturing,
               let index = jobs.firstIndex(where: { $0.state == .queued }) {
             jobs[index].state = .running
             let job = jobs[index]
@@ -240,12 +248,19 @@ final class ProcessingQueue: ObservableObject {
     private func load() {
         guard let storeURL, let data = try? Data(contentsOf: storeURL),
               let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
-        // A job that was running when the app died never finished.
-        jobs = stored.jobs.map { job in
-            var job = job
+        // A job that was running when the app died never finished. Finished jobs are only
+        // history: the newest `keptFinishedJobs` stay, failed ones all stay.
+        var finishedLeft = Self.keptFinishedJobs
+        var kept: [ProcessingJob] = []
+        for var job in stored.jobs.reversed() {
             if job.state == .running { job.state = .queued }
-            return job
+            if job.state == .done || job.state == .skipped {
+                guard finishedLeft > 0 else { continue }
+                finishedLeft -= 1
+            }
+            kept.append(job)
         }
+        jobs = kept.reversed()
         isPaused = stored.isPaused
     }
 

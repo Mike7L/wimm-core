@@ -72,12 +72,19 @@ extension AppState {
         guard !images.isEmpty else { return [] }
         var saved: [URL] = []
         for (index, image) in images.enumerated() {
-            guard let (data, ext) = Self.encodeImage(image, quality: quality) else { continue }
+            // Encoding and writing are pure and take a noticeable moment per photo: off the
+            // main actor. Naming, identity and the sidecar stay here, in the same order.
+            let encoded = await Task.detached(priority: .userInitiated) {
+                AppState.encodeImage(image, quality: quality)
+            }.value
+            guard let (data, ext) = encoded else { continue }
             let original = originals.map { $0.indices.contains(index) ? $0[index] : MediaOrigin() }
             let allocation = Self.uniqueImportURL(fileExtension: ext, createdAt: original?.shotAt)
             let destination = allocation.url
             do {
-                try data.write(to: destination, options: .atomic)
+                try await Task.detached(priority: .userInitiated) {
+                    try data.write(to: destination, options: .atomic)
+                }.value
                 allocation.identity.persist(for: destination)
                 await persistImport(
                     fileURL: destination,
@@ -380,7 +387,7 @@ extension AppState {
         return title.isEmpty ? "Note" : title
     }
 
-    private static func encodeImage(_ image: UIImage, quality: Double) -> (data: Data, ext: String)? {
+    nonisolated private static func encodeImage(_ image: UIImage, quality: Double) -> (data: Data, ext: String)? {
         if let heic = heicData(for: image, quality: quality) {
             return (heic, "heic")
         }
@@ -390,7 +397,7 @@ extension AppState {
         return nil
     }
 
-    private static func heicData(for image: UIImage, quality: Double) -> Data? {
+    nonisolated private static func heicData(for image: UIImage, quality: Double) -> Data? {
         guard let cgImage = image.cgImage else { return nil }
         let data = NSMutableData()
         guard

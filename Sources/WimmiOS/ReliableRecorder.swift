@@ -27,9 +27,6 @@ class ReliableRecorder: ObservableObject {
     /// Current transcribed text from the recorder
     @Published var transcribedText: String = ""
     
-    /// Audio levels for visualization (delegated from baseRecorder)
-    @Published var audioLevels: [Float] = []
-    
     /// Input the recording uses now (e.g. "AirPods Pro"), nil when idle
     @Published var inputName: String?
 
@@ -49,9 +46,6 @@ class ReliableRecorder: ObservableObject {
     /// The recording goes through iOS voice processing (trial setting)
     @Published var voiceProcessingActive = false
     
-    /// Transcription progress (0.0 to 1.0)
-    @Published var transcriptionProgress: Double = 0.0
-
     /// Bumped each time a recording could not start or stopped on its own;
     /// the capture screen tells the user instead of showing a running timer.
     @Published private(set) var failureCount = 0
@@ -67,7 +61,17 @@ class ReliableRecorder: ObservableObject {
     private var metadataTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
     private var bindings = Set<AnyCancellable>()
-    private var currentRecordingURL: URL?
+    /// Registered in `CaptureInProgress` while set: sync leaves the growing
+    /// file alone and launch recovery does not close it. Cleared (or replaced
+    /// by a split's next file) only after the final metadata save, before the
+    /// caller queues the finished note for upload.
+    private var currentRecordingURL: URL? {
+        didSet {
+            guard oldValue != currentRecordingURL else { return }
+            if let oldValue { CaptureInProgress.remove(oldValue) }
+            if let currentRecordingURL { CaptureInProgress.insert(currentRecordingURL) }
+        }
+    }
     private var recordingStartTime: Date?
     private var accumulatedDuration: TimeInterval = 0
     private var lastResumeTime: Date?
@@ -78,6 +82,12 @@ class ReliableRecorder: ObservableObject {
     private var isStartingRecording = false
     /// Battery-measurement switches for this recording session (all off by default).
     private var diagnostics = BatteryDiagnosticsSettings()
+    /// What the last metadata save wrote, so an unchanged autosave tick writes nothing.
+    private var lastWrittenURL: URL?
+    private var lastWrittenLiveText: String?
+    private var lastWriteAt: Date?
+    /// An autosave with unchanged live text still writes this often.
+    nonisolated static let unchangedSaveInterval: TimeInterval = 60
     
     // MARK: - Initialization
     
@@ -92,12 +102,6 @@ class ReliableRecorder: ObservableObject {
         baseRecorder.$transcribedText
             .assign(to: &$transcribedText)
         
-        baseRecorder.$audioLevels
-            .assign(to: &$audioLevels)
-        
-        baseRecorder.$transcriptionProgress
-            .assign(to: &$transcriptionProgress)
-            
         baseRecorder.$isPaused
             .assign(to: &$isPaused)
 
@@ -169,6 +173,11 @@ class ReliableRecorder: ObservableObject {
     /// Switch between headset and iPhone mic without stopping the recording
     func switchMicrophone(to preference: RecordingMicrophonePreference) {
         baseRecorder.switchMicrophone(to: preference)
+    }
+
+    /// The recording screen opened or closed; the level meter runs only while open.
+    func setCaptureScreenVisible(_ visible: Bool) {
+        baseRecorder.setCaptureScreenVisible(visible)
     }
 
     /// Pauses the active recording
@@ -322,7 +331,8 @@ class ReliableRecorder: ObservableObject {
     // MARK: - Auto-Save Logic
     
     private func startAutoSave() {
-        Timer.publish(every: diagnostics.autosaveInterval, on: .main, in: .common)
+        // A second of slack lets iOS batch the wake-up with other timers.
+        Timer.publish(every: diagnostics.autosaveInterval, tolerance: 1, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
@@ -341,6 +351,20 @@ class ReliableRecorder: ObservableObject {
     /// - Parameter finalDuration: the reconciled duration of a finished file
     private func saveMetadataSnapshot(isComplete: Bool = false, duration finalDuration: TimeInterval? = nil) async {
         guard let recordingURL = currentRecordingURL else { return }
+
+        // Live text straight from the transcriber: the screen poll that feeds
+        // `transcribedText` stops in the background, the autosave must not.
+        let liveText = baseRecorder.currentLiveText
+
+        // A tick that would write the same live text again waits for the
+        // heartbeat; the first save of a note and the final one always write.
+        let now = Date()
+        if Self.skipsUnchangedSave(isComplete: isComplete,
+                                   sameNote: lastWrittenURL == recordingURL,
+                                   sameText: lastWrittenLiveText == liveText,
+                                   sinceLastWrite: lastWriteAt.map { now.timeIntervalSince($0) }) {
+            return
+        }
         
         isSaving = true
         defer { isSaving = false }
@@ -357,10 +381,6 @@ class ReliableRecorder: ObservableObject {
             duration = accumulatedDuration
         }
         
-        // Live text straight from the transcriber: the screen poll that feeds
-        // `transcribedText` stops in the background, the autosave must not.
-        let liveText = baseRecorder.currentLiveText
-
         // Create metadata object
         let metadata = RecordingMetadata(
             recordingURL: recordingURL,
@@ -378,12 +398,24 @@ class ReliableRecorder: ObservableObject {
             // copy in `transcript`), so every device reads it as live text.
             FileStore.storeLiveText(liveText, for: recordingURL)
             lastSaveTime = Date()
+            lastWrittenURL = recordingURL
+            lastWrittenLiveText = liveText
+            lastWriteAt = now
             print("ReliableRecorder: Saved metadata snapshot (isComplete: \(isComplete)) at \(lastSaveTime!)")
         } catch {
             print("ReliableRecorder: Failed to save metadata: \(error)")
         }
     }
     
+    /// An autosave tick is skipped when it would write the same note's same
+    /// live text again within `unchangedSaveInterval`. Changed text is still
+    /// on disk within one autosave interval, so a crash loses no more of it.
+    nonisolated static func skipsUnchangedSave(isComplete: Bool, sameNote: Bool, sameText: Bool,
+                                               sinceLastWrite: TimeInterval?) -> Bool {
+        guard !isComplete, sameNote, sameText, let sinceLastWrite else { return false }
+        return sinceLastWrite >= 0 && sinceLastWrite < unchangedSaveInterval
+    }
+
     /// The finalized file's length, not the clock's: an old build kept counting
     /// after the file stopped growing and promised minutes that were never saved.
     private static func savedDuration(clock: TimeInterval, url: URL) async -> TimeInterval {

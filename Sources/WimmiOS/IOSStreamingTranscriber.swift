@@ -86,8 +86,13 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
     private var restartPolicy = SessionRestartPolicy()
     /// Set while the user is intentionally stopping, so session-end events don't trigger a restart.
     private var isStopping = false
-    /// Battery diagnostics: skip the per-partial log line (off by default).
-    var quietPartialLog = false
+    /// Battery diagnostics: write a log line for every partial result (off by
+    /// default; the partials were ~90% of the event log). Without it a session
+    /// logs its first partial once and the counts at stop.
+    var verbosePartialLog = false
+    /// This recording's partial and final results, logged once at stop.
+    private var partialCount = 0
+    private var finalCount = 0
     
     // Configuration
     private let preferredLocales: [String]
@@ -159,9 +164,10 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
     
     // MARK: - Permission
     
-    /// Request speech recognition permission
+    /// Request speech recognition permission. Static: the recorder asks before
+    /// capture, while the transcriber itself is made only when needed.
     /// - Returns: true if authorized
-    func requestPermission() async -> Bool {
+    static func requestPermission() async -> Bool {
         let status = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
             SFSpeechRecognizer.requestAuthorization { status in
                 continuation.resume(returning: status)
@@ -201,6 +207,8 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
         progress = 0.0
         startTime = Date()
         lastUpdateTime = nil
+        partialCount = 0
+        finalCount = 0
         isPaused = false
         isStopping = false
 
@@ -413,10 +421,17 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
 
                 BatteryProbe.notePartial()
 
-                // Log periodic updates
-                if !self.quietPartialLog, let start = self.startTime, now.timeIntervalSince(start) > 1.0 {
+                // One line for the first live text of the recording; the rest
+                // is counted and logged at stop (or per partial when asked).
+                self.partialCount += 1
+                if result.isFinal { self.finalCount += 1 }
+                if let start = self.startTime {
                     let elapsed = Int(now.timeIntervalSince(start) * 1000)
-                    log("[IOSStreaming] partial result ms=\(elapsed) chars=\(self.transcribedText.count) final=\(result.isFinal)")
+                    if self.partialCount == 1 {
+                        log("[IOSStreaming] first live text ms=\(elapsed) chars=\(self.transcribedText.count)")
+                    } else if self.verbosePartialLog {
+                        log("[IOSStreaming] partial result ms=\(elapsed) chars=\(self.transcribedText.count) final=\(result.isFinal)")
+                    }
                 }
 
                 // Session ended (e.g. after a long pause in speech): keep transcribing
@@ -485,7 +500,7 @@ class IOSStreamingTranscriber: NSObject, ObservableObject {
         // start must not report the finished one again.
         if let startTime = startTime {
             let elapsed = Date().timeIntervalSince(startTime)
-            log("[IOSStreaming] stopped elapsed=\(String(format: "%.1f", elapsed))s chars=\(transcribedText.count)")
+            log("[IOSStreaming] stopped elapsed=\(String(format: "%.1f", elapsed))s chars=\(transcribedText.count) partials=\(partialCount) finals=\(finalCount)")
         }
         startTime = nil
     }

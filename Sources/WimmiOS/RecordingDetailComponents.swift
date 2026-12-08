@@ -161,6 +161,95 @@ final class AudioPlayerController {
         engine.seek(to: time)
     }
 }
+
+/// The audio player card of the note screen. Only this view reads the
+/// playback position, so its 10 Hz ticks re-render the card and not the
+/// whole note.
+struct NotePlayerCard: View {
+    let player: AudioPlayerController
+    let url: URL
+    /// Shown until the player knows the file's own length.
+    let fallbackDuration: Double
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 28) {
+                Button {
+                    player.seek(to: max(0, player.currentTime - 15))
+                } label: {
+                    Image(systemName: "gobackward.15")
+                        .font(.system(size: 22, weight: .medium))
+                }
+                .disabled(player.duration <= 0)
+
+                Button {
+                    togglePlayback()
+                } label: {
+                    Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 56))
+                        .symbolRenderingMode(.hierarchical)
+                }
+
+                Button {
+                    player.seek(to: min(player.duration, player.currentTime + 15))
+                } label: {
+                    Image(systemName: "goforward.15")
+                        .font(.system(size: 22, weight: .medium))
+                }
+                .disabled(player.duration <= 0)
+
+                Button {
+                    player.skipSilence.toggle()
+                } label: {
+                    Image(systemName: player.skipSilence ? "forward.end.fill" : "forward.end")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(player.skipSilence ? WimmTheme.cinnabar : WimmTheme.rgb(0x9AA0A6))
+                }
+                .accessibilityLabel("Skip silence")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(WimmTheme.Capture.text)
+
+            VStack(spacing: 4) {
+                Slider(
+                    value: Binding(
+                        get: { player.currentTime },
+                        set: { player.seek(to: $0) }
+                    ),
+                    in: 0...max(player.duration, 0.01)
+                )
+                .disabled(player.duration <= 0)
+
+                HStack {
+                    Text(Self.formatDuration(player.currentTime))
+                    Spacer()
+                    Text(Self.formatDuration(player.duration > 0 ? player.duration : fallbackDuration))
+                }
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(WimmTheme.rgb(0x9AA0A6))
+            }
+            .tint(WimmTheme.Capture.text)
+        }
+        .padding(16)
+        .background(WimmTheme.rgb(0x111315))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func togglePlayback() {
+        if player.isPlaying {
+            player.pause()
+        } else {
+            player.play(url: url)
+        }
+    }
+
+    static func formatDuration(_ seconds: Double) -> String {
+        let minutes = Int(seconds) / 60
+        let secs = Int(seconds) % 60
+        return String(format: "%d:%02d", minutes, secs)
+    }
+}
+
 /// The note's transcriptions side by side — Realtime, On-device, Cloud and
 /// the runs a re-transcription replaced (`NoteTranscriptVariant`), the iOS
 /// counterpart of the Reader's `NoteTextVariantsSection`. Each opens to its

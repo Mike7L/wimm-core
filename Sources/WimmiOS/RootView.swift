@@ -1,4 +1,5 @@
 #if os(iOS)
+import Combine
 import SwiftUI
 
 /// Root of the iPhone app: the tabs plus "+" and the record button, which stay
@@ -27,6 +28,9 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $appState.showCapture) {
             SketchCaptureView(audioRecorder: appState.audioRecorder)
                 .environmentObject(appState)
+                // The level meter and speech detector run only while this is open.
+                .onAppear { appState.audioRecorder.setCaptureScreenVisible(true) }
+                .onDisappear { appState.audioRecorder.setCaptureScreenVisible(false) }
         }
         .background {
             Color.clear.fullScreenCover(item: $appState.callInterruption) { interruption in
@@ -155,10 +159,17 @@ private struct FeedBadge: View {
 
 /// Cinnabar circle; a recording still running behind a closed screen shows as a waveform.
 struct RecordButton: View {
-    @ObservedObject var recorder: ReliableRecorder
+    let recorder: ReliableRecorder
     let onTap: () -> Void
+    /// Only `isRecording`: observing the whole recorder redrew the button with
+    /// every level and live-text change.
+    @State private var isRecording: Bool
 
-    private var isRecording: Bool { recorder.isRecording }
+    init(recorder: ReliableRecorder, onTap: @escaping () -> Void) {
+        self.recorder = recorder
+        self.onTap = onTap
+        _isRecording = State(initialValue: recorder.isRecording)
+    }
 
     var body: some View {
         Button(action: onTap) {
@@ -172,6 +183,7 @@ struct RecordButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isRecording ? L10n.iOS.Capture.openRecording : L10n.iOS.Capture.record)
+        .onReceive(recorder.$isRecording.removeDuplicates()) { isRecording = $0 }
     }
 }
 #endif

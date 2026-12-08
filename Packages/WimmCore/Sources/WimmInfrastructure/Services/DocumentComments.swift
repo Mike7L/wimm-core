@@ -344,25 +344,12 @@ public actor DocumentCommentStore {
     public func append(_ record: DocumentCommentRecord) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        var line = try encoder.encode(record)
-        line.append(UInt8(ascii: "\n"))
+        var encoded = try encoder.encode(record)
+        encoded.append(UInt8(ascii: "\n"))
+        let line = encoded
         let url = location.fileURL
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        func appendLine(to target: URL) throws {
-            if !FileManager.default.fileExists(atPath: target.path) {
-                FileManager.default.createFile(atPath: target.path, contents: nil)
-            }
-            let handle = try FileHandle(forUpdating: target)
-            defer { try? handle.close() }
-            let end = try handle.seekToEnd()
-            // A previous writer may have left a line without its newline.
-            if end > 0 {
-                try handle.seek(toOffset: end - 1)
-                if try handle.read(upToCount: 1) != Data([UInt8(ascii: "\n")]) { line.insert(UInt8(ascii: "\n"), at: 0) }
-                try handle.seekToEnd()
-            }
-            try handle.write(contentsOf: line)
-        }
+        func appendLine(to target: URL) throws { try Self.appendLine(line, to: target) }
         var coordinationError: NSError?
         var failure: Error?
         var coordinated = false
@@ -377,6 +364,23 @@ public actor DocumentCommentStore {
             if let coordinationError { throw coordinationError }
             if let failure { throw failure }
         }
+    }
+
+    /// One whole line at the end of `target`, after a newline a previous writer may have left out.
+    private nonisolated static func appendLine(_ line: Data, to target: URL) throws {
+        if !FileManager.default.fileExists(atPath: target.path) {
+            FileManager.default.createFile(atPath: target.path, contents: nil)
+        }
+        let handle = try FileHandle(forUpdating: target)
+        defer { try? handle.close() }
+        var payload = line
+        let end = try handle.seekToEnd()
+        if end > 0 {
+            try handle.seek(toOffset: end - 1)
+            if try handle.read(upToCount: 1) != Data([UInt8(ascii: "\n")]) { payload.insert(UInt8(ascii: "\n"), at: 0) }
+            try handle.seekToEnd()
+        }
+        try handle.write(contentsOf: payload)
     }
 
     // MARK: - Record builders

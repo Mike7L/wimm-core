@@ -11,10 +11,8 @@ import WimmInfrastructure
 class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published var isRecording = false
     @Published var isPaused = false
-    @Published var audioLevels: [Float] = []
     @Published private(set) var recordingURL: URL?
     @Published var transcribedText: String = ""
-    @Published var transcriptionProgress: Double = 0.0
     /// Name of the input the recording uses now (e.g. "AirPods Pro"), nil when idle.
     @Published private(set) var inputName: String?
     /// Microphone setting the running recording uses; switchable mid-recording.
@@ -37,7 +35,12 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var audioRecorder: AVAudioRecorder?
     private var isStarting = false
     private var levelTimer: Timer?
+    /// Made a moment after Wimm comes on screen, or by the first recording
+    /// after its file has started: a background launch (CloudKit, refresh)
+    /// never builds the speech recognizers.
     private var streamingTranscriber: IOSStreamingTranscriber?
+    private var transcriberPreparation: Task<Void, Never>?
+    nonisolated static let transcriberPreparationDelay: UInt64 = 1_000_000_000
     private var transcriptionMonitorTask: Task<Void, Never>?
     /// True only while this recording's own live text session was started;
     /// otherwise the transcriber still holds an earlier recording's text.
@@ -55,12 +58,14 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
     /// The app is in the background: the waveform and live text are not on screen.
     private var isInBackground = false
+    /// The recording screen is open: the only place the level meter shows.
+    private var captureScreenVisible = false
     private var lifecycleObservers: [NSObjectProtocol] = []
 
     override init() {
         super.init()
-        setupTranscriber()
         observeAppLifecycle()
+        if !isInBackground { prepareTranscriberSoon() }
     }
 
     // MARK: - Background
@@ -84,13 +89,9 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func setInBackground(_ background: Bool) {
         guard background != isInBackground else { return }
         isInBackground = background
+        if !background { prepareTranscriberSoon() }
         guard isRecording else { return }
-        if RecordingScreenWork.runsLevelMeter(inBackground: background,
-                                              disabledForDiagnostics: diagnostics.disableLevelMeter) {
-            if levelTimer == nil { startLevelMonitoring() }
-        } else {
-            stopLevelMonitoring()
-        }
+        updateLevelMonitoring()
         if background {
             stopLiveTextPolling()
         } else if liveTextStartedForRecording {
@@ -103,8 +104,49 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         try RecordingAudioSession.activate()
     }
     
-    private func setupTranscriber() {
-        streamingTranscriber = IOSStreamingTranscriber()
+    /// The recording screen opened or closed: the level meter (and the speech
+    /// detector it feeds) runs only while it is open.
+    func setCaptureScreenVisible(_ visible: Bool) {
+        guard visible != captureScreenVisible else { return }
+        captureScreenVisible = visible
+        guard isRecording else { return }
+        updateLevelMonitoring()
+    }
+
+    /// Run the level meter exactly while something shows it.
+    private func updateLevelMonitoring() {
+        let runs = isRecording && RecordingScreenWork.runsLevelMeter(
+            inBackground: isInBackground,
+            captureScreenVisible: captureScreenVisible,
+            disabledForDiagnostics: diagnostics.disableLevelMeter)
+        if runs {
+            if levelTimer == nil { startLevelMonitoring() }
+        } else if levelTimer != nil {
+            stopLevelMonitoring()
+        }
+    }
+
+    /// Build the transcriber a moment after Wimm comes on screen, so the
+    /// first recording finds it ready. Never while a recording starts or
+    /// runs: then `startStreamingTranscription` makes it after the file.
+    private func prepareTranscriberSoon() {
+        guard streamingTranscriber == nil, transcriberPreparation == nil else { return }
+        transcriberPreparation = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.transcriberPreparationDelay)
+            guard let self else { return }
+            self.transcriberPreparation = nil
+            guard !self.isInBackground, !self.isStarting, !self.isRecording else { return }
+            self.makeTranscriberIfNeeded()
+        }
+    }
+
+    @discardableResult
+    private func makeTranscriberIfNeeded() -> IOSStreamingTranscriber {
+        if let streamingTranscriber { return streamingTranscriber }
+        let transcriber = IOSStreamingTranscriber()
+        transcriber.feedsSpeechDetector = levelTimer != nil
+        streamingTranscriber = transcriber
+        return transcriber
     }
     
     /// Starts a new recording file. Returns false when no recording runs:
@@ -132,12 +174,11 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             return false
         }
         
-        // Request speech recognition permission if transcriber available
-        if let transcriber = streamingTranscriber {
-            let speechPermission = await transcriber.requestPermission()
-            if !speechPermission {
-                print("Speech recognition permission denied - continuing without transcription")
-            }
+        // Request speech recognition permission (the transcriber itself is
+        // made only after the file has started)
+        let speechPermission = await IOSStreamingTranscriber.requestPermission()
+        if !speechPermission {
+            print("Speech recognition permission denied - continuing without transcription")
         }
         
         // Allocate the durable identity before capture starts. macOS and iOS
@@ -203,20 +244,16 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             
             isRecording = true
             isPaused = false
-            audioLevels = []
             transcribedText = ""
-            transcriptionProgress = 0.0
             liveTextStartedForRecording = false
             
             diagnostics = BatteryDiagnosticsSettings.current
 
-            // Start level monitoring
+            // Start level monitoring (only while the recording screen shows it)
             if diagnostics.disableLevelMeter {
                 log("[Battery] level meter disabled for this recording")
-            } else if RecordingScreenWork.runsLevelMeter(inBackground: isInBackground,
-                                                         disabledForDiagnostics: false) {
-                startLevelMonitoring()
             }
+            updateLevelMonitoring()
 
             // Start streaming transcription
             if diagnostics.disableLiveText {
@@ -577,28 +614,21 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func startLevelMonitoring() {
         silentInput.reset()
         streamingTranscriber?.feedsSpeechDetector = true
+        // Scheduled from the main actor, so it fires on the main run loop.
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            // Only capture `self` weakly outside, then hop to the main actor for property access.
-            guard let self = self else { return }
-            Task { @MainActor in
-                guard let recorder = self.audioRecorder else { return }
-                recorder.updateMeters()
-                let level = recorder.averagePower(forChannel: 0)
-                
-                // Convert dB to normalized 0-1 range
-                let normalizedLevel = self.normalizeSoundLevel(level: level)
-                self.level = Float(MicToggleMode.level(powerDb: level))
-                self.silentInput.feed(powerDb: level, seconds: 0.1)
-                if self.inputSilent != self.silentInput.isSilent { self.inputSilent = self.silentInput.isSilent }
-                let speaking = self.streamingTranscriber?.isSpeech ?? false
-                if self.isSpeech != speaking { self.isSpeech = speaking }
-                
-                self.audioLevels.append(normalizedLevel)
-                if self.audioLevels.count > 50 {
-                    self.audioLevels.removeFirst()
-                }
-            }
+            MainActor.assumeIsolated { self?.readLevel() }
         }
+    }
+
+    private func readLevel() {
+        guard let recorder = audioRecorder else { return }
+        recorder.updateMeters()
+        let level = recorder.averagePower(forChannel: 0)
+        self.level = Float(MicToggleMode.level(powerDb: level))
+        silentInput.feed(powerDb: level, seconds: 0.1)
+        if inputSilent != silentInput.isSilent { inputSilent = silentInput.isSilent }
+        let speaking = streamingTranscriber?.isSpeech ?? false
+        if isSpeech != speaking { isSpeech = speaking }
     }
     
     private func stopLevelMonitoring() {
@@ -610,22 +640,12 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         inputSilent = false
     }
     
-    @MainActor
-    private func normalizeSoundLevel(level: Float) -> Float {
-        // dB range is typically -160 to 0
-        // Normalize to 0-1
-        let minDb: Float = -80
-        let maxDb: Float = 0
-        
-        let clampedLevel = max(minDb, min(maxDb, level))
-        return (clampedLevel - minDb) / (maxDb - minDb)
-    }
-    
     // MARK: - Streaming Transcription
     
     private func startStreamingTranscription() {
-        guard let transcriber = streamingTranscriber else { return }
-        transcriber.quietPartialLog = diagnostics.quietLiveLog
+        // Made here at the latest: after the file has started, never before it.
+        let transcriber = makeTranscriberIfNeeded()
+        transcriber.verbosePartialLog = diagnostics.verboseLiveLog
 
         do {
             try transcriber.startTranscribing()
@@ -667,7 +687,6 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func syncLiveText() {
         guard liveTextStartedForRecording, let transcriber = streamingTranscriber else { return }
         if transcribedText != transcriber.transcribedText { transcribedText = transcriber.transcribedText }
-        transcriptionProgress = transcriber.progress
     }
 
     /// Live text heard so far, read from the transcriber itself rather than
@@ -688,7 +707,6 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             transcribedText = finalText
         }
         liveTextStartedForRecording = false
-        transcriptionProgress = 1.0
     }
     
     // MARK: - Recorder release

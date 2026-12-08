@@ -67,12 +67,14 @@ struct FeedView: View {
         )) {
             Button(L10n.Common.ok, role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
+        // The cloud copies are fetched by every sync (which reloads the feed) and by
+        // pull-to-refresh; opening the tab or returning to the app reads the cache.
         .task {
-            await feed.reload(refresh: true)
-            await secretary.refresh(exchange: true)
+            await feed.reload(refresh: false)
+            await secretary.refresh(exchange: true, skipExchangeWithin: IOSSecretaryModel.tabExchangeInterval)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await feed.reload(refresh: true) } }
+            if phase == .active { Task { await feed.reload(refresh: false) } }
         }
         // A pass made here, or a newer copy from the Mac, changed the document this screen shows.
         .onChange(of: secretary.documentRevision) { _, _ in
@@ -223,7 +225,7 @@ private struct ChangeCard: View {
                             .lineLimit(1)
                     }
                 }
-                Text(DocumentText.attributed(DocumentFeed.readingMarkdown(change.text)))
+                Text(DocumentText.reading(change.text))
                     .font(.system(size: 15))
                     .lineSpacing(3)
                     .foregroundStyle(WimmTheme.graphite)
@@ -231,7 +233,7 @@ private struct ChangeCard: View {
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onOpen)
                 if showsPrevious, let previous = change.previous {
-                    Text(DocumentText.attributed(DocumentFeed.readingMarkdown(previous)))
+                    Text(DocumentText.reading(previous))
                         .font(.system(size: 13))
                         .foregroundStyle(WimmTheme.secondaryText)
                         .padding(10)
@@ -268,9 +270,40 @@ private struct ChangeCard: View {
     }
 }
 
-/// Inline Markdown of one block, as the document tab shows it.
+/// Inline Markdown of one block, as the document tab shows it. Rows are built
+/// again on every body pass and scroll; the parse is kept per block text, as
+/// the Mac's `DocumentRenderCache` does.
+@MainActor
 enum DocumentText {
+    private final class Box {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = 512
+        return cache
+    }()
+
     static func attributed(_ markdown: String) -> AttributedString {
+        let key = "a\u{0}" + markdown
+        if let hit = cache.object(forKey: key as NSString) { return hit.value }
+        let value = parse(markdown)
+        cache.setObject(Box(value), forKey: key as NSString)
+        return value
+    }
+
+    /// A block's text for reading (`DocumentFeed.readingMarkdown`: no markers), parsed.
+    static func reading(_ markdown: String) -> AttributedString {
+        let key = "r\u{0}" + markdown
+        if let hit = cache.object(forKey: key as NSString) { return hit.value }
+        let value = parse(DocumentFeed.readingMarkdown(markdown))
+        cache.setObject(Box(value), forKey: key as NSString)
+        return value
+    }
+
+    private static func parse(_ markdown: String) -> AttributedString {
         (try? AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(markdown)
     }

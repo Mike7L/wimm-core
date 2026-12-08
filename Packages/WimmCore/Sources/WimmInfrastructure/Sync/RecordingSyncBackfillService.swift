@@ -102,6 +102,12 @@ public actor RecordingSyncBackfillService {
                 askedEveryNote = false
                 break
             }
+            // The note being recorded is queued when it is finished
+            // (`enqueueNewRecording`), never while its file still grows.
+            if CaptureInProgress.contains(url) {
+                summary.skipped += 1
+                continue
+            }
             if options.onlyUntracked {
                 // No await in here: the pool drains what one sidecar read left
                 // behind before the next. Without it a first pass over 13 500

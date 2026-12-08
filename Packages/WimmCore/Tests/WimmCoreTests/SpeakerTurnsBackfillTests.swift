@@ -17,6 +17,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
 
     override func tearDown() {
         SpeakerTurnsBackfill.backgroundTimeHolder = nil
+        SpeakerTurnsBackfill.runGate = nil
         unsetenv("WIMM_BASE_DIR")
         try? FileManager.default.removeItem(at: tempDir)
         super.tearDown()
@@ -172,6 +173,72 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         let marker = try XCTUnwrap(transcription(file)[SpeakerTurnsBackfill.skipKey] as? [String: Any])
         XCTAssertEqual(marker["reason"] as? String, "interrupted")
         XCTAssertNotNil(SpeakerTurnsBackfill.candidate(for: file), "one interruption is retried")
+    }
+
+    // MARK: - Run gate (the iPhone: in front, no recording)
+
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _value: Bool
+        init(_ value: Bool) { _value = value }
+        var value: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return _value }
+            set { lock.lock(); _value = newValue; lock.unlock() }
+        }
+    }
+
+    /// The app left the foreground (or a recording started) after the Parakeet read: the
+    /// diarizer never starts, and the note keeps its whole failure and interruption budget.
+    func testClosedGateStopsBeforeTheDiarizerAsAnInterruption() async throws {
+        let file = try parakeetNote()
+        let open = Flag(true)
+        let diarized = Flag(false)
+        SpeakerTurnsBackfill.runGate = { open.value }
+        let words = self.words
+        let text = self.text
+        let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file))
+        let record = twoSpeakers
+        let outcome = await SpeakerTurnsBackfill.run(
+            candidate, languages: ["ru"], apply: true,
+            transcribe: { _, _, _ in
+                open.value = false
+                return ParakeetTranscript(text: text, confidence: 0.95, audioSeconds: 45, timedWords: words)
+            },
+            diarize: { _, _ in diarized.value = true; return record })
+        XCTAssertEqual(outcome, .interrupted)
+        XCTAssertFalse(diarized.value)
+        XCTAssertNil(transcription(file)[SpeakerTurnsBackfill.skipKey], "a gate refusal spends no attempt")
+        XCTAssertNotNil(SpeakerTurnsBackfill.candidate(for: file))
+    }
+
+    /// The diarizer fails in the background: that says nothing about the note.
+    func testErrorWhileGateIsClosedIsAnInterruption() async throws {
+        let file = try parakeetNote()
+        let open = Flag(true)
+        SpeakerTurnsBackfill.runGate = { open.value }
+        struct GPUDenied: Error {}
+        let outcome = await SpeakerTurnsBackfill.run(
+            try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: true,
+            transcribe: reads(text), diarize: { _, _ in open.value = false; throw GPUDenied() })
+        XCTAssertEqual(outcome, .interrupted)
+        XCTAssertNil(transcription(file)[SpeakerTurnsBackfill.skipKey], "a gate refusal spends no attempt")
+
+        // The same error in front is a failure, counted against `maxFailedAttempts`.
+        open.value = true
+        let failed = await SpeakerTurnsBackfill.run(
+            try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: true,
+            transcribe: reads(text), diarize: { _, _ in throw GPUDenied() })
+        guard case .failed = failed else { return XCTFail("expected failure, got \(failed)") }
+        let after = try XCTUnwrap(transcription(file)[SpeakerTurnsBackfill.skipKey] as? [String: Any])
+        XCTAssertEqual(after["attempts"] as? Int, 1)
+        XCTAssertEqual(after["interrupted"] as? Int ?? 0, 0)
+    }
+
+    func testNoGateMeansTheSplitMayRun() {
+        SpeakerTurnsBackfill.runGate = nil
+        XCTAssertTrue(SpeakerTurnsBackfill.mayRunNow, "the Mac installs no gate")
+        SpeakerTurnsBackfill.runGate = { false }
+        XCTAssertFalse(SpeakerTurnsBackfill.mayRunNow)
     }
 
     func testDryRunWritesNothing() async throws {

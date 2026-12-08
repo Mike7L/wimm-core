@@ -296,7 +296,13 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   the job and writes only if the transcript is unchanged; catch-up is
   `SpeakerTurnsBackfill` (an interrupted split counts too, at most
   `maxInterruptedAttempts`; on the iPhone never while warm or in Low Power
-  Mode).
+  Mode, and only in front with no note recording: `SpeakerTurnsBackfill.runGate`
+  / `SpeakerSplitGate`, nil on the Mac). A gate refusal, or an error while the
+  gate is closed, spends no attempt; the post-run split is then left to the
+  catch-up. The failure marker is written on every other attempt: it is the
+  only retry count. On the iPhone the offline diarizer loads on
+  `.cpuAndNeuralEngine`, never FluidAudio's `.all` (iOS denies a backgrounded
+  app the GPU); the Mac keeps the default.
 - Glossary `2026-07-28.ab-v3` is spelling evidence for NoteCard extraction,
   stamped only on model-generated cards; the secretary cannot edit it.
 - Apple Foundation Models refuse Russian; don't plan on-device analysis there.
@@ -467,6 +473,27 @@ still apply.
   `config/model_prices.json` (`ModelPricing.tableURL`, seed with
   `wimm-cli cost --init-prices`).
 - CLI API keys come from the app's defaults domain before the Keychain.
+- iOS launch work (list load, attach split, crash recovery, share drain,
+  full-scan sync) runs on the process's first foreground
+  (`AppState.cameToForeground`), never in `AppState.init`: a background wake
+  does only its own sync (incremental for the BG task, `recentOnly` for a
+  push). The full scan still runs once per process, on the first foreground
+  without a recording (`fullScanPending`). Crash recovery runs off the main
+  actor from the `RecordingRecovery.scanFrom` stamp; never advance it past an
+  unfinished recording.
+- Sync never queues or sends the note being recorded (`CaptureInProgress`,
+  in memory; the recorder removes it after the final save). `syncNow` and
+  `uploadPending` are single-flight and honour CloudKit's retry-after; never
+  add a way into a pass that bypasses that gate.
+- iPhone work while recording: the processing queue starts no next job
+  (`ProcessingPerformer.isCapturing`); the level meter and speech detector run
+  only in the foreground with the recording screen open; the live-text
+  transcriber is built after launch or after the file recorder starts, never
+  in launch code. No log line per live partial result by default (opt-in
+  `debug.battery.verboseLiveLog`): it was ~90% of the uploaded event log.
+- iPhone document: the CloudKit fetch of the document and queue runs only in
+  the sync pass and pull-to-refresh; `DocumentFeedModel` holds the one parsed
+  copy (parsed off the main actor, skipped when unchanged).
 - iOS recording sets `AVAudioSession` only via `RecordingAudioSession` (one
   category/options set, AirPods/HFP vs iPhone-mic setting); never set a
   category in the recorder or transcriber.

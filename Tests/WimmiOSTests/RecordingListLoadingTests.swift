@@ -103,7 +103,7 @@ final class RecordingListLoadingTests: XCTestCase {
         XCTAssertEqual(state.recordings.count, 120)
         XCTAssertEqual(state.listDirectoryIndexBuilds, 1)
         await state.loadRecordings()
-        XCTAssertEqual(state.listDirectoryIndexBuilds, 2)
+        XCTAssertEqual(state.listDirectoryIndexBuilds, 1, "a load that reuses every row lists nothing")
     }
 
     /// A repeat load reuses rows whose file and sidecar are unchanged and

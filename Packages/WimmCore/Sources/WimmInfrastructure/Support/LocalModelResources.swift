@@ -25,6 +25,18 @@ public enum LocalModelResources {
     }
     public static func loadedModels() async -> [String] { await registry.ids }
 
+    /// The iPhone app went to the background: models other than Parakeet (the diarizer) are
+    /// let go so a long background recording carries a smaller footprint. Parakeet always stays,
+    /// so the next recording's live text never waits for a reload. Takes the permit at
+    /// background priority: a running split finishes first and is never cut off. No-op on the Mac.
+    public static func releaseForBackground() async throws {
+        #if os(iOS)
+        try await LocalInferenceScheduler.shared.withPermit(priority: .background) {
+            _ = await registry.evict(force: true, protectedPrefix: "parakeet:", reason: "app in background")
+        }
+        #endif
+    }
+
     /// Critical memory pressure: everything idle goes, except what `pressureProtectedPrefix` keeps.
     static func releaseUnderPressure() async throws {
         try await LocalInferenceScheduler.shared.withPermit(priority: .live) {
