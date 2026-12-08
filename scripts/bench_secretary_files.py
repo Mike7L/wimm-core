@@ -69,7 +69,7 @@ def build(root, notes, pending):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--cli", type=Path, default=Path(".build/arm64-apple-macosx/release/WimmCLI"))
+    parser.add_argument("--cli", type=Path, default=Path(".build/out/Products/Release/WimmCLI"))
     parser.add_argument("--notes", type=int, default=3000)
     parser.add_argument("--pending", type=int, default=40, help="unread sources making up the packet (at most 60)")
     parser.add_argument("--keep", action="store_true", help="leave the directory for a comparison")

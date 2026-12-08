@@ -17,7 +17,8 @@ CLI_NAME="WimmCLI"
 CLI_APP_DIR="$ROOT_DIR/$CLI_NAME.app"
 CLI_INFO_TEMPLATE="$ROOT_DIR/Sources/WimmCLI/Info.plist"
 CLI_ENTITLEMENTS_FILE="$ROOT_DIR/Sources/WimmCLI/entitlements.plist"
-BIN="$ROOT_DIR/.build/arm64-apple-macosx/$CONFIG/$CLI_NAME"
+# Ask SwiftPM: since Xcode of 2026-12-07 its build system writes to .build/out/Products/<Config>.
+BIN="$(swift build --show-bin-path -c "$CONFIG" --build-path "$ROOT_DIR/.build" --triple arm64-apple-macosx)/$CLI_NAME"
 
 echo "Building $CLI_NAME ($CONFIG)..."
 wimm_swift build --product "$CLI_NAME" -c "$CONFIG" \

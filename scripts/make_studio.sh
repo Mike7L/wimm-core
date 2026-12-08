@@ -32,7 +32,9 @@ APP_DIR="${WIMM_STUDIO_APP:-$ROOT_DIR/Wimm Studio.app}"
 APP_DIR="${APP_DIR/#\~/$HOME}"
 [[ "$APP_DIR" == *.app ]] || { echo "WIMM_STUDIO_APP must end in .app: $APP_DIR" >&2; exit 2; }
 echo "📦 Studio install target: $APP_DIR"
-BIN="$ROOT_DIR/.build/arm64-apple-macosx/$CONFIG/wimm-studio"
+# Ask SwiftPM: since Xcode of 2026-12-07 its build system writes to .build/out/Products/<Config>,
+# and the old .build/arm64-apple-macosx/<config> copy stays behind, stale.
+BIN="$(swift build --show-bin-path -c "$CONFIG" --build-path "$ROOT_DIR/.build" --triple arm64-apple-macosx)/wimm-studio"
 # Resolve signing before the cache check: a newly available certificate must
 # invalidate a previously ad-hoc package, even when its executable is unchanged.
 WIMM_BUILD_SIGNING_IDENTITIES="$(security find-identity -p codesigning -v 2>/dev/null || true)"

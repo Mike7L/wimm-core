@@ -36,7 +36,8 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 
 INSTALL_DIR="${WIMM_PARAKEET_DIR:-$HOME/.local/share/wimm}"
 TARGET="$INSTALL_DIR/WimmParakeet"
-BIN="$ROOT_DIR/.build/arm64-apple-macosx/$CONFIG/WimmParakeet"
+# Ask SwiftPM: since Xcode of 2026-12-07 its build system writes to .build/out/Products/<Config>.
+BIN="$(swift build --show-bin-path -c "$CONFIG" --build-path "$ROOT_DIR/.build" --triple arm64-apple-macosx)/WimmParakeet"
 
 WIMM_BUILD_SIGNING_IDENTITIES="$(security find-identity -p codesigning -v 2>/dev/null || true)"
 export WIMM_BUILD_SIGNING_IDENTITIES

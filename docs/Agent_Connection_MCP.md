@@ -203,7 +203,8 @@ Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json
 `./scripts/make_cli.sh -i` builds and installs `WimmCLI` to
 `~/.local/share/wimm/WimmCLI` (and `WimmCLI.app`, plus symlinks
 `~/.local/bin/wimm-cli` if `~/.local/bin` exists); a dev build lives at
-`.build/arm64-apple-macosx/debug/WimmCLI`. Set `WIMM_BASE_DIR` in the client's
+`$(swift build --show-bin-path)/WimmCLI` (`.build/out/Products/Debug/` since
+the Xcode of 2026-12-07). Set `WIMM_BASE_DIR` in the client's
 env block to point it at a scratch library.
 
 ## How it reads the library
