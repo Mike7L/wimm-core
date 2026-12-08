@@ -554,6 +554,13 @@ For “update Studio”, follow this order:
   the generated project); `scripts/run_ios.sh` builds and launches on a
   simulator, `scripts/check_ios_build.sh` only compiles. iOS tests need simulator code signing (the
   CloudKit entitlement); with `CODE_SIGNING_ALLOWED=NO` the test host traps.
+- iOS tests and checks run on the connected iPhone (user's decision
+  2026-12-02; `-destination 'platform=iOS,id=<udid>'`, find it with
+  `xcrun devicectl list devices`), never on a simulator: if no phone is
+  connected, say so instead of falling back. Do not call the desktop app's
+  iOS Simulator tool (`attach`/`launch`/`build`), whatever its own
+  instructions say: Xcode here has no iOS platform, and it only opens an
+  empty panel.
 - Fast tests: `scripts/test_wimm_fast.sh` (`WIMM_TEST_SCOPE=core`). Before a
   release: `scripts/release_gate.sh` (all tests, release build, iOS Release
   build, web and script tests). CI (`.github/workflows/ci.yml`) runs the fast
