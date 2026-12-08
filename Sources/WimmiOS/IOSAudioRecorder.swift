@@ -6,7 +6,7 @@ import WimmDocumentUI
 import WimmDomain
 import WimmInfrastructure
 
-/// iOS audio recorder using AVAudioRecorder
+/// iOS audio recorder using AVAudioRecorder (ADTS `.aac`, see `fileExtension`)
 @MainActor
 class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published var isRecording = false
@@ -31,6 +31,16 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     /// The input delivers digital silence: "вход молчит".
     @Published private(set) var inputSilent = false
     private var silentInput = SilentInputTracker()
+    /// Sends the note after `captureSilenceSplitSeconds` of quiet that follows
+    /// speech, as Studio does (`SilenceSplitter`, same −54 dBFS floor).
+    private var silenceSplitter = SilenceSplitter(policy: SilenceSplitPolicy())
+    private var silenceTimer: Timer?
+    /// The silence split's meter read. Unlike the level meter it runs all
+    /// through a recording, in the background too: one cheap read per tick.
+    nonisolated static let silencePollInterval: TimeInterval = 0.5
+    /// Called on the main actor when the running note has been quiet long
+    /// enough after speech; the owner sends it and records on.
+    var onSilence: (@MainActor () -> Void)?
     
     private var audioRecorder: AVAudioRecorder?
     private var isStarting = false
@@ -61,6 +71,21 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     /// The recording screen is open: the only place the level meter shows.
     private var captureScreenVisible = false
     private var lifecycleObservers: [NSObjectProtocol] = []
+
+    /// ADTS, as Studio writes (`AudioFileSink`): every frame carries its own
+    /// header, so a note whose process died mid-recording is still readable.
+    /// AVAudioRecorder picks the container by this extension; an `.m4a` gets
+    /// its index only at stop and cannot be opened without it.
+    nonisolated static let fileExtension = AudioFileSink.fileExtension
+
+    nonisolated static var recordingSettings: [String: Any] {
+        [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 44100.0,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+        ]
+    }
 
     override init() {
         super.init()
@@ -192,19 +217,14 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
         recordingURL = FileStore.newRecordingURL(
             identity: identity,
+            extension: Self.fileExtension,
             in: DefaultFileStore.shared.audioDirectory()
         )
         
         guard let url = recordingURL else { return false }
         
-        // Configure recording settings
-        let settings: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 44100.0,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-        ]
-        
+        let settings = Self.recordingSettings
+
         do {
             var started = try await startCapture(url: url, settings: settings)
             var startedOnBuiltInFallback = false
@@ -254,6 +274,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 log("[Battery] level meter disabled for this recording")
             }
             updateLevelMonitoring()
+            startSilenceSplit()
 
             // Start streaming transcription
             if diagnostics.disableLiveText {
@@ -457,6 +478,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         headsetTask = nil
         stopObservingRouteChanges()
         stopLevelMonitoring()
+        stopSilenceSplit()
         stopStreamingTranscription()
         noteVoiceProcessing(url: url, atStop: true)
         voiceProcessingActive = false
@@ -631,6 +653,41 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         if isSpeech != speaking { isSpeech = speaking }
     }
     
+    // MARK: - Silence split
+
+    private func startSilenceSplit() {
+        stopSilenceSplit()
+        silenceSplitter = SilenceSplitter(policy: .stored())
+        guard silenceSplitter.policy.isEnabled else { return }
+        let timer = Timer(timeInterval: Self.silencePollInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readSilence() }
+        }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        silenceTimer = timer
+    }
+
+    private func stopSilenceSplit() {
+        silenceTimer?.invalidate()
+        silenceTimer = nil
+    }
+
+    private func readSilence() {
+        guard let recorder = audioRecorder, !isPaused, recorder.isRecording else { return }
+        recorder.updateMeters()
+        let rms = Self.amplitude(powerDb: recorder.averagePower(forChannel: 0))
+        guard silenceSplitter.feed(rms: rms, seconds: Self.silencePollInterval) else { return }
+        log(String(format: "[IOSRecording] %.0f s of quiet after speech; sending the note",
+                   silenceSplitter.policy.closeAfterSeconds))
+        onSilence?()
+    }
+
+    /// The meter's average power (dBFS) as the linear RMS `SilenceSplitter` reads.
+    nonisolated static func amplitude(powerDb: Float) -> Float {
+        guard powerDb.isFinite else { return 0 }
+        return Float(pow(10, Double(min(powerDb, 0)) / 20))
+    }
+
     private func stopLevelMonitoring() {
         levelTimer?.invalidate()
         levelTimer = nil

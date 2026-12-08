@@ -7,6 +7,8 @@ import WimmInfrastructure
 /// The «Алёна» panel: a second view of the same `VikAssistant` the HUD shows.
 /// The feed only displays today's saved exchanges (`VikReplyLog`); nothing in it
 /// is ever attached to a request. A typed question goes through `ask(text:)`.
+/// A spoken question is dictated into the input field and sent on the pause as
+/// before; editing it there makes it a typed question (`takeOverDictation`).
 struct VikPanel: View {
     let vik: VikAssistant
     let capture: CaptureSession
@@ -182,7 +184,9 @@ struct VikPanel: View {
 
     /// The exchange in progress, or a finished one the feed does not hold (not saved, failed, stopped).
     /// A saved one shows only in the feed, also while its last sentences are still spoken.
+    /// A question still being dictated is in the input field, not in the feed.
     private var showsCurrent: Bool {
+        if dictating { return false }
         if let saved = vik.savedReply, feed.contains(where: { $0.url == saved }) { return false }
         return vik.phase != .idle || !vik.request.isEmpty
     }
@@ -294,7 +298,8 @@ struct VikPanel: View {
     private var inputBar: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Спросить Алёну текстом…", text: $draft, axis: .vertical)
+                TextField(dictating ? "Алёна слушает…" : "Спросить Алёну текстом…", text: fieldText,
+                          axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .lineLimit(1...6)
@@ -311,7 +316,9 @@ struct VikPanel: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSend)
-                .help("Отправить вопрос (↩). Микрофон и запись не трогаются.")
+                .help(dictating
+                      ? "Отправить сейчас, не дожидаясь паузы"
+                      : "Отправить вопрос (↩). Микрофон и запись не трогаются.")
             }
             .padding(.leading, 14)
             .padding(.trailing, 5)
@@ -339,12 +346,35 @@ struct VikPanel: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// A spoken question is being heard: the field shows it as it grows.
+    private var dictating: Bool { vik.phase == .listening && !vik.isTextExchange }
+
+    /// The dictated text while she listens, else the typed draft. The first edit
+    /// of the dictated text makes it the user's draft: the pause no longer sends it.
+    private var fieldText: Binding<String> {
+        Binding(
+            get: { dictating ? vik.request : draft },
+            set: { text in
+                if dictating {
+                    guard text != vik.request else { return }
+                    vik.takeOverDictation()
+                }
+                draft = text
+            }
+        )
+    }
+
     private var canSend: Bool {
-        vik.enabled && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        if dictating { return vik.enabled && !vik.request.isEmpty }
+        return vik.enabled && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             vik.phase != .listening && (!vik.isResponding || vik.isTextExchange)
     }
 
     private func send() {
+        if dictating {
+            if canSend { vik.sendNow() }
+            return
+        }
         guard canSend, vik.ask(text: draft) else { return }
         draft = ""
         fieldFocused = true

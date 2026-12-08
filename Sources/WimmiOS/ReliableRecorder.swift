@@ -54,6 +54,12 @@ class ReliableRecorder: ObservableObject {
     var recordingURL: URL? {
         return currentRecordingURL
     }
+
+    /// When the running note started (the first file, or the last send).
+    var noteStartedAt: Date? { recordingStartTime }
+
+    /// The running note was quiet long enough after speech (`SilenceSplitter`).
+    var onSilence: (@MainActor () -> Void)?
     
     // MARK: - Private Properties
     
@@ -93,6 +99,7 @@ class ReliableRecorder: ObservableObject {
     
     init() {
         setupBindings()
+        baseRecorder.onSilence = { [weak self] in self?.onSilence?() }
     }
     
     // MARK: - Setup

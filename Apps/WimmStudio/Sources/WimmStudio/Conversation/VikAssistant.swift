@@ -661,6 +661,16 @@ final class VikAssistant {
         }
     }
 
+    /// The dictated question shows in the panel's input field; when the user edits it
+    /// there, it is his text from now on: the spoken request stops (its note stays an
+    /// ordinary note, nothing is sent on the pause) and the edited text goes as a typed
+    /// question when he sends it.
+    func takeOverDictation() {
+        guard phase == .listening, !isTextExchange else { return }
+        cancel(reason: "edited_in_panel")
+        request = ""
+    }
+
     func sendNow(silenceRevision: UInt64? = nil) {
         tick()
         submit(silenceRevision: silenceRevision)

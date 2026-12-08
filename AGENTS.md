@@ -44,6 +44,10 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   quiet audio stays in the file. A silent-only note is never sent. Logic:
   `SilenceSplitter` (`WimmInfrastructure/Audio/`) and `SilenceGate`
   (`WimmDocumentUI`). Threshold is fixed ≈ −54 dBFS buffer RMS. No settings UI.
+  The iPhone does the same with the same `SilenceSplitter`, fed from the
+  recorder's meter every 0.5 s (`IOSAudioRecorder.readSilence`, in the
+  background too) and sent through `AppState.sendRecording`, the one send path
+  of the button, AirPods and silence.
 - Studio capture start outranks memory: nothing new runs on the main actor or
   takes the sidecar lock at a key press. A commanded note's audio begins at
   engine start (the gate's pre-roll is flushed into the file when it is
@@ -229,6 +233,10 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
 - **Keep Studio originals compressed.** Use AAC at the existing 96 kbps target
   in a format readable after a crash. Do not switch persistent capture to
   uncompressed PCM to avoid container finalization.
+- **iPhone originals are readable after a crash too:** the recorder writes
+  ADTS `.aac` (`IOSAudioRecorder.fileExtension`; `AVAudioRecorder` picks the
+  container by the extension). Never record into `.m4a`/MP4 there: its index
+  is written only at stop, and a note whose process died cannot be opened.
 - **Originals are never cut or deleted.** Silence → `AudioSilenceMap`; uploads get a
   throwaway trimmed temp copy (`MicroAudio.makeUploadCopy`). No new persistent
   `_micro.m4a`, but old ones remain (some are a note's only audio):
@@ -487,7 +495,8 @@ still apply.
   add a way into a pass that bypasses that gate.
 - iPhone work while recording: the processing queue starts no next job
   (`ProcessingPerformer.isCapturing`); the level meter and speech detector run
-  only in the foreground with the recording screen open; the live-text
+  only in the foreground with the recording screen open (the silence split's
+  0.5 s meter read is the one exception); the live-text
   transcriber is built after launch or after the file recorder starts, never
   in launch code. No log line per live partial result by default (opt-in
   `debug.battery.verboseLiveLog`): it was ~90% of the uploaded event log.

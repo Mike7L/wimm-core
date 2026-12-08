@@ -73,6 +73,9 @@ struct SketchCaptureView: View {
             // AirPods press: the note is sent and recording goes on, as "Ещё одна".
             Task { await performSplit() }
         }
+        .onChange(of: appState.lastSentNote?.id) { _, _ in
+            if let segment = appState.lastSentNote { noteSent(segment) }
+        }
         .onChange(of: audioRecorder.failureCount) { _, _ in
             showAlert(message: L10n.HUD.Error.recordingFailed)
         }

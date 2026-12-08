@@ -160,6 +160,10 @@ class AppState: ObservableObject, ProcessingPerformer {
     let audioRecorder: ReliableRecorder
     let processingQueue: ProcessingQueue
     private var isFinishingRecording = false
+    /// A send (button, AirPods, silence) under way; a finish waits for it.
+    private var sendTask: Task<Void, Never>?
+    /// The last note sent while recording went on; the open capture screen lists it.
+    @Published private(set) var lastSentNote: IOSRecordingSegment?
     private var recordingPublicationGeneration = 0
     private var recordingPublicationVersions: [String: Int] = [:]
     private var recordingsLoadGeneration = 0
@@ -234,6 +238,11 @@ class AppState: ObservableObject, ProcessingPerformer {
         setupRemoteCommands()
         setupInterruptionHandling()
         QuickRecord.register { [weak self] in await self?.startRecordingFromShortcut() }
+        // As in Studio: quiet after speech sends the note and recording goes on.
+        self.audioRecorder.onSilence = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in await self.sendRecording() }
+        }
         // Speaker split work and the queue wait out every recording. At a start this only sets
         // a Bool under a lock; at a stop the waiting work gets its turn.
         self.audioRecorder.$isRecording
@@ -565,9 +574,66 @@ class AppState: ObservableObject, ProcessingPerformer {
         await audioRecorder.startRecording()
     }
 
+    /// Send: the note closes and recording goes on in a new one at once
+    /// (capture screen button, AirPods press, quiet after speech). Works
+    /// with the capture screen closed and in the background.
+    func sendRecording() async {
+        if let sendTask { return await sendTask.value }
+        guard !isFinishingRecording, audioRecorder.isRecording, !audioRecorder.isPaused else { return }
+        let task = Task { @MainActor in await self.performSend() }
+        sendTask = task
+        await task.value
+        sendTask = nil
+    }
+
+    private func performSend() async {
+        let noteStart = audioRecorder.noteStartedAt ?? Date()
+        guard let url = await audioRecorder.splitRecording() else { return }
+        stampReplyAnchor(on: url)
+        let metadata = try? RecordingMetadata.load(for: url)
+        let transcription = metadata?.transcription ?? audioRecorder.transcribedText
+        await Self.upsertFallbackNoteCard(for: url, transcript: transcription)
+        lastSentNote = IOSRecordingSegment(
+            fileURL: url, transcription: transcription,
+            duration: metadata?.duration ?? Date().timeIntervalSince(noteStart),
+            timestamp: noteStart)
+        await publishRecording(at: url)
+        scheduleRecordingSync(for: url)
+        transcribeAfterRecording(url)
+    }
+
+    /// Sent notes never pass through persistNote, so without this they'd
+    /// stay title-less placeholders until the desktop processes them. The card is
+    /// written without refined_edited_at so desktop reprocessing can still replace it.
+    static func upsertFallbackNoteCard(for url: URL, transcript: String) async {
+        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let repository = MetadataRepository()
+        guard await repository.existingNoteCard(for: url) == nil else { return }
+        let card = NoteCard(
+            note_file: url.lastPathComponent,
+            lang: nil,
+            title: fallbackTitle(from: text),
+            summary: text,
+            refined_text: text,
+            refined_edited_at: nil
+        )
+        await repository.upsertNoteCard(for: url, card: card, lang: nil)
+    }
+
+    static func fallbackTitle(from text: String) -> String {
+        let normalized = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return "Recording" }
+        let sentence = normalized.split(whereSeparator: { ".!?".contains($0) }).first.map(String.init) ?? normalized
+        let title = String(sentence.prefix(40)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "Recording" : title
+    }
+
     /// Only local finalization belongs on the capture screen. Cloud uploads can
     /// take minutes (or fail offline) and must never hold the recorder or cover open.
     func finishRecording(keepingSession: Bool = false) async {
+        // A send may be swapping files: let it finish, then close whatever note is current.
+        if let sendTask { await sendTask.value }
         guard !isFinishingRecording, audioRecorder.isRecording,
               let url = audioRecorder.recordingURL else { return }
         isFinishingRecording = true

@@ -386,10 +386,12 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Алёна's phase lives in the bottom banner, so an exchange never opens the HUD
-    /// over the user's work; the full reply waits in the HUD.
+    /// over the user's work; the full reply waits in the HUD. While her panel is on
+    /// screen the panel shows it all (the dictated question in its input field), and
+    /// the banner would only cover it.
     private func trackVikBanner() {
         withObservationTracking {
-            saveConfirmation.setStatus(vik.banner)
+            saveConfirmation.setStatus(panels.alyonaOnScreen ? nil : vik.banner)
             let failed = vik.phase == .failed
             if failed, !vikFailureShown {
                 saveConfirmation.show(message: "Алёна не ответила", systemImage: "exclamationmark.triangle.fill",
