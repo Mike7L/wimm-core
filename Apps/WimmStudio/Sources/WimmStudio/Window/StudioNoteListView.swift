@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import WimmDomain
 import WimmInfrastructure
@@ -243,6 +244,7 @@ struct StudioNoteListView<NoteView: View>: View {
     /// A note asked to be shown before the list held it (an open note the filters
     /// left out is added by the next build): scrolled to once it is listed.
     @State private var pendingReveal: UUID?
+    @State private var scrollFinder = StudioListScrollFinder()
     @FocusState private var listFocused: Bool
 
     static var page: Int { 300 }
@@ -432,6 +434,7 @@ struct StudioNoteListView<NoteView: View>: View {
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 10)
+                    .background(StudioListScrollProbe(finder: scrollFinder))
                 }
                 // The list takes the arrows and Esc once a row was clicked; a text
                 // being edited or selected inside the open note keeps its own keys.
@@ -504,14 +507,7 @@ struct StudioNoteListView<NoteView: View>: View {
             ForEach(day.notes) { note in
                 Group {
                     if note.id == panels.selectedNoteID {
-                        VStack(alignment: .leading, spacing: 0) {
-                            // The reveal's target: one day header above the note, so the
-                            // pinned header does not cover the note's head line.
-                            Color.clear.frame(height: Self.dayHeaderHeight)
-                                .id(Self.headAnchor(note.id))
-                                .padding(.top, -Self.dayHeaderHeight)
-                            noteView(note, controls(for: note, list: list, shown: shown))
-                        }
+                        noteView(note, controls(for: note, list: list, shown: shown))
                         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .padding(.vertical, 6)
@@ -537,14 +533,19 @@ struct StudioNoteListView<NoteView: View>: View {
 
     /// The pinned day header's height, kept free above a revealed open note.
     static var dayHeaderHeight: CGFloat { 30 }
-    static func headAnchor(_ id: UUID) -> String { "open-head-\(id.uuidString)" }
 
     /// Scrolls a note to the top. An open note then moves down by one day header:
-    /// `scrollTo` ignores the pinned header, which would cover the note's head line.
+    /// `scrollTo` ignores the pinned header, which would cover the note's head line,
+    /// and in a lazy stack it only reaches whole rows, so the list's own scroll view
+    /// takes the last step.
     private func scrollToNote(_ id: UUID, proxy: ScrollViewProxy) {
         proxy.scrollTo(id, anchor: .top)
         guard id == panels.selectedNoteID else { return }
-        DispatchQueue.main.async { proxy.scrollTo(Self.headAnchor(id), anchor: .top) }
+        // SwiftUI applies `scrollTo` with its next update, after the main queue's
+        // next turn: the step waits for it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { [scrollFinder] in
+            scrollFinder.uncover(Self.dayHeaderHeight)
+        }
     }
 
     /// What the open note's head line needs from the list.
@@ -739,5 +740,56 @@ extension StudioLibraryNote {
     var isInTrash: Bool {
         fileURL.deletingLastPathComponent().standardizedFileURL.path
             == FileStore.trashDirectory().standardizedFileURL.path
+    }
+}
+
+/// The note list's AppKit scroll view, for the one step `scrollTo` cannot take.
+@MainActor
+final class StudioListScrollFinder {
+    weak var scrollView: NSScrollView?
+
+    /// Moves the content down by `height` (toward its start), never past the start.
+    func uncover(_ height: CGFloat) {
+        guard let scrollView, let document = scrollView.documentView else {
+            log("[Notes] uncover: no scroll view")
+            return
+        }
+        let clip = scrollView.contentView
+        var origin = clip.bounds.origin
+        if document.isFlipped {
+            guard origin.y > 0 else { return }
+            origin.y = max(0, origin.y - height)
+        } else {
+            let top = max(0, document.frame.height - clip.bounds.height)
+            guard origin.y < top else { return }
+            origin.y = min(top, origin.y + height)
+        }
+        clip.scroll(to: origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+}
+
+/// Finds the scroll view around the list's content.
+private struct StudioListScrollProbe: NSViewRepresentable {
+    let finder: StudioListScrollFinder
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.finder = finder
+        return view
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.finder = finder
+        finder.scrollView = view.enclosingScrollView ?? finder.scrollView
+    }
+
+    final class Probe: NSView {
+        weak var finder: StudioListScrollFinder?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let scrollView = enclosingScrollView { finder?.scrollView = scrollView }
+        }
     }
 }
