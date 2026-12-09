@@ -4,10 +4,10 @@ import WimmDomain
 import WimmInfrastructure
 import WimmDocumentUI
 
-/// The «Заметка» panel of the main window: one note in three rows, each about one thing —
-/// the note (when, from where, Finder, trash), its recording, and its text (which text is
-/// shown, copy, edit) — and, at the bottom, the document paragraph that cites it.
-/// It has no close button: the selected note changes, the panel stays.
+/// One whole note in three rows, each about one thing — the note (when, from where,
+/// Finder, trash), its recording, and its text (which text is shown, copy, edit) — and,
+/// at the bottom, the document paragraph that cites it. `embedded`: it is the open row
+/// of the note list, so it has no scroll of its own and takes the height of its content.
 struct StudioNotePanel: View {
     let entry: StudioLibraryNote
     /// Owns the selection; a change of note while the editor is open waits for the draft.
@@ -21,6 +21,8 @@ struct StudioNotePanel: View {
     var isInTrash = false
     /// Brings a trashed note back to the library; the button is absent without it.
     var onRestore: ((URL) async -> Bool)? = nil
+    /// Shown inside the note list (`StudioNoteListView`), which scrolls it.
+    var embedded = false
     @State private var content: StudioNoteContent?
     @State private var selectedTabID = "body"
     @State private var selectedVersionID: UUID?
@@ -64,46 +66,28 @@ struct StudioNotePanel: View {
                 }
                 textRow(content)
                 Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if isEditing {
-                            TextEditor(text: $draft)
-                                .font(.system(size: 16, design: .monospaced))
-                                .frame(minHeight: 360)
-                                .padding(8)
-                                .background(.background, in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
-                                .disabled(isSaving)
-                                .onChange(of: draft) { _, _ in scheduleAutosave() }
-                        } else if let tab = content.visibleTabs.first(where: { $0.id == selectedTabID }) {
-                            tabContent(tab, content: content)
-                                .id(tab.id)
-                        }
-                        if let error {
-                            Label(error, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.red).font(.callout).textSelection(.enabled)
-                        }
-                    }
-                    .frame(maxWidth: 640, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 24)
-                }
+                if embedded { reading(content) } else { ScrollView { reading(content) } }
                 if let citation {
                     Divider()
                     citationRow(citation)
                 }
             } else if let error {
                 ContentUnavailableView("Не удалось открыть заметку", systemImage: "doc.badge.ellipsis", description: Text(error))
+                    .frame(height: embedded ? 180 : nil)
+            } else if embedded {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity).frame(height: 120)
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: embedded ? nil : .infinity, alignment: .top)
         .background(Color(nsColor: .windowBackgroundColor))
         .onChange(of: isEditing || isSaving) { _, busy in
             if !busy, isStale { Task { await load(initial: false) } }
             // Last: with the editor closed, a waiting change of note applies and replaces this view.
             panels.setEditingNote(busy)
         }
-        .onChange(of: panels.noteRequest?.id) { _, id in
+        // `initial`: a note view that appears while a request waits (the window was
+        // closed mid-edit and opened again) applies it instead of leaving it stuck.
+        .onChange(of: panels.noteRequest?.id, initial: true) { _, id in
             if id != nil { leaveEditorForRequest() }
         }
         .task(id: entry.id) { await load(initial: true) }
@@ -118,10 +102,15 @@ struct StudioNotePanel: View {
             }
         }
         // The editor never loses typed text: a view torn down mid-edit (the window closed)
-        // still writes it, and the window model stops waiting for it.
+        // still writes it, and the window model stops waiting for it. In the list a row
+        // scrolled out of sight also disappears; it is still the open note, so the window
+        // keeps waiting for its editor.
         .onDisappear {
-            flushDraft()
-            if isEditing || isSaving { panels.setEditingNote(false) }
+            let stillOpen = embedded && panels.selectedNoteID == entry.id
+            // A blank draft is only saved through «Готово» or the empty-save question,
+            // never because the row scrolled away.
+            if !stillOpen || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { flushDraft() }
+            if isEditing || isSaving, !stillOpen { panels.setEditingNote(false) }
         }
         // A transcript that lands while the note is open (the local run after a
         // recording) must show up without reopening it.
@@ -144,6 +133,33 @@ struct StudioNotePanel: View {
         } message: {
             Text("В редакторе нет текста. Прежний текст останется в истории заметки.")
         }
+    }
+
+    /// The shown text (or the editor) on the reading measure.
+    private func reading(_ content: StudioNoteContent) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if isEditing {
+                TextEditor(text: $draft)
+                    .font(.system(size: 16, design: .monospaced))
+                    // In the list the editor scrolls inside a bounded box.
+                    .frame(minHeight: 360, maxHeight: embedded ? 620 : nil)
+                    .padding(8)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                    .disabled(isSaving)
+                    .onChange(of: draft) { _, _ in scheduleAutosave() }
+            } else if let tab = content.visibleTabs.first(where: { $0.id == selectedTabID }) {
+                tabContent(tab, content: content)
+                    .id(tab.id)
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red).font(.callout).textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: 640, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, embedded ? 18 : 24).padding(.top, embedded ? 14 : 20).padding(.bottom, embedded ? 18 : 24)
     }
 
     // MARK: Note row
@@ -546,7 +562,7 @@ struct StudioNotePanel: View {
     }
 }
 
-/// The document paragraph that cites a note, for the bottom of the note panel.
+/// The document paragraph that cites a note, for the bottom of the open note.
 struct StudioNoteCitation: Equatable {
     let blockID: Int
     /// The nearest heading above the paragraph.

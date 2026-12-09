@@ -48,22 +48,22 @@ final class StudioNoteRoutingTests: XCTestCase {
     }
 
     /// Every path (rows, timeline, `[S…]`, Alyona's links, the HUD) opens a note the same
-    /// way: it becomes the selected note and the hidden note panel comes back.
+    /// way: it becomes the selected note and opens in the note list, which comes back.
     @MainActor
-    func testOpenSelectsTheNoteAndShowsTheNotePanel() {
+    func testOpenSelectsTheNoteAndShowsTheNoteList() {
         let model = windowModel()
-        model.setVisible(.note, false)
+        model.setVisible(.notes, false)
         let note = entry(URL(fileURLWithPath: "/tmp/studio-routing/a.txt"))
         model.open(note)
         XCTAssertEqual(model.selectedNoteID, note.id)
-        XCTAssertTrue(model.isVisible(.note))
+        XCTAssertTrue(model.isVisible(.notes))
         XCTAssertNil(model.noteRequest)
         model.closeNote()
         XCTAssertNil(model.selectedNote)
     }
 
-    /// The old note window refused to close mid-edit; the panel keeps the rule: another
-    /// note, or hiding the panel, waits until the editor has saved its draft.
+    /// The old note window refused to close mid-edit; the list keeps the rule: another
+    /// note, folding the open one, or hiding the list waits until the editor has saved its draft.
     @MainActor
     func testAChangeOfNoteWaitsForAnOpenEditor() throws {
         let model = windowModel()
@@ -81,16 +81,23 @@ final class StudioNoteRoutingTests: XCTestCase {
         XCTAssertNil(model.noteRequest)
 
         model.setEditingNote(true)
-        model.setVisible(.note, false)
-        XCTAssertTrue(model.isVisible(.note), "The panel is not hidden under an open editor")
+        model.setVisible(.notes, false)
+        XCTAssertTrue(model.isVisible(.notes), "The list is not hidden under an open editor")
         model.dropNoteRequest()
         model.setEditingNote(false)
-        XCTAssertTrue(model.isVisible(.note), "A dropped request (failed save, keep editing) is not applied")
+        XCTAssertTrue(model.isVisible(.notes), "A dropped request (failed save, keep editing) is not applied")
 
         model.setEditingNote(true)
-        model.setVisible(.note, false)
+        model.closeNote()
+        XCTAssertEqual(model.selectedNoteID, second.id, "The edited note stays open until its draft is saved")
         model.setEditingNote(false)
-        XCTAssertFalse(model.isVisible(.note))
+        XCTAssertNil(model.selectedNoteID)
+
+        model.open(second)
+        model.setEditingNote(true)
+        model.setVisible(.notes, false)
+        model.setEditingNote(false)
+        XCTAssertFalse(model.isVisible(.notes))
         XCTAssertEqual(model.selectedNoteID, second.id)
     }
 

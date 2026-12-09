@@ -117,6 +117,60 @@ final class StudioNoteListTests: XCTestCase {
         XCTAssertEqual(StudioNoteList(notes: notes, filter: .all, only: [], calendar: calendar).count, 0)
     }
 
+    /// A note opened from elsewhere (timeline, document, HUD) opens in its row even
+    /// when the filters leave it out: it is listed in its day, outside the count.
+    func testTheOpenNoteIsListedEvenOutsideTheFilters() {
+        let notes = [
+            entry("a.m4a", at: date(19, 9)),
+            entry("b.txt", at: date(20, 8)),
+            entry("c.m4a", at: date(20, 23)),
+        ]
+        let typed = notes[1]
+        let plain = StudioNoteList(notes: notes, filter: .audio, calendar: calendar)
+        XCTAssertFalse(plain.ids.contains(typed.id))
+        XCTAssertNil(plain.addedOpenNote)
+
+        let list = StudioNoteList(notes: notes, filter: .audio, open: typed, calendar: calendar)
+        XCTAssertEqual(list.days.map { $0.notes.map(\.fileURL.lastPathComponent) }, [["c.m4a", "b.txt"], ["a.m4a"]])
+        XCTAssertEqual(list.addedOpenNote, typed.id)
+        XCTAssertEqual(list.count, 2, "The added note is not one of the filter's notes")
+
+        // A note the filters keep is not added twice.
+        let kept = StudioNoteList(notes: notes, filter: .all, open: typed, calendar: calendar)
+        XCTAssertNil(kept.addedOpenNote)
+        XCTAssertEqual(kept.count, 3)
+
+        // A note that is not in the source at all (the Trash, a note just made) is listed too.
+        let fresh = entry("d.md", at: date(21, 7))
+        let added = StudioNoteList(notes: notes, filter: .all, open: fresh, calendar: calendar)
+        XCTAssertEqual(added.days.first?.notes.map(\.id), [fresh.id])
+    }
+
+    /// The open note's day stays shown past the page: new notes on top never push it out.
+    func testTheOpenNotesDayStaysShown() {
+        let notes = [entry("old.m4a", at: date(10, 9))] + (0..<3).map { entry("n\($0).txt", at: date(20, 8 + $0)) }
+        let list = StudioNoteList(notes: notes, filter: .all, calendar: calendar)
+        XCTAssertEqual(list.dayCount(holding: 3), 1)
+        XCTAssertEqual(list.dayCount(holding: 3, keeping: notes[0].id), 2)
+        XCTAssertEqual(list.dayCount(holding: 3, keeping: notes[1].id), 1)
+        XCTAssertEqual(list.dayCount(holding: 3, keeping: nil), 1)
+    }
+
+    /// ↑/↓ and the open note's strip step through the shown rows, across days.
+    func testNeighboursFollowTheShownRowsAcrossDays() {
+        let notes = [
+            entry("a.m4a", at: date(19, 9)),
+            entry("b.txt", at: date(20, 8)),
+            entry("c.m4a", at: date(20, 23)),
+        ]
+        let list = StudioNoteList(notes: notes, filter: .all, calendar: calendar)
+        XCTAssertEqual(list.neighbor(of: notes[1].id, offset: 1, inFirst: 2)?.id, notes[0].id)
+        XCTAssertEqual(list.neighbor(of: notes[1].id, offset: -1, inFirst: 2)?.id, notes[2].id)
+        XCTAssertNil(list.neighbor(of: notes[2].id, offset: -1, inFirst: 2))
+        XCTAssertNil(list.neighbor(of: notes[1].id, offset: 1, inFirst: 1), "Past the shown days there is no neighbour")
+        XCTAssertNil(list.neighbor(of: UUID(), offset: 1, inFirst: 2))
+    }
+
     func testDayRequestFindsThatDayOrTheNearestOlderOne() {
         let list = StudioNoteList(notes: [entry("a.m4a", at: date(10, 9)), entry("b.m4a", at: date(20, 9))],
                                   filter: .all, calendar: calendar)

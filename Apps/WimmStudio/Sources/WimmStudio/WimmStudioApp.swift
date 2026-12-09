@@ -909,7 +909,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openHUDNote(_ file: URL) {
-        // The note panel lives in the main window: the full Studio opens it.
+        // Notes open in the main window's note list: the full Studio opens it.
         if isLight { return switchMode(to: .full, openNote: file) }
         if let entry = StudioNoteLink.resolve(file, in: recentNotes.notesByURLPath) {
             openNote(entry)
@@ -927,7 +927,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The HUD, Alyona's replies and the evening journal open a note in the main window's
-    /// note panel, like every other place (`StudioWindowModel.open`).
+    /// note list, in the note's own row, like every other place (`StudioWindowModel.open`).
     private func openNote(_ note: StudioLibraryNote) {
         panels.open(note)
         focusDocumentWindow()

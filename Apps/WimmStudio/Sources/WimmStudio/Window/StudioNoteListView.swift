@@ -96,17 +96,36 @@ struct StudioNoteList: Sendable, Equatable {
 
     /// Newest day first.
     let days: [Day]
-    var count: Int { days.reduce(0) { $0 + $1.notes.count } }
+    /// Every listed note's id.
+    let ids: Set<UUID>
+    /// The open note was not under the filters (or not in the shown source) and
+    /// is listed anyway, in its day, so it can open in its row.
+    let addedOpenNote: UUID?
+    var count: Int { days.reduce(0) { $0 + $1.notes.count } - (addedOpenNote == nil ? 0 : 1) }
 
     /// `notes` in `RecentNotes.allNotes` order (oldest first). `only` (note
     /// file names) replaces the kind and mark filters: a named set is shown whole.
+    /// `open`, the note open in the list, is always listed: a note opened from the
+    /// timeline, the document or the HUD shows even when the filters leave it out.
     init(notes: [StudioLibraryNote], filter: Filter, mark: Mark = .all,
          marks: [String: AgentMarkStore.Mark.Status] = [:], cited: Set<String> = [],
-         only: Set<String>? = nil, calendar: Calendar = .current) {
+         only: Set<String>? = nil, open: StudioLibraryNote? = nil, calendar: Calendar = .current) {
         var days: [Day] = []
         var current: (start: Date, notes: [StudioLibraryNote])?
-        for note in notes.reversed() where only.map({ $0.contains(note.fileURL.lastPathComponent) })
-            ?? (filter.includes(note) && mark.includes(note, marks: marks, cited: cited)) {
+        var listed = Set<UUID>()
+        var shown = notes.reversed().filter { note in
+            only.map { $0.contains(note.fileURL.lastPathComponent) }
+                ?? (filter.includes(note) && mark.includes(note, marks: marks, cited: cited))
+        }
+        var added: UUID?
+        if let open, !shown.contains(where: { $0.id == open.id }) {
+            // Newest first, as `shown` is: before the first older note.
+            let index = shown.firstIndex { $0.absoluteDate < open.absoluteDate } ?? shown.endIndex
+            shown.insert(open, at: index)
+            added = open.id
+        }
+        for note in shown {
+            listed.insert(note.id)
             let start = calendar.startOfDay(for: note.absoluteDate)
             if current?.start == start {
                 current?.notes.append(note)
@@ -126,6 +145,21 @@ struct StudioNoteList: Sendable, Equatable {
             }
         }
         self.days = merged.sorted { $0.start > $1.start }
+        ids = listed
+        addedOpenNote = added
+    }
+
+    /// The listed notes in list order (newest first), through the first `dayCount` days.
+    func notes(inFirst dayCount: Int) -> [StudioLibraryNote] {
+        days.prefix(dayCount).flatMap(\.notes)
+    }
+
+    /// The note `offset` rows away from `id` in the first `dayCount` days; nil past either end.
+    func neighbor(of id: UUID, offset: Int, inFirst dayCount: Int) -> StudioLibraryNote? {
+        let order = notes(inFirst: dayCount)
+        guard let index = order.firstIndex(where: { $0.id == id }) else { return nil }
+        let target = index + offset
+        return order.indices.contains(target) ? order[target] : nil
     }
 
     /// The day the list shows for `date`: that day, else the nearest older day
@@ -145,6 +179,13 @@ struct StudioNoteList: Sendable, Equatable {
             if total >= notes { return index + 1 }
         }
         return days.count
+    }
+
+    /// `dayCount(holding:)`, grown to keep the day of note `id` (the open note): a
+    /// rebuild never drops the note being read or edited out of the shown days.
+    func dayCount(holding notes: Int, keeping id: UUID?) -> Int {
+        let open = id.flatMap(dayIndex(of:)).map { $0 + 1 } ?? 0
+        return max(dayCount(holding: notes), open)
     }
 
     /// The number of notes in the first `dayCount` days.
@@ -170,9 +211,11 @@ struct StudioNoteList: Sendable, Equatable {
 
 /// The «Заметки» panel: every note by day, filtered by kind and by the
 /// secretary's mark (or citation); «Корзина» lists the library Trash instead.
-/// A click opens the note in the note panel (`StudioWindowModel.open`); the
-/// selected note is highlighted. `StudioWindowModel.showDay` scrolls it to a day.
-struct StudioNoteListView: View {
+/// A click opens the note in its own row (`StudioWindowModel.open`): the row
+/// becomes the whole note (`noteView`), under a strip that stays on top while it
+/// is read (fold, previous, next). One note is open at a time; ↑/↓ open the
+/// neighbours, Esc folds it. `StudioWindowModel.showDay` scrolls to a day.
+struct StudioNoteListView<NoteView: View>: View {
     let notes: [StudioLibraryNote]
     let revision: UInt64
     let isLoading: Bool
@@ -180,6 +223,8 @@ struct StudioNoteListView: View {
     let panels: StudioWindowModel
     /// This Mac's sync ledger per note (`StudioCloudSync`); nil while sync is off.
     var cloudStates: NoteCloudStates? = nil
+    /// The open note's whole view (`StudioNotePanel` in embedded mode).
+    @ViewBuilder let noteView: (StudioLibraryNote) -> NoteView
 
     @AppStorage("WimmStudio.notes.filter") private var filterRaw = StudioNoteList.Filter.all.rawValue
     @AppStorage("WimmStudio.notes.mark") private var markRaw = StudioNoteList.Mark.all.rawValue
@@ -194,8 +239,12 @@ struct StudioNoteListView: View {
     /// ещё» and day/note requests grow it. The whole library (~10k rows) in one
     /// `List` made every redraw compare all of it on the main thread.
     @State private var shownNotes = Self.page
+    /// A note asked to be shown before the list held it (an open note the filters
+    /// left out is added by the next build): scrolled to once it is listed.
+    @State private var pendingReveal: UUID?
+    @FocusState private var listFocused: Bool
 
-    static let page = 300
+    static var page: Int { 300 }
 
     private var filter: StudioNoteList.Filter { .init(rawValue: filterRaw) ?? .all }
     private var mark: StudioNoteList.Mark { .init(rawValue: markRaw) ?? .all }
@@ -216,6 +265,15 @@ struct StudioNoteListView: View {
         let marksStamp: Date?
         let citedCount: Int
         let selection: StudioWindowModel.NoteSelection?
+        /// The open note while the filters leave it out (it is added to the list); nil otherwise.
+        let addedOpen: UUID?
+    }
+
+    /// The open note when the list must add it: not listed yet, or listed only because it is open.
+    private var addedOpenID: UUID? {
+        guard let open = panels.selectedNote else { return nil }
+        guard let list else { return open.id }
+        return !list.ids.contains(open.id) || list.addedOpenNote == open.id ? open.id : nil
     }
 
     var body: some View {
@@ -224,15 +282,18 @@ struct StudioNoteListView: View {
             Divider()
             content
         }
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.6))
+        .background(Color(nsColor: .windowBackgroundColor))
         .task(id: BuildKey(revision: showsTrash && selection == nil ? trash.revision : revision, count: source.count,
                            newest: source.last?.id, filter: filter, mark: mark, trash: showsTrash,
-                           marksStamp: marksStamp, citedCount: citedNames.count, selection: selection)) {
+                           marksStamp: marksStamp, citedCount: citedNames.count, selection: selection,
+                           addedOpen: addedOpenID)) {
             let notes = source, filter = filter, mark = mark, cited = citedNames
             let only = selection.map { Set($0.lines.keys) }
+            let open = panels.selectedNote
             let built = await Task.detached(priority: .userInitiated) {
                 let marks = only == nil && mark.needsMarks ? AgentMarkStore().marks().mapValues(\.status) : [:]
-                return StudioNoteList(notes: notes, filter: filter, mark: mark, marks: marks, cited: cited, only: only)
+                return StudioNoteList(notes: notes, filter: filter, mark: mark, marks: marks, cited: cited,
+                                      only: only, open: open)
             }.value
             guard !Task.isCancelled else { return }
             if built != list { list = built }
@@ -354,41 +415,69 @@ struct StudioNoteListView: View {
     @ViewBuilder
     private var content: some View {
         if let list, !list.days.isEmpty {
-            let shown = list.dayCount(holding: shownNotes)
+            let shown = list.dayCount(holding: shownNotes, keeping: panels.selectedNoteID)
             ScrollViewReader { proxy in
-                List(selection: Binding(get: { panels.selectedNoteID }, set: { id in
-                    guard let id, let note = list.days.lazy.flatMap(\.notes).first(where: { $0.id == id }) else { return }
-                    panels.open(note)
-                })) {
-                    ForEach(list.days.prefix(shown)) { day in
-                        Section {
-                            ForEach(day.notes) { note in
-                                StudioNoteListRow(note: note, isCited: isCited(note),
-                                                  line: selection?.lines[note.fileURL.lastPathComponent],
-                                                  cloud: cloudState(of: note))
-                                    .tag(note.id)
-                            }
-                        } header: {
-                            dayHeader(day)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        ForEach(list.days.prefix(shown)) { day in
+                            daySections(day, list: list, shown: shown)
+                        }
+                        if shown < list.days.count {
+                            Button("Показать ещё") { shownNotes = list.noteCount(inFirst: shown) + Self.page }
+                                .buttonStyle(.link)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
                         }
                     }
-                    if shown < list.days.count {
-                        Button("Показать ещё") { shownNotes = list.noteCount(inFirst: shown) + Self.page }
-                            .buttonStyle(.link)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
-                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 10)
                 }
-                .listStyle(.sidebar)
-                .onChange(of: panels.revealDay) { _, request in
+                // The list takes the arrows and Esc once a row was clicked; a text
+                // being edited or selected inside the open note keeps its own keys.
+                .focusable()
+                .focused($listFocused)
+                .focusEffectDisabled()
+                .onKeyPress(.downArrow) { step(1, in: list, shown: shown) }
+                .onKeyPress(.upArrow) { step(-1, in: list, shown: shown) }
+                .onKeyPress(.escape) {
+                    guard panels.selectedNoteID != nil else { return .ignored }
+                    panels.closeNote()
+                    return .handled
+                }
+                .onChange(of: panels.revealDay, initial: true) { _, request in
                     guard let request, let day = list.day(nearest: request.day),
                           let first = day.notes.first,
                           let index = list.days.firstIndex(where: { $0.start == day.start }) else { return }
                     reveal(dayIndex: index, in: list) { withAnimation { proxy.scrollTo(first.id, anchor: .top) } }
                 }
-                .onChange(of: panels.revealNoteID) { _, id in
-                    guard let id, let index = list.dayIndex(of: id) else { return }
-                    reveal(dayIndex: index, in: list) { proxy.scrollTo(id) }
+                // `initial`: a note opened while the list was hidden or loading is shown
+                // once the list appears. While the open note's editor still saves its
+                // draft (`noteRequest`), the list does not scroll it away: the reveal
+                // waits for the new note to be selected.
+                .onChange(of: panels.revealNoteID, initial: true) { _, id in
+                    guard let id else { return }
+                    guard panels.noteRequest == nil, let index = list.dayIndex(of: id) else { pendingReveal = id; return }
+                    pendingReveal = nil
+                    reveal(dayIndex: index, in: list) { DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) } }
+                }
+                .onChange(of: list) { _, list in
+                    guard panels.noteRequest == nil, let id = pendingReveal, let index = list.dayIndex(of: id) else { return }
+                    pendingReveal = nil
+                    reveal(dayIndex: index, in: list) { proxy.scrollTo(id, anchor: .top) }
+                }
+                .onChange(of: panels.selectedNoteID) { old, new in
+                    if let id = pendingReveal, panels.noteRequest == nil {
+                        if new == id, let index = list.dayIndex(of: id) {
+                            pendingReveal = nil
+                            reveal(dayIndex: index, in: list) { DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) } }
+                            return
+                        }
+                        // Not listed yet: the next build adds it (`onChange(of: list)`). Another note: dropped.
+                        if new != id { pendingReveal = nil }
+                    }
+                    // A folded note keeps its place: its row comes back where the note was.
+                    guard new == nil, let old, list.ids.contains(old) else { return }
+                    DispatchQueue.main.async { proxy.scrollTo(old) }
                 }
             }
         } else if list == nil || (sourceIsLoading && source.isEmpty) {
@@ -404,6 +493,105 @@ struct StudioNoteListView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// One day: its rows under a header that stays on top. With the open note in
+    /// this day, the day splits around it: the note's strip stays on top while
+    /// the note is read, and the rows after it follow.
+    @ViewBuilder
+    private func daySections(_ day: StudioNoteList.Day, list: StudioNoteList, shown: Int) -> some View {
+        if let id = panels.selectedNoteID, let index = day.notes.firstIndex(where: { $0.id == id }) {
+            let open = day.notes[index]
+            Section {
+                rows(day.notes[..<index])
+            } header: {
+                dayHeader(day)
+            }
+            Section {
+                noteView(open)
+                    // Its own identity per note (state, editor, player); the strip carries the scroll id.
+                    .id("open-note-\(open.id.uuidString)")
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor.opacity(0.45)))
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 10)
+            } header: {
+                openStrip(open, list: list, shown: shown)
+                    .id(open.id)
+            }
+            Section {
+                rows(day.notes[(index + 1)...])
+            }
+        } else {
+            Section {
+                rows(day.notes[...])
+            } header: {
+                dayHeader(day)
+            }
+        }
+    }
+
+    private func rows(_ notes: ArraySlice<StudioLibraryNote>) -> some View {
+        ForEach(notes) { note in
+            StudioNoteListRowButton(note: note, isCited: isCited(note),
+                                    line: selection?.lines[note.fileURL.lastPathComponent],
+                                    cloud: cloudState(of: note)) {
+                listFocused = true
+                panels.open(note)
+            }
+            .id(note.id)
+        }
+    }
+
+    /// Over the open note, on top while it is read: fold it, its label, the neighbours.
+    private func openStrip(_ note: StudioLibraryNote, list: StudioNoteList, shown: Int) -> some View {
+        let previous = list.neighbor(of: note.id, offset: -1, inFirst: shown)
+        let next = list.neighbor(of: note.id, offset: 1, inFirst: shown)
+        return HStack(spacing: 6) {
+            Button { panels.closeNote() } label: {
+                Image(systemName: "rectangle.compress.vertical").frame(width: 22, height: 22).contentShape(Rectangle())
+            }
+            .help("Свернуть заметку (Esc)").accessibilityLabel("Свернуть заметку")
+            Image(systemName: StudioNoteLabel.icon(note.contentKind))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(note.studioTitle)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if list.addedOpenNote == note.id {
+                Text("вне фильтра")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .help("Заметка открыта из другого места; фильтры списка её не показывают")
+            }
+            Spacer(minLength: 4)
+            Button { if let previous { listFocused = true; panels.open(previous) } } label: {
+                Image(systemName: "chevron.up").frame(width: 22, height: 22).contentShape(Rectangle())
+            }
+            .disabled(previous == nil)
+            .help("Предыдущая заметка (↑)").accessibilityLabel("Предыдущая заметка")
+            Button { if let next { listFocused = true; panels.open(next) } } label: {
+                Image(systemName: "chevron.down").frame(width: 22, height: 22).contentShape(Rectangle())
+            }
+            .disabled(next == nil)
+            .help("Следующая заметка (↓)").accessibilityLabel("Следующая заметка")
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .padding(.horizontal, 6)
+        .frame(height: 32)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    /// ↑/↓: the neighbouring note opens; with none open, the first one does.
+    private func step(_ offset: Int, in list: StudioNoteList, shown: Int) -> KeyPress.Result {
+        let target = panels.selectedNoteID.map { list.neighbor(of: $0, offset: offset, inFirst: shown) }
+            ?? list.notes(inFirst: shown).first
+        guard let target else { return .ignored }
+        panels.open(target)
+        return .handled
     }
 
     private var emptyTitle: String {
@@ -427,6 +615,12 @@ struct StudioNoteListView: View {
                 .monospacedDigit()
                 .foregroundStyle(.tertiary)
         }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     /// None in the Trash: its notes are deletes on their way, not uploads.
@@ -438,6 +632,29 @@ struct StudioNoteListView: View {
     private func isCited(_ note: StudioLibraryNote) -> Bool {
         guard !citedNames.isEmpty, let name = note.metadataURL?.lastPathComponent else { return false }
         return citedNames.contains(name)
+    }
+}
+
+/// A folded note: its row as a button that opens it, tinted under the pointer.
+struct StudioNoteListRowButton: View {
+    let note: StudioLibraryNote
+    let isCited: Bool
+    var line: String?
+    var cloud: NoteCloudState?
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            StudioNoteListRow(note: note, isCited: isCited, line: line, cloud: cloud)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+                .background(hovering ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityHint("Открыть заметку")
     }
 }
 

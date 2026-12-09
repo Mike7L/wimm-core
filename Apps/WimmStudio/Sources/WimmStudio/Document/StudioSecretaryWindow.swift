@@ -17,7 +17,7 @@ struct SecretaryWindowActions {
     var refreshQuestions: @MainActor () async -> Void = {}
     /// The loaded document, for "show the changes since this pass".
     var loadedDocument: @MainActor () -> PersonalDocument? = { nil }
-    /// A question's `S…` source, opened in the note panel.
+    /// A question's `S…` source, opened in its row of the note list.
     var openSource: @MainActor (String) -> Void = { _ in }
     /// Scrolls the document panel to a block (an answered question's paragraph).
     var revealBlock: @MainActor (Int) -> Void = { _ in }

@@ -3,9 +3,11 @@ import Observation
 import WimmInfrastructure
 
 /// The panels of Studio's main window, left to right
-/// (`docs/Studio_Panels_Plan_2026-11-21.md`). Any of them can be hidden.
+/// (`docs/Studio_Panels_Plan_2026-11-21.md`). Any of them can be hidden. A note
+/// opens inside the «Заметки» list (`StudioNoteListView`); the separate «Заметка»
+/// panel is gone (its stored key `note` reads as `notes`).
 enum StudioPanel: String, CaseIterable, Identifiable, Sendable {
-    case timeline, notes, note, document, alyona
+    case timeline, notes, document, alyona
 
     var id: String { rawValue }
 
@@ -13,7 +15,6 @@ enum StudioPanel: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .timeline: "Таймлайн"
         case .notes: "Заметки"
-        case .note: "Заметка"
         case .document: "Документ"
         case .alyona: "Алёна"
         }
@@ -23,13 +24,12 @@ enum StudioPanel: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .timeline: "calendar.day.timeline.left"
         case .notes: "list.bullet"
-        case .note: "note.text"
         case .document: "doc.text"
         case .alyona: "bubble.left"
         }
     }
 
-    /// ⌘1…⌘5, in window order.
+    /// ⌘1…⌘4, in window order.
     var shortcut: Character {
         Character(String((StudioPanel.allCases.firstIndex(of: self) ?? 0) + 1))
     }
@@ -38,23 +38,24 @@ enum StudioPanel: String, CaseIterable, Identifiable, Sendable {
     var defaultWidth: CGFloat? {
         switch self {
         case .timeline: 280
-        case .notes: 300
+        // Wide enough to read the note opened inside the list.
+        case .notes: 460
         case .alyona: 340
-        case .note, .document: nil
+        case .document: nil
         }
     }
 
     var minWidth: CGFloat {
         switch self {
         case .timeline: 220
-        case .notes: 260
-        case .note: 360
+        case .notes: 300
         case .document: 420
         case .alyona: 300
         }
     }
 
-    static let maxFixedWidth: CGFloat = 560
+    /// The widest a fixed panel may be dragged; the note list holds a whole note.
+    var maxWidth: CGFloat { self == .notes ? 960 : 560 }
 }
 
 /// Which panels are shown, how wide the fixed ones are, and the requests that
@@ -64,12 +65,12 @@ enum StudioPanel: String, CaseIterable, Identifiable, Sendable {
 final class StudioWindowModel {
     private(set) var visible: Set<StudioPanel>
     private(set) var widths: [StudioPanel: CGFloat]
-    /// The note shown in the note panel: the one link between the panels.
+    /// The note opened inside the note list: the one link between the panels.
     private(set) var selectedNote: StudioLibraryNote?
-    /// A change of note (or hiding the note panel) asked for while the note
-    /// editor is open; the panel saves the draft first, then applies it.
+    /// A change of note (or hiding the note list) asked for while the note
+    /// editor is open; the open note saves the draft first, then applies it.
     private(set) var noteRequest: NoteRequest?
-    /// The note panel has an open editor or a save in flight.
+    /// The open note has an editor or a save in flight.
     @ObservationIgnored private(set) var isEditingNote = false
     /// The note the timeline and the note list scroll to; set after a yield so the same id twice still scrolls.
     private(set) var revealNoteID: UUID?
@@ -99,12 +100,15 @@ final class StudioWindowModel {
     static let visibleKey = "WimmStudio.panels.visible"
     /// The document window's old timeline switch: read once, when no panel set is stored yet.
     static let legacyTimelineKey = "WimmStudio.showsTimeline"
+    /// The removed «Заметка» panel's key in a stored panel set.
+    static let legacyNotePanel = "note"
     static func widthKey(_ panel: StudioPanel) -> String { "WimmStudio.panels.width.\(panel.rawValue)" }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let stored = defaults.stringArray(forKey: Self.visibleKey) {
-            visible = Set(stored.compactMap(StudioPanel.init(rawValue:)))
+            // The old «Заметка» panel shown means notes were read there: they now open in the list.
+            visible = Set(stored.compactMap { StudioPanel(rawValue: $0 == Self.legacyNotePanel ? StudioPanel.notes.rawValue : $0) })
         } else {
             var start: Set<StudioPanel> = [.document]
             if defaults.object(forKey: Self.legacyTimelineKey) as? Bool ?? true { start.insert(.timeline) }
@@ -128,8 +132,8 @@ final class StudioWindowModel {
 
     func setVisible(_ panel: StudioPanel, _ shown: Bool) {
         guard shown != isVisible(panel) else { return }
-        // The note panel never goes away under an open editor: the draft is saved first.
-        if panel == .note, !shown, isEditingNote {
+        // The note list never goes away under an open editor: the draft is saved first.
+        if panel == .notes, !shown, isEditingNote {
             noteRequest = NoteRequest(action: .hidePanel)
             return
         }
@@ -155,21 +159,21 @@ final class StudioWindowModel {
     }
 
     static func clamped(_ width: CGFloat, for panel: StudioPanel) -> CGFloat {
-        min(max(width, panel.minWidth), max(panel.minWidth, StudioPanel.maxFixedWidth))
+        min(max(width, panel.minWidth), max(panel.minWidth, panel.maxWidth))
     }
 
     var selectedNoteID: UUID? { selectedNote?.id }
 
     /// Every way of opening a note ends here: it becomes the selected note and
-    /// the note panel is shown. With the editor open, the switch waits for the
-    /// panel to save the draft (`noteRequest`).
+    /// the note list is shown, with the note open in its place. With the editor
+    /// open, the switch waits for the note to save the draft (`noteRequest`).
     func open(_ note: StudioLibraryNote) {
         revealNoteID = nil
         Task { @MainActor in
             await Task.yield()
             revealNoteID = note.id
         }
-        setVisible(.note, true)
+        setVisible(.notes, true)
         guard note.id != selectedNote?.id else {
             noteRequest = nil
             selectedNote = note
@@ -178,19 +182,19 @@ final class StudioWindowModel {
         if isEditingNote { noteRequest = NoteRequest(action: .select(note)) } else { selectedNote = note }
     }
 
-    /// Clears the note panel (after its note went to the trash).
+    /// Folds the open note back into its row (also after it went to the trash).
     func closeNote() {
         if isEditingNote { noteRequest = NoteRequest(action: .select(nil)) } else { selectedNote = nil }
     }
 
-    /// The note panel reports its editor; when it closes, a waiting request applies.
+    /// The open note reports its editor; when it closes, a waiting request applies.
     func setEditingNote(_ editing: Bool) {
         isEditingNote = editing
         guard !editing, let request = noteRequest else { return }
         noteRequest = nil
         switch request.action {
         case .select(let note): selectedNote = note
-        case .hidePanel: setVisible(.note, false)
+        case .hidePanel: setVisible(.notes, false)
         }
     }
 
@@ -236,7 +240,7 @@ final class StudioWindowModel {
 
     struct NoteRequest: Identifiable {
         enum Action {
-            /// Nil clears the panel.
+            /// Nil folds the open note.
             case select(StudioLibraryNote?)
             case hidePanel
         }

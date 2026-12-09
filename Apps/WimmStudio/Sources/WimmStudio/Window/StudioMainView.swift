@@ -13,7 +13,7 @@ struct StudioMainView: View {
     let recentNotes: RecentNotes
     let vik: VikAssistant
     var cloudSync: StudioCloudSync?
-    /// A note was edited in the note panel (the delegate refreshes the library and sync).
+    /// A note was edited where it is open in the list (the delegate refreshes the library and sync).
     var onNoteSaved: @MainActor (URL) -> Void = { _ in }
     /// The private-mode switch was flipped here (the delegate plays the cue).
     var onPrivateModeChanged: @MainActor (Bool) -> Void = { _ in }
@@ -25,7 +25,7 @@ struct StudioMainView: View {
                 ContentUnavailableView {
                     Label("Все панели скрыты", systemImage: "rectangle.split.3x1")
                 } description: {
-                    Text("Кнопки в верхней строке или ⌘1–⌘5 вернут любую.")
+                    Text("Кнопки в верхней строке или ⌘1–⌘4 вернут любую.")
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -42,6 +42,9 @@ struct StudioMainView: View {
             }
         }
         .toolbar { toolbar }
+        // The window closed: no editor outlives it (the open note already wrote its draft),
+        // so a note asked for meanwhile is not left waiting.
+        .onDisappear { panels.setEditingNote(false) }
         .onChange(of: documentModel.secretary.showsPanel) { _, shows in
             guard shows else { return }
             documentModel.secretary.showsPanel = false
@@ -99,11 +102,11 @@ struct StudioMainView: View {
         case .document:
             StudioDocumentView(model: documentModel, capture: capture, recentNotes: recentNotes,
                                cloudSync: cloudSync, panels: panels)
-        case .note:
-            notePanel
         case .notes:
             StudioNotesPanelHost(recentNotes: recentNotes, document: documentModel.document,
-                                 panels: panels, cloudSync: cloudSync)
+                                 panels: panels, cloudSync: cloudSync) { note in
+                openNote(note)
+            }
         case .alyona:
             VikPanel(vik: vik, capture: capture, recentNotes: recentNotes, panels: panels) { [documentModel, vik, capture] in
                 ModelsWindow.show(secretary: documentModel.secretary, vik: vik, capture: capture, tab: .alyona)
@@ -147,42 +150,33 @@ struct StudioMainView: View {
         }
     }
 
-    @ViewBuilder
-    private var notePanel: some View {
-        if let note = panels.selectedNote {
-            let inTrash = note.isInTrash
-            StudioNotePanel(entry: note, panels: panels, document: documentModel.document,
-                            onSave: onNoteSaved,
-                            onTrash: inTrash ? nil : { file in
-                                guard await StudioNoteTrash.move(file) else { return false }
-                                // The file is gone from the library: only a full pass drops its entry.
-                                recentNotes.reload()
-                                return true
-                            },
-                            isInTrash: inTrash,
-                            onRestore: inTrash ? { file in
-                                guard await StudioNoteTrash.restore(file) != nil else { return false }
-                                // The library pass picks the note up; the shown Trash rereads with it.
-                                recentNotes.reload()
-                                return true
-                            } : nil)
-                .id(note.id)
-                // A link to another note inside this one opens it here.
-                .environment(\.openURL, OpenURLAction { url in
-                    guard let target = StudioNoteLink.resolve(url, in: recentNotes.notesByURLPath) else {
-                        return .systemAction
-                    }
-                    panels.open(target)
-                    return .handled
-                })
-        } else {
-            ContentUnavailableView {
-                Label("Заметка не выбрана", systemImage: StudioPanel.note.systemImage)
-            } description: {
-                Text("Выберите заметку в списке, в таймлайне, в документе или в HUD.")
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+    /// The note opened inside the list: the whole note view, without a scroll of its own.
+    private func openNote(_ note: StudioLibraryNote) -> some View {
+        let inTrash = note.isInTrash
+        return StudioNotePanel(entry: note, panels: panels, document: documentModel.document,
+                               onSave: onNoteSaved,
+                               onTrash: inTrash ? nil : { file in
+                                   guard await StudioNoteTrash.move(file) else { return false }
+                                   // The file is gone from the library: only a full pass drops its entry.
+                                   recentNotes.reload()
+                                   return true
+                               },
+                               isInTrash: inTrash,
+                               onRestore: inTrash ? { file in
+                                   guard await StudioNoteTrash.restore(file) != nil else { return false }
+                                   // The library pass picks the note up; the shown Trash rereads with it.
+                                   recentNotes.reload()
+                                   return true
+                               } : nil,
+                               embedded: true)
+            // A link to another note inside this one opens it in its own row.
+            .environment(\.openURL, OpenURLAction { url in
+                guard let target = StudioNoteLink.resolve(url, in: recentNotes.notesByURLPath) else {
+                    return .systemAction
+                }
+                panels.open(target)
+                return .handled
+            })
     }
 }
 
@@ -291,15 +285,16 @@ private struct StudioTimelinePanelHost: View {
 }
 
 /// Isolates `recentNotes` and `cloudSync.cloudStates` observation to the notes panel.
-private struct StudioNotesPanelHost: View {
+private struct StudioNotesPanelHost<NoteView: View>: View {
     let recentNotes: RecentNotes
     let document: PersonalDocument?
     let panels: StudioWindowModel
     let cloudSync: StudioCloudSync?
+    @ViewBuilder let noteView: (StudioLibraryNote) -> NoteView
 
     var body: some View {
         StudioNoteListView(notes: recentNotes.allNotes, revision: recentNotes.revision,
                            isLoading: recentNotes.isLoading, document: document,
-                           panels: panels, cloudStates: cloudSync?.cloudStates)
+                           panels: panels, cloudStates: cloudSync?.cloudStates, noteView: noteView)
     }
 }

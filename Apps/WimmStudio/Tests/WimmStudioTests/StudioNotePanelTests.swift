@@ -349,6 +349,35 @@ final class StudioNotePanelTests: XCTestCase {
             XCTAssertGreaterThan(png.count, 10_000, "\(name) rendered blank")
             try png.write(to: outputURL.appendingPathComponent("studio-note-\(name).png"))
             window.close()
+
+            // The same note opened inside the note list, between folded rows.
+            let neighbours = (0..<4).map { offset in
+                StudioLibraryNote(Note(id: UUID(), index: 0, fileURL: dir.appendingPathComponent("row-\(offset).txt"),
+                                       fileCreated: cited.absoluteDate.addingTimeInterval(Double(offset - 2) * 600),
+                                       start: 0, end: 0, text: "Соседняя заметка \(offset)", isFailed: false, hasRaw: false))
+            }
+            let listed = neighbours.prefix(2) + [cited] + neighbours.suffix(2)
+            panels.open(cited)
+            let listHost = NSHostingView(rootView: StudioNoteListView(
+                notes: Array(listed).sorted { $0.absoluteDate < $1.absoluteDate }, revision: 1, isLoading: false,
+                document: document, panels: panels) { note in
+                    StudioNotePanel(entry: note, panels: panels, document: document, onTrash: { _ in false }, embedded: true)
+                }
+                .environment(\.colorScheme, .light))
+            let listSize = NSSize(width: 520, height: 900)
+            let listWindow = NSWindow(contentRect: NSRect(origin: .zero, size: listSize),
+                                      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+            listWindow.isReleasedWhenClosed = false
+            listWindow.appearance = NSAppearance(named: .aqua)
+            listWindow.contentView = listHost; listWindow.setContentSize(listSize); listWindow.orderFrontRegardless()
+            for _ in 0..<20 { try await Task.sleep(for: .milliseconds(100)) }
+            listHost.layoutSubtreeIfNeeded()
+            let listRendered = try XCTUnwrap(listHost.bitmapImageRepForCachingDisplay(in: listHost.bounds))
+            listHost.cacheDisplay(in: listHost.bounds, to: listRendered)
+            try XCTUnwrap(listRendered.representation(using: .png, properties: [:]))
+                .write(to: outputURL.appendingPathComponent("studio-list-open-\(name).png"))
+            listWindow.close()
+            panels.closeNote()
         }
     }
 }

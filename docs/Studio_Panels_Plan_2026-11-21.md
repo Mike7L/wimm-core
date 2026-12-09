@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Статус** | Выполнен 21 ноября 2026: шаги 1–7 сделаны, описание окна — в [Wimm_Studio.md](Wimm_Studio.md). |
+| **Статус** | Выполнен 21 ноября 2026: шаги 1–7 сделаны, описание окна — в [Wimm_Studio.md](Wimm_Studio.md). 9 декабря 2026 панель «Заметка» убрана: заметка раскрывается в своей строке списка «Заметки» (решение пользователя, макет https://claude.ai/artifact/AHgx28YBE8kVoCYDgHi2zo); панелей четыре. |
 | **Дата** | 21 ноября 2026 |
 | **Макет** | https://claude.ai/artifact/1hmiR9bJTJgpMQQ1F9mcgU (главное окно, запись с вопросом Алёне, наборы панелей) |
 | **Связанные** | [Wimm_Studio.md](Wimm_Studio.md), [Wimm_Studio_Design_Doc_2026-11-06.md](Wimm_Studio_Design_Doc_2026-11-06.md), [Studio_Vik.md](Studio_Vik.md) |

@@ -395,7 +395,7 @@ struct VikPanel: View {
             : "заметка \(date.formatted(.dateTime.day().month(.abbreviated).hour().minute()))"
     }
 
-    /// Notes open in the note panel. A block link (`[b12]`, numbered by the
+    /// Notes open in their row of the note list. A block link (`[b12]`, numbered by the
     /// secretary's reader, not by the document view) only shows the document, as in the HUD.
     private func openReference(_ url: URL) {
         guard url.scheme == VikReplyText.scheme else {

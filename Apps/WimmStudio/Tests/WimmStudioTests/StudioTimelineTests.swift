@@ -83,7 +83,7 @@ final class StudioTimelineTests: XCTestCase {
         model.open(segment.note)
 
         XCTAssertEqual(model.selectedNoteID, notes[1].id)
-        XCTAssertTrue(model.isVisible(.note))
+        XCTAssertTrue(model.isVisible(.notes))
     }
 
     func testDurationLabel() {

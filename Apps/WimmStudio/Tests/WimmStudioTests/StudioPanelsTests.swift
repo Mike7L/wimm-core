@@ -38,23 +38,36 @@ final class StudioPanelsTests: XCTestCase {
         model.setWidth(10, for: .timeline)
         XCTAssertEqual(model.width(of: .timeline), StudioPanel.timeline.minWidth)
         model.setWidth(5_000, for: .notes)
-        XCTAssertEqual(model.width(of: .notes), StudioPanel.maxFixedWidth)
+        XCTAssertEqual(model.width(of: .notes), StudioPanel.notes.maxWidth)
+        model.setWidth(5_000, for: .alyona)
+        XCTAssertEqual(model.width(of: .alyona), StudioPanel.alyona.maxWidth)
+        XCTAssertGreaterThan(StudioPanel.notes.maxWidth, StudioPanel.alyona.maxWidth,
+                             "The note list holds a whole note: it may grow wider than the other fixed panels")
         model.setWidth(700, for: .document)
         XCTAssertNil(model.width(of: .document))
-        XCTAssertNil(model.width(of: .note))
     }
 
     func testShortcutsFollowWindowOrder() {
-        XCTAssertEqual(StudioPanel.allCases.map(\.shortcut), ["1", "2", "3", "4", "5"])
-        XCTAssertEqual(StudioPanel.allCases, [.timeline, .notes, .note, .document, .alyona])
+        XCTAssertEqual(StudioPanel.allCases.map(\.shortcut), ["1", "2", "3", "4"])
+        XCTAssertEqual(StudioPanel.allCases, [.timeline, .notes, .document, .alyona])
+    }
+
+    /// The «Заметка» panel is gone: a stored set that showed it shows the note list,
+    /// where notes now open; the next store forgets the old key.
+    func testAStoredNotePanelBecomesTheNoteList() {
+        let store = defaults()
+        store.set(["note", "document"], forKey: StudioWindowModel.visibleKey)
+        let model = StudioWindowModel(defaults: store)
+        XCTAssertEqual(model.shownPanels, [.notes, .document])
+        model.setVisible(.alyona, true)
+        XCTAssertEqual(store.stringArray(forKey: StudioWindowModel.visibleKey), ["notes", "document", "alyona"])
     }
 
     func testSeparatorsResizeTheFixedPanelFacingTheFlexibleOnes() {
         let all = StudioPanelLayout(shown: StudioPanel.allCases)
         XCTAssertEqual(all.resized(between: 0), .init(panel: .timeline, sign: 1))
         XCTAssertEqual(all.resized(between: 1), .init(panel: .notes, sign: 1))
-        XCTAssertNil(all.resized(between: 2), "note | document: both flexible")
-        XCTAssertEqual(all.resized(between: 3), .init(panel: .alyona, sign: -1))
+        XCTAssertEqual(all.resized(between: 2), .init(panel: .alyona, sign: -1))
 
         // No flexible panel shown: the last one fills, the others grow to the right.
         let fixed = StudioPanelLayout(shown: [.timeline, .notes, .alyona])
