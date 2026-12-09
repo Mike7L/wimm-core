@@ -8,6 +8,8 @@ protocol VikVoicePlaying: AnyObject {
     var onIdle: (() -> Void)? { get set }
     var onStarted: (() -> Void)? { get set }
     var onFailure: (() -> Void)? { get set }
+    /// The word being said now, with its neighbours; fires when it changes.
+    var onWords: ((VikSpokenWords.Window) -> Void)? { get set }
     func prepare()
     func enqueue(_ text: String)
     func stop()
@@ -101,10 +103,14 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
     var onIdle: (() -> Void)?
     var onStarted: (() -> Void)?
     var onFailure: (() -> Void)?
+    var onWords: ((VikSpokenWords.Window) -> Void)?
     private let neural = ShoulderVoicePlayer()
     private let system = AVSpeechSynthesizer()
-    private var utterances: Set<ObjectIdentifier> = []
-    private var index = 0
+    /// A system-voice utterance and its line in `words`.
+    private var utterances: [ObjectIdentifier: Int] = [:]
+    /// Every line queued since the last `stop()`; a line's index here is its index in the player.
+    private var words = VikSpokenWords()
+    private var shownWords: VikSpokenWords.Window?
     private var activeMode: ActiveMode?
 
     override init() {
@@ -113,6 +119,16 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
         neural.onIdle = { [weak self] in self?.onIdle?() }
         neural.onLineStarted = { [weak self] _ in self?.onStarted?() }
         neural.onFailure = { [weak self] in self?.onFailure?() }
+        neural.onLineProgress = { [weak self] line, fraction in
+            guard let self else { return }
+            self.show(self.words.window(line: line, fraction: fraction))
+        }
+    }
+
+    private func show(_ window: VikSpokenWords.Window?) {
+        guard let window, window != shownWords else { return }
+        shownWords = window
+        onWords?(window)
     }
 
     func prepare() {
@@ -145,41 +161,52 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
         }
         // Citations stay visible in the HUD and saved reply, but aren't read aloud.
         let spoken = VikAssistant.withoutCitations(text)
+        let line = words.add(spoken)
         switch activeMode ?? .system(nil) {
         case .tera(let voice):
-            neural.enqueue(spoken, speaker: .angel, index: index, voice: voice, speed: Float(Self.speed))
-            index += 1
+            neural.enqueue(spoken, speaker: .angel, index: line, voice: voice, speed: Float(Self.speed))
         case .system(let identifier):
             let utterance = AVSpeechUtterance(string: spoken)
             utterance.voice = identifier.flatMap(AVSpeechSynthesisVoice.init(identifier:))
                 ?? AVPersonalDocumentSpeechSynthesizer.bestVoice(for: spoken)
                 ?? AVSpeechSynthesisVoice(language: "ru-RU")
             utterance.rate = PersonalDocumentSpeech.utteranceRate(forMultiplier: Self.speed)
-            utterances.insert(ObjectIdentifier(utterance))
+            utterances[ObjectIdentifier(utterance)] = line
             system.speak(utterance)
         }
     }
 
     func stop() {
-        utterances = []
+        utterances = [:]
         system.stopSpeaking(at: .immediate)
         neural.stop()
         activeMode = nil
-        index = 0
+        words = VikSpokenWords()
+        shownWords = nil
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
-            guard let self, self.utterances.contains(id) else { return }
+            guard let self, self.utterances[id] != nil else { return }
             self.onStarted?()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                                       willSpeakRangeOfSpeechString characterRange: NSRange,
+                                       utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance), offset = characterRange.location
+        Task { @MainActor [weak self] in
+            guard let self, let line = self.utterances[id] else { return }
+            self.show(self.words.window(line: line, utf16Offset: offset))
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
-            guard let self, self.utterances.remove(id) != nil, self.utterances.isEmpty else { return }
+            guard let self, self.utterances.removeValue(forKey: id) != nil, self.utterances.isEmpty else { return }
             self.onIdle?()
         }
     }
@@ -187,7 +214,7 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
-            guard let self, self.utterances.remove(id) != nil else { return }
+            guard let self, self.utterances.removeValue(forKey: id) != nil else { return }
             self.onFailure?()
         }
     }

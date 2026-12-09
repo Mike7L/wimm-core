@@ -51,6 +51,9 @@ extension ShoulderSpeaker {
 final class ShoulderVoicePlayer {
     /// A line started playing (its index in the dialogue).
     var onLineStarted: ((Int) -> Void)?
+    /// The playing line and how much of its speech has been heard, 0...1; about
+    /// twenty times a second while a line plays. Quiet at the line's ends is left out.
+    var onLineProgress: ((Int, Double) -> Void)?
     /// Everything queued has been played.
     var onIdle: (() -> Void)?
     /// The queue could not synthesize or play a line. Hosts may show the text.
@@ -75,7 +78,8 @@ final class ShoulderVoicePlayer {
     /// The playing line is read from the player's clock, not from buffer callbacks:
     /// `.dataPlayedBack` arrived late or never, and the window kept showing the
     /// angel while the demon was already talking (2026-11-03).
-    private var timeline: [(index: Int, start: AVAudioFramePosition)] = []
+    /// `speech` is where the line's voice starts and ends, for `onLineProgress`.
+    private var timeline: [(index: Int, start: AVAudioFramePosition, speech: Range<AVAudioFramePosition>)] = []
     /// Where the last scheduled line ends, in player frames.
     private var cursor: AVAudioFramePosition = 0
     private var announced: Int?
@@ -191,7 +195,9 @@ final class ShoulderVoicePlayer {
         let now = player.isPlaying ? (renderedFrame(heard: false) ?? cursor) + AVAudioFramePosition(format.sampleRate * 0.05) : 0
         if !player.isPlaying { resetTimeline() }
         let start = max(cursor, now)
-        timeline.append((index, start))
+        let voiced = VikSpokenWords.voicedRange(of: samples)
+        timeline.append((index, start, start + AVAudioFramePosition(voiced.lowerBound)
+                            ..< start + AVAudioFramePosition(voiced.upperBound)))
         cursor = start + AVAudioFramePosition(frames)
         player.scheduleBuffer(buffer, at: AVAudioTime(sampleTime: start, atRate: format.sampleRate))
         if !player.isPlaying { player.play() }
@@ -227,10 +233,15 @@ final class ShoulderVoicePlayer {
             finishIfIdle()
             return
         }
-        guard let current = timeline.last(where: { $0.start <= frame }) ?? timeline.first,
-              current.index != announced else { return }
-        announced = current.index
-        onLineStarted?(current.index)
+        guard let current = timeline.last(where: { $0.start <= frame }) ?? timeline.first else { return }
+        if current.index != announced {
+            announced = current.index
+            onLineStarted?(current.index)
+        }
+        // `announced` is cleared when a callback above stopped the player.
+        guard let onLineProgress, announced == current.index else { return }
+        let span = max(1, current.speech.upperBound - current.speech.lowerBound)
+        onLineProgress(current.index, min(1, max(0, Double(frame - current.speech.lowerBound) / Double(span))))
     }
 
     private func resetTimeline() {

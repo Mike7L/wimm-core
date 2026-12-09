@@ -40,6 +40,9 @@ final class VikAssistant {
     private(set) var answer = ""
     /// The reply sentence the voice is reading now; the banner follows it.
     private(set) var nowSpeaking = ""
+    /// The word of the reply in the air, with its neighbours; the banner shows these
+    /// three instead of the whole sentence. Nil until the voice reports a word.
+    private(set) var spokenWords: VikSpokenWords.Window?
     private(set) var errorMessage: String?
     private(set) var savedReply: URL?
     /// The current exchange was typed in the panel: no note, no capture lease.
@@ -180,7 +183,8 @@ final class VikAssistant {
                 ? answer.split(whereSeparator: \.isNewline).first.map(String.init) ?? "" : nowSpeaking
             let said = Self.clipped(Self.withoutCitations(current), limit: 160)
             return .init(message: said.isEmpty ? status : "\(micNote)Алёна: \(said)",
-                         systemImage: phase == .speaking ? "speaker.wave.2.fill" : "ellipsis.bubble")
+                         systemImage: phase == .speaking ? "speaker.wave.2.fill" : "ellipsis.bubble",
+                         words: phase == .speaking ? spokenWords : nil)
         }
     }
 
@@ -623,6 +627,7 @@ final class VikAssistant {
         acknowledgementLines = 0
         queuedLines = []
         nowSpeaking = ""
+        spokenWords = nil
         voice.stop()
         voiceBusy = false
         if phase == .speaking { phase = .thinking }
@@ -778,7 +783,7 @@ final class VikAssistant {
         deadline?.cancel(); deadline = nil
         acknowledgement?.cancel(); acknowledgement = nil
         acknowledgementLines = 0
-        voice.onIdle = nil; voice.onStarted = nil; voice.onFailure = nil
+        voice.onIdle = nil; voice.onStarted = nil; voice.onFailure = nil; voice.onWords = nil
         voice.stop()
         resumeAfterReply = false
         voiceBusy = false
@@ -787,6 +792,7 @@ final class VikAssistant {
         isCheckIn = false
         queuedLines = []
         nowSpeaking = ""
+        spokenWords = nil
     }
 
     private func fail(_ message: String) {
@@ -847,6 +853,11 @@ final class VikAssistant {
                 }
             }
         }
+        voice.onWords = { [weak self] words in
+            // Only the reply: the fixed «Секунду.» leaves the phase at thinking.
+            guard let self, self.serial == token, self.ownsCapture, self.phase == .speaking else { return }
+            self.spokenWords = words
+        }
         voice.onIdle = { [weak self] in
             guard let self, self.serial == token, self.ownsCapture else { return }
             self.voiceBusy = false
@@ -859,7 +870,8 @@ final class VikAssistant {
             self.errorMessage = "Не удалось озвучить. Ответ доступен текстом.\(self.hint)"
             self.resumeAfterReply = false
             self.voiceBusy = false
-            self.voice.onIdle = nil; self.voice.onStarted = nil
+            self.voice.onIdle = nil; self.voice.onStarted = nil; self.voice.onWords = nil
+            self.spokenWords = nil
             self.voice.stop()
             self.finishIfReady()
         }
@@ -1169,6 +1181,7 @@ final class VikAssistant {
         latency("playback_complete")
         logEnd("complete")
         phase = .idle
+        spokenWords = nil
         dropPrefetch()
         // A check-in is nobody's exchange: its question stays a nudge, the next note is not sent.
         if !isCheckIn, Self.asksTheUser(answer) { waitForAnswer() }

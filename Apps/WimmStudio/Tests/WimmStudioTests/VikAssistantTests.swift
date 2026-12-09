@@ -131,6 +131,31 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertEqual(h.assistant.banner?.message, "Микрофон выключен · Алёна: Второе предложение.")
     }
 
+    func testBannerShowsThreeWordsOnlyWhileTheReplyIsSpoken() async throws {
+        let h = VikHarness(document: "")
+        defer { h.assistant.shutdown() }
+        h.capture.liveText = "Эй Алёна что дальше"
+        XCTAssertTrue(h.assistant.silenceDetected())
+        h.capture.finish(.success("Эй Алёна что дальше?"))
+        await waitUntil { h.calls.count == 1 }
+        let words = VikSpokenWords.Window(previous: "Спроси", current: "трёх", next: "знакомых.", progress: 0.5)
+        h.voice.onWords?(words) // «Секунду.» or a stale callback: she is still thinking.
+        XCTAssertNil(h.assistant.banner?.words)
+        h.reply?.yield("Спроси трёх знакомых. ")
+        await waitUntil { h.voice.lines.count == 1 }
+        h.voice.onStarted?()
+        XCTAssertNil(h.assistant.banner?.words, "the sentence stays until the voice names a word")
+        h.voice.onWords?(words)
+        XCTAssertEqual(h.assistant.banner?.words, words)
+        XCTAssertEqual(h.assistant.banner?.message, "Микрофон выключен · Алёна: Спроси трёх знакомых.")
+        h.reply?.finish()
+        await waitUntil { h.assistant.savedReply != nil }
+        h.voice.onIdle?()
+        XCTAssertNil(h.assistant.spokenWords)
+        h.voice.onWords?(words)
+        XCTAssertNil(h.assistant.spokenWords, "a finished reply takes no more words")
+    }
+
     func testNameStandbyIsOffByDefaultAndFollowsTheSwitchPrivacyAndTheReply() async throws {
         let h = VikHarness()
         defer { h.assistant.shutdown() }
@@ -1654,6 +1679,7 @@ private final class VikTestVoice: VikVoicePlaying {
     var onIdle: (() -> Void)?
     var onStarted: (() -> Void)?
     var onFailure: (() -> Void)?
+    var onWords: ((VikSpokenWords.Window) -> Void)?
     var lines: [String] = []
     var prepares = 0
     var isPlaying = false
