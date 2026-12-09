@@ -567,6 +567,9 @@ final class VikAssistantTests: XCTestCase {
     func testDocumentRequestIsAnsweredFromTheSavedNoteWithoutAnyWriteTool() async throws {
         XCTAssertTrue(VikAssistant.prompt.contains("# Просьба записать в документ"))
         XCTAssertTrue(VikAssistant.prompt.contains("попадёт к секретарю как есть"))
+        // A bare «скажи коду» after her own offer opens the draft she named (2026-12-09 log).
+        XCTAssertTrue(VikAssistant.prompt.contains("это и есть задача: сразу открой черновик с ней"))
+        XCTAssertTrue(VikAction.openCodeDraft.summary.contains("that offered task is the task"))
         let h = VikHarness(document: "# Документ\n\n## Машина\n\nПусто.")
         defer { h.assistant.shutdown() }
         h.send("Эй Алёна добавь в раздел про машину документы на машину")
