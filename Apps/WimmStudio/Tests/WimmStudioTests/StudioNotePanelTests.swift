@@ -360,8 +360,9 @@ final class StudioNotePanelTests: XCTestCase {
             panels.open(cited)
             let listHost = NSHostingView(rootView: StudioNoteListView(
                 notes: Array(listed).sorted { $0.absoluteDate < $1.absoluteDate }, revision: 1, isLoading: false,
-                document: document, panels: panels) { note in
-                    StudioNotePanel(entry: note, panels: panels, document: document, onTrash: { _ in false }, embedded: true)
+                document: document, panels: panels) { note, controls in
+                    StudioNotePanel(entry: note, panels: panels, document: document, onTrash: { _ in false },
+                                    embedded: true, listControls: controls)
                 }
                 .environment(\.colorScheme, .light))
             let listSize = NSSize(width: 520, height: 900)

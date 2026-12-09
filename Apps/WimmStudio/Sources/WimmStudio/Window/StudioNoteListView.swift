@@ -212,8 +212,8 @@ struct StudioNoteList: Sendable, Equatable {
 /// The «Заметки» panel: every note by day, filtered by kind and by the
 /// secretary's mark (or citation); «Корзина» lists the library Trash instead.
 /// A click opens the note in its own row (`StudioWindowModel.open`): the row
-/// becomes the whole note (`noteView`), under a strip that stays on top while it
-/// is read (fold, previous, next). One note is open at a time; ↑/↓ open the
+/// becomes the whole note (`noteView`), whose one head line also folds it and
+/// opens its neighbours (`StudioOpenNoteControls`). One note is open at a time; ↑/↓ open the
 /// neighbours, Esc folds it. `StudioWindowModel.showDay` scrolls to a day.
 struct StudioNoteListView<NoteView: View>: View {
     let notes: [StudioLibraryNote]
@@ -223,8 +223,9 @@ struct StudioNoteListView<NoteView: View>: View {
     let panels: StudioWindowModel
     /// This Mac's sync ledger per note (`StudioCloudSync`); nil while sync is off.
     var cloudStates: NoteCloudStates? = nil
-    /// The open note's whole view (`StudioNotePanel` in embedded mode).
-    @ViewBuilder let noteView: (StudioLibraryNote) -> NoteView
+    /// The open note's whole view (`StudioNotePanel` in embedded mode), with the
+    /// list's fold and neighbours for its head line.
+    @ViewBuilder let noteView: (StudioLibraryNote, StudioOpenNoteControls) -> NoteView
 
     @AppStorage("WimmStudio.notes.filter") private var filterRaw = StudioNoteList.Filter.all.rawValue
     @AppStorage("WimmStudio.notes.mark") private var markRaw = StudioNoteList.Mark.all.rawValue
@@ -458,18 +459,18 @@ struct StudioNoteListView<NoteView: View>: View {
                     guard let id else { return }
                     guard panels.noteRequest == nil, let index = list.dayIndex(of: id) else { pendingReveal = id; return }
                     pendingReveal = nil
-                    reveal(dayIndex: index, in: list) { DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) } }
+                    reveal(dayIndex: index, in: list) { DispatchQueue.main.async { scrollToNote(id, proxy: proxy) } }
                 }
                 .onChange(of: list) { _, list in
                     guard panels.noteRequest == nil, let id = pendingReveal, let index = list.dayIndex(of: id) else { return }
                     pendingReveal = nil
-                    reveal(dayIndex: index, in: list) { proxy.scrollTo(id, anchor: .top) }
+                    reveal(dayIndex: index, in: list) { scrollToNote(id, proxy: proxy) }
                 }
                 .onChange(of: panels.selectedNoteID) { old, new in
                     if let id = pendingReveal, panels.noteRequest == nil {
                         if new == id, let index = list.dayIndex(of: id) {
                             pendingReveal = nil
-                            reveal(dayIndex: index, in: list) { DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) } }
+                            reveal(dayIndex: index, in: list) { DispatchQueue.main.async { scrollToNote(id, proxy: proxy) } }
                             return
                         }
                         // Not listed yet: the next build adds it (`onChange(of: list)`). Another note: dropped.
@@ -495,94 +496,64 @@ struct StudioNoteListView<NoteView: View>: View {
         }
     }
 
-    /// One day: its rows under a header that stays on top. With the open note in
-    /// this day, the day splits around it: the note's strip stays on top while
-    /// the note is read, and the rows after it follow.
-    @ViewBuilder
+    /// One day: its rows under a header that stays on top. The open note takes its
+    /// row's place; the day keeps one section, so opening a note never rebuilds the
+    /// lazy stack's sections (a rebuild left stale rows on screen).
     private func daySections(_ day: StudioNoteList.Day, list: StudioNoteList, shown: Int) -> some View {
-        if let id = panels.selectedNoteID, let index = day.notes.firstIndex(where: { $0.id == id }) {
-            let open = day.notes[index]
-            Section {
-                rows(day.notes[..<index])
-            } header: {
-                dayHeader(day)
+        Section {
+            ForEach(day.notes) { note in
+                Group {
+                    if note.id == panels.selectedNoteID {
+                        VStack(alignment: .leading, spacing: 0) {
+                            // The reveal's target: one day header above the note, so the
+                            // pinned header does not cover the note's head line.
+                            Color.clear.frame(height: Self.dayHeaderHeight)
+                                .id(Self.headAnchor(note.id))
+                                .padding(.top, -Self.dayHeaderHeight)
+                            noteView(note, controls(for: note, list: list, shown: shown))
+                        }
+                        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .padding(.vertical, 6)
+                    } else {
+                        row(note)
+                    }
+                }
+                .id(note.id)
             }
-            Section {
-                noteView(open)
-                    // Its own identity per note (state, editor, player); the strip carries the scroll id.
-                    .id("open-note-\(open.id.uuidString)")
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor.opacity(0.45)))
-                    .padding(.horizontal, 2)
-                    .padding(.bottom, 10)
-            } header: {
-                openStrip(open, list: list, shown: shown)
-                    .id(open.id)
-            }
-            Section {
-                rows(day.notes[(index + 1)...])
-            }
-        } else {
-            Section {
-                rows(day.notes[...])
-            } header: {
-                dayHeader(day)
-            }
+        } header: {
+            dayHeader(day)
         }
     }
 
-    private func rows(_ notes: ArraySlice<StudioLibraryNote>) -> some View {
-        ForEach(notes) { note in
-            StudioNoteListRowButton(note: note, isCited: isCited(note),
-                                    line: selection?.lines[note.fileURL.lastPathComponent],
-                                    cloud: cloudState(of: note)) {
-                listFocused = true
-                panels.open(note)
-            }
-            .id(note.id)
+    private func row(_ note: StudioLibraryNote) -> some View {
+        StudioNoteListRowButton(note: note, isCited: isCited(note),
+                                line: selection?.lines[note.fileURL.lastPathComponent],
+                                cloud: cloudState(of: note)) {
+            listFocused = true
+            panels.open(note)
         }
     }
 
-    /// Over the open note, on top while it is read: fold it, its label, the neighbours.
-    private func openStrip(_ note: StudioLibraryNote, list: StudioNoteList, shown: Int) -> some View {
-        let previous = list.neighbor(of: note.id, offset: -1, inFirst: shown)
-        let next = list.neighbor(of: note.id, offset: 1, inFirst: shown)
-        return HStack(spacing: 6) {
-            Button { panels.closeNote() } label: {
-                Image(systemName: "rectangle.compress.vertical").frame(width: 22, height: 22).contentShape(Rectangle())
-            }
-            .help("Свернуть заметку (Esc)").accessibilityLabel("Свернуть заметку")
-            Image(systemName: StudioNoteLabel.icon(note.contentKind))
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(note.studioTitle)
-                .font(.system(size: 12, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            if list.addedOpenNote == note.id {
-                Text("вне фильтра")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .help("Заметка открыта из другого места; фильтры списка её не показывают")
-            }
-            Spacer(minLength: 4)
-            Button { if let previous { listFocused = true; panels.open(previous) } } label: {
-                Image(systemName: "chevron.up").frame(width: 22, height: 22).contentShape(Rectangle())
-            }
-            .disabled(previous == nil)
-            .help("Предыдущая заметка (↑)").accessibilityLabel("Предыдущая заметка")
-            Button { if let next { listFocused = true; panels.open(next) } } label: {
-                Image(systemName: "chevron.down").frame(width: 22, height: 22).contentShape(Rectangle())
-            }
-            .disabled(next == nil)
-            .help("Следующая заметка (↓)").accessibilityLabel("Следующая заметка")
-        }
-        .buttonStyle(.borderless)
-        .controlSize(.small)
-        .padding(.horizontal, 6)
-        .frame(height: 32)
-        .background(Color(nsColor: .windowBackgroundColor))
+    /// The pinned day header's height, kept free above a revealed open note.
+    static var dayHeaderHeight: CGFloat { 30 }
+    static func headAnchor(_ id: UUID) -> String { "open-head-\(id.uuidString)" }
+
+    /// Scrolls a note to the top. An open note then moves down by one day header:
+    /// `scrollTo` ignores the pinned header, which would cover the note's head line.
+    private func scrollToNote(_ id: UUID, proxy: ScrollViewProxy) {
+        proxy.scrollTo(id, anchor: .top)
+        guard id == panels.selectedNoteID else { return }
+        DispatchQueue.main.async { proxy.scrollTo(Self.headAnchor(id), anchor: .top) }
+    }
+
+    /// What the open note's head line needs from the list.
+    private func controls(for note: StudioLibraryNote, list: StudioNoteList, shown: Int) -> StudioOpenNoteControls {
+        let open = { (target: StudioLibraryNote) -> () -> Void in { listFocused = true; panels.open(target) } }
+        return StudioOpenNoteControls(outsideFilter: list.addedOpenNote == note.id,
+                                      fold: { panels.closeNote() },
+                                      previous: list.neighbor(of: note.id, offset: -1, inFirst: shown).map(open),
+                                      next: list.neighbor(of: note.id, offset: 1, inFirst: shown).map(open))
     }
 
     /// ↑/↓: the neighbouring note opens; with none open, the first one does.
@@ -633,6 +604,15 @@ struct StudioNoteListView<NoteView: View>: View {
         guard !citedNames.isEmpty, let name = note.metadataURL?.lastPathComponent else { return false }
         return citedNames.contains(name)
     }
+}
+
+/// The list's part of the open note's head line: fold it, open a neighbour, and
+/// whether the list's filters hide it (it was opened from elsewhere).
+struct StudioOpenNoteControls {
+    var outsideFilter = false
+    var fold: () -> Void = {}
+    var previous: (() -> Void)? = nil
+    var next: (() -> Void)? = nil
 }
 
 /// A folded note: its row as a button that opens it, tinted under the pointer.

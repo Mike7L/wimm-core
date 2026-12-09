@@ -104,8 +104,8 @@ struct StudioMainView: View {
                                cloudSync: cloudSync, panels: panels)
         case .notes:
             StudioNotesPanelHost(recentNotes: recentNotes, document: documentModel.document,
-                                 panels: panels, cloudSync: cloudSync) { note in
-                openNote(note)
+                                 panels: panels, cloudSync: cloudSync) { note, controls in
+                openNote(note, controls: controls)
             }
         case .alyona:
             VikPanel(vik: vik, capture: capture, recentNotes: recentNotes, panels: panels) { [documentModel, vik, capture] in
@@ -151,7 +151,7 @@ struct StudioMainView: View {
     }
 
     /// The note opened inside the list: the whole note view, without a scroll of its own.
-    private func openNote(_ note: StudioLibraryNote) -> some View {
+    private func openNote(_ note: StudioLibraryNote, controls: StudioOpenNoteControls) -> some View {
         let inTrash = note.isInTrash
         return StudioNotePanel(entry: note, panels: panels, document: documentModel.document,
                                onSave: onNoteSaved,
@@ -168,7 +168,7 @@ struct StudioMainView: View {
                                    recentNotes.reload()
                                    return true
                                } : nil,
-                               embedded: true)
+                               embedded: true, listControls: controls)
             // A link to another note inside this one opens it in its own row.
             .environment(\.openURL, OpenURLAction { url in
                 guard let target = StudioNoteLink.resolve(url, in: recentNotes.notesByURLPath) else {
@@ -290,7 +290,7 @@ private struct StudioNotesPanelHost<NoteView: View>: View {
     let document: PersonalDocument?
     let panels: StudioWindowModel
     let cloudSync: StudioCloudSync?
-    @ViewBuilder let noteView: (StudioLibraryNote) -> NoteView
+    @ViewBuilder let noteView: (StudioLibraryNote, StudioOpenNoteControls) -> NoteView
 
     var body: some View {
         StudioNoteListView(notes: recentNotes.allNotes, revision: recentNotes.revision,
