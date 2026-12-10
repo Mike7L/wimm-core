@@ -11,8 +11,8 @@ final class StudioSaveConfirmation {
         var systemImage: String
         /// Buttons beside the message; only then does the banner take clicks.
         var actions: [Action] = []
-        /// Алёна's voice, word by word: the banner then shows these three words
-        /// on a fixed focus mark instead of `message`.
+        /// Алёна's voice, word by word: the banner then shows the spoken word on a
+        /// fixed focus mark and the next one instead of `message`.
         var words: VikSpokenWords.Window?
     }
 
@@ -126,57 +126,56 @@ final class StudioSaveConfirmation {
                 }
             }
                 .foregroundStyle(.primary)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 14)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                // The word line is meant to be small: it sits under whatever the user reads.
+                .padding(.horizontal, line.words == nil ? 22 : 12)
+                .padding(.vertical, line.words == nil ? 14 : 7)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: line.words == nil ? 14 : 10))
         }
     }
 
-    /// Speed-reading line: the word being said stands on a fixed mark with one
-    /// letter in red, the words before and after it dimmed on both sides. The
-    /// width never changes, so the eye and the banner both stay where they are.
+    /// Speed-reading line: the word being said, its red letter always at the same
+    /// place under a small mark, and the next word dimmed after it. The word already
+    /// said is not shown (user's decision 2026-12-10: compact). The width never
+    /// changes, so the eye and the banner both stay where they are.
     struct SpokenWordsView: View {
         let words: VikSpokenWords.Window
-        static let width: CGFloat = 520
+        static let width: CGFloat = 270
+        /// Where the red letter starts: room for the few letters before it.
+        static let lead: CGFloat = 50
         /// A plain colour: a hierarchical style turns vibrant on the material, and a word
         /// clipped by the edge then came out black.
         private static let dim = Color.primary.opacity(0.38)
+        private static let red = Color(red: 0.94, green: 0.33, blue: 0.3)
 
         var body: some View {
-            VStack(spacing: 0) {
-                guide.overlay(alignment: .top) { tick }
+            VStack(spacing: 3) {
                 row
-                guide.overlay(alignment: .bottom) { tick }
                 Rectangle().fill(Color.green)
                     .frame(width: Self.width * min(1, max(0, words.progress)), height: 2)
                     .frame(width: Self.width, alignment: .leading)
                     .background(Color.primary.opacity(0.08))
-                    .padding(.top, 3)
             }
             .frame(width: Self.width)
         }
 
-        private var guide: some View { Rectangle().fill(Color.primary.opacity(0.35)).frame(height: 1.5) }
-        private var tick: some View { Rectangle().fill(Color.primary.opacity(0.35)).frame(width: 1.5, height: 8) }
-
         private var row: some View {
             let parts = VikSpokenWords.focusParts(of: words.current)
-            let focus = Alignment(horizontal: .spokenFocus, vertical: .center)
             return HStack(spacing: 0) {
-                Text(words.previous ?? "").foregroundStyle(Self.dim).padding(.trailing, 9)
-                Text(parts.head)
-                Text(parts.letter).foregroundStyle(Color(red: 0.94, green: 0.33, blue: 0.3))
-                    .alignmentGuide(.spokenFocus) { $0[HorizontalAlignment.center] }
+                Text(parts.head).fixedSize().frame(width: Self.lead, alignment: .trailing)
+                Text(parts.letter).foregroundStyle(Self.red)
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(Self.red.opacity(0.7)).frame(width: 1.5, height: 3).offset(y: -2)
+                    }
                 Text(parts.tail)
-                Text(words.next ?? "").foregroundStyle(Self.dim).padding(.leading, 9)
+                Text(words.next ?? "").foregroundStyle(Self.dim).padding(.leading, 7)
             }
-            .font(.system(size: 26, weight: .medium))
+            .font(.system(size: 21, weight: .medium))
             .lineLimit(1)
             .fixedSize()
-            .frame(width: Self.width, height: 50, alignment: focus)
+            .frame(width: Self.width, height: 28, alignment: .leading)
             .clipped()
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.07),
-                                         .init(color: .black, location: 0.93), .init(color: .clear, location: 1)],
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.88),
+                                         .init(color: .clear, location: 1)],
                                  startPoint: .leading, endPoint: .trailing))
         }
     }
@@ -196,12 +195,4 @@ final class StudioSaveConfirmation {
         panel.ignoresMouseEvents = true
         return panel
     }
-}
-
-private extension HorizontalAlignment {
-    /// The red letter of the spoken word; a frame without one puts it at its middle.
-    enum SpokenFocus: AlignmentID {
-        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[HorizontalAlignment.center] }
-    }
-    static let spokenFocus = HorizontalAlignment(SpokenFocus.self)
 }
