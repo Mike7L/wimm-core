@@ -102,3 +102,63 @@ fn info_names_the_library() {
     let info = text(&output.stdout);
     assert!(info.contains("0 note(s)") && info.contains("private mode: off"), "{info}");
 }
+
+#[test]
+fn sidecar_only_mirror_works_with_cli_and_mcp() {
+    let full = tempfile::tempdir().unwrap();
+    let full_rec = full.path().join("Recordings");
+    std::fs::create_dir_all(&full_rec).unwrap();
+
+    std::fs::write(full_rec.join("Wimm_2026-11-01_10-00-00_AAAAAAAA.m4a"), b"audio").unwrap();
+    let audio_meta = r#"{"fileExtension":"m4a","title":"Поездка","transcription":{"transcript":"Решили ехать в Гамбург на поезде.","speechStatus":"speech"}}"#;
+    std::fs::write(full_rec.join("Wimm_2026-11-01_10-00-00_AAAAAAAA.meta.json"), audio_meta).unwrap();
+
+    let full_found = wimm(full.path()).args(["notes", "search", "гамбург"]).output().unwrap();
+    assert!(full_found.status.success(), "{}", text(&full_found.stderr));
+    let full_id = text(&full_found.stdout).split(['[', ']']).nth(1).unwrap().to_string();
+
+    // Mirror keeps only sidecar (no .m4a).
+    let mirror = tempfile::tempdir().unwrap();
+    let mirror_rec = mirror.path().join("Recordings");
+    std::fs::create_dir_all(&mirror_rec).unwrap();
+    std::fs::write(mirror_rec.join("Wimm_2026-11-01_10-00-00_AAAAAAAA.meta.json"), audio_meta).unwrap();
+
+    let info_out = wimm(mirror.path()).arg("info").output().unwrap();
+    assert!(info_out.status.success(), "{}", text(&info_out.stderr));
+    assert!(text(&info_out.stdout).contains("1 note(s)"), "{}", text(&info_out.stdout));
+
+    let found = wimm(mirror.path()).args(["notes", "search", "гамбург"]).output().unwrap();
+    assert!(found.status.success(), "{}", text(&found.stderr));
+    let found_text = text(&found.stdout);
+    assert!(found_text.starts_with("1 note(s) match"), "{found_text}");
+    let mirror_id = found_text.split(['[', ']']).nth(1).unwrap().to_string();
+    assert_eq!(mirror_id, full_id);
+
+    let recent = wimm(mirror.path()).args(["notes", "recent"]).output().unwrap();
+    assert!(recent.status.success(), "{}", text(&recent.stderr));
+    assert!(text(&recent.stdout).starts_with("1 note(s) in that window:"));
+
+    let note = wimm(mirror.path()).args(["notes", "get", &mirror_id[..8]]).output().unwrap();
+    assert!(note.status.success(), "{}", text(&note.stderr));
+    assert!(text(&note.stdout).contains("Решили ехать в Гамбург"), "{}", text(&note.stdout));
+
+    let mut mcp = wimm(mirror.path());
+    mcp.arg("mcp").env("WIMM_MCP_TOOLS", "search_notes,recent_notes,get_note");
+    let requests = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_notes","arguments":{"query":"гамбург"}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_note","arguments":{"title":"t","markdown":"m"}}}"#,
+    ]
+    .join("\n")
+        + "\n";
+    let mcp_out = run_with_stdin(mcp, &requests);
+    assert!(mcp_out.status.success(), "{}", text(&mcp_out.stderr));
+    let replies: Vec<serde_json::Value> = text(&mcp_out.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("stdout is only protocol"))
+        .collect();
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[0]["result"]["tools"].as_array().unwrap().len(), 3);
+    assert!(replies[1]["result"]["content"][0]["text"].as_str().unwrap().contains(&full_id));
+    assert_eq!(replies[2]["result"]["isError"], true);
+}

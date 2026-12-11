@@ -9,7 +9,9 @@ use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Local};
 use serde_json::json;
 
-use crate::identity::{iso8601, RecordingIdentity, CREATED_AT_KEY, RECORDING_ID_KEY};
+use crate::identity::{
+    iso8601, RecordingIdentity, CREATED_AT_KEY, FILE_EXTENSION_KEY, RECORDING_ID_KEY,
+};
 use crate::sidecar;
 use crate::store::{sidecar_path, Store};
 
@@ -42,6 +44,7 @@ pub fn save(store: &Store, title: &str, markdown: &str, source: &str, date: Date
         sidecar::mutate(&sidecar_path(&file), |metadata| {
             metadata.insert(RECORDING_ID_KEY.into(), json!(identity.uuid_string()));
             metadata.insert(CREATED_AT_KEY.into(), json!(iso8601(date)));
+            metadata.insert(FILE_EXTENSION_KEY.into(), json!("md"));
             metadata.insert("title".into(), json!(title));
             metadata.insert("origin".into(), json!({ "source": source }));
             // The file is the body; a second copy here would go stale.

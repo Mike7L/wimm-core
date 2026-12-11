@@ -16,7 +16,7 @@ use md5::{Digest, Md5};
 
 use crate::identity::date_from_file_name;
 use crate::store::{
-    extension_lowercased, file_base, is_sidecar_name, preview_image_session_base,
+    extension_lowercased, file_base, is_sidecar_name, preview_image_session_base, sidecar_base,
     strip_derived_audio_suffix, Store, AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, TEXT_EXTENSIONS,
 };
 
@@ -105,8 +105,47 @@ impl Note {
 }
 
 pub fn stable_id(store: &Store, path: &Path) -> String {
-    let digest = Md5::digest(store.relative_path(path).as_bytes());
+    let rel = canonical_legacy_note_path(&store.relative_path(path));
+    let digest = Md5::digest(rel.as_bytes());
     uuid::Uuid::from_bytes(digest.into()).hyphenated().to_string().to_uppercase()
+}
+
+/// Restores the legacy `Recordings/recording_YYYY-MM-DDTHH:MM:SSZ...` spelling
+/// before MD5 hashing so migrated files keep the exact Swift `stableUUID`.
+fn canonical_legacy_note_path(rel_path: &str) -> String {
+    let Some(name) = rel_path.strip_prefix("Recordings/") else {
+        return rel_path.to_string();
+    };
+    if name.contains('/') || !name.starts_with("recording_") {
+        return rel_path.to_string();
+    }
+    let bytes = name.as_bytes();
+    if bytes.len() < 30 {
+        return rel_path.to_string();
+    }
+    if bytes.len() > 30 && bytes[30] != b'.' && bytes[30] != b'_' {
+        return rel_path.to_string();
+    }
+    let s = &bytes[10..30];
+    let valid = s[0..4].iter().all(u8::is_ascii_digit)
+        && s[4] == b'-'
+        && s[5..7].iter().all(u8::is_ascii_digit)
+        && s[7] == b'-'
+        && s[8..10].iter().all(u8::is_ascii_digit)
+        && s[10] == b'T'
+        && s[11..13].iter().all(u8::is_ascii_digit)
+        && s[13] == b'-'
+        && s[14..16].iter().all(u8::is_ascii_digit)
+        && s[16] == b'-'
+        && s[17..19].iter().all(u8::is_ascii_digit)
+        && s[19] == b'Z';
+    if !valid {
+        return rel_path.to_string();
+    }
+    let mut restored = bytes.to_vec();
+    restored[23] = b':';
+    restored[26] = b':';
+    format!("Recordings/{}", String::from_utf8_lossy(&restored))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +153,7 @@ struct Stamp {
     file_modified: Option<SystemTime>,
     file_len: u64,
     sidecar_modified: Option<SystemTime>,
+    sidecar_len: u64,
 }
 
 /// The library kept warm between calls: a note is rebuilt only when its file or
@@ -164,9 +204,10 @@ fn refresh_entries<T: Send + Sync>(
     let mut stale: Vec<(NoteFile, Stamp)> = Vec::new();
     for file in files {
         let stamp = file.stamp();
-        match cache.remove(&file.path) {
+        let key = file.cache_key();
+        match cache.remove(key) {
             Some((old, entry)) if old == stamp => {
-                kept.insert(file.path, (stamp, entry));
+                kept.insert(key.to_path_buf(), (stamp, entry));
             }
             _ => stale.push((file, stamp)),
         }
@@ -181,7 +222,9 @@ fn refresh_entries<T: Send + Sync>(
             .map(|part| {
                 scope.spawn(move || {
                     part.iter()
-                        .map(|(file, stamp)| (file.path.clone(), stamp.clone(), build(store, file)))
+                        .map(|(file, stamp)| {
+                            (file.cache_key().to_path_buf(), stamp.clone(), build(store, file))
+                        })
                         .collect::<Vec<_>>()
                 })
             })
@@ -216,7 +259,12 @@ pub const HEAD_PREVIEW_CHARS: usize = 120;
 impl NoteHead {
     /// The same id the full `Note` carries.
     pub fn id(&self, store: &Store) -> String {
-        stable_id(store, &self.path)
+        let id_path = self
+            .path
+            .parent()
+            .map(|dir| dir.join(&self.file_name))
+            .unwrap_or_else(|| self.path.clone());
+        stable_id(store, &id_path)
     }
 }
 
@@ -224,42 +272,44 @@ impl NoteHead {
 /// listing shows: the sidecar is walked once as `Meta<Cut>` without keeping the
 /// texts, and a text note's file is read for its first few kilobytes.
 fn build_head(_store: &Store, file: &NoteFile) -> NoteHead {
-    let path = &file.path;
-    let kind = NoteKind::of(path);
     let meta: Meta<Cut> = file
         .sidecar
         .as_deref()
         .and_then(|p| fs::File::open(p).ok())
         .map(|f| Meta::from_reader(std::io::BufReader::with_capacity(64 * 1024, f)))
         .unwrap_or_default();
+    let target = resolve_target(file, &meta);
 
     // A text note's body is its file, even an empty one; the sidecar's copy
     // stands in only when the file cannot be read.
-    let file_text = (kind == NoteKind::Text).then(|| read_prefix(path).ok()).flatten();
+    let file_text: Option<Option<Cut>> = (target.kind == NoteKind::Text)
+        .then(|| file.path.as_deref())
+        .flatten()
+        .and_then(|path| read_prefix(path).ok());
     let text: Option<&Cut> = match &file_text {
         Some(read) => read.as_ref(),
-        None => meta.body(kind),
+        None => meta.body(target.kind),
     };
     let summary = meta.note_card.0.summary.0.as_ref();
     let ocr = meta.ocr.0.text.0.as_ref();
     let preview = summary.or(text).or(ocr).map(Cut::preview).unwrap_or_default();
 
-    let metadata = fs::metadata(path).ok();
-    let file_modified = metadata.as_ref().and_then(|m| m.modified().ok());
-    let sidecar_modified =
-        file.sidecar.as_ref().and_then(|p| fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+    let file_meta = file.path.as_deref().and_then(|p| fs::metadata(p).ok());
+    let sidecar_meta = file.sidecar.as_deref().and_then(|p| fs::metadata(p).ok());
+    let file_modified = file_meta.as_ref().and_then(|m| m.modified().ok());
+    let sidecar_modified = sidecar_meta.as_ref().and_then(|m| m.modified().ok());
     let updated = file_modified.into_iter().chain(sidecar_modified).max().unwrap_or(SystemTime::UNIX_EPOCH);
     let created_at = meta.created_at.0.as_ref().map(|created| created.head.clone());
-    let date = note_date(path, created_at, metadata.as_ref(), updated);
+    let date = note_date(&target.date_path, created_at, file_meta.as_ref().or(sidecar_meta.as_ref()), updated);
 
     NoteHead {
-        path: path.clone(),
-        file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        kind,
+        path: target.disk_path,
+        file_name: target.file_name,
+        kind: target.kind,
         date,
         preview,
-        duration: meta.duration(kind),
-        speech: meta.speech(kind),
+        duration: meta.duration(target.kind),
+        speech: meta.speech(target.kind),
     }
 }
 
@@ -552,6 +602,26 @@ mod meta {
         pub location: Obj<Location>,
         pub created_at: Text<S>,
         pub recording_id: Text<S>,
+        pub file_extension: Text<String>,
+        #[serde(rename = "recordingURL")]
+        pub recording_url: Text<String>,
+        pub audio_path: Text<String>,
+        pub source_path: Text<String>,
+    }
+
+    fn clean_ext(raw: &str) -> Option<String> {
+        let ext = raw.trim().trim_start_matches('.').to_lowercase();
+        (!ext.is_empty() && ext != "json" && !ext.contains(['/', '\\'])).then_some(ext)
+    }
+
+    fn ext_from_stored_path(raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let file_part = trimmed.rsplit(['/', '\\']).next()?;
+        let (_, ext) = file_part.rsplit_once('.')?;
+        clean_ext(ext)
     }
 
     impl<S: Kept> Meta<S> {
@@ -598,6 +668,35 @@ mod meta {
             }
             self.transcription.duration.0.or(self.duration.0).filter(|seconds| *seconds > 0.0)
         }
+
+        /// Original file extension inferred from explicit `fileExtension`, then legacy path hints.
+        pub fn inferred_extension(&self) -> Option<String> {
+            self.file_extension
+                .0
+                .as_deref()
+                .and_then(clean_ext)
+                .or_else(|| self.recording_url.0.as_deref().and_then(ext_from_stored_path))
+                .or_else(|| self.audio_path.0.as_deref().and_then(ext_from_stored_path))
+                .or_else(|| self.source_path.0.as_deref().and_then(ext_from_stored_path))
+        }
+
+        /// Best-effort kind when neither an original file nor an extension hint is present.
+        pub fn inferred_kind(&self) -> NoteKind {
+            if self.transcription.transcript.0.is_some()
+                || self.transcription.local_transcript.0.is_some()
+                || self.transcription.speech_status.0.is_some()
+                || self.transcription.duration.0.is_some()
+                || self.duration.0.is_some()
+            {
+                NoteKind::Audio
+            } else if self.ocr.0.text.0.is_some() {
+                NoteKind::Image
+            } else if self.document.0.text.0.is_some() {
+                NoteKind::Document
+            } else {
+                NoteKind::Audio
+            }
+        }
     }
 }
 use meta::Meta;
@@ -633,72 +732,106 @@ impl Index {
     }
 }
 
-/// Reads one note in full from its file and sidecar.
+/// Reads one note in full from its file and sidecar (or from the sidecar alone).
 pub fn load_note(store: &Store, path: &Path) -> Option<Note> {
+    if path.file_name().and_then(|n| n.to_str()).is_some_and(is_sidecar_name) {
+        fs::metadata(path).ok()?;
+        return Some(build_note(store, &NoteFile { path: None, sidecar: Some(path.to_path_buf()) }));
+    }
     let dir = path.parent()?;
     let base = file_base(path);
     let sidecar = [format!("{base}.meta.json"), format!("{base}.metadata.json")]
         .into_iter()
         .map(|name| dir.join(name))
         .find(|candidate| candidate.is_file());
-    fs::metadata(path).ok()?;
-    Some(build_note(store, &NoteFile { path: path.to_path_buf(), sidecar }))
+    if path.is_file() {
+        Some(build_note(store, &NoteFile { path: Some(path.to_path_buf()), sidecar }))
+    } else if let Some(sidecar) = sidecar {
+        Some(build_note(store, &NoteFile { path: None, sidecar: Some(sidecar) }))
+    } else {
+        None
+    }
 }
 
 struct NoteFile {
-    path: PathBuf,
+    path: Option<PathBuf>,
     sidecar: Option<PathBuf>,
 }
 
 impl NoteFile {
+    fn cache_key(&self) -> &Path {
+        self.path.as_deref().or(self.sidecar.as_deref()).expect("NoteFile has path or sidecar")
+    }
+
     fn stamp(&self) -> Stamp {
-        let file = fs::metadata(&self.path).ok();
+        let file = self.path.as_deref().and_then(|p| fs::metadata(p).ok());
+        let sidecar = self.sidecar.as_deref().and_then(|p| fs::metadata(p).ok());
         Stamp {
             file_modified: file.as_ref().and_then(|m| m.modified().ok()),
             file_len: file.as_ref().map(|m| m.len()).unwrap_or(0),
-            sidecar_modified: self
-                .sidecar
-                .as_ref()
-                .and_then(|p| fs::metadata(p).ok())
-                .and_then(|m| m.modified().ok()),
+            sidecar_modified: sidecar.as_ref().and_then(|m| m.modified().ok()),
+            sidecar_len: sidecar.as_ref().map(|m| m.len()).unwrap_or(0),
         }
     }
 }
 
-/// Every file in `dir` that is a note of its own: not hidden, not a sidecar, and
-/// not a derived file (`_micro`/`_mini` audio, a preview image) of another note.
+/// Every entry in `dir` that is a note of its own: not hidden, not a derived file
+/// (`_micro`/`_mini` audio, a preview image) of another note, and pairing each
+/// primary file with its sidecar (or keeping sidecar-only notes when originals
+/// are absent).
 fn list_note_files(dir: &Path) -> std::io::Result<Vec<NoteFile>> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    let mut sidecars: HashSet<String> = HashSet::new();
+    let mut sidecars: HashMap<String, PathBuf> = HashMap::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
             continue;
         }
-        if is_sidecar_name(&name) {
-            sidecars.insert(name);
-            continue;
-        }
         if entry.file_type().map(|t| t.is_dir()).unwrap_or(true) {
             continue;
         }
-        candidates.push(entry.path());
+        let entry_path = entry.path();
+        if is_sidecar_name(&name) {
+            if let Some(base) = sidecar_base(&entry_path) {
+                let replace = match sidecars.get(&base) {
+                    None => true,
+                    Some(existing) => {
+                        name.ends_with(".meta.json")
+                            && existing
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.ends_with(".metadata.json"))
+                    }
+                };
+                if replace {
+                    sidecars.insert(base, entry_path);
+                }
+            }
+            continue;
+        }
+        candidates.push(entry_path);
     }
 
     let is_derived_audio = |path: &Path| {
         let base = file_base(path);
         NoteKind::of(path) == NoteKind::Audio && strip_derived_audio_suffix(&base) != base
     };
-    // Bases that have a primary file: something that is neither derived audio
-    // nor shaped like a preview image.
+    // Bases that have a primary file on disk: neither derived audio nor shaped
+    // like a preview image. Only real files on disk suppress preview images;
+    // sidecars alone must not suppress a standalone image note that has a sidecar.
     let primary_bases: HashSet<String> = candidates
         .iter()
         .filter(|path| !is_derived_audio(path) && preview_image_session_base(path).is_none())
         .map(|path| file_base(path))
         .collect();
+    let non_derived_sidecar_bases: HashSet<String> = sidecars
+        .keys()
+        .filter(|base| strip_derived_audio_suffix(base) == base.as_str())
+        .cloned()
+        .collect();
 
-    let mut files = Vec::with_capacity(candidates.len());
+    let mut files = Vec::with_capacity(candidates.len() + sidecars.len());
     for path in candidates {
         let base = file_base(&path);
         // Old `_micro` files remain and some are a note's only audio: fold one
@@ -711,50 +844,102 @@ fn list_note_files(dir: &Path) -> std::io::Result<Vec<NoteFile>> {
                 continue;
             }
         }
-        let sidecar = [format!("{base}.meta.json"), format!("{base}.metadata.json")]
-            .into_iter()
-            .find(|name| sidecars.contains(name))
-            .map(|name| dir.join(name));
-        files.push(NoteFile { path, sidecar });
+        let sidecar = sidecars.remove(&base);
+        files.push(NoteFile { path: Some(path), sidecar });
+    }
+    for (base, sidecar_path) in sidecars {
+        let stripped = strip_derived_audio_suffix(&base);
+        if stripped != base
+            && (primary_bases.contains(stripped) || non_derived_sidecar_bases.contains(stripped))
+        {
+            continue;
+        }
+        files.push(NoteFile { path: None, sidecar: Some(sidecar_path) });
     }
     Ok(files)
 }
 
+struct ResolvedTarget {
+    id_path: PathBuf,
+    disk_path: PathBuf,
+    date_path: PathBuf,
+    file_name: String,
+    kind: NoteKind,
+}
+
+fn resolve_target<S: meta::Kept>(file: &NoteFile, meta: &Meta<S>) -> ResolvedTarget {
+    if let Some(path) = &file.path {
+        return ResolvedTarget {
+            id_path: path.clone(),
+            disk_path: path.clone(),
+            date_path: path.clone(),
+            file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            kind: NoteKind::of(path),
+        };
+    }
+    let sidecar_path = file.sidecar.as_ref().expect("NoteFile has path or sidecar");
+    let dir = sidecar_path.parent().unwrap_or_else(|| Path::new(""));
+    let base = sidecar_base(sidecar_path).unwrap_or_else(|| file_base(sidecar_path));
+    if let Some(ext) = meta.inferred_extension() {
+        let file_name = format!("{base}.{ext}");
+        let virtual_path = dir.join(&file_name);
+        let kind = NoteKind::of(&virtual_path);
+        ResolvedTarget {
+            id_path: virtual_path.clone(),
+            disk_path: sidecar_path.clone(),
+            date_path: virtual_path,
+            file_name,
+            kind,
+        }
+    } else {
+        let kind = meta.inferred_kind();
+        let file_name =
+            sidecar_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        ResolvedTarget {
+            id_path: sidecar_path.clone(),
+            disk_path: sidecar_path.clone(),
+            date_path: dir.join(format!("{base}.sidecar")),
+            file_name,
+            kind,
+        }
+    }
+}
+
 fn build_note(store: &Store, file: &NoteFile) -> Note {
-    let path = &file.path;
-    let kind = NoteKind::of(path);
     let meta: Meta<String> = file
         .sidecar
         .as_deref()
         .and_then(|p| fs::read(p).ok())
         .map(|bytes| Meta::from_slice(&bytes))
         .unwrap_or_default();
+    let target = resolve_target(file, &meta);
 
     // A text note's body is its file, even an empty one; the sidecar's copy
     // stands in only when the file cannot be read.
-    let file_text = (kind == NoteKind::Text)
-        .then(|| fs::read(path).ok())
+    let file_text = (target.kind == NoteKind::Text)
+        .then(|| file.path.as_deref())
         .flatten()
+        .and_then(|path| fs::read(path).ok())
         .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string());
-    let text = file_text.unwrap_or_else(|| meta.body(kind).cloned().unwrap_or_default());
-    let speech = meta.speech(kind);
-    let duration = meta.duration(kind);
+    let text = file_text.unwrap_or_else(|| meta.body(target.kind).cloned().unwrap_or_default());
+    let speech = meta.speech(target.kind);
+    let duration = meta.duration(target.kind);
 
-    let metadata = fs::metadata(path).ok();
-    let file_modified = metadata.as_ref().and_then(|m| m.modified().ok());
-    let sidecar_modified =
-        file.sidecar.as_ref().and_then(|p| fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+    let file_meta = file.path.as_deref().and_then(|p| fs::metadata(p).ok());
+    let sidecar_meta = file.sidecar.as_deref().and_then(|p| fs::metadata(p).ok());
+    let file_modified = file_meta.as_ref().and_then(|m| m.modified().ok());
+    let sidecar_modified = sidecar_meta.as_ref().and_then(|m| m.modified().ok());
     let updated = file_modified.into_iter().chain(sidecar_modified).max().unwrap_or(SystemTime::UNIX_EPOCH);
 
     let (note_card, document, origin, location) =
         (meta.note_card.0, meta.document.0, meta.origin.0, meta.location.0);
-    let date = note_date(path, meta.created_at.0, metadata.as_ref(), updated);
+    let date = note_date(&target.date_path, meta.created_at.0, file_meta.as_ref().or(sidecar_meta.as_ref()), updated);
 
     Note {
-        id: stable_id(store, path),
-        file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        path: path.clone(),
-        kind,
+        id: stable_id(store, &target.id_path),
+        file_name: target.file_name,
+        path: target.disk_path,
+        kind: target.kind,
         date,
         updated: DateTime::<Local>::from(updated),
         title: meta.title.0.or(note_card.title.0).or(document.title.0),
@@ -785,7 +970,12 @@ fn note_date(
                 .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
                 .map(|date| date.with_timezone(&Local))
         })
-        .or_else(|| metadata.and_then(|m| m.created().ok()).map(DateTime::<Local>::from))
+        .or_else(|| {
+            metadata
+                .and_then(|m| m.created().ok())
+                .filter(|&created| created <= updated)
+                .map(DateTime::<Local>::from)
+        })
         .unwrap_or_else(|| DateTime::<Local>::from(updated))
 }
 
@@ -1007,5 +1197,142 @@ mod tests {
         let silent = notes.iter().find(|n| n.speech.is_some()).unwrap();
         assert_eq!(silent.speech.as_deref(), Some("no_speech"));
         assert_eq!(silent.chars(), 0);
+    }
+
+    #[test]
+    fn canonical_legacy_note_path_matches_swift_stable_id() {
+        let (_dir, library) = library();
+        let migrated = library.store().recordings_dir().join("recording_2026-05-21T18-34-24Z.m4a");
+        let expected_legacy = Md5::digest(b"Recordings/recording_2026-05-21T18:34:24Z.m4a");
+        let expected = uuid::Uuid::from_bytes(expected_legacy.into()).hyphenated().to_string().to_uppercase();
+        assert_eq!(stable_id(library.store(), &migrated), expected);
+        assert_eq!(
+            canonical_legacy_note_path("Recordings/recording_2026-05-21T18-34-24Z_seg.m4a"),
+            "Recordings/recording_2026-05-21T18:34:24Z_seg.m4a"
+        );
+        // Must leave non-matching prefixes untouched.
+        assert_eq!(
+            canonical_legacy_note_path("Recordings/Wimm_2026-05-21T18-34-24Z.m4a"),
+            "Recordings/Wimm_2026-05-21T18-34-24Z.m4a"
+        );
+    }
+
+    #[test]
+    fn sidecar_only_mirror_matches_full_library_and_fallbacks() {
+        let (_full_dir, mut full) = library();
+        let full_rec = full.store().recordings_dir();
+        write(&full_rec, "Wimm_2026-11-01_10-00-00_AAAAAAAA.m4a", "audio");
+        let audio_meta = json!({
+            "fileExtension": "m4a",
+            "title": "Встреча",
+            "noteCard": {"summary": "Короткое резюме"},
+            "transcription": {
+                "transcript": "Обсудили план",
+                "localTranscript": "обсудили план",
+                "speechStatus": "speech",
+                "audioDurationSec": 45.0
+            }
+        })
+        .to_string();
+        write(&full_rec, "Wimm_2026-11-01_10-00-00_AAAAAAAA.meta.json", &audio_meta);
+
+        write(&full_rec, "Скан.pdf", "%PDF");
+        let pdf_meta = json!({
+            "fileExtension": "pdf",
+            "document": {"text": "Договор"},
+            "ocr": {"text": "OCR текст"}
+        })
+        .to_string();
+        write(&full_rec, "Скан.meta.json", &pdf_meta);
+
+        write(&full_rec, "Wimm_2026-11-02_09-00-00_BBBBBBBB.md", "Текст заметки");
+        write(&full_rec, "Wimm_2026-11-02_09-00-00_BBBBBBBB.meta.json", r#"{"fileExtension":"md","title":"Заметка"}"#);
+
+        let full_notes = full.refresh().unwrap().to_vec();
+
+        // Mirror contains only sidecars + .md (no .m4a or .pdf).
+        let (_mirror_dir, mut mirror) = library();
+        let mirror_rec = mirror.store().recordings_dir();
+        write(&mirror_rec, "Wimm_2026-11-01_10-00-00_AAAAAAAA.meta.json", &audio_meta);
+        // Derived _micro sidecar is folded when primary sidecar exists.
+        write(&mirror_rec, "Wimm_2026-11-01_10-00-00_AAAAAAAA_micro.meta.json", &audio_meta);
+        write(&mirror_rec, "Скан.meta.json", &pdf_meta);
+        write(&mirror_rec, "Wimm_2026-11-02_09-00-00_BBBBBBBB.md", "Текст заметки");
+        write(&mirror_rec, "Wimm_2026-11-02_09-00-00_BBBBBBBB.meta.json", r#"{"fileExtension":"md","title":"Заметка"}"#);
+
+        let mirror_notes = mirror.refresh().unwrap().to_vec();
+        assert_eq!(mirror_notes.len(), full_notes.len());
+
+        let mut mirror_index = Index::new(Store::at(mirror.store().base_dir()));
+        let mirror_heads = mirror_index.refresh().unwrap().to_vec();
+        assert_eq!(mirror_heads.len(), mirror_notes.len());
+
+        for ((m, f), h) in mirror_notes.iter().zip(&full_notes).zip(&mirror_heads) {
+            assert_eq!(m.id, f.id);
+            assert_eq!(h.id(mirror.store()), m.id);
+            assert_eq!(m.kind, f.kind);
+            assert_eq!(m.file_name, f.file_name);
+            assert_eq!(m.title, f.title);
+            assert_eq!(m.summary, f.summary);
+            assert_eq!(m.text, f.text);
+            assert_eq!(m.live_text, f.live_text);
+            assert_eq!(m.ocr_text, f.ocr_text);
+            assert_eq!(m.duration, f.duration);
+            assert_eq!(m.speech, f.speech);
+        }
+
+        // load_note works by sidecar path or absent media path.
+        let sidecar_path = mirror_rec.join("Wimm_2026-11-01_10-00-00_AAAAAAAA.meta.json");
+        let missing_media = mirror_rec.join("Wimm_2026-11-01_10-00-00_AAAAAAAA.m4a");
+        let audio_full_id = &full_notes.iter().find(|n| n.file_name.ends_with(".m4a")).unwrap().id;
+        assert_eq!(load_note(mirror.store(), &sidecar_path).unwrap().text, "Обсудили план");
+        assert_eq!(&load_note(mirror.store(), &missing_media).unwrap().id, audio_full_id);
+    }
+
+    #[test]
+    fn sidecar_only_extension_fallbacks_and_heuristics() {
+        let (_dir, mut library) = library();
+        let rec = library.store().recordings_dir();
+
+        write(&rec, "a.meta.json", r#"{"recordingURL":"Recordings/a.m4a","transcription":{"transcript":"из URL"}}"#);
+        write(&rec, "b.meta.json", r#"{"audioPath":"b.aac","transcription":{"transcript":"из audioPath"}}"#);
+        write(
+            &rec,
+            "c.meta.json",
+            &json!({"sourcePath": format!("/Users/test/{}/doc.pdf", "x".repeat(150)), "document": {"text": "длинный путь"}}).to_string(),
+        );
+        write(&rec, "d.meta.json", r#"{"ocr":{"text":"только ocr"}}"#);
+        write(&rec, "e.meta.json", r#"{"document":{"text":"только документ"}}"#);
+
+        let notes = library.refresh().unwrap().to_vec();
+        let by_name = |name: &str| notes.iter().find(|n| n.file_name == name).unwrap();
+
+        assert_eq!(by_name("a.m4a").kind, NoteKind::Audio);
+        assert_eq!(by_name("b.aac").kind, NoteKind::Audio);
+        let pdf = by_name("c.pdf");
+        assert_eq!(pdf.kind, NoteKind::Pdf);
+        assert_eq!(pdf.text, "длинный путь");
+        assert_eq!(by_name("d.meta.json").kind, NoteKind::Image);
+        assert_eq!(by_name("e.meta.json").kind, NoteKind::Document);
+
+        // Index head id matches full Note id even with >120 char sourcePath.
+        let mut index = Index::new(Store::at(library.store().base_dir()));
+        let heads = index.refresh().unwrap();
+        let pdf_head = heads.iter().find(|h| h.file_name == "c.pdf").unwrap();
+        assert_eq!(pdf_head.id(library.store()), pdf.id);
+    }
+
+    #[test]
+    fn note_date_ignores_copy_birthtime_newer_than_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("copied.meta.json");
+        let file = fs::File::create(&path).unwrap();
+        let older_mtime = SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+        file.set_modified(older_mtime).unwrap();
+        drop(file);
+
+        let meta = fs::metadata(&path).unwrap();
+        let resolved = note_date(&path, None, Some(&meta), older_mtime);
+        assert_eq!(resolved, DateTime::<Local>::from(older_mtime));
     }
 }

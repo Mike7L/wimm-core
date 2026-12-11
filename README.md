@@ -3,7 +3,8 @@
 A Rust port of the Wimm capture path: record voice notes with live text and an
 on-device Parakeet transcript, read and search the note library, serve it to an
 agent over MCP, and a floating HUD built with GPUI.
-macOS only (AudioToolbox, CoreAudio).
+Capture and HUD are macOS only (AudioToolbox, CoreAudio); the read-only CLI
+and MCP server (`notes`, `mcp`, `info`) also build natively on Windows and Linux.
 
 | Crate | What it is |
 |---|---|
@@ -65,8 +66,8 @@ wimm hud [--record] [--edge top]     # or run wimm-hud directly; --no-island for
 
 A recording is `Wimm_<yyyy-MM-dd_HH-mm-ss>_<id>.aac` — AAC in ADTS at 96 kbps,
 readable after a crash — with a sidecar carrying `recordingId`, `createdAt`,
-`origin`, `audioInput` and `duration`. A microphone below 44.1 kHz (Bluetooth
-headset) is written at 48 kHz.
+`fileExtension`, `origin`, `audioInput` and `duration`. A microphone below
+44.1 kHz (Bluetooth headset) is written at 48 kHz.
 
 ### Transcription
 
@@ -145,6 +146,38 @@ and arguments of the Swift server's core tools; listings follow its format,
 `get_note` is simpler (no receipts or image evidence). `WIMM_MCP_TOOLS=a,b` limits
 them. In private mode (`WIMM_PRIVATE_MODE=1`, or Studio's switch in
 `group.com.wimm.app`) every tool refuses.
+
+### Windows mirror (Tailscale)
+
+`wimm` reads `Recordings/` directly from `.meta.json` / `.metadata.json` sidecars
+and text notes (`.md` / `.txt`) even when audio, image, and PDF originals are not
+copied. Using `fileExtension` on sidecars (with fallback to `recordingURL`,
+`audioPath`, and `sourcePath`), it computes the exact same note IDs and kinds as
+Wimm Studio.
+
+Mirror sidecars, text notes, and an optional personal Markdown document to an
+always-online Windows PC over Tailscale with
+[`scripts/sync_mirror.sh`](scripts/sync_mirror.sh) (manual or scheduled via
+`launchd`), then build and run read-only `wimm.exe mcp` natively on Windows
+(`WIMM_BASE_DIR=C:\Users\<User>\WimmData`,
+`WIMM_MCP_TOOLS=search_notes,recent_notes,get_note`).
+
+See [`docs/windows-mirror.md`](docs/windows-mirror.md) for the full setup guide
+(`rclone` SFTP, `launchd`, `fileExtension` backfill, Windows build, and
+verification).
+
+```bash
+# Example using rclone SFTP over Tailscale:
+WIMM_DOCUMENT="/path/to/personal-doc.md" \
+WIMM_SYNC_DEST="rclone:<windows-host>:/C:/Users/<User>/WimmData" \
+scripts/sync_mirror.sh
+```
+
+```powershell
+# Native Windows CLI & read-only MCP:
+wimm.exe --library C:\Users\<User>\WimmData info
+wimm.exe --library C:\Users\<User>\WimmData mcp
+```
 
 ## Not ported
 

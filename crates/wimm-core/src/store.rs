@@ -76,9 +76,14 @@ impl Store {
     /// The path stored in sidecars and hashed into note ids: relative to the
     /// library when the file is inside it.
     pub fn relative_path(&self, path: &Path) -> String {
-        match path.strip_prefix(&self.base) {
+        let raw = match path.strip_prefix(&self.base) {
             Ok(rel) => rel.to_string_lossy().into_owned(),
             Err(_) => path.to_string_lossy().into_owned(),
+        };
+        if cfg!(windows) {
+            raw.replace('\\', "/")
+        } else {
+            raw
         }
     }
 
@@ -116,6 +121,15 @@ pub fn extension_lowercased(path: &Path) -> String {
 
 pub fn is_sidecar_name(name: &str) -> bool {
     name.ends_with(".meta.json") || name.ends_with(".metadata.json")
+}
+
+/// Base name of a sidecar file (with `.meta.json` or `.metadata.json` stripped),
+/// or `None` when `path` is not a sidecar.
+pub fn sidecar_base(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    name.strip_suffix(".meta.json")
+        .or_else(|| name.strip_suffix(".metadata.json"))
+        .map(|s| s.to_string())
 }
 
 /// Strips trailing `_mini` / `_micro` (derived audio tiers), repeatedly.
@@ -169,13 +183,16 @@ fn resolve(path: &Path) -> PathBuf {
 }
 
 pub fn home_dir() -> PathBuf {
-    env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(if cfg!(unix) { "/" } else { "." }))
 }
 
 pub fn expand_tilde(path: &str) -> PathBuf {
     if path == "~" {
         home_dir()
-    } else if let Some(rest) = path.strip_prefix("~/") {
+    } else if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         home_dir().join(rest)
     } else {
         PathBuf::from(path)

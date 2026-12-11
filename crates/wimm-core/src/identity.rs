@@ -9,10 +9,11 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::sidecar::{self, Sidecar};
-use crate::store::{file_base, sidecar_path};
+use crate::store::{extension_lowercased, file_base, sidecar_path};
 
 pub const RECORDING_ID_KEY: &str = "recordingId";
 pub const CREATED_AT_KEY: &str = "createdAt";
+pub const FILE_EXTENSION_KEY: &str = "fileExtension";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordingIdentity {
@@ -83,6 +84,10 @@ impl RecordingIdentity {
         let mut updates = Sidecar::new();
         updates.insert(RECORDING_ID_KEY.into(), json!(self.uuid_string()));
         updates.insert(CREATED_AT_KEY.into(), json!(iso8601(self.created_at)));
+        let ext = extension_lowercased(file);
+        if !ext.is_empty() && ext != "json" {
+            updates.insert(FILE_EXTENSION_KEY.into(), json!(ext));
+        }
         sidecar::upsert(&sidecar_path(file), updates)
     }
 }
@@ -103,6 +108,14 @@ pub fn iso8601<Tz: TimeZone>(date: DateTime<Tz>) -> String {
 pub fn date_from_file_name(path: &Path) -> Option<DateTime<Local>> {
     let base = file_base(path);
     let local = |naive: NaiveDateTime| Local.from_local_datetime(&naive).earliest();
+    if let Some(stamp) = base.strip_prefix("recording_") {
+        let stamp: String = stamp.chars().take(20).collect();
+        for format in ["%Y-%m-%dT%H-%M-%SZ", "%Y-%m-%dT%H:%M:%SZ"] {
+            if let Ok(naive) = NaiveDateTime::parse_from_str(&stamp, format) {
+                return Some(Utc.from_utc_datetime(&naive).with_timezone(&Local));
+            }
+        }
+    }
     if let Some(stamp) = base.strip_prefix("Wimm_Stream_") {
         let stamp: String = stamp.chars().take(15).collect();
         return NaiveDateTime::parse_from_str(&stamp, "%Y%m%d_%H%M%S").ok().and_then(local);
@@ -165,6 +178,8 @@ mod tests {
         assert_eq!((minutes.hour(), minutes.minute(), minutes.second()), (14, 5, 0));
         let stream = date_from_file_name(Path::new("Wimm_Stream_20260102_030405_1.m4a")).unwrap();
         assert_eq!((stream.month(), stream.day(), stream.second()), (1, 2, 5));
+        let legacy = date_from_file_name(Path::new("recording_2026-07-22T22-19-11Z.m4a")).unwrap();
+        assert_eq!(legacy.with_timezone(&Utc), Utc.with_ymd_and_hms(2026, 7, 22, 22, 19, 11).unwrap());
         assert!(date_from_file_name(Path::new("Требования - 2015-09-18.txt")).is_none());
     }
 

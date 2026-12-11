@@ -6,12 +6,18 @@
 //! stripe files the Swift `SidecarFileLock` uses, so both implementations
 //! serialize on one sidecar.
 
+#[cfg(unix)]
 use std::ffi::CString;
 use std::fs;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
@@ -22,7 +28,9 @@ pub type Sidecar = Map<String, Value>;
 static IN_PROCESS: Mutex<()> = Mutex::new(());
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(unix)]
 const STRIPE_COUNT: u64 = 64;
+#[cfg(unix)]
 const LOCK_DIRECTORY_NAME: &str = "wimm-sidecar-locks";
 
 /// Reads the sidecar, lets `mutation` change it and writes it back when
@@ -103,10 +111,22 @@ fn write_atomically(path: &Path, data: &[u8]) -> io::Result<()> {
 
 // MARK: - Cross-process lock
 
+#[cfg(not(unix))]
+struct FileLock;
+
+#[cfg(not(unix))]
+impl FileLock {
+    fn acquire(_sidecar: &Path) -> Option<FileLock> {
+        None
+    }
+}
+
+#[cfg(unix)]
 struct FileLock {
     fd: libc::c_int,
 }
 
+#[cfg(unix)]
 impl FileLock {
     /// Opens and locks the stripe file for `sidecar`. If that fails the write
     /// proceeds under the in-process mutex alone; the first failure is reported.
@@ -174,6 +194,7 @@ impl FileLock {
     }
 }
 
+#[cfg(unix)]
 impl Drop for FileLock {
     fn drop(&mut self) {
         // SAFETY: `fd` is the descriptor `acquire` opened and locked.
@@ -186,6 +207,7 @@ impl Drop for FileLock {
 
 /// `<Darwin user temp dir>/wimm-sidecar-locks`: the same for every unsandboxed
 /// process of the user, whatever `TMPDIR` says, and never inside the library.
+#[cfg(unix)]
 fn lock_directory() -> PathBuf {
     darwin_user_temp_dir().unwrap_or_else(std::env::temp_dir).join(LOCK_DIRECTORY_NAME)
 }
@@ -204,17 +226,19 @@ fn darwin_user_temp_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..end])))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn darwin_user_temp_dir() -> Option<PathBuf> {
     None
 }
 
 /// The stripe lock file guarding `sidecar`: FNV-1a of its path, with the parent
 /// directory resolved (the sidecar itself may not exist yet), modulo 64.
+#[cfg(unix)]
 fn lock_file_path(sidecar: &Path) -> PathBuf {
     lock_directory().join(format!("sidecar-{:02}.lock", stripe(&lock_key(sidecar))))
 }
 
+#[cfg(unix)]
 fn stripe(key: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in key.as_bytes() {
@@ -224,6 +248,7 @@ fn stripe(key: &str) -> u64 {
     hash % STRIPE_COUNT
 }
 
+#[cfg(unix)]
 fn lock_key(sidecar: &Path) -> String {
     let absolute = if sidecar.is_absolute() {
         sidecar.to_path_buf()
@@ -239,6 +264,7 @@ fn lock_key(sidecar: &Path) -> String {
 /// Foundation's `resolvingSymlinksInPath` drops the `/private` prefix of
 /// `/private/var`, `/private/tmp` and `/private/etc`; the Swift side hashes that
 /// spelling, so the same sidecar must hash to the same stripe here.
+#[cfg(unix)]
 fn foundation_spelling(path: &str) -> String {
     for prefix in ["/private/var", "/private/tmp", "/private/etc"] {
         if path == prefix || path.starts_with(&format!("{prefix}/")) {
@@ -330,6 +356,7 @@ mod tests {
         assert_eq!(read(&path).unwrap().len(), 200);
     }
 
+    #[cfg(unix)]
     #[test]
     fn stripe_matches_the_swift_hash() {
         // FNV-1a 64 of "a" is 0xaf63dc4c8601ec8c.

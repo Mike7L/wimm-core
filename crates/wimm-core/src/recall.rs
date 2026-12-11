@@ -227,7 +227,7 @@ pub fn resolve<'a>(notes: &'a [Arc<Note>], reference: &str) -> Result<&'a Arc<No
     if reference.is_empty() {
         return Err("id is required".to_string());
     }
-    let name = reference.rsplit('/').next().unwrap_or(reference);
+    let name = reference.rsplit(['/', '\\']).next().unwrap_or(reference);
     let base = name
         .strip_suffix(".meta.json")
         .or_else(|| name.strip_suffix(".metadata.json"))
@@ -237,7 +237,9 @@ pub fn resolve<'a>(notes: &'a [Arc<Note>], reference: &str) -> Result<&'a Arc<No
     if let Some(note) = notes.iter().find(|note| note.id == upper) {
         return Ok(note);
     }
-    if let Some(note) = notes.iter().find(|note| note.file_name == name) {
+    if let Some(note) = notes.iter().find(|note| {
+        note.file_name == name || note.path.file_name().and_then(|n| n.to_str()) == Some(name)
+    }) {
         return Ok(note);
     }
     let by_base: Vec<&Arc<Note>> = notes

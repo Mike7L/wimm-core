@@ -2,11 +2,11 @@
 //! printing the text as it grows: `live_replay <file.raw> <sample rate>`.
 //! Checks the helper end to end without a microphone.
 
-use std::time::Duration;
-
-use wimm_core::LiveTranscriber;
-
+#[cfg(target_os = "macos")]
 fn main() -> anyhow::Result<()> {
+    use std::time::Duration;
+    use wimm_core::LiveTranscriber;
+
     let mut args = std::env::args().skip(1);
     let (Some(path), Some(rate)) = (args.next(), args.next()) else {
         anyhow::bail!("usage: live_replay <file.raw> <sample rate>");
@@ -32,4 +32,9 @@ fn main() -> anyhow::Result<()> {
     drop(audio);
     println!("final: {}", live.finish(Duration::from_secs(120))?);
     Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() -> anyhow::Result<()> {
+    anyhow::bail!("live_replay is macOS-only")
 }

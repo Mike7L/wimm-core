@@ -1,18 +1,30 @@
 //! `wimm` — the Rust command line for the Wimm note library: record and
 //! transcribe, read and search notes, serve them to an agent over MCP, open the HUD.
 
-use std::io::{self, IsTerminal, Read, Write};
+#[cfg(target_os = "macos")]
+use std::io::{IsTerminal, Write};
+use std::io::{self, Read};
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+#[cfg(any(target_os = "macos", unix))]
+use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::time::Instant;
 
-use anyhow::{bail, Context, Result};
+#[cfg(target_os = "macos")]
+use anyhow::bail;
+use anyhow::{Context, Result};
 use chrono::Local;
 use clap::{Args, Parser, Subcommand};
 use wimm_core::recall::{self, Window};
+#[cfg(target_os = "macos")]
 use wimm_core::store::BASE_DIR_ENV;
-use wimm_core::{markdown, mcp::McpServer, privacy, recorder, transcribe, Library, LiveMode, NoteKind, Recorder, Store};
+#[cfg(target_os = "macos")]
+use wimm_core::{recorder, transcribe, LiveMode, Recorder};
+use wimm_core::{markdown, mcp::McpServer, privacy, Library, NoteKind, Store};
 
 #[derive(Parser)]
 #[command(name = "wimm", version, about = "Wimm in Rust: record voice notes, read and search the library, serve it over MCP")]
@@ -29,12 +41,15 @@ struct Cli {
 enum Command {
     /// Record from the microphone into a new note (AAC, 96 kbps), with live
     /// text while recording and a Parakeet run over the file afterwards
+    #[cfg(target_os = "macos")]
     Record(RecordArgs),
     /// Run Parakeet (on-device) over a recording: id, id prefix or file name
+    #[cfg(target_os = "macos")]
     Transcribe {
         note: String,
     },
     /// List microphones
+    #[cfg(target_os = "macos")]
     Devices,
     /// Read, search and create notes
     #[command(subcommand)]
@@ -42,6 +57,7 @@ enum Command {
     /// Serve the note library to an AI agent over MCP (stdio)
     Mcp,
     /// Open the recording HUD
+    #[cfg(target_os = "macos")]
     Hud {
         /// Start recording at launch
         #[arg(long)]
@@ -57,6 +73,7 @@ enum Command {
     Info,
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Args)]
 struct RecordArgs {
     /// Microphone name, or a part of it (default: the system input)
@@ -162,11 +179,15 @@ fn run(cli: Cli) -> Result<()> {
         None => Store::from_env(),
     };
     match cli.command {
+        #[cfg(target_os = "macos")]
         Command::Record(args) => record(&store, args),
+        #[cfg(target_os = "macos")]
         Command::Transcribe { note } => transcribe_note(&store, &note),
+        #[cfg(target_os = "macos")]
         Command::Devices => devices(),
         Command::Notes(command) => notes(&store, command),
         Command::Mcp => serve_mcp(store),
+        #[cfg(target_os = "macos")]
         Command::Hud { record, edge, no_island } => open_hud(&store, record, edge, no_island),
         Command::Info => info(store),
     }
@@ -174,6 +195,7 @@ fn run(cli: Cli) -> Result<()> {
 
 // MARK: - record
 
+#[cfg(target_os = "macos")]
 fn record(store: &Store, args: RecordArgs) -> Result<()> {
     if args.seconds.is_some_and(|seconds| !(seconds > 0.0)) {
         bail!("--seconds must be positive");
@@ -282,6 +304,7 @@ fn record(store: &Store, args: RecordArgs) -> Result<()> {
 }
 
 /// The end of `text` on one line, at most `width` characters.
+#[cfg(target_os = "macos")]
 fn tail(text: &str, width: usize) -> String {
     let line: Vec<char> = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
     if line.len() <= width {
@@ -290,6 +313,7 @@ fn tail(text: &str, width: usize) -> String {
     std::iter::once('…').chain(line[line.len() - (width - 1)..].iter().copied()).collect()
 }
 
+#[cfg(target_os = "macos")]
 fn transcribe_note(store: &Store, reference: &str) -> Result<()> {
     let mut library = Library::new(store.clone());
     let (path, id) = {
@@ -307,6 +331,7 @@ fn transcribe_note(store: &Store, reference: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn devices() -> Result<()> {
     let devices = recorder::input_devices()?;
     if devices.is_empty() {
@@ -364,20 +389,24 @@ fn notes(store: &Store, command: NotesCommand) -> Result<()> {
 // MARK: - mcp, hud, info
 
 fn serve_mcp(store: Store) -> Result<()> {
-    // The client exiting normally closes stdin and ends the loop; a client
-    // killed hard can leave the server reparented to launchd.
-    // SAFETY: getppid has no preconditions.
-    let parent = unsafe { libc::getppid() };
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(10));
-        // SAFETY: as above.
-        if unsafe { libc::getppid() } != parent {
-            std::process::exit(0);
-        }
-    });
+    #[cfg(unix)]
+    {
+        // The client exiting normally closes stdin and ends the loop; a client
+        // killed hard can leave the server reparented to launchd.
+        // SAFETY: getppid has no preconditions.
+        let parent = unsafe { libc::getppid() };
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(10));
+            // SAFETY: as above.
+            if unsafe { libc::getppid() } != parent {
+                std::process::exit(0);
+            }
+        });
+    }
     McpServer::new(store).serve_stdio().context("serving MCP on stdio")
 }
 
+#[cfg(target_os = "macos")]
 fn open_hud(store: &Store, record: bool, edge: Option<String>, no_island: bool) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let executable = std::env::current_exe().context("locating this executable")?;
