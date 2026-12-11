@@ -5,6 +5,7 @@ import AppKit
 @preconcurrency import AVFoundation
 import WimmDomain
 import WimmInfrastructure
+@testable import WimmSecretary
 @testable import WimmStudio
 
 final class VikRequestTests: XCTestCase {
@@ -88,6 +89,13 @@ final class VikRequestTests: XCTestCase {
                                             recent: "3 декабря, 17:37 он: «что делать» ты: «Звонил в кассу?»", now: now, calendar: calendar)
         let memory = try XCTUnwrap(followUp.range(of: "<recent_exchanges>")), question = try XCTUnwrap(followUp.range(of: "<question>"))
         XCTAssertTrue(memory.lowerBound < question.lowerBound && followUp.contains("ты: «Звонил в кассу?»"))
+    }
+
+    /// The search audit skips action results by name: it must know every action.
+    func testSearchAuditKnowsEveryActionAndRead() {
+        XCTAssertEqual(VikSearchAudit.actionSections, Set(VikAction.allCases.map(\.rawValue)))
+        let reads = VikContextTools(document: "", source: URL(fileURLWithPath: "/tmp/none.m4a"), isAllowed: { true }, files: { [] })
+        XCTAssertEqual(VikSearchAudit.readSections, Set(reads.tools.map(\.name)))
     }
 }
 

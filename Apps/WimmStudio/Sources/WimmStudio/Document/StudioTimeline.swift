@@ -100,6 +100,7 @@ struct StudioTimeline: Sendable {
 
     let buckets: [Bucket]
     let longestBucketMinutes: Double
+    let longestBucketCount: Int
     let totalCount: Int
     let citedCount: Int
 
@@ -117,9 +118,9 @@ struct StudioTimeline: Sendable {
                 note: note, kind: kind, minutes: note.minutes, isCited: cited))
         }
         buckets = grouped.map { start, segments in
-            let ordered = segments.sorted {
-                $0.isCited != $1.isCited ? $0.isCited : $0.note.absoluteDate < $1.note.absoluteDate
-            }
+            // Time order: left to right is morning to evening, so a pointer moving
+            // along the bar walks through the day.
+            let ordered = segments.sorted { $0.note.absoluteDate < $1.note.absoluteDate }
             var groups: [Group] = []
             for isCited in [true, false] {
                 for kind in Kind.allCases {
@@ -131,8 +132,25 @@ struct StudioTimeline: Sendable {
             return Bucket(start: start, section: section, segments: ordered, groups: groups)
         }.sorted { $0.start > $1.start }
         longestBucketMinutes = buckets.map(\.minutes).max() ?? 0
+        longestBucketCount = buckets.map(\.segments.count).max() ?? 0
         totalCount = notes.count
         citedCount = citedTotal
+    }
+
+    /// A row's bar length: how many notes the period has, on a square-root
+    /// scale so a day of three notes is still visible next to a day of 170, and
+    /// a busy day never looks emptier than a quiet one.
+    static func barWidth(count: Int, longest: Int, available: Double) -> Double {
+        guard count > 0, longest > 0, available > 0 else { return 0 }
+        return available * (Double(min(count, longest)) / Double(longest)).squareRoot()
+    }
+
+    /// The note under the pointer: the bar is split into equal slots, one per
+    /// note, and any point of a slot (or a little past the bar's end) picks it,
+    /// however thin the slot is drawn.
+    static func noteIndex(at x: Double, count: Int, barWidth: Double, slop: Double = 8) -> Int? {
+        guard count > 0, barWidth > 0, x >= 0, x <= barWidth + slop else { return nil }
+        return min(count - 1, Int(x / (barWidth / Double(count))))
     }
 
     /// «38 мин», «1 ч 10», «312 ч»: the bucket's time to read and listen.

@@ -7,7 +7,10 @@ import WimmDocumentUI
 /// One whole note in three rows, each about one thing — the note (when, from where,
 /// Finder, trash), its recording, and its text (which text is shown, copy, edit) — and,
 /// at the bottom, the document paragraph that cites it. `embedded`: it is the open row
-/// of the note list, so it has no scroll of its own and takes the height of its content.
+/// of the note list, so it has no scroll of its own and takes the height of its content;
+/// there it keeps the row's three columns (`StudioNoteListLayout`) and its text
+/// continues the row's preview in the same size, so opening adds below and beside
+/// what the row showed instead of replacing it.
 struct StudioNotePanel: View {
     let entry: StudioLibraryNote
     /// Owns the selection; a change of note while the editor is open waits for the draft.
@@ -57,27 +60,8 @@ struct StudioNotePanel: View {
     private var isBusy: Bool { isEditing || isSaving || isTrashing || isRestoring }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if embedded { listHead } else { noteRow; Divider() }
-            if let content {
-                if let audio = content.audioURL {
-                    StudioNoteAudioPlayer(url: audio, playback: playback)
-                        .padding(.horizontal, embedded ? 12 : 16).padding(.vertical, embedded ? 4 : 8)
-                    if !embedded { Divider() }
-                }
-                if showsTextRow(content) { textRow(content) }
-                if !embedded { Divider() }
-                if embedded { reading(content) } else { ScrollView { reading(content) } }
-                if let citation {
-                    Divider()
-                    citationRow(citation)
-                }
-            } else if let error {
-                ContentUnavailableView("Не удалось открыть заметку", systemImage: "doc.badge.ellipsis", description: Text(error))
-                    .frame(height: embedded ? 180 : nil)
-            } else if embedded {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity).frame(height: 120)
-            } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        Group {
+            if embedded { listBody } else { panelBody }
         }
         .frame(maxWidth: .infinity, maxHeight: embedded ? nil : .infinity, alignment: .top)
         .background(embedded ? Color.clear : Color(nsColor: .windowBackgroundColor))
@@ -136,31 +120,60 @@ struct StudioNotePanel: View {
         }
     }
 
+    private var panelBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            noteRow
+            Divider()
+            if let content {
+                if let audio = content.audioURL {
+                    StudioNoteAudioPlayer(url: audio, playback: playback)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                    Divider()
+                }
+                textRow(content)
+                Divider()
+                ScrollView { reading(content) }
+                if let citation {
+                    Divider()
+                    citationRow(citation)
+                }
+            } else if let error {
+                ContentUnavailableView("Не удалось открыть заметку", systemImage: "doc.badge.ellipsis", description: Text(error))
+            } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }
+    }
+
     /// The shown text (or the editor) on the reading measure.
     private func reading(_ content: StudioNoteContent) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            if isEditing {
-                TextEditor(text: $draft)
-                    .font(.system(size: embedded ? 13 : 16, design: .monospaced))
-                    // In the list the editor scrolls inside a bounded box.
-                    .frame(minHeight: 360, maxHeight: embedded ? 620 : nil)
-                    .padding(8)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
-                    .disabled(isSaving)
-                    .onChange(of: draft) { _, _ in scheduleAutosave() }
-            } else if let tab = content.visibleTabs.first(where: { $0.id == selectedTabID }) {
-                tabContent(tab, content: content)
-                    .id(tab.id)
-            }
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red).font(.callout).textSelection(.enabled)
-            }
+            shownText(content)
         }
         .frame(maxWidth: 640, alignment: .leading)
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, embedded ? 18 : 24).padding(.top, embedded ? 14 : 20).padding(.bottom, embedded ? 18 : 24)
+        .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 24)
+    }
+
+    /// The selected text, or the editor in its place, and a failed save's message.
+    @ViewBuilder
+    private func shownText(_ content: StudioNoteContent) -> some View {
+        if isEditing {
+            TextEditor(text: $draft)
+                .font(.system(size: embedded ? StudioNoteListLayout.textSize : 16, design: .monospaced))
+                // In the list the editor scrolls inside a bounded box.
+                .frame(minHeight: embedded ? 240 : 360, maxHeight: embedded ? 620 : nil)
+                .padding(embedded ? 6 : 8)
+                .background(.background, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                .disabled(isSaving)
+                .onChange(of: draft) { _, _ in scheduleAutosave() }
+        } else if let tab = content.visibleTabs.first(where: { $0.id == selectedTabID }) {
+            tabContent(tab, content: content)
+                .id(tab.id)
+        }
+        if let error {
+            Label(error, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.red).font(embedded ? .system(size: 12) : .callout).textSelection(.enabled)
+        }
     }
 
     // MARK: Note row
@@ -196,63 +209,163 @@ struct StudioNotePanel: View {
         .frame(height: 40)
     }
 
-    // MARK: Head line in the list
+    // MARK: Open in the list
 
-    /// In the list a lone text needs no row of its own: its actions sit in the head line.
-    /// Several texts (live, local, by speaker, earlier runs) keep the row and its menu.
-    private func showsTextRow(_ content: StudioNoteContent) -> Bool {
-        !embedded || isEditing || content.visibleTabs.count > 1
+    private typealias Layout = StudioNoteListLayout
+
+    /// The row's three columns, grown: under the kind glyph fold, the device and
+    /// the cloud; in the middle the whole text, the recording and the texts with the
+    /// neighbours; under the time the actions, in three groups — the shown text
+    /// (copy, edit), where to go (the document's paragraph, Finder), the trash.
+    private var listBody: some View {
+        let controls = listControls ?? StudioOpenNoteControls()
+        return HStack(alignment: .top, spacing: Layout.spacing) {
+            listGlyphColumn(controls)
+                .frame(width: Layout.glyphColumn)
+            VStack(alignment: .leading, spacing: 12) {
+                if let content {
+                    shownText(content)
+                        .foregroundStyle(Layout.textColor)
+                    if let audio = content.audioURL {
+                        StudioNoteAudioPlayer(url: audio, playback: playback).controlSize(.small)
+                    }
+                } else if let error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                } else {
+                    // Loading: the row's own preview stays until the text replaces it.
+                    Text(StudioNoteLabel.listPreview(entry.studioTitle, headLength: entry.headLength))
+                        .font(.system(size: Layout.textSize))
+                        .lineSpacing(Layout.lineSpacing)
+                        .foregroundStyle(Layout.textColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                listFootLine(controls)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            listActionColumn
+                .frame(width: Layout.gutter, alignment: .trailing)
+        }
+        .buttonStyle(.borderless)
+        .padding(.leading, Layout.leading).padding(.trailing, Layout.trailing)
+        .padding(.top, Layout.top).padding(.bottom, 12)
     }
 
-    /// The open note's one head line in the list: fold, kind, time and origin, the
-    /// note's actions, the neighbours. The label itself is the text below.
-    private var listHead: some View {
-        let controls = listControls ?? StudioOpenNoteControls()
-        return HStack(spacing: 6) {
-            headButton("rectangle.compress.vertical", "Свернуть заметку", help: "Свернуть заметку (Esc)", action: controls.fold)
-            Image(systemName: StudioNoteLabel.icon(entry.contentKind))
-                .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(entry.absoluteDate.formatted(date: .omitted, time: .shortened))
-                .monospacedDigit().fontWeight(.medium)
-                .help(entry.absoluteDate.formatted(date: .long, time: .shortened))
+    private func listGlyphColumn(_ controls: StudioOpenNoteControls) -> some View {
+        VStack(spacing: 4) {
+            Layout.kindGlyph(entry.contentKind)
+            headButton("chevron.up", "Свернуть заметку", help: "Свернуть заметку (Esc)", action: controls.fold)
             if let origin = content?.note.origin, !origin.isEmpty {
-                Text("· \(origin)").foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                Image(systemName: Self.deviceSymbol(origin: origin))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .frame(height: 16)
+                    .padding(.top, 4)
+                    .help("Записано: \(origin)")
+                    .accessibilityLabel("Записано: \(origin)")
             }
-            if controls.outsideFilter {
-                Text("вне фильтра").font(.system(size: 10)).foregroundStyle(.secondary)
-                    .help("Заметка открыта из другого места; фильтры списка её не показывают")
+            if let cloud = controls.cloud, cloud != .inCloud {
+                Image(systemName: cloud.systemImage)
+                    .font(.system(size: 10))
+                    .foregroundStyle(cloud.studioStyle)
+                    .frame(height: 16)
+                    .help(cloud.title)
+                    .accessibilityLabel(cloud.title)
             }
-            Spacer(minLength: 4)
-            if isInTrash {
-                Image(systemName: "trash").foregroundStyle(.secondary).help("В корзине").accessibilityLabel("В корзине")
-                if onRestore != nil {
-                    headButton("arrow.uturn.backward", "Восстановить",
-                               help: "Вернуть заметку в библиотеку; на других устройствах она тоже вернётся") { restore() }
-                        .disabled(isBusy)
+        }
+    }
+
+    /// The device the note's origin names (`NoteOrigin.displayString`: platform and
+    /// device, then the microphone). Studio's recordings carry only the microphone
+    /// («MacBook Air Microphone»); a headset alone gets headphones; anything else a
+    /// neutral mark. The words are the tooltip.
+    static func deviceSymbol(origin: String) -> String {
+        if origin.hasPrefix("iPhone") { return "iphone" }
+        if origin.hasPrefix("iPad") { return "ipad" }
+        if origin.hasPrefix("macOS") || origin.contains("Mac") { return "laptopcomputer" }
+        if ["AirPods", "Headphones", "Buds", "Headset"].contains(where: origin.contains) { return "headphones" }
+        return "info.circle"
+    }
+
+    private var listActionColumn: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Layout.time(entry.absoluteDate)
+                .padding(.top, 2).padding(.bottom, 4)
+            if let content, !isEditing {
+                textActions(content)
+                if selectedText(content) != nil || (!isInTrash && content.editsBody(tabID: selectedTabID)) {
+                    Color.clear.frame(width: 1, height: 6)
                 }
             }
-            if let content, !showsTextRow(content) { textActions(content) }
-            headButton("folder", "Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([entry.fileURL]) }
-            if onTrash != nil {
-                headButton("trash", "В корзину") { confirmsTrash = true }.disabled(isBusy)
+            if let citation {
+                headButton("doc.text", "Место в документе", help: "Показать абзац документа, где цитируется заметка", alignment: .trailing) {
+                    panels.reveal(blockID: citation.blockID)
+                }
+                .foregroundStyle(Color.accentColor)
+                .disabled(isBusy)
             }
-            Divider().frame(height: 14)
-            headButton("chevron.up", "Предыдущая заметка", help: "Предыдущая заметка (↑)") { controls.previous?() }
-                .disabled(controls.previous == nil)
-            headButton("chevron.down", "Следующая заметка", help: "Следующая заметка (↓)") { controls.next?() }
-                .disabled(controls.next == nil)
+            headButton("folder", "Показать в Finder", alignment: .trailing) { NSWorkspace.shared.activateFileViewerSelecting([entry.fileURL]) }
+            Color.clear.frame(width: 1, height: 6)
+            if isInTrash {
+                if onRestore != nil {
+                    headButton("arrow.uturn.backward", "Восстановить",
+                               help: "Вернуть заметку в библиотеку; на других устройствах она тоже вернётся",
+                               alignment: .trailing) { restore() }
+                        .disabled(isBusy)
+                }
+            } else if onTrash != nil {
+                headButton("trash", "В корзину", alignment: .trailing) { confirmsTrash = true }.disabled(isBusy)
+            }
         }
-        .font(.system(size: 12))
-        .buttonStyle(.borderless).controlSize(.small)
-        .padding(.leading, 6).padding(.trailing, 8)
-        .frame(height: 32)
     }
 
+    /// Under the text: which text is shown (11 pt links) and the neighbours; while
+    /// editing, the save state and «Готово».
+    private func listFootLine(_ controls: StudioOpenNoteControls) -> some View {
+        HStack(spacing: 10) {
+            if isEditing {
+                switch saveStatus {
+                case .saving: Text("Сохраняю…").foregroundStyle(.secondary)
+                case .saved: Text("Сохранено").foregroundStyle(.secondary)
+                case .idle: EmptyView()
+                }
+                Spacer(minLength: 8)
+                Button("Готово") { finishEditing() }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut("s", modifiers: .command).disabled(isSaving)
+                // Escape leaves the editor the same way; the text is already saved.
+                Button("") { finishEditing() }.keyboardShortcut(.cancelAction).disabled(isSaving).hidden()
+            } else {
+                if let content, content.visibleTabs.count > 1 {
+                    ViewThatFits(in: .horizontal) {
+                        segmentBar(content)
+                        ScrollView(.horizontal, showsIndicators: false) { segmentBar(content) }
+                    }
+                }
+                if isInTrash {
+                    Text("в корзине").foregroundStyle(.secondary)
+                }
+                if controls.outsideFilter {
+                    Text("вне фильтра").foregroundStyle(.secondary)
+                        .help("Заметка открыта из другого места; фильтры списка её не показывают")
+                }
+                Spacer(minLength: 8)
+                headButton("chevron.up", "Предыдущая заметка", help: "Предыдущая заметка (↑)") { controls.previous?() }
+                    .disabled(controls.previous == nil)
+                headButton("chevron.down", "Следующая заметка", help: "Следующая заметка (↓)") { controls.next?() }
+                    .disabled(controls.next == nil)
+            }
+        }
+        .font(.system(size: 11))
+        .controlSize(.small)
+    }
+
+    /// `alignment`: the action column sets its glyphs flush right, under the time.
     private func headButton(_ symbol: String, _ label: String, help: String? = nil,
-                            action: @escaping () -> Void) -> some View {
+                            alignment: Alignment = .center, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).frame(width: 22, height: 22).contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: 12))
+                .frame(width: 22, height: 22, alignment: alignment).contentShape(Rectangle())
         }
         .help(help ?? label).accessibilityLabel(label)
     }
@@ -363,20 +476,29 @@ struct StudioNotePanel: View {
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(text, forType: .string)
-                    } label: { Image(systemName: "doc.on.doc") }
+                    } label: { actionLabel("doc.on.doc") }
                         .buttonStyle(.borderless).help("Копировать текст").accessibilityLabel("Копировать текст")
                 }
                 if !isInTrash, content.editsBody(tabID: selectedTabID) {
-                    Button { startEditing(content) } label: {
-                        Image(systemName: "square.and.pencil")
-                    }
+                    Button { startEditing(content) } label: { actionLabel("square.and.pencil") }
                     .buttonStyle(.borderless).help("Править текст").accessibilityLabel("Править текст")
                     .disabled(isTrashing)
                 }
     }
 
+    /// In the list an action is one of the action column's 22 pt buttons.
+    @ViewBuilder
+    private func actionLabel(_ symbol: String) -> some View {
+        if embedded {
+            Image(systemName: symbol).font(.system(size: 12))
+                .frame(width: 22, height: 22, alignment: .trailing).contentShape(Rectangle())
+        } else {
+            Image(systemName: symbol)
+        }
+    }
+
     private func segmentBar(_ content: StudioNoteContent) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: embedded ? 12 : 2) {
             ForEach(segments(content)) { segment in
                 let isSelected = segment.tabs.contains { $0.id == selectedTabID }
                 if segment.tabs.count == 1, let tab = segment.tabs.first {
@@ -412,7 +534,24 @@ struct StudioNotePanel: View {
         return (shown ?? segment.tabs[0]).title
     }
 
+    @ViewBuilder
     private func segmentLabel(_ title: String, isSelected: Bool, isMenu: Bool = false) -> some View {
+        if embedded {
+            // In the list: quiet text links, the shown one underlined.
+            HStack(spacing: 3) {
+                Text(title).lineLimit(1).underline(isSelected)
+                if isMenu { Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)) }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(isSelected ? .primary : .secondary)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        } else {
+            boxedSegmentLabel(title, isSelected: isSelected, isMenu: isMenu)
+        }
+    }
+
+    private func boxedSegmentLabel(_ title: String, isSelected: Bool, isMenu: Bool) -> some View {
         HStack(spacing: 4) {
             Text(title).lineLimit(1)
             if isMenu { Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)) }
@@ -456,10 +595,12 @@ struct StudioNotePanel: View {
         case .body:
             formattedText(content.bodyText)
         case .text(let text, let detail):
-            VStack(alignment: .leading, spacing: 16) {
-                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            VStack(alignment: .leading, spacing: embedded ? 8 : 16) {
+                // In the list the text comes first: it continues the row's preview.
+                if !embedded, !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
                 if content.audioURL != nil, !tab.turns.isEmpty { turnList(tab.turns) }
                 else { formattedText(text) }
+                if embedded, !detail.isEmpty { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
             }
         case .source(let url):
             StudioNoteSourceView(url: url)
@@ -498,7 +639,8 @@ struct StudioNotePanel: View {
                     }
                     .buttonStyle(.plain).disabled(!playback.isReady)
                     .help("Слушать с этого места").accessibilityHint("Слушать с этого места")
-                    Text(turn.text).font(.system(size: embedded ? 13 : 17)).lineSpacing(4)
+                    Text(turn.text).font(.system(size: embedded ? StudioNoteListLayout.textSize : 17))
+                        .lineSpacing(embedded ? StudioNoteListLayout.lineSpacing : 4)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
@@ -514,7 +656,9 @@ struct StudioNotePanel: View {
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text("Текста пока нет").foregroundStyle(.secondary)
             } else {
-                MarkdownTextView(content: text, baseURL: entry.fileURL.deletingLastPathComponent(), scale: embedded ? 13.0 / 14 : 17.0 / 14)
+                MarkdownTextView(content: text, baseURL: entry.fileURL.deletingLastPathComponent(),
+                                 scale: embedded ? StudioNoteListLayout.textScale : 17.0 / 14,
+                                 headingsAtBodySize: embedded)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }

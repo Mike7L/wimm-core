@@ -16,7 +16,7 @@ public struct NoteShareSource: Equatable, Sendable {
     public static let metadataKey = "shareSource"
 
     /// Keys of the `<file>.share.json` the share extension drops next to each
-    /// inbox file. The extension cannot link this module and spells them out.
+    /// inbox file. The extension writes them with plain string keys; keep both in step.
     public enum InboxKey {
         public static let fileName = "fileName"
         public static let title = "title"

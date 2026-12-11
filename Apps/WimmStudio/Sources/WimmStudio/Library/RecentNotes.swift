@@ -219,4 +219,62 @@ enum StudioNoteLabel {
     static func title(of note: Note) -> String {
         note.displayTitle(fallback: fallback(kind: note.contentKind, date: note.absoluteDate))
     }
+
+    /// How many characters at the start of `title` (a flattened preview of `text`,
+    /// `title(of:)`) are the text's first line when that line is a Markdown heading;
+    /// 0 when it is not one or the title is not that preview (a fallback label).
+    static func headingLength(text: String, title: String) -> Int {
+        let body = text.drop(while: \.isWhitespace)
+        // A heading as the Markdown reader takes it: 1–6 `#`, then a space.
+        let marks = body.prefix { $0 == "#" }
+        guard (1...6).contains(marks.count), let after = body.dropFirst(marks.count).first,
+              after.isWhitespace, !after.isNewline else { return 0 }
+        let line = body.prefix { !$0.isNewline }
+        let flat = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var shared = 0
+        for (a, b) in zip(flat, title) {
+            guard a == b else { break }
+            shared += 1
+        }
+        // The whole heading, or a heading the title's length cut (`…` follows).
+        guard shared == flat.count || (shared > 0 && shared == title.count - 1 && title.last == "…") else { return 0 }
+        return shared
+    }
+
+    /// The list's preview of a title: the heading part (`headLength`) bold without
+    /// its `#`, and `**…**` bold wherever both marks are in the preview. Only the
+    /// look changes: the words are the title's.
+    static func listPreview(_ title: String, headLength: Int) -> AttributedString {
+        let cut = min(max(headLength, 0), title.count)
+        guard cut > 0 else { return inline(title) }
+        let head = title.prefix(cut).drop { $0 == "#" }.drop(while: \.isWhitespace)
+        let rest = title.dropFirst(cut).drop(while: \.isWhitespace)
+        var result = inline(String(head))
+        for run in result.runs { result[run.range].inlinePresentationIntent = .stronglyEmphasized }
+        if !rest.isEmpty {
+            // A preview cut inside the heading ends in `…` right after it.
+            if !head.isEmpty, rest.first != "…" { result += AttributedString(" ") }
+            result += inline(String(rest))
+        }
+        return result
+    }
+
+    /// `**…**` pairs bold; an unpaired mark (a preview cut inside one) stays as typed.
+    private static func inline(_ text: String) -> AttributedString {
+        let parts = text.components(separatedBy: "**")
+        guard parts.count >= 3 else { return AttributedString(text) }
+        var result = AttributedString()
+        for (index, part) in parts.enumerated() {
+            let bold = index % 2 == 1
+            if bold && index == parts.count - 1 {
+                // No closing mark: the opening one is text.
+                result += AttributedString("**" + part)
+                continue
+            }
+            var piece = AttributedString(part)
+            if bold { piece.inlinePresentationIntent = .stronglyEmphasized }
+            result += piece
+        }
+        return result
+    }
 }

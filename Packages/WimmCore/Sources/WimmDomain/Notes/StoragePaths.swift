@@ -107,6 +107,15 @@ public enum StoragePaths {
         if path.hasPrefix("/") {
             return URL(fileURLWithPath: path)
         }
-        return baseDirectory().appendingPathComponent(path)
+        let base = baseDirectory()
+        let original = base.appendingPathComponent(path)
+        if let fileName = RecordingIdentity.recordingFileName(in: path) {
+            let portable = RecordingIdentity.portableLegacyFileName(fileName)
+            if portable != fileName, !FileManager.default.fileExists(atPath: original.path) {
+                let migrated = base.appendingPathComponent("Recordings").appendingPathComponent(portable)
+                if FileManager.default.fileExists(atPath: migrated.path) { return migrated }
+            }
+        }
+        return original
     }
 }

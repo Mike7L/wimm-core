@@ -117,16 +117,19 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// Bumped on every change to `recordings`, including in-place row
     /// updates, so the list's search index knows when to refold.
     private(set) var recordingsRevision: UInt64 = 0
-    /// The list builds rows (one sidecar read each) only for the newest
-    /// `recordingsLimit` notes; scrolling to the end raises it by a page,
-    /// a search or filter lifts it (`showAllRecordings`) until the list is
-    /// plain again (`restorePagedList`). A cold launch used to read every
-    /// sidecar of a ~10k-note library before it settled.
     static let listPageSize = 300
     private var recordingsLimit = AppState.listPageSize
-    /// The paged limit a search or filter lifted; nil while the list is paged.
-    private var limitBeforeShowAll: Int?
-    /// More notes are in the folder than the list has rows for.
+    /// Keep the ordinary page for instant switching. A kind filter adds
+    /// pages of older matches. Only a text query needs every row.
+    enum ListScope: Equatable {
+        case browse(RecordingFilter)
+        case search
+    }
+    private(set) var listScope = ListScope.browse(.all)
+    private var olderMatchLimit = 50
+    @Published private(set) var loadingPage = false
+    @Published private(set) var foundOlderChats = false
+    private var matchScan: Task<(urls: [URL], more: Bool, chats: Bool), Never>?
     @Published private(set) var hasMoreRecordings = false
     /// Every note file, newest first, from the last list load (no sidecar read).
     private(set) var allRecordingURLs: [URL] = []
@@ -742,13 +745,19 @@ class AppState: ObservableObject, ProcessingPerformer {
 
     func loadRecordings() async {
         let publicationGeneration = recordingPublicationGeneration
+        matchScan?.cancel()
+        matchScan = nil
         recordingsLoadGeneration += 1
+        if !loadingPage { loadingPage = true }
         let loadGeneration = recordingsLoadGeneration
         // Only an empty list shows the spinner; a reload under shown rows
         // publishes nothing until it has something new.
         if recordings.isEmpty, !isLoading { isLoading = true }
         defer {
-            if loadGeneration == recordingsLoadGeneration, isLoading { isLoading = false }
+            if loadGeneration == recordingsLoadGeneration {
+                loadingPage = false
+                if isLoading { isLoading = false }
+            }
         }
         
         // Fetch URLs
@@ -768,7 +777,28 @@ class AppState: ObservableObject, ProcessingPerformer {
         unique.reserveCapacity(urls.count)
         for url in urls where seen.insert(url.lastPathComponent).inserted { unique.append(url) }
         allRecordingURLs = unique
-        let shown = unique.prefix(recordingsLimit)
+        var shown = Array(unique.prefix(recordingsLimit))
+        var hasMore = unique.count > shown.count
+        if case .search = listScope {
+            shown = unique
+            hasMore = false
+        } else if case .browse(let filter) = listScope, filter != .all, hasMore {
+            let tail = unique.dropFirst(shown.count)
+            let limit = olderMatchLimit
+            let scan = Task.detached(priority: .userInitiated) {
+                filter.olderMatches(in: tail, limit: limit)
+            }
+            matchScan = scan
+            let page = await scan.value
+            guard loadGeneration == recordingsLoadGeneration else { return }
+            matchScan = nil
+            shown += page.urls
+            hasMore = page.more
+            if page.chats { foundOlderChats = true }
+        }
+        if unique.count <= recordingsLimit || listScope == .search {
+            if foundOlderChats { foundOlderChats = false }
+        }
         // Partial publishes at 50, 100, 200, 400… rows: the first screen shows
         // at once, and the whole load re-sorts and re-diffs the list O(log N)
         // times instead of every 50 notes (O(N²) on a ~10k-note library).
@@ -814,42 +844,38 @@ class AppState: ObservableObject, ProcessingPerformer {
              }
         }
         applyLoadedRecordings(items, startedAt: publicationGeneration, complete: true, rebuilt: rebuilt)
-        let hasMore = unique.count > shown.count
         if hasMoreRecordings != hasMore { hasMoreRecordings = hasMore }
         // Only notes still in the folder stay cached; rows a search built past
         // the page stay too, so the next search reuses them (stamps still checked).
-        if listItemCache.count > freshCache.count {
-            for url in unique.dropFirst(shown.count) {
+        if shown.count < unique.count {
+            for url in unique where freshCache[url] == nil {
                 if let cached = listItemCache[url] { freshCache[url] = cached }
             }
         }
         listItemCache = freshCache
     }
 
-    /// The next page of older notes (the list scrolled to its end).
     func showMoreRecordings() async {
-        guard hasMoreRecordings, !pageLoadInFlight else { return }
-        pageLoadInFlight = true
-        defer { pageLoadInFlight = false }
-        recordingsLimit = max(recordingsLimit, recordings.count) + Self.listPageSize
+        guard hasMoreRecordings, !loadingPage else { return }
+        switch listScope {
+        case .browse(.all): recordingsLimit += Self.listPageSize
+        case .browse: olderMatchLimit += Self.listPageSize
+        case .search: return
+        }
         await loadRecordings()
     }
-    private var pageLoadInFlight = false
 
-    /// Every note: a search or filter must see the whole library.
+    func setListScope(_ scope: ListScope) async {
+        guard listScope != scope else { return }
+        listScope = scope
+        olderMatchLimit = 50
+        if loadingPage || allRecordingURLs.count > recordingsLimit {
+            await loadRecordings()
+        }
+    }
+
     func showAllRecordings() async {
-        guard hasMoreRecordings else { return }
-        if limitBeforeShowAll == nil { limitBeforeShowAll = recordingsLimit }
-        recordingsLimit = .max
-        await loadRecordings()
-    }
-
-    /// The search and the filter are gone: later loads build the paged rows
-    /// again, not every note of the library. The rows shown stay until then.
-    func restorePagedList() {
-        guard let limit = limitBeforeShowAll else { return }
-        limitBeforeShowAll = nil
-        recordingsLimit = limit
+        await setListScope(.search)
     }
 
     /// List rendering never opens audio assets. A damaged/unfinished container

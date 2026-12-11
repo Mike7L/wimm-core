@@ -2,6 +2,7 @@ import XCTest
 import os
 import WimmDomain
 import WimmInfrastructure
+@testable import WimmSecretary
 @testable import WimmStudio
 
 /// Alyona's real prompt, message and read tools through the real Gemini tool

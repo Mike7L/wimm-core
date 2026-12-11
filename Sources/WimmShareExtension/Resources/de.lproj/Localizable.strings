@@ -4,3 +4,6 @@
 "share.saved.detail.one" = "Die Notiz erscheint in der App";
 "share.nothing_saved" = "Nichts gespeichert";
 "share.nothing_saved.detail" = "WIMM unterstützt diese Art von Inhalt nicht";
+"share.saved.detail.sent" = "Schon in iCloud";
+/* Apple's Voice Memos app as a note source (same wording as the app's ios.recording.source_voice_memos). */
+"share.source.voice_memos" = "Sprachmemos";

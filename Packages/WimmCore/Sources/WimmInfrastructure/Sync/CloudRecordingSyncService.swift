@@ -45,7 +45,7 @@ public extension CloudRecordingSyncTransport {
 
 public actor CloudRecordingSyncService {
     private let builder: RecordingBundleBuilder
-    private let stateStore: SyncStateStore
+    let stateStore: SyncStateStore
     private let transport: any CloudRecordingSyncTransport
     /// Primary files installed by the last downloads, kept until a caller
     /// drains them. Notes captured on another device arrive unprocessed, so
@@ -307,6 +307,8 @@ public actor CloudRecordingSyncService {
     private func runSyncPass(fullScan: Bool, recentOnly: Bool) async throws -> Bool {
         do {
             try await stateStore.validatePersistence()
+            // Notes the share extension made (and usually already sent).
+            await adoptShareHandoffs()
             if fullScan { await enqueueUntracked() }
             if !recentOnly || fullScan {
                 _ = try await enqueueLocalChangesPersisted(limit: 200)
@@ -1204,15 +1206,21 @@ public actor CloudRecordingSyncService {
     }
 
     private func chooseLocalBase(
-        desiredBase: String,
+        desiredBase remoteDesiredBase: String,
         primaryExtension: String,
         syncId: SyncRecordingID,
         existingLocalURL: URL?
     ) -> String {
+        let desiredBase: String
         if let existingLocalURL {
-            return existingLocalURL.deletingPathExtension().lastPathComponent
+            let ledgerBase = existingLocalURL.deletingPathExtension().lastPathComponent
+            desiredBase = RecordingIdentity.portableLegacyFileName(ledgerBase)
+            if ledgerBase == desiredBase || FileManager.default.fileExists(atPath: existingLocalURL.path) {
+                return ledgerBase
+            }
+        } else {
+            desiredBase = RecordingIdentity.portableLegacyFileName(remoteDesiredBase)
         }
-
         let compactID = syncId.rawValue
             .replacingOccurrences(of: "-", with: "")
             .uppercased()

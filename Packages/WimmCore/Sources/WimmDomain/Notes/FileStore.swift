@@ -497,8 +497,17 @@ extension FileStore {
         _ mutation: (inout [String: Any]) -> Bool
     ) {
         let sidecarURL = metadataURL(forRecordingURL: recordingURL)
+        let ext = recordingURL.pathExtension
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            .lowercased()
         do {
-            try mutateSidecar(at: sidecarURL, mutation)
+            try mutateSidecar(at: sidecarURL) { current in
+                guard mutation(&current) else { return false }
+                if !ext.isEmpty, ext != "json", current[RecordingIdentity.fileExtensionMetadataKey] == nil {
+                    current[RecordingIdentity.fileExtensionMetadataKey] = ext
+                }
+                return true
+            }
         } catch {
             // stderr, never stdout: the MCP server's stdout is the protocol.
             fputs("[Wimm] sidecar write failed (\(sidecarURL.path)): \(error)\n", stderr)

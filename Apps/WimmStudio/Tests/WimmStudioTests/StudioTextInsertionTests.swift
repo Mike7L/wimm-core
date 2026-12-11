@@ -27,6 +27,23 @@ final class StudioTextInsertionTests: XCTestCase {
         XCTAssertNil(pick(capturing: false, live: " ", stored: nil, newest: nil))
     }
 
+    func testStoppedRecordingTextYieldsToANoteMadeLater() {
+        let stopped = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(StudioTextInsertion.stoppedRecordingIsNewest(stoppedAt: stopped, newestNoteAt: stopped))
+        XCTAssertTrue(StudioTextInsertion.stoppedRecordingIsNewest(stoppedAt: stopped, newestNoteAt: stopped.addingTimeInterval(-60)))
+        XCTAssertFalse(StudioTextInsertion.stoppedRecordingIsNewest(stoppedAt: stopped, newestNoteAt: stopped.addingTimeInterval(3_600)))
+        XCTAssertTrue(StudioTextInsertion.stoppedRecordingIsNewest(stoppedAt: nil, newestNoteAt: stopped))
+        XCTAssertTrue(StudioTextInsertion.stoppedRecordingIsNewest(stoppedAt: stopped, newestNoteAt: nil))
+    }
+
+    func testChromiumAndElectronAppsGetPasteInsteadOfAccessibilityWrite() {
+        XCTAssertTrue(StudioTextInsertion.pastesOnly(frameworkNames: ["Mantle.framework", "Electron Framework.framework"]))
+        XCTAssertTrue(StudioTextInsertion.pastesOnly(frameworkNames: ["Google Chrome Framework.framework"]))
+        XCTAssertTrue(StudioTextInsertion.pastesOnly(frameworkNames: ["Chromium Embedded Framework.framework"]))
+        XCTAssertFalse(StudioTextInsertion.pastesOnly(frameworkNames: ["Sparkle.framework", "Mantle.framework"]))
+        XCTAssertFalse(StudioTextInsertion.pastesOnly(frameworkNames: []))
+    }
+
     private func note(_ name: String, text: String = "Текст", provider: String?) -> Note {
         Note(id: UUID(), index: 0, fileURL: URL(fileURLWithPath: "/tmp/studio-label/\(name)"), fileCreated: Date(),
              start: 0, end: 0, text: text, isFailed: false, transcriptionProvider: provider, hasRaw: false)

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import WimmDomain
 import WimmInfrastructure
+import WimmDocumentUI
 
 /// The note list's content: the library, newest first, in day groups, narrowed
 /// to one kind (`NoteContent`). Pure, so it is built off the main actor.
@@ -459,7 +460,7 @@ struct StudioNoteListView<NoteView: View>: View {
                 // draft (`noteRequest`), the list does not scroll it away: the reveal
                 // waits for the new note to be selected.
                 .onChange(of: panels.revealNoteID, initial: true) { _, id in
-                    guard let id else { return }
+                    guard let id, panels.revealMovesList else { return }
                     guard panels.noteRequest == nil, let index = list.dayIndex(of: id) else { pendingReveal = id; return }
                     pendingReveal = nil
                     reveal(dayIndex: index, in: list) { DispatchQueue.main.async { scrollToNote(id, proxy: proxy) } }
@@ -505,14 +506,15 @@ struct StudioNoteListView<NoteView: View>: View {
     private func daySections(_ day: StudioNoteList.Day, list: StudioNoteList, shown: Int) -> some View {
         Section {
             ForEach(day.notes) { note in
+                // The open note grows from its row: same place, same columns, the
+                // row's hover tint kept as its fill. No margin, so nothing above or
+                // beside the row moves.
                 Group {
                     if note.id == panels.selectedNoteID {
                         noteView(note, controls(for: note, list: list, shown: shown))
-                        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .padding(.vertical, 6)
+                        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
                     } else {
-                        row(note)
+                        row(note, list: list, shown: shown)
                     }
                 }
                 .id(note.id)
@@ -522,17 +524,27 @@ struct StudioNoteListView<NoteView: View>: View {
         }
     }
 
-    private func row(_ note: StudioLibraryNote) -> some View {
+    private func row(_ note: StudioLibraryNote, list: StudioNoteList, shown: Int) -> some View {
         StudioNoteListRowButton(note: note, isCited: isCited(note),
                                 line: selection?.lines[note.fileURL.lastPathComponent],
                                 cloud: cloudState(of: note)) {
             listFocused = true
-            panels.open(note)
+            panels.open(note, revealInList: opensAbove(note, list: list, shown: shown))
         }
     }
 
+    /// A clicked row opens where it is. Only when the note open now is above it does
+    /// the list scroll: that note folds, and the clicked one would slide up out of place.
+    private func opensAbove(_ note: StudioLibraryNote, list: StudioNoteList, shown: Int) -> Bool {
+        guard let open = panels.selectedNoteID, open != note.id else { return false }
+        let notes = list.notes(inFirst: shown)
+        guard let openIndex = notes.firstIndex(where: { $0.id == open }),
+              let index = notes.firstIndex(where: { $0.id == note.id }) else { return false }
+        return openIndex < index
+    }
+
     /// The pinned day header's height, kept free above a revealed open note.
-    static var dayHeaderHeight: CGFloat { 30 }
+    static var dayHeaderHeight: CGFloat { 42 }
 
     /// Scrolls a note to the top. An open note then moves down by one day header:
     /// `scrollTo` ignores the pinned header, which would cover the note's head line,
@@ -552,6 +564,7 @@ struct StudioNoteListView<NoteView: View>: View {
     private func controls(for note: StudioLibraryNote, list: StudioNoteList, shown: Int) -> StudioOpenNoteControls {
         let open = { (target: StudioLibraryNote) -> () -> Void in { listFocused = true; panels.open(target) } }
         return StudioOpenNoteControls(outsideFilter: list.addedOpenNote == note.id,
+                                      cloud: cloudState(of: note),
                                       fold: { panels.closeNote() },
                                       previous: list.neighbor(of: note.id, offset: -1, inFirst: shown).map(open),
                                       next: list.neighbor(of: note.id, offset: 1, inFirst: shown).map(open))
@@ -580,18 +593,20 @@ struct StudioNoteListView<NoteView: View>: View {
     }
 
     private func dayHeader(_ day: StudioNoteList.Day) -> some View {
-        HStack {
+        HStack(alignment: .firstTextBaseline) {
             Text(StudioNoteList.dayTitle(day.start))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
             Spacer()
             Text("\(day.notes.count)")
+                .font(.system(size: 11, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.tertiary)
         }
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
+        .padding(.leading, 12).padding(.trailing, 12)
+        .padding(.top, 20)
+        .padding(.bottom, 6)
+        .frame(height: Self.dayHeaderHeight, alignment: .bottom)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -611,6 +626,8 @@ struct StudioNoteListView<NoteView: View>: View {
 /// whether the list's filters hide it (it was opened from elsewhere).
 struct StudioOpenNoteControls {
     var outsideFilter = false
+    /// Whether the note reached iCloud (`NoteCloudState`); nil while sync is off.
+    var cloud: NoteCloudState? = nil
     var fold: () -> Void = {}
     var previous: (() -> Void)? = nil
     var next: (() -> Void)? = nil
@@ -627,11 +644,9 @@ struct StudioNoteListRowButton: View {
 
     var body: some View {
         Button(action: open) {
-            StudioNoteListRow(note: note, isCited: isCited, line: line, cloud: cloud)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+            StudioNoteListRow(note: note, isCited: isCited, line: line, cloud: cloud, hovering: hovering)
                 .contentShape(Rectangle())
-                .background(hovering ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .background(hovering ? Color.primary.opacity(0.045) : .clear, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -639,8 +654,48 @@ struct StudioNoteListRowButton: View {
     }
 }
 
-/// One note: kind glyph, the shared label (`StudioNoteLabel`), a mark when the
-/// document cites it, whether it reached iCloud, and the time.
+/// The list's three columns, shared by a folded row and the open note
+/// (`StudioNotePanel` embedded), so opening a note leaves its glyph, its first
+/// lines and its time where they were.
+enum StudioNoteListLayout {
+    static let leading: CGFloat = 8
+    static let trailing: CGFloat = 12
+    static let top: CGFloat = 8
+    static let bottom: CGFloat = 9
+    /// The kind glyph, and in the open note fold, device and cloud below it.
+    static let glyphColumn: CGFloat = 22
+    /// The time, and in the open note the note's actions below it.
+    static let gutter: CGFloat = 52
+    static let spacing: CGFloat = 6
+    /// The preview and the open text: one size and line spacing, so the text
+    /// continues its own preview (`MarkdownTextView` at `textScale`).
+    static let textSize: CGFloat = 13
+    static var textScale: CGFloat { textSize / MarkdownTextView.bodyFontSize }
+    static var lineSpacing: CGFloat { 6 * textScale }
+    /// The preview's and the open text's colour: one, so opening does not darken the line.
+    static let textColor = Color.primary.opacity(0.86)
+
+    static func time(_ date: Date) -> some View {
+        Text(date.formatted(date: .omitted, time: .shortened))
+            .font(.system(size: 11, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.tertiary)
+            .help(date.formatted(date: .long, time: .shortened))
+    }
+
+    static func kindGlyph(_ kind: NoteContent.Kind) -> some View {
+        Image(systemName: StudioNoteLabel.icon(kind))
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .frame(height: 18)
+            .accessibilityHidden(true)
+    }
+}
+
+/// One folded note in three columns: the kind glyph (an unfold arrow below it
+/// under the pointer), two lines of the shared label (`StudioNoteLabel`, a
+/// heading part bold), and the time with a mark when the document cites it and
+/// a cloud only while the note has not reached iCloud.
 struct StudioNoteListRow: View, Equatable {
     let note: StudioLibraryNote
     let isCited: Bool
@@ -648,19 +703,30 @@ struct StudioNoteListRow: View, Equatable {
     var line: String?
     /// Nil shows no cloud glyph (sync off, the Trash).
     var cloud: NoteCloudState?
+    var hovering = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: StudioNoteLabel.icon(note.contentKind))
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 12)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(note.studioTitle)
-                    .font(.system(size: 12))
+        HStack(alignment: .top, spacing: StudioNoteListLayout.spacing) {
+            // The unfold arrow hangs below the glyph without taking height: a
+            // one-line row stays one line tall.
+            StudioNoteListLayout.kindGlyph(note.contentKind)
+                .frame(width: StudioNoteListLayout.glyphColumn)
+                .overlay(alignment: .top) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .offset(y: 20)
+                        .opacity(hovering ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(StudioNoteLabel.listPreview(note.studioTitle, headLength: note.headLength))
+                    .font(.system(size: StudioNoteListLayout.textSize))
+                    .lineSpacing(StudioNoteListLayout.lineSpacing)
+                    .foregroundStyle(StudioNoteListLayout.textColor)
                     .lineLimit(2)
                     .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let line, !line.isEmpty {
                     Text(line)
                         .font(.system(size: 11))
@@ -670,19 +736,24 @@ struct StudioNoteListRow: View, Equatable {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if isCited {
-                Image(systemName: "doc.text.fill")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
-                    .help("В документе")
-                    .accessibilityLabel("В документе")
+            VStack(alignment: .trailing, spacing: 5) {
+                StudioNoteListLayout.time(note.absoluteDate)
+                HStack(spacing: 5) {
+                    if isCited {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.tertiary)
+                            .help("В документе")
+                            .accessibilityLabel("В документе")
+                    }
+                    if let cloud, cloud != .inCloud { cloudGlyph(cloud) }
+                }
             }
-            if let cloud { cloudGlyph(cloud) }
-            Text(note.absoluteDate.formatted(date: .omitted, time: .shortened))
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.secondary)
+            .padding(.top, 2)
+            .frame(width: StudioNoteListLayout.gutter, alignment: .trailing)
         }
-        .padding(.vertical, 1)
+        .padding(.leading, StudioNoteListLayout.leading).padding(.trailing, StudioNoteListLayout.trailing)
+        .padding(.top, StudioNoteListLayout.top).padding(.bottom, StudioNoteListLayout.bottom)
         .contextMenu {
             Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([note.fileURL]) }
         }

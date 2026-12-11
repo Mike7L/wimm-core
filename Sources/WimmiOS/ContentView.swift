@@ -136,9 +136,17 @@
     extension NotesTab {
         /// Selected audio notes, in list order.
         fileprivate var selectedAudioURLs: [URL] {
-            appState.recordings
-                .filter { selection.contains($0.id) && $0.mediaKind == .audio }
-                .map(\.fileURL)
+            guard !selection.isEmpty else { return [] }
+            // A selected note can be outside the current filter's page.
+            let visible = appState.recordings.filter { selection.contains($0.id) }
+            let remaining = selection.subtracting(visible.map(\.id))
+            var audio = visible.filter { $0.mediaKind == .audio }.map(\.fileURL)
+            if !remaining.isEmpty {
+                audio += appState.allRecordingURLs.filter {
+                    remaining.contains($0.lastPathComponent) && NoteContent.kind(of: $0) == .audio
+                }
+            }
+            return audio
         }
     }
 
@@ -224,24 +232,17 @@
                 try? await Task.sleep(for: .milliseconds(150))
                 if Task.isCancelled { return }
             }
-            if !key.query.isEmpty || key.filter != .all {
-                if appState.hasMoreRecordings {
-                    // Search and filters see the whole library; the load bumps the
-                    // revision, which runs this refresh again with every note.
-                    await appState.showAllRecordings()
-                    if Task.isCancelled { return }
-                }
-            } else {
-                // Plain list again: later loads build only the paged rows.
-                appState.restorePagedList()
-            }
             let recordings = appState.recordings
             guard let result = await searchIndex.groups(recordings: recordings, key: key),
                   !Task.isCancelled else { return }
             groups = result.groups
             facets = result.facets
-            hasChats = result.hasChats
+            hasChats = result.hasChats || appState.foundOlderChats
             isFiltered = !key.query.isEmpty || key.filter != .all
+        }
+
+        private var scope: AppState.ListScope {
+            refreshKey.query.isEmpty ? .browse(filter) : .search
         }
 
         private func dayLabel(_ date: Date) -> String {
@@ -285,7 +286,7 @@
                         sectionHeader(dayLabel(group.id))
                     }
                 }
-                if appState.hasMoreRecordings && !isFiltered && !groups.isEmpty {
+                if appState.hasMoreRecordings && !appState.loadingPage && appState.listScope == scope && !groups.isEmpty {
                     // The end of the built rows: the next page loads as it scrolls into view.
                     HStack { Spacer(); ProgressView(); Spacer() }
                         .listRowBackground(Color.clear)
@@ -296,13 +297,26 @@
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(WimmTheme.paper)
+            // A partial publication reruns grouping, never the page load.
+            .task(id: scope) {
+                if scope == .search {
+                    try? await Task.sleep(for: .milliseconds(150))
+                }
+                guard !Task.isCancelled else { return }
+                await appState.setListScope(scope)
+            }
+            .onChange(of: appState.foundOlderChats) { _, found in
+                if found { hasChats = true }
+            }
             .task(id: refreshKey) { await refresh(refreshKey) }
             .sheet(item: $shownRun) { run in
                 PhotoRunSheet(recordings: run.recordings)
                     .environmentObject(appState)
             }
             .overlay {
-                if isFiltered && groups.isEmpty && documentHits.isEmpty && !appState.recordings.isEmpty {
+                if groups.isEmpty && documentHits.isEmpty && appState.loadingPage {
+                    ProgressView()
+                } else if isFiltered && groups.isEmpty && documentHits.isEmpty && !appState.recordings.isEmpty {
                     ContentUnavailableView.search(text: searchText)
                 } else if appState.recordings.isEmpty && !appState.isLoading {
                     ContentUnavailableView(

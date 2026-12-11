@@ -38,6 +38,31 @@
     enum RecordingFilter: Hashable, Sendable, CaseIterable {
         case all, voice, photo, scan, text, chat, untranscribed
 
+        /// Scan only beyond the ordinary page. Most filters need no disk
+        /// reads. Only ambiguous candidates need a sidecar or journal header.
+        func olderMatches(in urls: ArraySlice<URL>, limit: Int) -> (urls: [URL], more: Bool, chats: Bool) {
+            var matches: [URL] = []
+            var chats = false
+            for url in urls {
+                if Task.isCancelled { break }
+                let matchesFilter: Bool
+                switch (self, NoteContent.kind(of: url)) {
+                case (.voice, .audio), (.photo, .image), (.scan, .pdf), (.text, .document), (.all, _):
+                    matchesFilter = true
+                case (.untranscribed, .audio), (.text, .text), (.chat, .text):
+                    let facets = RecordingFacets.read(url)
+                    chats = chats || facets.kind == .chat
+                    matchesFilter = admits(facets)
+                default:
+                    matchesFilter = false
+                }
+                guard matchesFilter else { continue }
+                if matches.count == limit { return (matches, true, chats) }
+                matches.append(url)
+            }
+            return (matches, false, chats)
+        }
+
         func admits(_ facets: RecordingFacets) -> Bool {
             switch self {
             case .all: true

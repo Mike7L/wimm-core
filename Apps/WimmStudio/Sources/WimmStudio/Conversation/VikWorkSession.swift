@@ -1,4 +1,5 @@
 import Foundation
+import WimmSecretary
 
 /// «Работаем вместе» (user's decision 2026-12-02, trial): the user names one task, does
 /// it and dictates ordinary notes meanwhile. Those notes are the task's log. No note is
@@ -13,7 +14,7 @@ struct VikWorkSession: Equatable, Sendable {
     /// The model's whole reply when it decides to say nothing at a check-in.
     static let silentReply = "ТИШИНА"
     /// `Источник:` of a saved check-in, and its note section.
-    static let checkInSource = "работа вместе"
+    static let checkInSource = VikReplyLog.checkInSource
     static let noCheckInNote = "(нет: Алёна заговорила сама после тишины)"
 
     /// Empty, or the agreed word with any punctuation around it.

@@ -243,30 +243,16 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                     userInfo: [NSLocalizedDescriptionKey: "Failed to start recording"]
                 )
             }
-            audioRecorder = started.recorder
             if started.attempts > 1 {
                 log("[IOSRecording] record() started on attempt \(started.attempts) input=\(RecordingAudioSession.currentInputDescription())")
             }
-            identity.persist(for: url)
-            NoteOrigin.stamp(url)
-            RecordingInputDeviceInspector.current()?.stamp(url)
-            DeviceLocation.stampCurrent(for: url)
-            inputName = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName
-            inputChanges = []
-            recordingStartedAt = Date()
-            startObservingRouteChanges()
-            refreshMicrophoneState()
             voiceProcessingActive = RecordingAudioSession.voiceProcessingActive
-            noteVoiceProcessing(url: url, atStop: false)
-            if RecordingHeartRateSetting.isEnabled() {
-                heartRate?.noteStarted(url: url, at: recordingStartedAt)
-            }
-            
+            beginNote(recorder: started.recorder, url: url, identity: identity)
+            startObservingRouteChanges()
+
             isRecording = true
             isPaused = false
-            transcribedText = ""
-            liveTextStartedForRecording = false
-            
+
             diagnostics = BatteryDiagnosticsSettings.current
 
             // Start level monitoring (only while the recording screen shows it)
@@ -292,6 +278,95 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             abandonFailedStart()
             return false
         }
+    }
+
+    /// What every note's file gets once its recorder runs: identity, origin,
+    /// input, place, its own input-change list and pulse, empty live text.
+    private func beginNote(recorder: AVAudioRecorder, url: URL, identity: RecordingIdentity) {
+        audioRecorder = recorder
+        recordingURL = url
+        identity.persist(for: url)
+        NoteOrigin.stamp(url)
+        RecordingInputDeviceInspector.current()?.stamp(url)
+        DeviceLocation.stampCurrent(for: url)
+        inputName = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName
+        inputChanges = []
+        recordingStartedAt = Date()
+        refreshMicrophoneState()
+        noteVoiceProcessing(url: url, atStop: false)
+        if RecordingHeartRateSetting.isEnabled() {
+            heartRate?.noteStarted(url: url, at: recordingStartedAt)
+        }
+        transcribedText = ""
+        liveTextStartedForRecording = false
+    }
+
+    /// The note sent by `splitToNextFile`: its file and its final live text.
+    struct SentNote {
+        let url: URL
+        let liveText: String
+    }
+
+    /// Send: the next note's file starts while this one still records, and
+    /// only then this one stops. iOS lets an app in the background start
+    /// audio input only while its own audio runs: stopping first and starting
+    /// again ended the recording at every send in the background (10.12:
+    /// `!int` at activation, or `record()` refused for 3 s). The session is
+    /// already active and configured, so it is not touched.
+    ///
+    /// Nil when the next file did not start: then nothing changed and the
+    /// running note simply goes on (the next quiet sends it again).
+    func splitToNextFile() async -> SentNote? {
+        guard isRecording, !isPaused, !isStarting,
+              let sentURL = recordingURL, let sentRecorder = audioRecorder else { return nil }
+        isStarting = true
+        defer { isStarting = false }
+
+        let identity = RecordingIdentity()
+        let url = FileStore.newRecordingURL(
+            identity: identity,
+            extension: Self.fileExtension,
+            in: DefaultFileStore.shared.audioDirectory()
+        )
+        let started: (recorder: AVAudioRecorder, attempts: Int)?
+        do {
+            // The running route stays: the saved setting is not re-applied.
+            started = try await startCapture(url: url, settings: Self.recordingSettings,
+                                             reapplyPreferredInput: false)
+        } catch {
+            log("[IOSRecording] next note did not start (\(error.localizedDescription)); this note goes on input=\(RecordingAudioSession.currentInputDescription())")
+            return nil
+        }
+        guard let started else {
+            log("[IOSRecording] next note did not start; this note goes on input=\(RecordingAudioSession.currentInputDescription())")
+            return nil
+        }
+        // The note may have ended or moved on while the next file started.
+        guard isRecording, recordingURL == sentURL, audioRecorder === sentRecorder else {
+            started.recorder.delegate = nil
+            started.recorder.stop()
+            started.recorder.deleteRecording()
+            return nil
+        }
+        if started.attempts > 1 {
+            log("[IOSRecording] next note started on attempt \(started.attempts) input=\(RecordingAudioSession.currentInputDescription())")
+        }
+
+        // Close the sent note. Its live text is flushed by the stop.
+        headsetTask?.cancel()
+        headsetTask = nil
+        stopStreamingTranscription()
+        let liveText = transcribedText
+        noteVoiceProcessing(url: sentURL, atStop: true)
+        heartRate?.noteStopped()
+        retire(sentRecorder)
+
+        // The next note records already; it gets its own bookkeeping.
+        beginNote(recorder: started.recorder, url: url, identity: identity)
+        silenceSplitter.restart()
+        silentInput.reset()
+        if !diagnostics.disableLiveText { startStreamingTranscription() }
+        return SentNote(url: sentURL, liveText: liveText)
     }
 
     private func startCapture(url: URL, settings: [String: Any],

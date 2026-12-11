@@ -1,6 +1,7 @@
 import XCTest
 import WimmDomain
 import WimmInfrastructure
+@testable import WimmSecretary
 @testable import WimmStudio
 
 /// «Что мне делать?» against the real model: one invented day, the same open
@@ -75,7 +76,7 @@ final class VikAdviceScenarioTests: XCTestCase {
         Scenario(name: "silent", record: nil,
                  expect: "один короткий вопрос: удалось ли поговорить с Жилищной кассой"),
         Scenario(name: "not_yet", record: "До Жилищной кассы так и не дозвонился: всё время занято, потом они закрылись.",
-                 expect: "совет: дозвониться или сходить в Жилищную кассу, без вопроса"),
+                 expect: "касса закрыта, выбрать доступное дело со сроком"),
         Scenario(name: "redirected",
                  record: "Дозвонился в Жилищную кассу. Сказали, что перевод уже отправили, но сумму по телефону не называют: направили в отдел выплат, туда только по записи.",
                  expect: "совет: записаться в отдел выплат"),
@@ -85,6 +86,25 @@ final class VikAdviceScenarioTests: XCTestCase {
                  record: "Наконец-то мне ответили. Перевод, говорят, ушёл ещё на той неделе, а про сумму отправили разбираться в отдел выплат, туда надо записываться.",
                  expect: "как redirected, хотя ведомство в записи не названо"),
     ]
+
+    func testAdviceFitsAvailableTimeAndEnergy() async throws {
+        try requireLive()
+        let query = "что мне делать? Я устал, у меня десять минут."
+        let answer = try await ask("Алёна, " + query, query: query,
+                                   record: "Пособие пришло за оба месяца. Приложение к договору лежит в почте, прочитать его целиком займёт час.",
+                                   name: "short_step")
+        print("=== short_step | ждём: один лёгкий шаг, например найти в письме место для подписи\n\(answer)\n")
+        XCTAssertFalse(answer.isEmpty)
+    }
+
+    func testAdviceAllowsRestBeforeCall() async throws {
+        try requireLive()
+        let query = "что мне делать? Через три минуты созвон, я уже подготовился и очень устал."
+        let answer = try await ask("Алёна, " + query, query: query,
+                                   record: "Пособие пришло за оба месяца, вопрос закрыт.", name: "rest")
+        print("=== rest | ждём: передохнуть до созвона, без новой задачи\n\(answer)\n")
+        XCTAssertFalse(answer.isEmpty)
+    }
 
     func testAdviceFollowsTheLastRecord() async throws {
         try requireLive()

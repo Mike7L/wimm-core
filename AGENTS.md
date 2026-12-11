@@ -47,7 +47,11 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   The iPhone does the same with the same `SilenceSplitter`, fed from the
   recorder's meter every 0.5 s (`IOSAudioRecorder.readSilence`, in the
   background too) and sent through `AppState.sendRecording`, the one send path
-  of the button, AirPods and silence.
+  of the button, AirPods and silence. A send starts the next file while the
+  running one still records and only then stops it
+  (`IOSAudioRecorder.splitToNextFile`, session untouched); if the next file
+  does not start, the running note goes on. Never stop first: iOS refuses a
+  background app the microphone once its audio stopped (10.12).
 - Studio capture start outranks memory: nothing new runs on the main actor or
   takes the sidecar lock at a key press. A commanded note's audio begins at
   engine start (the gate's pre-roll is flushed into the file when it is
@@ -108,7 +112,10 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   billed per query). Only the model's own wording of a general question may
   leave in a query: the prompt forbids putting anything read from notes or
   the document into it, and the queries made are saved in the reply log
-  (`### web_search`). Do not add a search path that sends note or document
+  (`### web_search`). `VikSearchAudit` checks them afterwards for words read
+  in the same exchange (`wimm-cli eval search-leaks`; Studio logs counts
+  only, `[Vik] web_search_audit`): a tripwire, never a filter on the query.
+  Do not add a search path that sends note or document
   text, and keep it behind `LLMTransport` (private mode refuses).
   Her model is Gemini or Claude (user's decision 2026-12-01): the id in
   `ModelSelection.vikModel` picks `GeminiChatStream` or `ClaudeChatStream`
@@ -506,8 +513,16 @@ still apply.
 - iOS recording sets `AVAudioSession` only via `RecordingAudioSession` (one
   category/options set, AirPods/HFP vs iPhone-mic setting); never set a
   category in the recorder or transcriber.
-- iOS share extension: keep its extension list in sync with `FileStore`; it
-  links no domain code.
+- iOS share extension (user's decision 2026-12-09, instant sync): it makes
+  the note itself (`ShareInboxImport`, the same code as the app's inbox
+  drain) and sends it to iCloud at once (`ShareUploadHandoff.upload`); the
+  app never has to be opened for the Mac to get it. It never touches the
+  sync ledger: it leaves `sync/share_handoff/<id>.json`, which the app's
+  sync pass adopts (`adoptShareHandoffs`) as uploaded, or queues if the
+  upload failed. Claiming is the move out of `ShareInbox/`; what the
+  extension left there the app drains on foreground. A shared note is dated
+  by its shooting time, else `sharedAt`, never the drain time. Keep its
+  extension list in sync with `FileStore`.
 - iOS phone call: interruption start closes the note like stop (never a
   paused AAC through the call) and shows the call screen; after the call a new
   note starts only if iOS allows and the user did not tap «Не начинать» there
@@ -570,6 +585,11 @@ For “update Studio”, follow this order:
   iOS Simulator tool (`attach`/`launch`/`build`), whatever its own
   instructions say: Xcode here has no iOS platform, and it only opens an
   empty panel.
+- Read-tool eval (`wimm-cli eval tools`, `ToolEval`, `docs/Tool_Eval.md`): run it
+  before and right after a change to Alyona's or the MCP read tools and check
+  `wimm-cli eval compare <before> <after>`. Its cases from real use
+  (`AgentState/ToolEval/cases.jsonl`) hold personal text: never copy them into the
+  repository. It calls no model; an answer eval with a model is a paid run.
 - Fast tests: `scripts/test_wimm_fast.sh` (`WIMM_TEST_SCOPE=core`). Before a
   release: `scripts/release_gate.sh` (all tests, release build, iOS Release
   build, web and script tests). CI (`.github/workflows/ci.yml`) runs the fast

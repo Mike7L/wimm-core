@@ -28,6 +28,10 @@ final class StudioLibraryNote: Identifiable, Equatable, Sendable {
     let absoluteDate: Date
     /// `StudioNoteLabel.title`, the same label the HUD shows.
     let studioTitle: String
+    /// How much of `studioTitle` is the text's first line when that line is a
+    /// Markdown heading (`StudioNoteLabel.headingLength`); 0 otherwise. The list
+    /// shows that part bold, without its `#`.
+    let headLength: Int
     let kind: StudioTimeline.Kind
     let contentKind: NoteContent.Kind
     let minutes: Double
@@ -45,7 +49,9 @@ final class StudioLibraryNote: Identifiable, Equatable, Sendable {
             sidecar = .none
         }
         absoluteDate = note.absoluteDate
-        studioTitle = String(note.studioTitle.prefix(200))
+        let title = String(note.studioTitle.prefix(200))
+        studioTitle = title
+        headLength = StudioNoteLabel.headingLength(text: note.refinedText ?? note.text, title: title)
         let kind = StudioTimeline.Kind.classify(note)
         self.kind = kind
         contentKind = note.contentKind
@@ -53,10 +59,11 @@ final class StudioLibraryNote: Identifiable, Equatable, Sendable {
     }
 
     /// A note as `StudioLibraryCache` kept it.
-    init(id: UUID, path: String, sidecar: Sidecar, absoluteDate: Date, studioTitle: String,
+    init(id: UUID, path: String, sidecar: Sidecar, absoluteDate: Date, studioTitle: String, headLength: Int = 0,
          kind: StudioTimeline.Kind, contentKind: NoteContent.Kind, minutes: Double) {
         self.id = id; self.path = path; self.sidecar = sidecar; self.absoluteDate = absoluteDate
-        self.studioTitle = studioTitle; self.kind = kind; self.contentKind = contentKind; self.minutes = minutes
+        self.studioTitle = studioTitle; self.headLength = headLength
+        self.kind = kind; self.contentKind = contentKind; self.minutes = minutes
     }
 
     var fileURL: URL { StudioNotePath.url(path) }
@@ -76,6 +83,7 @@ final class StudioLibraryNote: Identifiable, Equatable, Sendable {
     static func == (lhs: StudioLibraryNote, rhs: StudioLibraryNote) -> Bool {
         lhs === rhs || (lhs.id == rhs.id && lhs.path == rhs.path && lhs.sidecar == rhs.sidecar
                         && lhs.absoluteDate == rhs.absoluteDate && lhs.studioTitle == rhs.studioTitle
+                        && lhs.headLength == rhs.headLength
                         && lhs.kind == rhs.kind && lhs.contentKind == rhs.contentKind && lhs.minutes == rhs.minutes)
     }
 }

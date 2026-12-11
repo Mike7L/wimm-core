@@ -61,7 +61,7 @@ final class StudioLibraryCacheTests: XCTestCase {
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000.25)
         let notes = [
             StudioLibraryNote(id: UUID(), path: "/tmp/lib/Wimm_a.m4a", sidecar: .primary, absoluteDate: date,
-                              studioTitle: "Придуманный текст", kind: .voice, contentKind: .audio, minutes: 2.5),
+                              studioTitle: "# Заголовок Придуманный текст", headLength: 11, kind: .voice, contentKind: .audio, minutes: 2.5),
             StudioLibraryNote(id: UUID(), path: "/tmp/lib/b.txt", sidecar: .legacy, absoluteDate: date,
                               studioTitle: "", kind: .text, contentKind: .text, minutes: 0.1),
             StudioLibraryNote(id: UUID(), path: "/tmp/other/c.pdf", sidecar: .other("/tmp/x/c.meta.json"),

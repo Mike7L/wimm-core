@@ -1,4 +1,4 @@
-#if os(iOS)
+#if canImport(AVFoundation) && canImport(PDFKit)
 import AVFoundation
 import Foundation
 import ImageIO
@@ -9,17 +9,25 @@ import PDFKit
 /// and, where the format records it, which app or camera made it. iOS tells a
 /// share extension nothing about the app that shared an item, so this is the
 /// only honest source of "which app" there is — Voice Memos stamps its
-/// encoder, a camera writes EXIF, a PDF names its creator.
-enum ShareSourceInspector {
-    struct Findings {
-        var date: Date?
-        var app: String?
+/// encoder, a camera writes EXIF, a PDF names its creator. Shared by the
+/// app's inbox drain and the share extension (`ShareInboxImport`).
+public enum ShareSourceInspector {
+    public struct Findings: Sendable {
+        public var date: Date?
+        public var app: String?
+
+        public init(date: Date? = nil, app: String? = nil) {
+            self.date = date
+            self.app = app
+        }
     }
 
-    static func inspect(_ url: URL) async -> Findings {
+    /// `voiceMemosName`: how Voice Memos is named in the user's language
+    /// (each process has its own strings).
+    public static func inspect(_ url: URL, voiceMemosName: String = "Voice Memos") async -> Findings {
         let ext = url.pathExtension.lowercased()
         if FileStore.supportedAudioExtensions.contains(ext) {
-            return await audio(url)
+            return await audio(url, voiceMemosName: voiceMemosName)
         }
         if ext == "pdf" {
             return pdf(url)
@@ -32,7 +40,7 @@ enum ShareSourceInspector {
 
     // MARK: - Audio
 
-    private static func audio(_ url: URL) async -> Findings {
+    private static func audio(_ url: URL, voiceMemosName: String) async -> Findings {
         let asset = AVURLAsset(url: url)
         var findings = Findings()
         if let item = try? await asset.load(.creationDate) {
@@ -50,7 +58,7 @@ enum ShareSourceInspector {
                     || key == .quickTimeMetadataSoftware
                 else { continue }
                 if let value = try? await item.load(.stringValue) {
-                    findings.app = appName(fromSoftware: value)
+                    findings.app = appName(fromSoftware: value, voiceMemosName: voiceMemosName)
                 }
             }
         }
@@ -78,7 +86,7 @@ enum ShareSourceInspector {
            !model.isEmpty {
             findings.app = model
         } else if let software = tiff[kCGImagePropertyTIFFSoftware] as? String {
-            findings.app = appName(fromSoftware: software)
+            findings.app = appName(fromSoftware: software, voiceMemosName: "Voice Memos")
         }
         return findings
     }
@@ -91,7 +99,7 @@ enum ShareSourceInspector {
         findings.date = attributes[PDFDocumentAttribute.creationDateAttribute] as? Date
         let creator = attributes[PDFDocumentAttribute.creatorAttribute] as? String
         let producer = attributes[PDFDocumentAttribute.producerAttribute] as? String
-        findings.app = (creator ?? producer).flatMap(appName(fromSoftware:))
+        findings.app = (creator ?? producer).flatMap { appName(fromSoftware: $0, voiceMemosName: "Voice Memos") }
         return findings
     }
 
@@ -99,11 +107,11 @@ enum ShareSourceInspector {
 
     /// "com.apple.VoiceMemos (iPhone Version 18.1 (Build 22B83))" → "Voice Memos".
     /// Anything else is kept as written, without trailing version noise.
-    static func appName(fromSoftware raw: String) -> String? {
+    static func appName(fromSoftware raw: String, voiceMemosName: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let known: [(prefix: String, name: String)] = [
-            ("com.apple.VoiceMemos", L10n.iOS.Recording.sourceVoiceMemos),
+            ("com.apple.VoiceMemos", voiceMemosName),
             ("com.apple.mobilenotes", "Notes"),
         ]
         if let match = known.first(where: { trimmed.hasPrefix($0.prefix) }) {

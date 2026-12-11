@@ -185,6 +185,57 @@ final class CloudSyncTests: XCTestCase {
         ))
     }
 
+    func testLegacyPhoneBundleDoesNotRestoreOldNameOrDuplicateMigratedRecording() async throws {
+        let base = try makeEnvIsolatedBase()
+        defer { tearDownBase(base) }
+
+        let oldBase = "recording_2026-07-23T08:47:17Z"
+        let newBase = "recording_2026-07-23T08-47-17Z"
+        let ledger = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
+        let remoteTime = Date()
+        let remote = makeRemoteBundle(name: oldBase, updatedAt: remoteTime, content: "updated audio")
+        let transport = FakeCloudTransport(remote: [remote])
+        let old = FileStore.recordingsDirectory().appendingPathComponent(oldBase + ".m4a")
+        let migrated = FileStore.recordingsDirectory().appendingPathComponent(newBase + ".m4a")
+        try Data("old audio".utf8).write(to: migrated)
+        try RecordingSyncMetadata.setSyncID(remote.manifest.syncId, for: migrated, now: remoteTime)
+        // Even a ledger left pointing at the old name must land on the already
+        // migrated file. A newer upload can still carry the old phone name.
+        try await ledger.markDownloaded(remote.manifest.syncId, localURL: old,
+                                        updatedAt: remoteTime.addingTimeInterval(-120))
+        let service = CloudRecordingSyncService(stateStore: ledger, transport: transport)
+        XCTAssertEqual(old.stableUUID, migrated.stableUUID)
+        XCTAssertEqual(FileStore.resolveRelativePath(FileStore.relativePath(for: old)).path, migrated.path)
+        let changed = try await service.downloadRemoteChanges(fullScan: true)
+        XCTAssertTrue(changed)
+        let repeated = try await service.downloadRemoteChanges(fullScan: true)
+        XCTAssertFalse(repeated)
+        XCTAssertEqual(try String(contentsOf: migrated, encoding: .utf8), "updated audio")
+        XCTAssertEqual(RecordingSyncMetadata.readSyncID(for: migrated), remote.manifest.syncId)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: FileStore.recordingsDirectory().path).sorted(),
+            [newBase + ".m4a", newBase + ".meta.json"].sorted()
+        )
+    }
+
+    func testLegacyPhoneBundleOnEmptyLibraryUsesPortableName() async throws {
+        let base = try makeEnvIsolatedBase()
+        defer { tearDownBase(base) }
+
+        let remote = makeRemoteBundle(name: "recording_2026-07-23T08:47:17Z_remote_DFC047E9", updatedAt: Date())
+        let service = CloudRecordingSyncService(
+            stateStore: SyncStateStore(stateURL: base.appendingPathComponent("state.json")),
+            transport: FakeCloudTransport(remote: [remote])
+        )
+        let changed = try await service.downloadRemoteChanges(fullScan: true)
+        XCTAssertTrue(changed)
+        let expected = "recording_2026-07-23T08-47-17Z_remote_DFC047E9"
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: FileStore.recordingsDirectory().path).sorted(),
+            [expected + ".m4a", expected + ".meta.json"].sorted()
+        )
+    }
+
     func testFullScanAdoptsNoteAlreadyOnDiskInsteadOfReinstallingIt() async throws {
         let base = try makeEnvIsolatedBase()
         defer { tearDownBase(base) }

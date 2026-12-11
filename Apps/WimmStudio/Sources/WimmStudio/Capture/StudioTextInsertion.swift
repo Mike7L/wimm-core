@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import os
 import WimmDomain
 import WimmInfrastructure
 
@@ -9,16 +10,19 @@ import WimmInfrastructure
 /// the same `Note.insertableText` rule Wimm's HUD and ⌥V use.
 @MainActor
 final class StudioTextInsertion {
-    private var lastExternalApp: NSRunningApplication?
+    /// The pid of the last app activated outside Studio. Written by the activation
+    /// observer without any actor check: `MainActor.assumeIsolated` in that observer
+    /// crashed Studio twice inside the Swift runtime (2026-12-07, 2026-12-08).
+    private let lastExternalPID = OSAllocatedUnfairLock<pid_t?>(initialState: nil)
     private var observer: NSObjectProtocol?
 
     init() {
-        remember(NSWorkspace.shared.frontmostApplication)
+        let store = lastExternalPID
+        Self.remember(NSWorkspace.shared.frontmostApplication, in: store)
         observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            MainActor.assumeIsolated { self?.remember(app) }
+        ) { note in
+            Self.remember(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, in: store)
         }
     }
 
@@ -26,9 +30,14 @@ final class StudioTextInsertion {
         if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 
-    private func remember(_ app: NSRunningApplication?) {
+    private nonisolated static func remember(_ app: NSRunningApplication?, in store: OSAllocatedUnfairLock<pid_t?>) {
         guard let app, app.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
-        lastExternalApp = app
+        let pid = app.processIdentifier
+        store.withLock { $0 = pid }
+    }
+
+    private var lastExternalApp: NSRunningApplication? {
+        lastExternalPID.withLock { $0 }.flatMap { NSRunningApplication(processIdentifier: $0) }
     }
 
     /// Which text ⌥V inserts. While capturing it is the live text. After a stop the
@@ -43,6 +52,31 @@ final class StudioTextInsertion {
         let isPlaceholder = lowered.hasPrefix("transcription failed") || lowered == "no text recognized"
             || lowered == "no speech detected" || lowered == "[[no_speech]]"
         return isPlaceholder ? live : stored
+    }
+
+    /// After a stop the stopped recording's text stays on screen until the next one starts.
+    /// It is what ⌥V means only while that recording is still the newest note: a note made
+    /// later (one synced in from the iPhone) wins over it. Dates come from the file names.
+    nonisolated static func stoppedRecordingIsNewest(stoppedAt: Date?, newestNoteAt: Date?) -> Bool {
+        guard let stoppedAt, let newestNoteAt else { return true }
+        return stoppedAt >= newestNoteAt
+    }
+
+    /// Chromium and Electron apps (Claude, Cursor, Chrome) answer `.success` to an
+    /// `AXSelectedText` write into a web text field and insert nothing (2026-12-10, Claude):
+    /// they get ⌘V. Recognized by the engine framework inside the app bundle.
+    nonisolated static func pastesOnly(frameworkNames: [String]) -> Bool {
+        frameworkNames.contains { name in
+            name == "Electron Framework.framework" || name == "Chromium Embedded Framework.framework"
+                || (name.hasSuffix(" Framework.framework")
+                    && ["Chrome", "Chromium", "Edge", "Brave", "Vivaldi", "Opera"].contains { name.contains($0) })
+        }
+    }
+
+    private nonisolated static func pastesOnly(_ app: NSRunningApplication) -> Bool {
+        guard let bundle = app.bundleURL else { return false }
+        let frameworks = bundle.appendingPathComponent("Contents/Frameworks")
+        return pastesOnly(frameworkNames: (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? [])
     }
 
     /// True once a file run (or its no-speech verdict) is in the sidecar, i.e. the
@@ -92,6 +126,7 @@ final class StudioTextInsertion {
         try? await Task.sleep(nanoseconds: 180_000_000)
         guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary),
               let app = lastExternalApp, !app.isTerminated else { return false }
+        if Self.pastesOnly(app) { return postPaste(to: app) }
 
         let element = AXUIElementCreateApplication(app.processIdentifier)
         var focused: CFTypeRef?

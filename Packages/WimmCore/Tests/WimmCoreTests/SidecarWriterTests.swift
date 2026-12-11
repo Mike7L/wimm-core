@@ -226,4 +226,28 @@ final class SidecarWriterTests: XCTestCase {
         XCTAssertTrue((event["message"] as? String)?.hasSuffix("corrupt.meta.json") == true)
         XCTAssertNotNil(event["error"] as? String)
     }
+
+    func testUpsertMetadataStampsFileExtensionWithoutOverwriting() throws {
+        let recording = tempDir.appendingPathComponent("stamped.m4a")
+        try Data().write(to: recording)
+
+        // No-op live text (empty) does not create or stamp a sidecar.
+        FileStore.storeLiveText("   ", for: recording)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: FileStore.metadataURL(forRecordingURL: recording).path))
+
+        // Real metadata write stamps fileExtension from the recording URL.
+        FileStore.upsertMetadata(for: recording, updates: ["title": "Note"])
+        var stored = try sidecar(for: recording)
+        XCTAssertEqual(stored[RecordingIdentity.fileExtensionMetadataKey] as? String, "m4a")
+
+        // Pre-existing fileExtension is never overwritten by subsequent writes.
+        let sidecarURL = FileStore.metadataURL(forRecordingURL: recording)
+        try FileStore.mutateSidecar(at: sidecarURL) {
+            $0[RecordingIdentity.fileExtensionMetadataKey] = "aac"
+            return true
+        }
+        FileStore.upsertMetadata(for: recording, updates: ["title": "Note 2"])
+        stored = try sidecar(for: recording)
+        XCTAssertEqual(stored[RecordingIdentity.fileExtensionMetadataKey] as? String, "aac")
+    }
 }

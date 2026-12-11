@@ -3,6 +3,7 @@ import SwiftUI
 import WimmDocumentUI
 import WimmDomain
 import WimmInfrastructure
+import WimmSecretary
 
 /// The «Алёна» panel: a second view of the same `VikAssistant` the HUD shows.
 /// The feed only displays today's saved exchanges (`VikReplyLog`); nothing in it

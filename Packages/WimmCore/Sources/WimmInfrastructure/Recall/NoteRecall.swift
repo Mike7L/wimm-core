@@ -219,6 +219,11 @@ public struct RecallLibrary: Sendable {
         return e.foldedID.count + e.foldedTitle.count + e.foldedSummary.count + e.foldedBody.count
     }
 
+    /// Byte order of the two ids, without building either note.
+    func idPrecedes(_ l: Entry, _ r: Entry) -> Bool {
+        raw[l.id].lexicographicallyPrecedes(raw[r.id])
+    }
+
     func string(_ range: Range<Int>) -> String {
         raw.withUnsafeBufferPointer { String(decoding: UnsafeBufferPointer(rebasing: $0[range]), as: UTF8.self) }
     }
@@ -472,10 +477,11 @@ public enum NoteRecall {
                 if matchedAll { scored.append((i, score)) }
             }
         }
+        // Ties end on the id: the library's load order varies, and pages must not overlap.
         scored.sort {
-            $0.score != $1.score
-                ? $0.score > $1.score
-                : library.entries[$0.index].date > library.entries[$1.index].date
+            let (l, r) = (library.entries[$0.index], library.entries[$1.index])
+            if $0.score != $1.score { return $0.score > $1.score }
+            return l.date != r.date ? l.date > r.date : library.idPrecedes(l, r)
         }
         // A common word matches thousands of notes; text only for the ones returned.
         let hits = scored.dropFirst(max(0, offset)).prefix(max(0, limit)).map {
@@ -515,7 +521,10 @@ public enum NoteRecall {
                 return inRange(e.date, since: since, until: until) && updated(e, since: updatedSince)
                     && (includeEmpty || !RecallNote.isEmpty(kind: e.kind, speech: e.speech, chars: e.chars))
             }
-            .sorted { library.entries[$0].date > library.entries[$1].date }
+            .sorted {
+                let (l, r) = (library.entries[$0], library.entries[$1])
+                return l.date != r.date ? l.date > r.date : library.idPrecedes(l, r)  // same-second notes: stable pages
+            }
         return (matching.dropFirst(max(0, offset)).prefix(max(0, limit)).map { library[$0] }, matching.count)
     }
 
@@ -1061,7 +1070,7 @@ public actor LibraryRecallSource {
 
     /// JSON identity line; the known files and the notes follow as
     /// `RecallCacheWriter` fields, then each note's payload bytes.
-    private struct CacheHeader: Codable {
+    struct CacheHeader: Codable {
         let version: Int
         let base: String
         let fingerprints: Bool
@@ -1138,12 +1147,22 @@ public actor LibraryRecallSource {
         return complete ? bytes : nil
     }
 
+    private var publishEveryChange = false
+
+    /// A separate reader cannot rebuild the changed tail itself.
+    public func publishForVoiceSearch() async throws {
+        try PrivateMode.checkCloudEgress(provider: "voice search")
+        publishEveryChange = true
+        lastLoadAt = nil
+        _ = await load()
+    }
+
     private func saveCache() {
         guard let cacheDirectory else { return }
         // Avoid rewriting a large base snapshot on every dictation. A small
         // changed tail is rebuilt canonically until periodic/large compaction.
         let target = cacheDirectory.appendingPathComponent(Self.cacheFileName)
-        if restoredFromDisk, rebuiltNoteCount < max(64, library.count / 20),
+        if !publishEveryChange, restoredFromDisk, rebuiltNoteCount < max(64, library.count / 20),
            let modified = try? target.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
            Date().timeIntervalSince(modified) < 180 { return }
         guard let snapshot else { return }
@@ -1170,7 +1189,11 @@ public actor LibraryRecallSource {
             try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cacheDirectory.path)
-            try data.write(to: target, options: .atomic)
+            var options: Data.WritingOptions = .atomic
+            #if os(iOS)
+            if publishEveryChange { options.insert(.completeFileProtectionUntilFirstUserAuthentication) }
+            #endif
+            try data.write(to: target, options: options)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
             // Superseded layouts; each is a derived copy, never evidence.
             for old in ["recall-v1.stream", "recall-v2.stream"] {

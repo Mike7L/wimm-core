@@ -94,6 +94,40 @@ final class RecordingListLoadingTests: XCTestCase {
         XCTAssertEqual(state.recordings.count, total)
     }
 
+    func testFilterPagesOlderMatchesWithoutBuildingUnrelatedRows() async throws {
+        let folder = FileStore.recordingsDirectory()
+        for index in 0..<70 {
+            try Data().write(to: folder.appendingPathComponent(String(format: "a-%04d.jpg", index)))
+        }
+        for index in 0..<900 { _ = try writeNote(String(format: "z-%04d", index)) }
+        let state = AppState(startServices: false)
+        await state.loadRecordings()
+        XCTAssertEqual(state.recordings.filter { $0.facets?.kind == .photo }.count, 0)
+        let start = ContinuousClock.now
+        await state.setListScope(.browse(.photo))
+        print("First photo page (970 notes): \(start.duration(to: .now))")
+        XCTAssertEqual(state.listItemBuilds, AppState.listPageSize + 50)
+        XCTAssertEqual(state.recordings.filter { $0.facets?.kind == .photo }.count, 50)
+        XCTAssertTrue(state.hasMoreRecordings)
+        await state.showMoreRecordings()
+        XCTAssertEqual(state.recordings.filter { $0.facets?.kind == .photo }.count, 70)
+        XCTAssertFalse(state.hasMoreRecordings)
+        await state.setListScope(.browse(.voice))
+        XCTAssertEqual(state.recordings.count, AppState.listPageSize)
+        XCTAssertFalse(state.hasMoreRecordings)
+        await state.setListScope(.browse(.all))
+        XCTAssertTrue(state.hasMoreRecordings)
+        XCTAssertEqual(state.listItemBuilds, AppState.listPageSize + 70)
+        let baseline = AppState(startServices: false)
+        await baseline.loadRecordings()
+        let searchStart = ContinuousClock.now
+        await baseline.showAllRecordings()
+        print("Full load (970 notes): \(searchStart.duration(to: .now))")
+        XCTAssertEqual(baseline.listItemBuilds, 970)
+        await state.showAllRecordings()
+        XCTAssertEqual(state.recordings.count, 970)
+    }
+
     /// Battery drain 2026-11-12: every note listed the whole folder again, O(N²)
     /// over the library on each launch and return to the foreground.
     func testListLoadListsTheFolderOncePerLoadNotPerNote() async throws {

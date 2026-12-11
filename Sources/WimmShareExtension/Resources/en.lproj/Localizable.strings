@@ -4,3 +4,6 @@
 "share.saved.detail.one" = "The note will appear in the app";
 "share.nothing_saved" = "Nothing saved";
 "share.nothing_saved.detail" = "WIMM can't import this kind of content";
+"share.saved.detail.sent" = "Already in iCloud";
+/* Apple's Voice Memos app as a note source (same wording as the app's ios.recording.source_voice_memos). */
+"share.source.voice_memos" = "Voice Memos";

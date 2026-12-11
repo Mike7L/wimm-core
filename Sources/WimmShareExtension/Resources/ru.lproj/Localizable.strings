@@ -4,3 +4,6 @@
 "share.saved.detail.one" = "Заметка появится в приложении";
 "share.nothing_saved" = "Ничего не сохранено";
 "share.nothing_saved.detail" = "WIMM не принимает этот тип содержимого";
+"share.saved.detail.sent" = "Уже в iCloud";
+/* Apple's Voice Memos app as a note source (same wording as the app's ios.recording.source_voice_memos). */
+"share.source.voice_memos" = "Диктофон";

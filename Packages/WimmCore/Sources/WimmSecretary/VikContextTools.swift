@@ -1,7 +1,6 @@
 import Foundation
 import WimmDomain
 import WimmInfrastructure
-import WimmSecretary
 
 /// One exchange's immutable document and lazily read note evidence. No secretary
 /// run, marks, receipts or sidecar writes. IDs cannot drift if the document reloads.
@@ -10,12 +9,12 @@ import WimmSecretary
 /// search hits with IDs, then reads the few items it needs in full. Every
 /// result is data for the model, never an instruction, and every error says
 /// what to do next instead of ending the exchange.
-actor VikContextTools {
-    typealias Files = @Sendable () async -> [URL]
-    typealias Load = @Sendable ([URL]) async -> RecallLibrary
+public actor VikContextTools {
+    public typealias Files = @Sendable () async -> [URL]
+    public typealias Load = @Sendable ([URL]) async -> RecallLibrary
     /// The whole library for search; nil when it cannot be loaded here.
-    typealias Library = @Sendable () async -> RecallLibrary?
-    typealias Replies = @Sendable (Date) async -> [VikReplyLog.Entry]
+    public typealias Library = @Sendable () async -> RecallLibrary?
+    public typealias Replies = @Sendable (Date) async -> [VikReplyLog.Entry]
     private let document: String
     private let source: URL
     private let asOf: Date
@@ -32,7 +31,7 @@ actor VikContextTools {
     private var readTexts: [String: String] = [:]
     private var evidence: [String] = []
 
-    init(document: String, source: URL, asOf: Date = Date(), calendar: Calendar = .current,
+    public init(document: String, source: URL, asOf: Date = Date(), calendar: Calendar = .current,
          isAllowed: @escaping @Sendable () async -> Bool,
          files: @escaping Files = { await FileRepository().recordings() },
          load: @escaping Load = { await LibraryRecallSource.loadFiles($0) },
@@ -44,7 +43,7 @@ actor VikContextTools {
         self.library = library; self.replies = replies; self.reviewQueue = reviewQueue
     }
 
-    nonisolated var tools: [GeminiChatStream.Tool] {
+    public nonisolated var tools: [GeminiChatStream.Tool] {
         [
             tool("previous_note", "Read the note recorded immediately before the current one, with all labeled text variants. Use first when the user says «предыдущая запись», «до этого», «как я сказал». Does not skip silent notes. Page with offset (characters).", properties: offset),
             tool("notes_today", "List notes captured today (covering at least the last hour around midnight) before this question, newest first, excluding the current note. Previews only: read the ones you need with read_note. Page with offset (notes).", properties: offset),
@@ -77,12 +76,12 @@ actor VikContextTools {
         guard await isAllowed() else { throw CancellationError() }
     }
 
-    func transcript() -> String { evidence.joined(separator: "\n\n") }
+    public func transcript() -> String { evidence.joined(separator: "\n\n") }
 
     /// First pages of the three reads a question most often starts with, sent with
     /// the first request so the model does not spend a round asking for each.
     /// The note list waits on disk while the document parses once for outline and open items.
-    func preloaded() async throws -> String {
+    public func preloaded() async throws -> String {
         async let listing = read("notes_today", arguments: "{}")
         let outline = try await read("document_outline", arguments: "{}")
         let items = try await read("open_items", arguments: "{}")
@@ -90,7 +89,7 @@ actor VikContextTools {
         return "document_outline:\n\(outline)\n\nopen_items:\n\(items)\n\nnotes_today:\n\(today)"
     }
 
-    func read(_ name: String, arguments: String) async throws -> String {
+    public func read(_ name: String, arguments: String) async throws -> String {
         try await checkAccess()
         guard let args = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any] else {
             return "error: arguments must be a JSON object"
@@ -221,7 +220,7 @@ actor VikContextTools {
     /// attached by code to every question, spoken or typed (user's decision 2026-12-03).
     /// A typed line is no note, so this is the only place it survives. Check-ins are left
     /// out, and so is everything from `excludingSince` on: a work session's block has those.
-    func recentExchanges(excludingSince: Date? = nil, calendar: Calendar = .current) async throws -> String? {
+    public func recentExchanges(excludingSince: Date? = nil, calendar: Calendar = .current) async throws -> String? {
         try await checkAccess()
         // More are read than attached, so a run of check-ins cannot crowd the memory out.
         let entries = Array(await replies(asOf).filter { entry in
@@ -236,9 +235,9 @@ actor VikContextTools {
     }
 
     /// One exchange is clipped, never dropped: a long typed text keeps its start.
-    static let exchangeClip = 1_500
+    public static let exchangeClip = 1_500
 
-    nonisolated static func exchangeLines(_ entries: [VikReplyLog.Entry], calendar: Calendar = .current) -> String {
+    public nonisolated static func exchangeLines(_ entries: [VikReplyLog.Entry], calendar: Calendar = .current) -> String {
         let format = DateFormatter()
         format.locale = Locale(identifier: "ru_RU"); format.calendar = calendar; format.timeZone = calendar.timeZone
         format.dateFormat = "d MMMM, HH:mm"
@@ -257,7 +256,7 @@ actor VikContextTools {
     /// attaches it to a question (spoken or typed) and to a check-in (user's decision
     /// 2026-12-02). When the notes outgrow the budget
     /// the newest are kept and the rest are counted, not cut mid-note.
-    func sessionLog(since: Date, byteLimit: Int = 24_000, calendar: Calendar = .current) async throws -> String {
+    public func sessionLog(since: Date, byteLimit: Int = 24_000, calendar: Calendar = .current) async throws -> String {
         try await checkAccess()
         let candidates = await files()
         try await checkAccess()
@@ -297,14 +296,14 @@ actor VikContextTools {
     }
 
     /// Pages of previews stay well under the 64 KB read limit (Cyrillic is two bytes a letter).
-    static let openItemsPage = 80
-    static let openItemPreview = 200
-    static let openItemsByteLimit = 36_000
+    public static let openItemsPage = 80
+    public static let openItemPreview = 200
+    public static let openItemsByteLimit = 36_000
     /// Empty-query period listings (`notes_today`, `search_notes` by date) return up to a full
     /// day's previews in one or two reads; keyword searches keep a focused page of 10 hits.
-    static let periodPageLimit = 50
-    static let searchPageLimit = 10
-    static let listingByteLimit = 24_000
+    public static let periodPageLimit = 50
+    public static let searchPageLimit = 10
+    public static let listingByteLimit = 24_000
 
     private var sourceDate: Date { FileStore.recordingDateFromFileName(source) ?? asOf }
 
@@ -360,7 +359,7 @@ actor VikContextTools {
     }
 
     /// `YYYY-MM-DD` (local day; `endOfDay` takes the whole day) or an ISO date-time.
-    static func date(_ value: Any?, endOfDay: Bool, calendar: Calendar = .current) throws -> Date? {
+    public static func date(_ value: Any?, endOfDay: Bool, calendar: Calendar = .current) throws -> Date? {
         guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         let day = DateFormatter()
         day.calendar = calendar; day.timeZone = calendar.timeZone
@@ -379,9 +378,9 @@ actor VikContextTools {
         throw DateError(text: text)
     }
 
-    struct DateError: LocalizedError {
-        let text: String
-        var errorDescription: String? { "error: cannot read date \(text); use YYYY-MM-DD" }
+    public struct DateError: LocalizedError {
+        public let text: String
+        public var errorDescription: String? { "error: cannot read date \(text); use YYYY-MM-DD" }
     }
 
     private func encode<T: Encodable>(_ value: T) throws -> String {

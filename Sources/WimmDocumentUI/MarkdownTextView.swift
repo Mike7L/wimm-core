@@ -12,14 +12,19 @@ private struct MarkdownTextSelection: ViewModifier {
 /// A view that renders Markdown content with proper styling.
 /// Supports headers, bold, italic, code blocks, links, lists, etc.
 public struct MarkdownTextView: View {
-    public init(content: String, baseURL: URL? = nil, allowsTextSelection: Bool = true, scale: CGFloat = 1) {
+    public init(content: String, baseURL: URL? = nil, allowsTextSelection: Bool = true, scale: CGFloat = 1,
+                headingsAtBodySize: Bool = false) {
         self.content = content; self.baseURL = baseURL; self.allowsTextSelection = allowsTextSelection; self.scale = scale
+        self.headingsAtBodySize = headingsAtBodySize
     }
     let content: String
     var baseURL: URL? = nil
     var allowsTextSelection = true
     /// Text zoom; every size below is multiplied by it.
     var scale: CGFloat = 1
+    /// Headings in the running text's size and line spacing, bold, with no
+    /// space above: a text that continues a one-line preview of itself.
+    var headingsAtBodySize = false
 
     /// Reading size for running text; the system body (13 pt) is a UI size.
     public static let bodyFontSize = DocumentReadingLayout.bodyFontSize
@@ -37,11 +42,19 @@ public struct MarkdownTextView: View {
     private func renderBlock(_ block: MarkdownRenderBlock) -> some View {
         switch block {
         case .heading(let level, let text):
-            Text(attributedString(from: text))
-                .font(headingFont(level))
-                .padding(.top, (level <= 2 ? 8 : 3) * scale)
-                .modifier(MarkdownTextSelection(enabled: allowsTextSelection))
-                .fixedSize(horizontal: false, vertical: true)
+            if headingsAtBodySize {
+                Text(attributedString(from: text))
+                    .font(.system(size: Self.bodyFontSize * scale, weight: .bold))
+                    .lineSpacing(6 * scale)
+                    .modifier(MarkdownTextSelection(enabled: allowsTextSelection))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(attributedString(from: text))
+                    .font(headingFont(level))
+                    .padding(.top, (level <= 2 ? 8 : 3) * scale)
+                    .modifier(MarkdownTextSelection(enabled: allowsTextSelection))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         case .paragraph(let text):
             markdownText(text)
         case .list(let items):

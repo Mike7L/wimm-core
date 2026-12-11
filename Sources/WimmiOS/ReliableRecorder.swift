@@ -204,32 +204,29 @@ class ReliableRecorder: ObservableObject {
         lastResumeTime = Date()
     }
     
-    /// Finalizes the current recording segment and immediately starts a new one
+    /// Finalizes the current recording segment; the next one already records.
+    /// The base recorder starts the next file before it stops this one
+    /// (`splitToNextFile`), so a send in the background never ends the
+    /// recording. When the next file cannot start, nothing changes: the
+    /// running note goes on and nil is returned.
     /// - Returns: The URL of the finalized segment
     func splitRecording() async -> URL? {
-        guard isRecording else { return nil }
-        
-        let finalizedURL = currentRecordingURL
-        
-        // 1. Stop auto-save timer
+        guard isRecording, !isPaused else { return nil }
+
+        isTransitioning = true
+        defer { isTransitioning = false }
+        guard let sent = await baseRecorder.splitToNextFile() else { return nil }
+        let finalizedURL: URL? = sent.url
+        let finalTranscription = sent.liveText
+
+        // The sent segment's duration, up to the moment the next file took over.
         stopAutoSave()
-        
-        // 2. Add final active segment duration before stopping
-        if !isPaused, let lastResume = lastResumeTime {
+        if let lastResume = lastResumeTime {
             accumulatedDuration += Date().timeIntervalSince(lastResume)
         }
         lastResumeTime = nil
-        
-        // 3. Stop the underlying baseRecorder (saves file and finishes transcriber).
-        // Capture the transcription only after the stop: stopping flushes the
-        // transcriber's final utterance into transcribedText. The session
-        // stays on: the next note starts right away.
-        isTransitioning = true
-        defer { isTransitioning = false }
-        await baseRecorder.stopRecording(keepingSessionActive: true)
-        let finalTranscription = baseRecorder.transcribedText
-        
-        // 4. Save final metadata for this segment with isComplete=true
+
+        // Save final metadata for this segment with isComplete=true
         if let url = finalizedURL {
             let duration = await Self.savedDuration(clock: accumulatedDuration, url: url)
             let metadata = RecordingMetadata(
@@ -249,23 +246,11 @@ class ReliableRecorder: ObservableObject {
             }
         }
         
-        // 5. Start new recording segment; if it cannot start, the session
-        // ends here (the finished note above is kept) and the user is told.
-        guard await baseRecorder.startRecording() else {
-            baseRecorder.releaseSession()
-            BatteryProbe.shared.recordingStopped()
-            endSession()
-            failureCount += 1
-            return finalizedURL
-        }
-        
-        // 6. Update local state
+        // The next segment records already: its own clock and autosave.
         accumulatedDuration = 0
         lastResumeTime = Date()
         recordingStartTime = Date()
         currentRecordingURL = baseRecorder.recordingURL
-        
-        // 7. Restart auto-save
         startAutoSave()
         await saveMetadataSnapshot()
         

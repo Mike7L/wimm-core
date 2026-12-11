@@ -74,6 +74,9 @@ final class StudioWindowModel {
     @ObservationIgnored private(set) var isEditingNote = false
     /// The note the timeline and the note list scroll to; set after a yield so the same id twice still scrolls.
     private(set) var revealNoteID: UUID?
+    /// False when the reveal came from a row clicked in the note list: the
+    /// timeline still scrolls to it, the list leaves the row where it is.
+    @ObservationIgnored private(set) var revealMovesList = true
     /// The day the note list scrolls to (`showDay`); a new request each time,
     /// so the same day twice still scrolls.
     private(set) var revealDay: DayRequest?
@@ -167,10 +170,13 @@ final class StudioWindowModel {
     /// Every way of opening a note ends here: it becomes the selected note and
     /// the note list is shown, with the note open in its place. With the editor
     /// open, the switch waits for the note to save the draft (`noteRequest`).
-    func open(_ note: StudioLibraryNote) {
+    /// `revealInList`: the list scrolls the note to its top; a row clicked in the
+    /// list opens where it is and passes false (the timeline still follows).
+    func open(_ note: StudioLibraryNote, revealInList: Bool = true) {
         revealNoteID = nil
         Task { @MainActor in
             await Task.yield()
+            revealMovesList = revealInList
             revealNoteID = note.id
         }
         setVisible(.notes, true)

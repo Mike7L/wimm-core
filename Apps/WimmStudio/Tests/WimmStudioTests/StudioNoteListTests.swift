@@ -238,4 +238,57 @@ final class StudioNoteListTests: XCTestCase {
         XCTAssertEqual(spoken.studioKindIcon, StudioNoteLabel.icon(.audio))
         XCTAssertEqual(StudioLibraryNote(spoken).contentKind, .audio)
     }
+
+    // MARK: Preview look
+
+    func testAHeadingLineIsTheBoldHeadOfThePreview() {
+        let text = "# Придуманный заголовок\n\nСессия номер один"
+        let title = "# Придуманный заголовок Сессия номер один"
+        let length = StudioNoteLabel.headingLength(text: text, title: title)
+        XCTAssertEqual(length, "# Придуманный заголовок".count)
+
+        let preview = StudioNoteLabel.listPreview(title, headLength: length)
+        XCTAssertEqual(String(preview.characters), "Придуманный заголовок Сессия номер один")
+        let bold = preview.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
+            .map { String(preview[$0.range].characters) }.joined()
+        XCTAssertEqual(bold, "Придуманный заголовок")
+    }
+
+    func testNoHeadingOrAFallbackLabelHasNoHead() {
+        XCTAssertEqual(StudioNoteLabel.headingLength(text: "Просто текст", title: "Просто текст"), 0)
+        // An empty heading's note shows the fallback label, which is not its preview.
+        XCTAssertEqual(StudioNoteLabel.headingLength(text: "#", title: "Заметка · 14:05"), 0)
+        // A hashtag or a mark without a space is text, not a heading.
+        XCTAssertEqual(StudioNoteLabel.headingLength(text: "#идея купить", title: "#идея купить"), 0)
+        XCTAssertEqual(StudioNoteLabel.headingLength(text: "####### семь", title: "####### семь"), 0)
+        // A heading longer than the preview: the cut preview is all head.
+        let long = "# " + String(repeating: "слово ", count: 40)
+        let note = Note(id: UUID(), index: 0, fileURL: URL(fileURLWithPath: "/tmp/x.md"), fileCreated: Date(),
+                        start: 0, end: 0, text: long, isFailed: false, hasRaw: false)
+        let title = StudioNoteLabel.title(of: note)
+        XCTAssertEqual(StudioNoteLabel.headingLength(text: long, title: title), title.count - 1)
+        let cutPreview = StudioNoteLabel.listPreview(title, headLength: title.count - 1)
+        let shown = String(cutPreview.characters)
+        XCTAssertTrue(shown.hasSuffix("…"))
+        XCTAssertFalse(shown.hasSuffix(" …"))
+    }
+
+    func testPairedBoldMarksBoldTheirWordsAndAnUnpairedOneStays() {
+        let paired = StudioNoteLabel.listPreview("Правило: **сначала важное**, потом шаг", headLength: 0)
+        XCTAssertEqual(String(paired.characters), "Правило: сначала важное, потом шаг")
+        let bold = paired.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
+            .map { String(paired[$0.range].characters) }
+        XCTAssertEqual(bold, ["сначала важное"])
+
+        let cut = StudioNoteLabel.listPreview("Правило: **сначала важное…", headLength: 0)
+        XCTAssertEqual(String(cut.characters), "Правило: **сначала важное…")
+    }
+
+    func testOpenNoteDeviceMarkFollowsTheOrigin() {
+        XCTAssertEqual(StudioNotePanel.deviceSymbol(origin: "iPhone · iPhone17,1 · AirPods Pro"), "iphone")
+        XCTAssertEqual(StudioNotePanel.deviceSymbol(origin: "macOS · Придуманный Mac"), "laptopcomputer")
+        XCTAssertEqual(StudioNotePanel.deviceSymbol(origin: "MacBook Air Microphone"), "laptopcomputer")
+        XCTAssertEqual(StudioNotePanel.deviceSymbol(origin: "AirPods Pro"), "headphones")
+        XCTAssertEqual(StudioNotePanel.deviceSymbol(origin: "Внешний микрофон"), "info.circle")
+    }
 }

@@ -9,6 +9,7 @@ public enum MetadataKey: String {
     case importedAt = "importedAt"
     // Deprecated: no longer written to `.meta.json` (derived from file/embedded metadata).
     case createdAt = "createdAt"
+    case fileExtension = "fileExtension"
     case publishedAt = "publishedAt"        // Publication/send date (e.g., when email was sent)
     case sourcePath = "sourcePath"
     case document = "document"

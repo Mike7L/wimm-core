@@ -760,11 +760,15 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     /// else the newest note.
     private func insertIntoOtherApp() {
         guard !isInsertPending else { return }
-        let live = capture.liveText
-        let hasLive = !live.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let active = capture.phase != .idle
         let url = capture.recordingURL
-        let newest = recentNotes.notes.lazy.compactMap(\.insertableText).last
+        let newestNote = recentNotes.notes.last { $0.insertableText != nil }
+        let newest = newestNote?.insertableText
+        // A stopped recording's text still on screen is older than a note synced in since.
+        let stale = !active && !StudioTextInsertion.stoppedRecordingIsNewest(
+            stoppedAt: url.flatMap(FileStore.recordingDateFromFileName), newestNoteAt: newestNote?.absoluteDate)
+        let live = stale ? "" : capture.liveText
+        let hasLive = !live.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         isInsertPending = true
         Task { @MainActor [weak self] in
             guard let self else { return }

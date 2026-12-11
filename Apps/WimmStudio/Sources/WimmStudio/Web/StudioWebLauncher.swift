@@ -1,10 +1,13 @@
 import AppKit
 import Foundation
+import WimmDomain
 
 /// Starts the Studio web service (the built app in `Apps/WimmStudioWeb/dist`
 /// served by `server/start.ts`) on demand and opens it in the default browser.
 /// If the port already answers, the running server is reused and nothing is
 /// started. No shell is involved: `node` is found by path and run directly.
+/// A project without `dist` is built first (`npm ci` when `node_modules` is
+/// missing, then `npm run build`), with no question asked.
 @MainActor
 final class StudioWebLauncher {
     static let port = 5179
@@ -40,6 +43,10 @@ final class StudioWebLauncher {
         FileManager.default.temporaryDirectory.appendingPathComponent("wimm-studio-web.log")
     }
 
+    private var buildLogURL: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("wimm-studio-web-build.log")
+    }
+
     /// Opens the web UI, starting the service first when it is not running.
     func open() {
         guard task == nil else { return }
@@ -47,7 +54,10 @@ final class StudioWebLauncher {
             guard let self else { return }
             defer { self.task = nil }
             let running = await Self.isUp()
-            guard running || self.startService() else { return }
+            if !running {
+                guard let node = self.prepareNode(), await self.buildIfNeeded(node: node),
+                      self.startService(node: node) else { return }
+            }
             self.onPanelStarting?()
             if !running {
                 guard await self.waitUntilUp() else {
@@ -113,16 +123,34 @@ final class StudioWebLauncher {
         return 0
     }
 
-    /// Why the web project cannot be started, or nil when it can.
+    /// The npm commands that must run before the server can start: none when
+    /// `dist` is built, else install (only without `node_modules`) and build.
+    nonisolated static func buildSteps(directory: URL, fileManager: FileManager = .default) -> [[String]] {
+        guard !fileManager.fileExists(atPath: directory.appendingPathComponent("dist/index.html").path) else {
+            return []
+        }
+        var steps: [[String]] = []
+        if !fileManager.fileExists(atPath: directory.appendingPathComponent("node_modules").path) {
+            steps.append(["ci"])
+        }
+        steps.append(["run", "build"])
+        return steps
+    }
+
+    /// `npm` beside the `node` that runs it (nvm, Homebrew and the installer all put it there).
+    nonisolated static func npmScript(nodePath: String, fileManager: FileManager = .default) -> String? {
+        let npm = ((nodePath as NSString).deletingLastPathComponent as NSString).appendingPathComponent("npm")
+        return fileManager.fileExists(atPath: npm) ? npm : nil
+    }
+
+    /// Why the web project cannot be started, or nil when it can (a missing
+    /// `dist` is not a problem: it is built).
     nonisolated static func setupProblem(directory: URL, fileManager: FileManager = .default) -> String? {
         guard fileManager.fileExists(atPath: directory.appendingPathComponent("package.json").path) else {
             return "Не найден веб-проект: \(directory.path). Задайте путь: defaults write com.micha.wimm.macos \(directoryDefaultsKey) <путь>."
         }
         guard fileManager.fileExists(atPath: directory.appendingPathComponent("server/start.ts").path) else {
             return "В веб-проекте нет server/start.ts: \(directory.path). Обновите проект."
-        }
-        guard fileManager.fileExists(atPath: directory.appendingPathComponent("dist/index.html").path) else {
-            return "Веб-приложение не собрано. Выполните в Терминале:\n\ncd \(directory.path)\n\(setupCommand)"
         }
         return nil
     }
@@ -138,17 +166,75 @@ final class StudioWebLauncher {
 
     // MARK: - Process
 
-    private func startService() -> Bool {
-        let dir = directory
-        if let problem = Self.setupProblem(directory: dir) {
+    /// Checks the project and finds `node`; shows why not and returns nil when it cannot start.
+    private func prepareNode() -> String? {
+        if let problem = Self.setupProblem(directory: directory) {
             fail(problem)
-            return false
+            return nil
         }
         let override = UserDefaults.standard.string(forKey: Self.nodeDefaultsKey)
         guard let node = Self.findNode(override: override, home: FileManager.default.homeDirectoryForCurrentUser) else {
             fail("Не найден node (нужна версия 22.6 или новее). Установите Node.js или задайте путь: defaults write com.micha.wimm.macos \(Self.nodeDefaultsKey) <путь к node>.")
+            return nil
+        }
+        return node
+    }
+
+    /// Builds `dist` when it is missing; false (after showing why) when the build failed.
+    private func buildIfNeeded(node: String) async -> Bool {
+        let dir = directory
+        let steps = Self.buildSteps(directory: dir)
+        guard !steps.isEmpty else { return true }
+        guard let npm = Self.npmScript(nodePath: node) else {
+            fail("Веб-приложение не собрано, а npm рядом с \(node) не найден. Выполните в Терминале:\n\ncd \(dir.path)\n\(Self.setupCommand)")
             return false
         }
+        log("[StudioWeb] dist missing, building: \(steps.map { $0.joined(separator: " ") }.joined(separator: ", "))")
+        FileManager.default.createFile(atPath: buildLogURL.path, contents: nil)
+        for step in steps {
+            let status = await Self.run(
+                node: node, arguments: [npm] + step, directory: dir, logURL: buildLogURL
+            )
+            guard status == 0 else {
+                var message = "Не удалось собрать веб-приложение (npm \(step.joined(separator: " ")), код \(status)."
+                if let tail = Self.tail(of: buildLogURL) { message += "\n\n\(tail)" }
+                message += "\n\nЖурнал: \(buildLogURL.path)"
+                fail(message)
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Runs `node arguments…` in `directory`, appending its output to `logURL`; the exit status.
+    private nonisolated static func run(node: String, arguments: [String], directory: URL, logURL: URL) async -> Int32 {
+        await withCheckedContinuation { continuation in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: node)
+            process.arguments = arguments
+            process.currentDirectoryURL = directory
+            process.environment = serverEnvironment(nodePath: node, base: ProcessInfo.processInfo.environment)
+            let log = (try? FileHandle(forWritingTo: logURL)) ?? FileHandle.nullDevice
+            _ = try? log.seekToEnd()
+            process.standardOutput = log
+            process.standardError = log
+            process.standardInput = FileHandle.nullDevice
+            process.terminationHandler = { finished in
+                try? log.close()
+                continuation.resume(returning: finished.terminationStatus)
+            }
+            do {
+                try process.run()
+            } catch {
+                process.terminationHandler = nil
+                try? log.close()
+                continuation.resume(returning: -1)
+            }
+        }
+    }
+
+    private func startService(node: String) -> Bool {
+        let dir = directory
         let process = Process()
         process.executableURL = URL(fileURLWithPath: node)
         process.arguments = Self.serverArguments
@@ -169,7 +255,9 @@ final class StudioWebLauncher {
         return true
     }
 
-    private func logTail() -> String? {
+    private func logTail() -> String? { Self.tail(of: logURL) }
+
+    private nonisolated static func tail(of logURL: URL) -> String? {
         guard let data = try? Data(contentsOf: logURL), !data.isEmpty,
               let text = String(data: data.suffix(1500), encoding: .utf8) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

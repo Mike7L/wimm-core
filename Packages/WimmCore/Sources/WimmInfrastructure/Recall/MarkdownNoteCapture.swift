@@ -24,6 +24,7 @@ enum MarkdownNoteCapture {
             try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
                 metadata[RecordingIdentity.metadataKey] = identity.id.uuidString
                 metadata[RecordingIdentity.createdAtMetadataKey] = ISO8601.string(from: date)
+                metadata[RecordingIdentity.fileExtensionMetadataKey] = "md"
                 metadata["title"] = title
                 metadata["origin"] = ["source": "agent-discussion"]
                 // The file is the body (NoteContent); a second copy here would go stale.

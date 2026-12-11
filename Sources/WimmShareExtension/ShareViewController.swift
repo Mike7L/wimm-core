@@ -1,15 +1,23 @@
 import UIKit
 import UniformTypeIdentifiers
+import WimmDomain
+import WimmInfrastructure
 
 /// Receives content shared from other apps (Voice Memos, Photos, Files,
-/// Safari, notes apps …) and drops it into the App Group inbox. The main app
-/// drains the inbox on next activation (AppState.drainShareInbox) and runs
-/// the regular import pipeline there — the extension itself stays free of
-/// domain dependencies.
+/// Safari, notes apps …), drops it into the App Group inbox, turns it into a
+/// note there (`ShareInboxImport`) and sends that note to iCloud at once
+/// (`ShareUploadHandoff`), so the Mac has it within seconds — the app may not
+/// be opened for hours. Whatever does not get that far stays in the inbox or
+/// the handoff, and the app finishes it (`AppState.drainShareInbox`,
+/// `CloudRecordingSyncService.adoptShareHandoffs`).
 final class ShareViewController: UIViewController {
-    /// Keep in sync with StoragePaths.baseDirectory() + AppState.shareInboxDirectory():
-    /// the extension duplicates the two path constants instead of linking WimmDomain.
+    /// The inbox path is `ShareInboxImport.inboxDirectory()`; spelled out here
+    /// too because the files are staged beside it.
     private static let appGroupID = "group.com.wimm.app"
+
+    /// How long the sheet waits for iCloud before it closes; the upload goes
+    /// on in the background (`performExpiringActivity`) after that.
+    private static let uploadWaitSeconds: TimeInterval = 10
 
     /// Mirrors FileStore.supportedAudioExtensions + supportedDocumentExtensions;
     /// anything else is dropped by the drain anyway, so refuse it here where we
@@ -127,7 +135,23 @@ final class ShareViewController: UIViewController {
         }
 
         group.notify(queue: .main) { [weak self] in
-            self?.finish(importedCount: counter.value)
+            self?.importAndSend(sink.claimed, inboxCount: counter.value)
+        }
+    }
+
+    /// Makes notes of what reached the inbox and sends them to iCloud. The
+    /// sheet shows the result once every note is sent or after
+    /// `uploadWaitSeconds`, whichever comes first.
+    private func importAndSend(_ inboxFiles: [URL], inboxCount: Int) {
+        guard !inboxFiles.isEmpty else {
+            finish(importedCount: inboxCount)
+            return
+        }
+        let run = ShareSendRun(files: inboxFiles, voiceMemosName: ShareText.voiceMemos)
+        run.start()
+        Task { @MainActor [weak self] in
+            let sent = await run.wait(atMost: Self.uploadWaitSeconds)
+            self?.finish(importedCount: inboxCount, sent: sent)
         }
     }
 
@@ -249,7 +273,7 @@ final class ShareViewController: UIViewController {
 
     /// Shows a clear result before the sheet goes away: a check mark with the
     /// count when something reached the inbox, otherwise why nothing did.
-    private func finish(importedCount: Int) {
+    private func finish(importedCount: Int, sent: Bool = false) {
         spinner.stopAnimating()
         spinner.isHidden = true
         let saved = importedCount > 0
@@ -257,7 +281,9 @@ final class ShareViewController: UIViewController {
         iconView.tintColor = saved ? .systemGreen : .systemOrange
         iconView.isHidden = false
         statusLabel.text = saved ? ShareText.saved : ShareText.nothingSaved
-        detailLabel.text = saved ? ShareText.savedDetail(count: importedCount) : ShareText.nothingSavedDetail
+        detailLabel.text = saved
+            ? (sent ? ShareText.sentDetail : ShareText.savedDetail(count: importedCount))
+            : ShareText.nothingSavedDetail
         detailLabel.isHidden = false
 
         iconView.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
@@ -290,8 +316,8 @@ final class ShareViewController: UIViewController {
 }
 
 /// The sheet's texts, from the extension's own `Resources/<language>.lproj`
-/// (en, ru, de). The extension links no app code, so these are not the app's
-/// `L10n` strings; keep the wording in step with them by hand.
+/// (en, ru, de). The extension links the shared packages but not the app, so
+/// these are not the app's `L10n` strings; keep the wording in step by hand.
 private enum ShareText {
     static var importing: String {
         NSLocalizedString("share.saving", comment: "Share sheet: the item is being saved")
@@ -301,6 +327,12 @@ private enum ShareText {
     }
     static var nothingSaved: String {
         NSLocalizedString("share.nothing_saved", comment: "Share sheet: nothing reached the inbox")
+    }
+    static var sentDetail: String {
+        NSLocalizedString("share.saved.detail.sent", comment: "Share sheet: the note is already in iCloud")
+    }
+    static var voiceMemos: String {
+        NSLocalizedString("share.source.voice_memos", comment: "Apple's Voice Memos app as a note source")
     }
     static var nothingSavedDetail: String {
         NSLocalizedString("share.nothing_saved.detail", comment: "Share sheet: why nothing was saved")
@@ -326,6 +358,14 @@ private final class InboxSink: @unchecked Sendable {
     private let inbox: URL
     private let staging: URL
     private let lock = NSLock()
+    private var claimedFiles: [URL] = []
+
+    /// Inbox files this sheet wrote, in the order they arrived.
+    var claimed: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return claimedFiles
+    }
 
     init(inbox: URL, staging: URL) {
         self.inbox = inbox
@@ -379,6 +419,7 @@ private final class InboxSink: @unchecked Sendable {
             }
         }
         try FileManager.default.moveItem(at: staged, to: destination)
+        claimedFiles.append(destination)
     }
 
     /// Keeps the original name (it becomes the note title) but forces an
@@ -423,8 +464,8 @@ private final class InboxSink: @unchecked Sendable {
 
 /// What the extension knows about a shared item before it is copied away:
 /// the original name, the link, and the file's own dates. Written as
-/// `<inbox file>.share.json`; AppState.drainShareInbox reads it (keep the
-/// keys in sync with `NoteShareSource.InboxKey`). iOS gives an extension no
+/// `<inbox file>.share.json`; `ShareInboxImport` reads it (keep the keys in
+/// sync with `NoteShareSource.InboxKey`). iOS gives an extension no
 /// public way to learn which app shared the item, so there is no app field —
 /// the drain infers one from the file's embedded metadata instead.
 private struct ShareProvenance {
@@ -457,7 +498,7 @@ private struct ShareProvenance {
 
 /// Text that arrived as bytes: plain UTF-8/UTF-16, or a keyed-archived
 /// NSString/NSAttributedString (what iOS writes for an in-memory string).
-/// Duplicated in the app's share-inbox drain (`AppState.repairArchivedText`).
+/// Duplicated in `ShareInboxImport.repairArchivedText` for older inbox files.
 enum SharedText {
     static func decode(_ data: Data) -> String? {
         if data.starts(with: Array("bplist00".utf8)) {
@@ -486,5 +527,86 @@ private final class ImportCounter: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return count
+    }
+}
+
+/// One sheet's import and upload, run off the main thread. It keeps going
+/// after the sheet closes: iOS gives an extension some background time for
+/// it (`performExpiringActivity`); if that runs out first, the inbox file or
+/// the handoff is still there and the app finishes the job.
+private final class ShareSendRun: @unchecked Sendable {
+    private let files: [URL]
+    private let voiceMemosName: String
+    private let lock = NSLock()
+    private var done = false
+    private var allSent = false
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    init(files: [URL], voiceMemosName: String) {
+        self.files = files
+        self.voiceMemosName = voiceMemosName
+    }
+
+    func start() {
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Sending a shared note to iCloud") { [self] expired in
+            // Called a second time with `expired` when the time is up: the
+            // work then simply stops where it is.
+            guard !expired else { return }
+            let semaphore = DispatchSemaphore(value: 0)
+            Task.detached(priority: .userInitiated) { [self] in
+                await self.work()
+                semaphore.signal()
+            }
+            semaphore.wait()
+        }
+    }
+
+    private func work() async {
+        let transport = CloudKitRecordingSyncTransport()
+        var sentAll = true
+        for file in files {
+            do {
+                let outcome = try await ShareInboxImport.importFile(at: file, voiceMemosName: voiceMemosName)
+                guard case .imported(let note) = outcome else { continue }
+                if !(await ShareUploadHandoff.upload(noteURL: note, transport: transport)) {
+                    sentAll = false
+                }
+            } catch {
+                // Stays in the inbox; the app imports it on its next foreground.
+                log("[ShareInbox] import in the extension failed for \(file.lastPathComponent): \(error)")
+                sentAll = false
+            }
+        }
+        lock.lock()
+        done = true
+        allSent = sentAll
+        let waiting = waiters.values
+        waiters = [:]
+        lock.unlock()
+        waiting.forEach { $0.resume() }
+    }
+
+    /// Whether every note reached iCloud within `seconds`.
+    func wait(atMost seconds: TimeInterval) async -> Bool {
+        let id = UUID()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if done {
+                lock.unlock()
+                continuation.resume()
+                return
+            }
+            waiters[id] = continuation
+            lock.unlock()
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [self] in
+                lock.lock()
+                let waiting = waiters.removeValue(forKey: id)
+                lock.unlock()
+                waiting?.resume()
+            }
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        return done && allSent
     }
 }

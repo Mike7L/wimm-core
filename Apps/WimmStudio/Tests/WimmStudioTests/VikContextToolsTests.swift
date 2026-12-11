@@ -1,6 +1,7 @@
 import XCTest
 import WimmDomain
 import WimmInfrastructure
+@testable import WimmSecretary
 @testable import WimmStudio
 
 final class VikContextToolsTests: XCTestCase {

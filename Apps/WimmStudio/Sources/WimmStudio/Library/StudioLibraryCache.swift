@@ -12,12 +12,13 @@ struct StudioLibraryCache: Sendable {
     /// different `StudioLibraryNote`**: `NoteBuilder`, `NoteContent`,
     /// `Note.displayTitle`, `StudioNoteLabel`, `StudioTimeline.Kind.classify`,
     /// `StudioTimeline.minutes`, the canceled flag, the note's date or id.
+    /// 2: `headLength` (the list's bold heading).
     /// Installed builds otherwise keep showing the old form of every note
     /// whose files did not change.
-    static let projectionVersion: UInt32 = 1
+    static let projectionVersion: UInt32 = 2
 
     /// The file's own layout (`Writer`/`Reader` below).
-    private static let layoutVersion: UInt32 = 1
+    private static let layoutVersion: UInt32 = 2
     private static let magic: [UInt8] = Array("WSLP".utf8)
 
     struct Record: Sendable {
@@ -104,6 +105,7 @@ struct StudioLibraryCache: Sendable {
             withUnsafeBytes(of: entry.id.uuid) { writer.data.append(contentsOf: $0) }
             writer.put(entry.absoluteDate.timeIntervalSinceReferenceDate.bitPattern)
             writer.put(entry.studioTitle)
+            writer.put(UInt32(clamping: entry.headLength))
             writer.put(entry.kind.rawValue)
             writer.put(entry.contentKind.rawValue)
             writer.put(entry.minutes.bitPattern)
@@ -144,6 +146,7 @@ struct StudioLibraryCache: Sendable {
                 continue
             }
             guard listed == 1, let id = reader.uuid(), let date = reader.uint64(), let title = reader.string(),
+                  let headLength = reader.uint32(),
                   let kind = reader.string().flatMap(StudioTimeline.Kind.init(rawValue:)),
                   let contentKind = reader.string().flatMap(NoteContent.Kind.init(rawValue:)),
                   let minutes = reader.uint64(), let sidecarCode = reader.uint8() else { return nil }
@@ -160,7 +163,7 @@ struct StudioLibraryCache: Sendable {
             let entry = StudioLibraryNote(
                 id: id, path: path, sidecar: sidecar,
                 absoluteDate: Date(timeIntervalSinceReferenceDate: Double(bitPattern: date)),
-                studioTitle: title, kind: kind, contentKind: contentKind, minutes: Double(bitPattern: minutes))
+                studioTitle: title, headLength: Int(headLength), kind: kind, contentKind: contentKind, minutes: Double(bitPattern: minutes))
             records[path] = Record(path: path, stamps: stamps, entry: entry)
         }
         return reader.offset == bytes.count ? records : nil

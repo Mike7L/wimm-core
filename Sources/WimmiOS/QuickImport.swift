@@ -167,13 +167,10 @@ extension AppState {
     }
 
     /// Files dropped by the share extension (Voice Memos, Photos, Files,
-    /// shared links etc.) land here;
-    /// drained on launch and on every foreground activation. The extension
-    /// duplicates this path — keep in sync with ShareViewController.
-    static func shareInboxDirectory() -> URL {
-        StoragePaths.baseDirectory().appendingPathComponent("ShareInbox", isDirectory: true)
-    }
-
+    /// shared links etc.) land in `ShareInboxImport.inboxDirectory()`. The
+    /// extension imports and sends them itself; what it left behind (killed,
+    /// offline import failure, an older build) is drained here on launch and
+    /// on every foreground activation.
     func drainShareInbox() async {
         guard !shareInboxDrainInFlight else { return }
         shareInboxDrainInFlight = true
@@ -181,39 +178,20 @@ extension AppState {
 
         let fm = FileManager.default
         let files = (try? fm.contentsOfDirectory(
-            at: Self.shareInboxDirectory(), includingPropertiesForKeys: nil)) ?? []
+            at: ShareInboxImport.inboxDirectory(), includingPropertiesForKeys: nil)) ?? []
         guard !files.isEmpty else { return }
 
         let sidecarSuffix = NoteShareSource.inboxSidecarSuffix
         var imported = false
         for source in files where !source.lastPathComponent.hasSuffix(sidecarSuffix) {
-            let ext = source.pathExtension.lowercased()
-            guard FileStore.supportedAudioExtensions.contains(ext)
-                || FileStore.supportedDocumentExtensions.contains(ext)
-            else {
-                // Drop unsupported leftovers so they aren't re-scanned forever.
-                try? fm.removeItem(at: source)
-                continue
-            }
-            Self.repairArchivedText(at: source)
-            let allocation = Self.uniqueImportURL(fileExtension: ext, createdAt: await MediaOrigin.shotAt(fileAt: source))
-            let destination = allocation.url
             do {
-                try fm.moveItem(at: source, to: destination)
-                allocation.identity.persist(for: destination)
-                // Before persistImport, so the first sync already carries it.
-                await stampShareSource(
-                    for: destination,
-                    inboxSidecar: URL(fileURLWithPath: source.path + sidecarSuffix)
-                )
-                let text = Self.textPayload(at: destination)
-                await persistImport(
-                    fileURL: destination,
-                    transcription: text,
-                    title: source.deletingPathExtension().lastPathComponent,
-                    summary: text
-                )
+                let outcome = try await ShareInboxImport.importFile(
+                    at: source, voiceMemosName: L10n.iOS.Recording.sourceVoiceMemos)
+                guard case .imported(let note) = outcome else { continue }
                 imported = true
+                // Upload in the background so the journal list refreshes as soon as
+                // the file is on disk instead of waiting for the network round-trip.
+                Task { await self.enqueueSync(for: note) }
             } catch {
                 print("[ShareInbox] Failed to import \(source.lastPathComponent): \(error)")
             }
@@ -231,26 +209,6 @@ extension AppState {
             }
         }
         if imported { await loadRecordings() }
-    }
-
-    /// Records where a shared item came from and when the original was made
-    /// (`NoteShareSource`), from the extension's sidecar plus the file's own
-    /// metadata. The sidecar is consumed either way.
-    private func stampShareSource(for fileURL: URL, inboxSidecar: URL) async {
-        defer { try? FileManager.default.removeItem(at: inboxSidecar) }
-        let inbox = (try? Data(contentsOf: inboxSidecar))
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let findings = await ShareSourceInspector.inspect(fileURL)
-        let source = NoteShareSource(
-            inbox: inbox,
-            embeddedDate: findings.date,
-            embeddedApp: findings.app
-        )
-        guard !source.isEmpty else { return }
-        FileStore.upsertMetadata(
-            for: fileURL,
-            updates: [NoteShareSource.metadataKey: source.metadataValue]
-        )
     }
 
     func importPasteboard() async -> PasteOutcome {
@@ -349,35 +307,9 @@ extension AppState {
         )
     }
 
-    /// Plain-text imports (shared links, notes, .md/.csv/.log files) carry their
-    /// own content — surface it right away instead of leaving an empty note
-    /// until some later pass fills it in. Binary formats return "".
     private static func textPayload(at url: URL) -> String {
-        guard AttachmentTypeHelper.textExtensions.contains(url.pathExtension.lowercased()),
-              let raw = try? String(contentsOf: url, encoding: .utf8)
-        else {
-            return ""
-        }
-        return String(raw.prefix(Self.textPayloadLimit))
+        ShareInboxImport.textPayload(at: url)
     }
-
-    /// Older share-extension builds saved a chat app's shared text (WhatsApp,
-    /// Telegram) as its file representation: a keyed-archived NSString in a
-    /// `.txt`. Turn such an inbox file back into UTF-8 text before it becomes
-    /// a note. Mirrors `SharedText.decode` in the extension.
-    static func repairArchivedText(at url: URL) {
-        guard AttachmentTypeHelper.textExtensions.contains(url.pathExtension.lowercased()),
-              let data = try? Data(contentsOf: url),
-              data.starts(with: Array("bplist00".utf8))
-        else { return }
-        let classes: [AnyClass] = [NSString.self, NSAttributedString.self]
-        let object = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: data)
-        guard let text = (object as? String) ?? (object as? NSAttributedString)?.string else { return }
-        try? Data(text.utf8).write(to: url, options: .atomic)
-    }
-
-    /// Long logs would otherwise be duplicated wholesale into the note card.
-    private static let textPayloadLimit = 20_000
 
     private static func extractTitle(from text: String) -> String {
         let normalized = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)

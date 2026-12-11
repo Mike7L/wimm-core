@@ -86,6 +86,33 @@ final class StudioTimelineTests: XCTestCase {
         XCTAssertTrue(model.isVisible(.notes))
     }
 
+    func testABusyDayHasTheLongerBar() {
+        let longest = 173, available = 200.0
+        let quiet = StudioTimeline.barWidth(count: 3, longest: longest, available: available)
+        let busy = StudioTimeline.barWidth(count: 58, longest: longest, available: available)
+        XCTAssertGreaterThan(busy, quiet)
+        XCTAssertGreaterThan(busy, available / 2, "58 notes must not look empty")
+        XCTAssertGreaterThan(quiet, 20, "a quiet day stays visible")
+        XCTAssertEqual(StudioTimeline.barWidth(count: longest, longest: longest, available: available), available)
+        XCTAssertEqual(StudioTimeline.barWidth(count: 0, longest: longest, available: available), 0)
+    }
+
+    func testThePointerPicksTheNoteOfItsSlotHoweverThin() {
+        // 58 notes in 116pt: a 2pt slot each.
+        XCTAssertEqual(StudioTimeline.noteIndex(at: 0, count: 58, barWidth: 116), 0)
+        XCTAssertEqual(StudioTimeline.noteIndex(at: 3.9, count: 58, barWidth: 116), 1)
+        XCTAssertEqual(StudioTimeline.noteIndex(at: 116, count: 58, barWidth: 116), 57)
+        XCTAssertEqual(StudioTimeline.noteIndex(at: 120, count: 58, barWidth: 116), 57, "a little past the end is the last note")
+        XCTAssertNil(StudioTimeline.noteIndex(at: 150, count: 58, barWidth: 116))
+    }
+
+    func testDayNotesRunInTimeOrder() {
+        let notes = [entry("b.txt", at: date(20, 8), text: "текст"), entry("a.m4a", at: date(20, 9))]
+        let timeline = StudioTimeline(notes: notes, zoom: .day,
+                                      citedMetadataNames: [notes[1].metadataURL!.lastPathComponent], calendar: calendar)
+        XCTAssertEqual(timeline.buckets[0].segments.map(\.note.id), [notes[0].id, notes[1].id], "a cited note does not jump ahead")
+    }
+
     func testDurationLabel() {
         XCTAssertEqual(StudioTimeline.durationLabel(0.2), "< 1 мин")
         XCTAssertEqual(StudioTimeline.durationLabel(38), "38 мин")

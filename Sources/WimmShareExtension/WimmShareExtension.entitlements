@@ -6,5 +6,17 @@
     <array>
         <string>group.com.wimm.app</string>
     </array>
+    <!-- Sends the shared note to iCloud itself; same container and
+         environment as the app (WimmiOSApp.entitlements). -->
+    <key>com.apple.developer.icloud-container-identifiers</key>
+    <array>
+        <string>iCloud.com.micha.wimm</string>
+    </array>
+    <key>com.apple.developer.icloud-container-environment</key>
+    <string>Production</string>
+    <key>com.apple.developer.icloud-services</key>
+    <array>
+        <string>CloudKit</string>
+    </array>
 </dict>
 </plist>

@@ -50,17 +50,28 @@ final class StudioWebLauncherTests: XCTestCase {
         XCTAssertNotEqual(found, tmp.appendingPathComponent("nope").path)
     }
 
-    func testSetupProblemAsksForBuildWhenDistIsMissing() throws {
+    func testMissingDistIsBuiltNotAProblem() throws {
         let web = tmp.appendingPathComponent("web")
         XCTAssertNotNil(StudioWebLauncher.setupProblem(directory: web))
         try FileManager.default.createDirectory(at: web.appendingPathComponent("server"), withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: web.appendingPathComponent("package.json").path, contents: Data("{}".utf8))
         FileManager.default.createFile(atPath: web.appendingPathComponent("server/start.ts").path, contents: Data())
-        let problem = try XCTUnwrap(StudioWebLauncher.setupProblem(directory: web))
-        XCTAssertTrue(problem.contains(StudioWebLauncher.setupCommand), problem)
+        XCTAssertNil(StudioWebLauncher.setupProblem(directory: web))
+        XCTAssertEqual(StudioWebLauncher.buildSteps(directory: web), [["ci"], ["run", "build"]])
+        try FileManager.default.createDirectory(at: web.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
+        XCTAssertEqual(StudioWebLauncher.buildSteps(directory: web), [["run", "build"]])
         try FileManager.default.createDirectory(at: web.appendingPathComponent("dist"), withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: web.appendingPathComponent("dist/index.html").path, contents: Data())
-        XCTAssertNil(StudioWebLauncher.setupProblem(directory: web))
+        XCTAssertEqual(StudioWebLauncher.buildSteps(directory: web), [])
+    }
+
+    func testNpmIsFoundBesideNode() throws {
+        let bin = tmp.appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let node = bin.appendingPathComponent("node").path
+        XCTAssertNil(StudioWebLauncher.npmScript(nodePath: node))
+        FileManager.default.createFile(atPath: bin.appendingPathComponent("npm").path, contents: Data())
+        XCTAssertEqual(StudioWebLauncher.npmScript(nodePath: node), bin.appendingPathComponent("npm").path)
     }
 
     func testServerRunsStartScriptWithoutShell() {

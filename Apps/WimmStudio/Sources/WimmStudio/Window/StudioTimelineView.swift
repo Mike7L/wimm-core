@@ -4,10 +4,12 @@ import WimmDomain
 import WimmInfrastructure
 
 /// The «Таймлайн» panel: a column of days (or weeks, months, years — the zoom),
-/// newest first. Each row's bar is the period's notes by kind, its length the
-/// time to read and listen. A click on the row's label scrolls the note list to
-/// that period (`StudioWindowModel.showDay`); a click on a segment opens the
-/// note (`StudioWindowModel.open`).
+/// newest first. Each row's bar is the period's notes in time order, colored by
+/// kind, its length how many notes there are (`StudioTimeline.barWidth`). The
+/// whole bar is the target: the pointer picks the note under it, however thin
+/// its slot, and the row's title line names it; a click opens it
+/// (`StudioWindowModel.open`). A click on the title line scrolls the note list
+/// to that period (`StudioWindowModel.showDay`).
 struct StudioTimelineView: View {
     let notes: [StudioLibraryNote]
     let revision: UInt64
@@ -19,6 +21,7 @@ struct StudioTimelineView: View {
     @State private var timeline: StudioTimeline?
     @State private var openGroupID: String?
     @State private var hoveredKey: String?
+    @State private var hoveredNoteID: UUID?
     /// Parsed once per document text, not on every redraw.
     @State private var citedNames: Set<String> = []
 
@@ -66,7 +69,7 @@ struct StudioTimelineView: View {
                     ForEach(sectionRuns(timeline.buckets), id: \.start) { run in
                         Section {
                             ForEach(run.buckets) { bucket in
-                                bucketRow(bucket, maxMinutes: timeline.longestBucketMinutes)
+                                bucketRow(bucket, longest: timeline.longestBucketCount)
                             }
                         } header: {
                             if let start = run.start {
@@ -109,7 +112,7 @@ struct StudioTimelineView: View {
                     }
                 }
             }
-            Text("Длина — время на чтение и прослушивание")
+            Text("Длина — сколько заметок; наведите, чтобы увидеть заметку")
             HStack {
                 Toggle("Только в документе", isOn: $citedOnly)
                     .toggleStyle(.checkbox)
@@ -159,19 +162,32 @@ struct StudioTimelineView: View {
             .background(Color(nsColor: .windowBackgroundColor).opacity(0.95))
     }
 
-    private func bucketRow(_ bucket: StudioTimeline.Bucket, maxMinutes: Double) -> some View {
+    private func bucketRow(_ bucket: StudioTimeline.Bucket, longest: Int) -> some View {
         let selected = panels.selectedNoteID.map { id in bucket.segments.contains { $0.id == id } } ?? false
         let rowKey = "row-\(bucket.id.timeIntervalSince1970)"
+        let pointed = hoveredNoteID.flatMap { id in bucket.segments.first { $0.id == id } }
         return VStack(alignment: .leading, spacing: 5) {
             Button { panels.show(bucket) } label: {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(bucketLabel(bucket.start))
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(StudioTimeline.durationLabel(bucket.minutes))
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    if let pointed {
+                        // The note under the pointer takes the title line.
+                        Text(pointed.note.absoluteDate.formatted(date: .omitted, time: .shortened))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text(pointed.note.studioTitle)
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 0)
+                    } else {
+                        Text(bucketLabel(bucket.start))
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        Text("\(bucket.segments.count) · \(StudioTimeline.durationLabel(bucket.minutes))")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .contentShape(Rectangle())
             }
@@ -180,7 +196,7 @@ struct StudioTimelineView: View {
             .accessibilityLabel("\(bucketLabel(bucket.start)), \(StudioTimeline.durationLabel(bucket.minutes))")
             .accessibilityHint("Показать в списке заметок")
 
-            bar(bucket, maxMinutes: maxMinutes)
+            bar(bucket, longest: longest)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -193,51 +209,75 @@ struct StudioTimelineView: View {
         .id(bucket.id)
     }
 
-    private func bar(_ bucket: StudioTimeline.Bucket, maxMinutes: Double) -> some View {
+    private func bar(_ bucket: StudioTimeline.Bucket, longest: Int) -> some View {
         GeometryReader { geo in
-            let individual = zoom.showsIndividualNotes && CGFloat(bucket.segments.count) * 4 - 1 <= geo.size.width
-            let count = individual ? bucket.segments.count : bucket.groups.count
-            let floor: CGFloat = individual ? 3 : 4
-            let available = max(0, geo.size.width - CGFloat(max(0, count - 1)))
-            let target = max(CGFloat(count) * floor, maxMinutes > 0 ? available * bucket.minutes / maxMinutes : 0)
-            let unit = bucket.minutes > 0 ? max(0, target - CGFloat(count) * floor) / bucket.minutes : 0
-            HStack(spacing: 1) {
-                // Dense buckets cannot offer one useful 3pt target per note. Use the
-                // existing groups and their lazy note picker instead of clipped thousands of views.
-                if individual {
-                    ForEach(bucket.segments) { seg in
-                        segment(seg, width: floor + seg.minutes * unit)
-                    }
-                } else {
+            let width = StudioTimeline.barWidth(count: bucket.segments.count, longest: longest, available: geo.size.width)
+            if zoom.showsIndividualNotes {
+                noteStrip(bucket, width: width)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
+            } else {
+                // A month or a year holds thousands of notes: one bar per kind,
+                // each as long as its share of the notes, with a note picker.
+                let total = Double(max(1, bucket.segments.count))
+                HStack(spacing: 1) {
                     ForEach(bucket.groups) { group in
-                        groupSegment(group, in: bucket, width: floor + group.minutes * unit)
+                        groupSegment(group, in: bucket, width: max(4, width * Double(group.segments.count) / total))
                     }
                 }
+                .frame(width: geo.size.width, alignment: .leading)
+                .clipped()
             }
-            .frame(width: geo.size.width, alignment: .leading)
-            .clipped()
         }
         .frame(height: barHeight)
     }
 
-    private func segment(_ seg: StudioTimeline.Segment, width: CGFloat) -> some View {
-        let segKey = "seg-\(seg.id.uuidString)"
-        return Button { panels.open(seg.note) } label: {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(color(for: seg.kind).opacity(barOpacity(cited: seg.isCited, hovered: hoveredKey == segKey)))
-                .overlay {
-                    if panels.selectedNoteID == seg.id {
-                        RoundedRectangle(cornerRadius: 2).stroke(Color.accentColor, lineWidth: 2)
-                    } else if hoveredKey == segKey {
-                        RoundedRectangle(cornerRadius: 2).stroke(Color.primary.opacity(0.85), lineWidth: 1.5)
-                    }
-                }
-                .frame(width: width)
-                .contentShape(Rectangle())
+    /// One slot per note, drawn in one pass; slots wide enough get a 1pt gap.
+    private func noteStrip(_ bucket: StudioTimeline.Bucket, width: Double) -> some View {
+        let segments = bucket.segments
+        let hovered = hoveredNoteID
+        let selected = panels.selectedNoteID
+        let colors = segments.map { seg in
+            color(for: seg.kind).opacity(barOpacity(cited: seg.isCited, hovered: seg.id == hovered))
         }
-        .buttonStyle(.plain)
-        .onHover { trackHover(segKey, $0) }
-        .help("\(seg.note.studioTitle) (\(StudioTimeline.durationLabel(seg.minutes)))")
+        return Canvas { context, size in
+            guard !segments.isEmpty, width > 0 else { return }
+            let slot = width / Double(segments.count)
+            let gap = slot >= 4 ? 1.0 : 0
+            for index in segments.indices {
+                let rect = CGRect(x: Double(index) * slot, y: 0, width: max(0.5, slot - gap), height: size.height)
+                context.fill(Path(roundedRect: rect, cornerRadius: min(2, rect.width / 2)), with: .color(colors[index]))
+            }
+            for (index, seg) in segments.enumerated() where seg.id == hovered || seg.id == selected {
+                // A mark is at least 5pt wide, so even a 1pt slot is visible.
+                let markWidth = max(slot - gap, 5)
+                let x = Double(index) * slot + (slot - gap) / 2 - markWidth / 2
+                let rect = CGRect(x: max(0, x), y: 0, width: markWidth, height: size.height).insetBy(dx: 0.75, dy: 0.75)
+                context.stroke(Path(roundedRect: rect, cornerRadius: 2),
+                               with: .color(seg.id == selected ? Color.accentColor : Color.primary.opacity(0.85)),
+                               lineWidth: 1.5)
+            }
+        }
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let point):
+                hoveredNoteID = StudioTimeline.noteIndex(at: point.x, count: segments.count, barWidth: width)
+                    .map { segments[$0].id }
+            case .ended:
+                if let id = hoveredNoteID, segments.contains(where: { $0.id == id }) { hoveredNoteID = nil }
+            }
+        }
+        .onTapGesture { location in
+            if let index = StudioTimeline.noteIndex(at: location.x, count: segments.count, barWidth: width) {
+                panels.open(segments[index].note)
+            } else {
+                panels.show(bucket)
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Заметок: \(segments.count)")
+        .accessibilityHint("Показать в списке заметок")
+        .accessibilityAction { panels.show(bucket) }
     }
 
     private func groupSegment(_ group: StudioTimeline.Group, in bucket: StudioTimeline.Bucket, width: CGFloat) -> some View {
@@ -316,7 +356,7 @@ struct StudioTimelineView: View {
     }
 
     /// Hovered bars brighten (uncited ones most) and get an outline so the
-    /// pointer's target is visible before the click, even on 3pt slivers.
+    /// pointer's target is visible before the click.
     private func barOpacity(cited: Bool, hovered: Bool) -> Double {
         switch (cited, hovered) {
         case (true, false): 1.0
