@@ -1,0 +1,20 @@
+[package]
+name = "wimm-hud"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wimm-core.workspace = true
+anyhow.workspace = true
+# runtime_shaders: Xcode 26 ships without the Metal Toolchain, so shaders compile at launch.
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+ctrlc = { version = "3", features = ["termination"] }
+# The island places and fades the window through AppKit; these are the versions GPUI builds anyway.
+raw-window-handle = "0.6"
+objc = "0.2"
+cocoa = "0.26"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+tempfile = "3"

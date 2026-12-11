@@ -1,0 +1,154 @@
+# Wimm in Rust
+
+A Rust port of the Wimm capture path: record voice notes with live text and an
+on-device Parakeet transcript, read and search the note library, serve it to an
+agent over MCP, and a floating HUD built with GPUI.
+macOS only (AudioToolbox, CoreAudio).
+
+| Crate | What it is |
+|---|---|
+| `crates/wimm-core` | Library layout, sidecars, recorder (cpal → AAC/ADTS), transcription through the Swift CLI, recall, MCP server |
+| `crates/wimm-cli` | `wimm`: `record`, `transcribe`, `devices`, `notes …`, `mcp`, `hud`, `info` |
+| `crates/wimm-hud` | `wimm-hud`: GPUI panel that rests as a pill on a screen edge — record button, timer, level meter, live text, the notes and a reader |
+
+## Build
+
+```bash
+. "$HOME/.cargo/env"        # rustup was installed without touching the shell profile
+cargo build --release       # target/release/wimm, target/release/wimm-hud
+cargo test --workspace
+```
+
+To launch the HUD from the Dock, Launchpad or Spotlight, build `~/Applications/Wimm HUD.app`
+(icon `assets/Wimm.icns`, made from the Wimm artwork by `scripts/make_icon.py`):
+
+```bash
+scripts/make_app.sh            # cargo build --release, then the bundle; --no-build to reuse the binary
+```
+
+The app opens **Studio's library** (`~/Library/Application Support/Wimm`, set as
+`WIMM_BASE_DIR` in its `LSEnvironment`), unlike the CLI; `WIMM_APP_LIBRARY=DIR
+scripts/make_app.sh` builds it for another one.
+
+GPUI is built with `runtime_shaders`: Xcode 26 ships without the Metal
+Toolchain, so shaders compile at launch instead of at build time.
+
+## Which library
+
+The on-disk format is the Swift apps' (`Recordings/<file>` + `<base>.meta.json`),
+but the default library is **separate**: `~/Library/Application Support/WimmRust`.
+Point at another one with `--library DIR` or `WIMM_BASE_DIR`:
+
+```bash
+wimm --library "$HOME/Library/Application Support/Wimm" info   # the real library, read-only command
+```
+
+Writes into a shared library are safe to interleave with the Swift apps: every
+sidecar write merges under the same cross-process `flock` stripe files
+(`<Darwin temp dir>/wimm-sidecar-locks/sidecar-NN.lock`), and nothing here edits
+or deletes an existing note.
+
+## Use
+
+```bash
+wimm devices                         # microphones, * = system default
+wimm record                          # until Enter or Ctrl-C; prints the file path
+wimm record --seconds 30 --device "MacBook"
+wimm record --no-live --no-transcribe   # audio only
+wimm transcribe 49962B66             # Parakeet over an existing recording
+wimm notes recent --days 7
+wimm notes search подписка журнал    # every word must occur; endings are ignored
+wimm notes get 49962B66              # id, id prefix or file name; --full for long text
+echo "# Итог" | wimm notes create --title "Итог"
+wimm hud [--record] [--edge top]     # or run wimm-hud directly; --no-island for a free panel
+```
+
+A recording is `Wimm_<yyyy-MM-dd_HH-mm-ss>_<id>.aac` — AAC in ADTS at 96 kbps,
+readable after a crash — with a sidecar carrying `recordingId`, `createdAt`,
+`origin`, `audioInput` and `duration`. A microphone below 44.1 kHz (Bluetooth
+headset) is written at 48 kHz.
+
+### Transcription
+
+Parakeet runs in the Swift `wimm-cli` (CoreML models of FluidAudio); this port
+only pipes audio to it and reads the result. Both texts stay on the Mac.
+
+- **Live** — the words heard while recording. The recorder sends its audio to
+  `wimm-cli live` (mono float32 PCM on stdin, JSON lines back) and stores the
+  final text as `transcription.localTranscript`, the way Studio does. `wimm
+  record` shows the last words beside the meter, the HUD in its status line.
+- **Local** — a Parakeet run over the finished file: `wimm-cli transcript
+  retranscribe <file> --model parakeet:ultra --no-analyze --apply`, which
+  writes `provider: parakeet` into the sidecar. `wimm record` waits for it; the
+  HUD starts it as a process of its own, so it survives closing the HUD.
+
+The CLI is `$WIMM_SWIFT_CLI`, else `wimm-cli` on `PATH`, else
+`~/.local/bin/wimm-cli`; it needs the `live` subcommand
+(`Sources/WimmCLI/Commands/Live.swift` in `../wimm-core`). Without it, or with an
+older build, notes are recorded with no live text. `WIMM_LIVE=0` turns live text
+off. Each helper process loads the model anew (10 s or more, over a minute the
+first time after a build): `wimm record` gets its first words late — nothing is
+lost, the text catches up — while the HUD keeps one helper loaded ahead of the
+next note.
+
+```bash
+cargo run -p wimm-core --example live_replay -- speech.raw 48000   # the live path without a microphone
+```
+
+### HUD
+
+The HUD is an island, as in Studio (`HUDIsland.swift`, `ResponsiveHUDPanel.swift`):
+a 56 × 18 pill flush with an edge of the screen's visible frame, a little
+see-through, red while recording with the sound running out from its middle.
+
+- Point at the pill and the panel opens from it; move away and it closes.
+- A click inside the panel (anywhere but the bar with the record button) pins it
+  open; ↕ in the bar collapses it again.
+- A click on the pill starts and stops a recording without opening anything; a
+  right click opens the panel pinned.
+- Drag the pill or the panel by its background: on release it attaches to the
+  nearest edge and keeps its place along it. On the top edge the bar is at the
+  top of the panel, and on the top and bottom edges the record button is in the
+  bar's middle, so it is under the pointer where the pill was.
+- The edge and the place along it are remembered (`defaults read wimm-hud`);
+  `--edge top|bottom|left|right` puts the pill in the middle of an edge.
+
+`--no-island` gives the old free panel, dragged by its background. The pill does
+not take the keyboard when it starts; Space works once the panel was clicked.
+
+Space starts and stops a recording; while it runs, the status line shows the
+last words heard. Clicking the microphone name steps through the inputs; ⌘Q, ⌘W or × quit. Quitting — also by SIGTERM/SIGINT — saves a
+recording in progress.
+
+The island's rules live in `crates/wimm-hud/src/island.rs` (frame math and the
+hover, pin and drag state machine, tested without a window); `native.rs` is the
+AppKit part GPUI does not offer — placing the window, its opacity, the pointer
+outside it.
+
+Above the bar is the whole library, newest first, one line per note; it scrolls
+and picks up notes made elsewhere within about five seconds. A click opens a
+note in a taller panel: its title, then each text under its own label — the
+model-written summary, the transcript or document text, what was heard while
+recording, text read off an image. Esc or «‹ Список» returns to the list. Text
+past 20 000 characters is cut with a pointer to `wimm notes get --full`.
+
+### MCP
+
+```bash
+claude mcp add wimm-rust -- /Users/micha/Projects/wimm_rust/target/release/wimm mcp
+# against the real library:
+claude mcp add wimm-rust -e WIMM_BASE_DIR="$HOME/Library/Application Support/Wimm" -- …/wimm mcp
+```
+
+Tools: `search_notes`, `recent_notes`, `get_note`, `create_note` — the names
+and arguments of the Swift server's core tools; listings follow its format,
+`get_note` is simpler (no receipts or image evidence). `WIMM_MCP_TOOLS=a,b` limits
+them. In private mode (`WIMM_PRIVATE_MODE=1`, or Studio's switch in
+`group.com.wimm.app`) every tool refuses.
+
+## Not ported
+
+Cloud transcription, speaker split, silence splitting, `changed_notes` / marks /
+retranscription / `document_*` MCP tools, sync, the secretary, location stamps.
+Without the Swift `wimm-cli`, notes recorded here have no transcript until a
+Swift app transcribes them.
