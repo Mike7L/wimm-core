@@ -63,15 +63,15 @@ actor RecordingAudioSession {
     }
 
     /// Pure: the session settings for a preference. `.measurement` + `.duckOthers`
-    /// are what the live transcriber used before; they stay unchanged here.
+    /// are the defaults. Playback of the ready cue shares the capture route.
     /// With `voiceProcessing` the session asks iOS for voice processing
     /// (`.playAndRecord` + `.videoChat`; `.measurement` turns it off), which is
     /// what makes the system microphone modes available.
     static func plan(for preference: RecordingMicrophonePreference, voiceProcessing: Bool = false) -> Plan {
         let builtIn = preference == .builtInOnly
-        return Plan(category: voiceProcessing ? .playAndRecord : .record,
+        return Plan(category: .playAndRecord,
                     mode: voiceProcessing ? .videoChat : .measurement,
-                    options: builtIn ? [.duckOthers] : [.duckOthers, .allowBluetoothHFP],
+                    options: (builtIn ? [.duckOthers, .defaultToSpeaker] : [.duckOthers, .defaultToSpeaker, .allowBluetoothHFP]),
                     pinBuiltInMic: builtIn)
     }
 

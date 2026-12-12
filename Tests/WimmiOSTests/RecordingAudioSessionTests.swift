@@ -27,7 +27,7 @@ final class RecordingAudioSessionTests: XCTestCase {
 
     func testBluetoothPreferenceAllowsHFPAndDoesNotPinMic() {
         let plan = RecordingAudioSession.plan(for: .bluetoothWhenConnected)
-        XCTAssertEqual(plan.category, .record)
+        XCTAssertEqual(plan.category, .playAndRecord)
         XCTAssertEqual(plan.mode, .measurement)
         XCTAssertTrue(plan.options.contains(.allowBluetoothHFP))
         XCTAssertTrue(plan.options.contains(.duckOthers))
@@ -36,7 +36,7 @@ final class RecordingAudioSessionTests: XCTestCase {
 
     func testBuiltInOnlyNeverAllowsBluetoothAndPinsMic() {
         let plan = RecordingAudioSession.plan(for: .builtInOnly)
-        XCTAssertEqual(plan.category, .record)
+        XCTAssertEqual(plan.category, .playAndRecord)
         XCTAssertFalse(plan.options.contains(.allowBluetoothHFP))
         XCTAssertFalse(plan.options.contains(.allowBluetoothA2DP))
         XCTAssertTrue(plan.pinBuiltInMic)
