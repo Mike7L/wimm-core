@@ -4,15 +4,12 @@
     import WimmDomain
     import WimmInfrastructure
 
-    /// What the list needs to know about a note beyond `Recording`, read from
-    /// its file and sidecar once per change of the sidecar.
+    /// Filter information derived when a row is built.
     struct RecordingFacets: Sendable, Equatable {
         enum Kind: Sendable, Equatable { case voice, photo, scan, text, chat }
         let kind: Kind
         /// An audio note without a file run (`TranscriptRuns.needsFileRun`).
         let needsRun: Bool
-
-        static let unknown = RecordingFacets(kind: .text, needsRun: false)
 
         static func read(_ url: URL) -> RecordingFacets {
             let sidecar = FileStore.metadataURL(forRecordingURL: url)
@@ -104,13 +101,11 @@
 
     struct RecordingListResult: Sendable {
         let groups: [RecordingDayGroup]
-        let facets: [String: RecordingFacets]
-        let matchCount: Int
         let hasChats: Bool
     }
 
     /// The iPhone list's literal, case-insensitive search. Each recording's
-    /// searchable fields are folded once per `recordingsRevision`, so a
+    /// searchable fields are folded once per list revision, so a
     /// keystroke is a plain substring scan instead of a locale-aware compare
     /// of every note's full text on the main thread.
     actor RecordingSearchIndex {
@@ -119,9 +114,6 @@
         /// Folded fields by note id, with the fields they were folded from: a new
         /// revision refolds only the rows whose text changed.
         private var haystackCache: [String: Folded] = [:]
-        /// Facets by note id, with the sidecar date they were read at (rows a
-        /// list load did not build carry no facets of their own).
-        private var facetCache: [String: (facets: RecordingFacets, stamp: Date?)] = [:]
 
         private struct Folded {
             let title: String
@@ -155,39 +147,10 @@
             return folded
         }
 
-        private static func stamp(_ url: URL) -> Date? {
-            let sidecar = FileStore.metadataURL(forRecordingURL: url)
-            return (try? sidecar.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        }
-
-        /// Facets for every recording: the row's own from its list load, else
-        /// read from the sidecar, again only where the sidecar changed.
-        private func refreshFacets(_ recordings: [Recording]) -> [String: RecordingFacets]? {
-            var result: [String: RecordingFacets] = [:]
-            result.reserveCapacity(recordings.count)
-            var cache: [String: (facets: RecordingFacets, stamp: Date?)] = [:]
-            for (index, recording) in recordings.enumerated() {
-                if index & 255 == 0, Task.isCancelled { return nil }
-                if let facets = recording.facets {
-                    result[recording.id] = facets
-                    continue
-                }
-                let stamp = Self.stamp(recording.fileURL)
-                if let cached = facetCache[recording.id], cached.stamp == stamp {
-                    cache[recording.id] = cached
-                } else {
-                    cache[recording.id] = (RecordingFacets.read(recording.fileURL), stamp)
-                }
-                result[recording.id] = cache[recording.id]?.facets
-            }
-            facetCache = cache
-            return result
-        }
-
         /// Matching recordings grouped by day, newest day first, keeping the
         /// list's order inside a day. Nil when the caller's task was cancelled.
         func groups(recordings: [Recording], key: RecordingsRefreshKey) -> RecordingListResult? {
-            guard let facets = refreshFacets(recordings) else { return nil }
+            var hasChats = false
             let query = key.query
             var matches: [Recording] = []
             if !query.isEmpty, revision != key.revision || haystacks.count != recordings.count {
@@ -214,7 +177,8 @@
             }
             for (index, recording) in recordings.enumerated() {
                 if index & 255 == 0, Task.isCancelled { return nil }
-                guard key.filter.admits(facets[recording.id] ?? .unknown) else { continue }
+                if recording.facets.kind == .chat { hasChats = true }
+                guard key.filter.admits(recording.facets) else { continue }
                 if !query.isEmpty, !haystacks[index].contains(query) { continue }
                 matches.append(recording)
             }
@@ -230,7 +194,7 @@
             let groups = order.sorted(by: >).map { day -> RecordingDayGroup in
                 let items = byDay[day] ?? []
                 guard key.groupsPhotos else { return RecordingDayGroup(id: day, rows: items.map { .note($0) }) }
-                let rows = PhotoRuns.rows(items) { facets[$0.id]?.kind == .photo }.map { row -> RecordingListRow in
+                let rows = PhotoRuns.rows(items) { $0.facets.kind == .photo }.map { row -> RecordingListRow in
                     switch row {
                     case .single(let recording): .note(recording)
                     case .run(let run): .photos(run)
@@ -238,9 +202,7 @@
                 }
                 return RecordingDayGroup(id: day, rows: rows)
             }
-            return RecordingListResult(
-                groups: groups, facets: facets, matchCount: matches.count,
-                hasChats: facets.values.contains { $0.kind == .chat })
+            return RecordingListResult(groups: groups, hasChats: hasChats)
         }
     }
 #endif

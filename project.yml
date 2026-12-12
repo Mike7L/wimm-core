@@ -22,6 +22,7 @@ targets:
           - "Resources/**"
       - path: Sources/WimmiOSShared/Resources
         buildPhase: resources
+      - path: Sources/WimmPhoneRelay
       - path: Sources/WimmQuickRecord
     settings:
       INFOPLIST_FILE: Sources/WimmiOS/Info.plist
@@ -42,6 +43,8 @@ targets:
         product: WimmDomain
       - package: WimmCore
         product: WimmInfrastructure
+      - target: WimmNotificationService
+        embed: true
       - target: WimmShareExtension
         embed: true
       - target: WimmWidgets
@@ -56,6 +59,28 @@ targets:
       GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: WimmiOSApp
+  WimmNotificationService:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Sources/WimmNotificationService
+        excludes:
+          - Info.plist
+      - path: Sources/WimmPhoneRelay
+    dependencies:
+      - package: WimmCore
+        product: WimmInfrastructure
+    settings:
+      INFOPLIST_FILE: Sources/WimmNotificationService/Info.plist
+      CODE_SIGN_ENTITLEMENTS: Sources/WimmNotificationService/Notification.entitlements
+      PRODUCT_BUNDLE_IDENTIFIER: com.micha.wimm.NotificationService
+      MARKETING_VERSION: "1.14"
+      CURRENT_PROJECT_VERSION: 1
+      TARGETED_DEVICE_FAMILY: 1,2
+      DEVELOPMENT_TEAM: 32KX9D23R9
+      CODE_SIGN_STYLE: Automatic
+      SKIP_INSTALL: true
   WimmShareExtension:
     type: app-extension
     platform: iOS

@@ -38,6 +38,10 @@ final class WimmPushDelegate: NSObject, UIApplicationDelegate {
         }
     }
 
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        PhoneRelayState.shared.token = token.map { String(format: "%02x", $0) }.joined()
+    }
+
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         print("[CloudSync] push registration failed: \(error)")
     }
@@ -78,7 +82,7 @@ struct WimmiOSApp: App {
                 SpeakerSplitGate.shared.setActive(true)
                 Task { await appState.retryRestartAfterInterruption() }
                 // Never beside a recording: the queue resumes once capture stops.
-                appState.startQueueAfterCapture()
+                appState.processingQueue.resumeIfNeeded()
                 SpeakerSplitCatchUp.runOnceIfNeeded()
                 Task { await appState.cameToForeground() }
             case .inactive:
@@ -108,33 +112,12 @@ struct WimmiOSApp: App {
     }
 }
 
-/// Minimal app state for iOS
+/// Coordinates capture, background services and the root iOS presentation.
 @MainActor
 class AppState: ObservableObject, ProcessingPerformer {
-    @Published var recordings: [Recording] = [] {
-        didSet { recordingsRevision &+= 1 }
-    }
-    /// Bumped on every change to `recordings`, including in-place row
-    /// updates, so the list's search index knows when to refold.
-    private(set) var recordingsRevision: UInt64 = 0
-    static let listPageSize = 300
-    private var recordingsLimit = AppState.listPageSize
-    /// Keep the ordinary page for instant switching. A kind filter adds
-    /// pages of older matches. Only a text query needs every row.
-    enum ListScope: Equatable {
-        case browse(RecordingFilter)
-        case search
-    }
-    private(set) var listScope = ListScope.browse(.all)
-    private var olderMatchLimit = 50
-    @Published private(set) var loadingPage = false
-    @Published private(set) var foundOlderChats = false
-    private var matchScan: Task<(urls: [URL], more: Bool, chats: Bool), Never>?
-    @Published private(set) var hasMoreRecordings = false
-    /// Every note file, newest first, from the last list load (no sidecar read).
-    private(set) var allRecordingURLs: [URL] = []
-    @Published var isRecording = false
-    @Published var isLoading = true
+    let recordingList = RecordingListModel()
+    var recordings: [Recording] { recordingList.recordings }
+
     @Published var recoveryMessage: String?
     @Published var showCapture = false
     /// Bumped by an AirPods press while recording; the open capture screen splits
@@ -152,8 +135,6 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// Whether each note reached iCloud (the list's glyph); nil until first
     /// read and without sync. Reread after every sync and upload.
     @Published private(set) var cloudStates: NoteCloudStates?
-    /// Notes with a manual re-transcription in flight.
-    @Published var reprocessingURLs: Set<URL> = []
     /// Screen 10, "Ответить голосом": the paragraph or question the recording
     /// answers. Stamped on the first note the recording closes, then cleared.
     @Published var replyAnchor: DocumentReplyAnchor?
@@ -167,64 +148,6 @@ class AppState: ObservableObject, ProcessingPerformer {
     private var sendTask: Task<Void, Never>?
     /// The last note sent while recording went on; the open capture screen lists it.
     @Published private(set) var lastSentNote: IOSRecordingSegment?
-    private var recordingPublicationGeneration = 0
-    private var recordingPublicationVersions: [String: Int] = [:]
-    private var recordingsLoadGeneration = 0
-    
-    /// The note list: same listing and grouping rules as the Mac.
-    let fileRepository = FileRepository()
-    private let displayMetadata = MetadataRepository()
-    private let displayTranscripts = TranscriptRepository()
-
-    private func displayNote(for url: URL, directoryIndex: RecordingsDirectoryIndex? = nil,
-                             sidecar: (dictionary: [String: Any], noteCard: NoteCard?)? = nil) async -> Note {
-        await NoteBuilder.build(file: url, index: 0, metaRepo: displayMetadata,
-                                transcriptRepo: displayTranscripts,
-                                directoryIndex: directoryIndex,
-                                includeSearchMetadata: false,
-                                prefetchedSidecar: sidecar)
-    }
-
-    /// A list row depends only on the note file and its sidecar. A later load
-    /// reuses the row while both are unchanged (modification time and size),
-    /// so returning to the foreground costs two `stat` calls per note instead
-    /// of parsing every sidecar again.
-    struct ListItemStamp: Equatable {
-        let file: FileStamp?
-        let sidecar: FileStamp?
-
-        struct FileStamp: Equatable {
-            let seconds: Int
-            let nanoseconds: Int
-            let size: Int64
-        }
-
-        static func of(_ url: URL) -> ListItemStamp {
-            ListItemStamp(file: fileStamp(url.path),
-                          sidecar: fileStamp(FileStore.metadataURL(forRecordingURL: url).path))
-        }
-
-        private static func fileStamp(_ path: String) -> FileStamp? {
-            var info = stat()
-            guard stat(path, &info) == 0 else { return nil }
-            return FileStamp(seconds: Int(info.st_mtimespec.tv_sec),
-                             nanoseconds: Int(info.st_mtimespec.tv_nsec),
-                             size: Int64(info.st_size))
-        }
-    }
-    private var listItemCache: [URL: (stamp: ListItemStamp, item: Recording)] = [:]
-    /// How many rows list loads built from disk rather than reused (tests check reuse).
-    private(set) var listItemBuilds = 0
-
-    /// One listing of the recordings folder per list load. Without it every
-    /// note listed the whole folder again to look for its screenshots: with
-    /// ~10k notes and ~20k files that kept a core busy for 12–25 minutes after
-    /// each launch or return to the foreground
-    /// (`docs/iOS_Battery_Measurement_Results_2026-11-12.md`).
-    private var listDirectoryIndex: RecordingsDirectoryIndex?
-    /// How many folder listings list loads have made (tests check: at most one per
-    /// load, none when every row is reused).
-    private(set) var listDirectoryIndexBuilds = 0
     private let cloudSyncService: CloudRecordingSyncService?
     /// Retries a sync that stopped offline as soon as the network is back
     /// (while the app runs), not at the next push or return to the app.
@@ -255,7 +178,7 @@ class AppState: ObservableObject, ProcessingPerformer {
                 SpeakerSplitGate.shared.setCapturing(recording)
                 guard !recording else { return }
                 Task { @MainActor [weak self] in
-                    self?.startQueueAfterCapture()
+                    self?.processingQueue.resumeIfNeeded()
                     SpeakerSplitCatchUp.runOnceIfNeeded()
                 }
             }
@@ -285,6 +208,8 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// The app came to the foreground. The first time in a process this is
     /// the launch work; afterwards the list, the share inbox and a sync.
     func cameToForeground() async {
+        if PhoneRelay.enabled { PhoneRelayState.shared.register() }
+        defer { if !audioRecorder.isRecording { PhoneRelayState.shared.update() } }
         if launchWorkPending {
             launchWorkPending = false
             ProcessWake.note("app opened")
@@ -292,15 +217,15 @@ class AppState: ObservableObject, ProcessingPerformer {
             return
         }
         let changesBefore = await cloudSyncService?.remoteChangeCount()
-        await loadRecordings()
+        await recordingList.reload()
         await drainShareInbox()
         // Only remote changes alter the list (a share import reloads it itself). A pass
         // already running (a push, the background task) may have applied them while ours
         // waited behind it, so the count says it too.
         let applied = await syncNow(fullScan: fullScanPending && !audioRecorder.isRecording)
-        if applied { await loadRecordings(); return }
+        if applied { await recordingList.reload(); return }
         if await cloudSyncService?.remoteChangeCount() != changesBefore {
-            await loadRecordings()
+            await recordingList.reload()
         }
     }
 
@@ -309,7 +234,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         // reconciling thousands of remote records after an update — and
         // before the split below, which reads every sidecar (9–13 s per
         // launch while the phone's leftover `missing` entries keep it unsettled).
-        await loadRecordings()
+        await recordingList.reload()
         await refreshCloudStates()
         // One note = one media: `{base}_Attach_*` files an older build
         // kept become notes of their own before sync sees them; the
@@ -327,7 +252,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         await syncNow(fullScan: fullScanPending && !audioRecorder.isRecording,
                       recentOnly: audioRecorder.isRecording)
         // Then load all recordings normally
-        await loadRecordings()
+        await recordingList.reload()
     }
     
     /// One directory listing when there is nothing to do; otherwise the same
@@ -442,9 +367,10 @@ class AppState: ObservableObject, ProcessingPerformer {
         switch action {
         case .none:
             if case .ended = event {
-                if restartAfterInterruption { audioRecorder.releaseSession() }
+                let release = restartAfterInterruption
                 restartAfterInterruption = false
                 callInterruption?.callEnded = true
+                if release { await audioRecorder.releaseSession() }
             }
         case .finish(let restartAfter):
             log("[IOSRecorder] interrupted (call); closing the note, restart after: \(restartAfter)")
@@ -469,8 +395,8 @@ class AppState: ObservableObject, ProcessingPerformer {
                 // Stays pending: opening the app soon tries once more.
                 log("[IOSRecorder] no new note after the call: iOS refused the microphone")
                 restartFailedAt = Date()
-                audioRecorder.releaseSession()
                 callInterruption?.callEnded = true
+                await audioRecorder.releaseSession()
                 return
             }
             restartAfterInterruption = false
@@ -600,7 +526,7 @@ class AppState: ObservableObject, ProcessingPerformer {
             fileURL: url, transcription: transcription,
             duration: metadata?.duration ?? Date().timeIntervalSince(noteStart),
             timestamp: noteStart)
-        await publishRecording(at: url)
+        await recordingList.publish(at: url)
         scheduleRecordingSync(for: url)
         transcribeAfterRecording(url)
     }
@@ -644,56 +570,10 @@ class AppState: ObservableObject, ProcessingPerformer {
 
         await audioRecorder.stopRecording(keepingSessionActive: keepingSession)
         stampReplyAnchor(on: url)
-        await publishRecording(at: url)
+        await recordingList.publish(at: url)
         showCapture = false
         scheduleRecordingSync(for: url)
         transcribeAfterRecording(url)
-    }
-
-    /// Publish one durable note without rescanning the library or its duration assets.
-    ///
-    /// A note already in the list is updated in place and keeps its date and
-    /// position. Re-dating it here (the sidecar timestamp, or "now" for Mac
-    /// notes that have none) moved it into Today until the next full load moved
-    /// it back — and a row changing day sections under a live SwiftUI List is
-    /// what crashed UICollectionView ("invalid number of items in section")
-    /// while the processing queue published one note after another.
-    func publishRecording(at url: URL) async {
-        await fileRepository.invalidateCache()
-        let card = await MetadataRepository().existingNoteCard(for: url)
-        let displayNote = await displayNote(for: url)
-        let id = url.lastPathComponent
-        recordingPublicationGeneration += 1
-        recordingPublicationVersions[id] = recordingPublicationGeneration
-        if let index = recordings.firstIndex(where: { $0.id == id }) {
-            let existing = recordings[index]
-            recordings[index] = Recording(
-                id: id,
-                fileURL: url,
-                timestamp: existing.timestamp,
-                durationSeconds: existing.durationSeconds,
-                note: card,
-                titlePreview: displayNote.displayTitle(fallback: "")
-            )
-            return
-        }
-        let metadata = try? RecordingMetadata.load(for: url)
-        let recording = Recording(
-            id: id,
-            fileURL: url,
-            timestamp: Self.listTimestamp(for: url, fallback: metadata?.timestamp),
-            durationSeconds: metadata?.duration ?? 0,
-            note: card,
-            titlePreview: displayNote.displayTitle(fallback: "")
-        )
-        let insertAt = recordings.firstIndex { $0.timestamp < recording.timestamp } ?? recordings.endIndex
-        recordings.insert(recording, at: insertAt)
-    }
-
-    /// The one date rule for the list, shared by the full load and a single
-    /// publish so the two can never disagree about which day a note is on.
-    nonisolated static func listTimestamp(for url: URL, fallback: Date? = nil) -> Date {
-        (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? fallback ?? Date()
     }
 
     /// An app-owned task survives dismissal of the capture view. It uses the
@@ -720,11 +600,6 @@ class AppState: ObservableObject, ProcessingPerformer {
         }
     }
 
-    /// Transcribes with `Config.transcribeModel`; the service persists the run.
-    func runTranscription(of url: URL) async throws -> String {
-        try await runTranscription(of: url, model: Config.transcribeModel)
-    }
-
     /// Transcribes with `model` for this run only ("Transcribe again →
     /// On-device / Cloud"); Settings keep their hear model. The service
     /// persists the run, and the run it replaces stays in the sidecar.
@@ -743,193 +618,6 @@ class AppState: ObservableObject, ProcessingPerformer {
         }
     }
 
-    func loadRecordings() async {
-        let publicationGeneration = recordingPublicationGeneration
-        matchScan?.cancel()
-        matchScan = nil
-        recordingsLoadGeneration += 1
-        if !loadingPage { loadingPage = true }
-        let loadGeneration = recordingsLoadGeneration
-        // Only an empty list shows the spinner; a reload under shown rows
-        // publishes nothing until it has something new.
-        if recordings.isEmpty, !isLoading { isLoading = true }
-        defer {
-            if loadGeneration == recordingsLoadGeneration {
-                loadingPage = false
-                if isLoading { isLoading = false }
-            }
-        }
-        
-        // Fetch URLs
-        let urls = await fileRepository.recordings(order: .descending)
-        guard loadGeneration == recordingsLoadGeneration else { return }
-        // Listed on the first row that has to be built, off the main actor:
-        // a return to the foreground usually reuses every row and needs none.
-        listDirectoryIndex = nil
-        var directoryIndexReady = false
-        defer {
-            if loadGeneration == recordingsLoadGeneration { listDirectoryIndex = nil }
-        }
-        
-        var items: [Recording] = []
-        var seen = Set<String>()
-        var unique: [URL] = []
-        unique.reserveCapacity(urls.count)
-        for url in urls where seen.insert(url.lastPathComponent).inserted { unique.append(url) }
-        allRecordingURLs = unique
-        var shown = Array(unique.prefix(recordingsLimit))
-        var hasMore = unique.count > shown.count
-        if case .search = listScope {
-            shown = unique
-            hasMore = false
-        } else if case .browse(let filter) = listScope, filter != .all, hasMore {
-            let tail = unique.dropFirst(shown.count)
-            let limit = olderMatchLimit
-            let scan = Task.detached(priority: .userInitiated) {
-                filter.olderMatches(in: tail, limit: limit)
-            }
-            matchScan = scan
-            let page = await scan.value
-            guard loadGeneration == recordingsLoadGeneration else { return }
-            matchScan = nil
-            shown += page.urls
-            hasMore = page.more
-            if page.chats { foundOlderChats = true }
-        }
-        if unique.count <= recordingsLimit || listScope == .search {
-            if foundOlderChats { foundOlderChats = false }
-        }
-        // Partial publishes at 50, 100, 200, 400… rows: the first screen shows
-        // at once, and the whole load re-sorts and re-diffs the list O(log N)
-        // times instead of every 50 notes (O(N²) on a ~10k-note library).
-        var nextPartialPublish = 50
-        /// Whether any row was built from disk rather than reused.
-        var rebuilt = false
-        var freshCache: [URL: (stamp: ListItemStamp, item: Recording)] = [:]
-        freshCache.reserveCapacity(shown.count)
-        // The list keys rows by file name; a second copy would be a
-        // duplicate identity, which a SwiftUI List cannot diff (`unique`).
-        for url in shown {
-             let stamp = ListItemStamp.of(url)
-             let rec: Recording
-             if let cached = listItemCache[url], cached.stamp == stamp {
-                 rec = cached.item
-                 // A fully cached load never suspends otherwise; let the UI breathe.
-                 if items.count % 500 == 499 { await Task.yield() }
-             } else {
-                 if !directoryIndexReady {
-                     directoryIndexReady = true
-                     let index = await Task.detached(priority: .userInitiated) {
-                         RecordingsDirectoryIndex(directories: Array(Set(urls.map {
-                             $0.deletingLastPathComponent().standardizedFileURL
-                         })))
-                     }.value
-                     guard loadGeneration == recordingsLoadGeneration else { return }
-                     listDirectoryIndex = index
-                     listDirectoryIndexBuilds += 1
-                 }
-                 rec = await recordingListItem(for: url)
-                 listItemBuilds += 1
-                 rebuilt = true
-             }
-             guard loadGeneration == recordingsLoadGeneration else { return }
-             items.append(rec)
-             freshCache[url] = (stamp, rec)
-             // Show the first rows without waiting for every sidecar. Keep
-             // existing rows until the complete snapshot can reconcile them.
-             if items.count == nextPartialPublish {
-                 nextPartialPublish *= 2
-                 applyLoadedRecordings(items, startedAt: publicationGeneration, complete: false,
-                                       rebuilt: rebuilt)
-             }
-        }
-        applyLoadedRecordings(items, startedAt: publicationGeneration, complete: true, rebuilt: rebuilt)
-        if hasMoreRecordings != hasMore { hasMoreRecordings = hasMore }
-        // Only notes still in the folder stay cached; rows a search built past
-        // the page stay too, so the next search reuses them (stamps still checked).
-        if shown.count < unique.count {
-            for url in unique where freshCache[url] == nil {
-                if let cached = listItemCache[url] { freshCache[url] = cached }
-            }
-        }
-        listItemCache = freshCache
-    }
-
-    func showMoreRecordings() async {
-        guard hasMoreRecordings, !loadingPage else { return }
-        switch listScope {
-        case .browse(.all): recordingsLimit += Self.listPageSize
-        case .browse: olderMatchLimit += Self.listPageSize
-        case .search: return
-        }
-        await loadRecordings()
-    }
-
-    func setListScope(_ scope: ListScope) async {
-        guard listScope != scope else { return }
-        listScope = scope
-        olderMatchLimit = 50
-        if loadingPage || allRecordingURLs.count > recordingsLimit {
-            await loadRecordings()
-        }
-    }
-
-    func showAllRecordings() async {
-        await setListScope(.search)
-    }
-
-    /// List rendering never opens audio assets. A damaged/unfinished container
-    /// must not stall the entire library; duration already lives in the sidecar.
-    func recordingListItem(for url: URL) async -> Recording {
-        // One sidecar read for the card, the duration and the note text.
-        let sidecar = await displayMetadata.metadataAndNoteCard(for: url)
-        let card = sidecar.1
-        let sidecarDuration = sidecar.0["duration"] as? Double
-        // The list's kind filter from the same sidecar, not a second parse. A
-        // text note it does not mark as a journal may still be one by its header:
-        // that file read happens off the main actor.
-        let facets: RecordingFacets
-        if case .text = NoteContent.kind(of: url), !SessionJournal.hasJournalOrigin(sidecar.0) {
-            facets = await Task.detached(priority: .userInitiated) { RecordingFacets.read(url, sidecar: [:]) }.value
-        } else {
-            facets = RecordingFacets.read(url, sidecar: sidecar.0)
-        }
-        // Only the list load's own snapshot; a single publish lists the folder fresh.
-        let note = await displayNote(for: url, directoryIndex: listDirectoryIndex,
-                                     sidecar: (sidecar.0, card))
-        let storedDuration = sidecarDuration ?? note.duration
-        let duration = storedDuration.isFinite && storedDuration > 0 ? storedDuration : 0
-        return Recording(id: url.lastPathComponent, fileURL: url,
-                         timestamp: Self.listTimestamp(for: url),
-                         durationSeconds: duration, note: card,
-                         titlePreview: note.displayTitle(fallback: ""),
-                         facets: facets)
-    }
-
-    /// `rebuilt`: some row of `items` was built from disk. Without one, every
-    /// row is the cached value already shown, so the same ids in the same
-    /// order are the same list, and it is not published again (that would bump
-    /// `recordingsRevision` and re-run the list's filter and search pass).
-    private func applyLoadedRecordings(_ items: [Recording], startedAt generation: Int, complete: Bool,
-                                       rebuilt: Bool = true) {
-        var byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
-        for current in recordings {
-            if (recordingPublicationVersions[current.id] ?? 0) > generation
-                || (!complete && byID[current.id] == nil) {
-                byID[current.id] = current
-            }
-        }
-        let sorted = byID.values.sorted {
-            if $0.timestamp == $1.timestamp { return $0.id < $1.id }
-            return $0.timestamp > $1.timestamp
-        }
-        if !rebuilt, sorted.count == recordings.count,
-           zip(sorted, recordings).allSatisfy({ $0.id == $1.id && $0.timestamp == $1.timestamp }) {
-            return
-        }
-        recordings = sorted
-    }
-
     private var syncInFlight = false
     /// A second foreground while the first one's drain runs — don't overlap.
     var shareInboxDrainInFlight = false
@@ -946,6 +634,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         do {
             applied = try await cloudSyncService.syncNow(fullScan: fullScan, recentOnly: recentOnly)
             lastSyncAt = Date()
+            if applied && !audioRecorder.isRecording { PhoneRelayState.shared.update() }
             lastSyncFailed = false
             // The sync fetched the Mac's document and queue: refresh the feed's counter.
             await documentFeed.reload(refresh: false)
@@ -969,7 +658,7 @@ class AppState: ObservableObject, ProcessingPerformer {
             return
         }
         await syncNow()
-        await loadRecordings()
+        await recordingList.reload()
     }
 
     /// The ledger revision `cloudStates` was read at.
@@ -1016,15 +705,13 @@ class AppState: ObservableObject, ProcessingPerformer {
     @discardableResult
     func restoreFromTrash(_ trashedFile: URL) async -> URL? {
         let restored = await NoteTrash.restore(trashedFile, cloudSync: cloudSyncService)
-        await fileRepository.invalidateCache()
-        await loadRecordings()
+        await recordingList.reload()
         return restored
     }
 
     func deleteRecording(_ recording: Recording) async {
         await NoteTrash.moveToTrash(recording.fileURL, cloudSync: cloudSyncService)
-        await fileRepository.invalidateCache()
-        await loadRecordings()
+        await recordingList.reload()
     }
     
     /// Where the next recovery scan starts (`RecordingRecovery.nextScanStart`).
@@ -1074,57 +761,6 @@ class AppState: ObservableObject, ProcessingPerformer {
         if outcome.recovered > 0 {
             recoveryMessage = L10n.iOS.Success.recovered(count: outcome.recovered)
         }
-    }
-}
-
-struct Recording: Identifiable {
-    let id: String
-    let fileURL: URL
-    let timestamp: Date
-    let durationSeconds: Double
-    let note: NoteCard?
-    var titlePreview: String = ""
-    /// Kind and run state, when the row was built from its sidecar (a list
-    /// load); nil rows are read by the list's search index.
-    var facets: RecordingFacets? = nil
-}
-
-/// What kind of content a journal item holds; drives which detail layout
-/// and list icon is used.
-enum NoteMediaKind {
-    case audio, image, pdf, text, document
-
-    init(fileURL: URL) {
-        let ext = fileURL.pathExtension.lowercased()
-        if AttachmentTypeHelper.imageExtensions.contains(ext) {
-            self = .image
-        } else if AttachmentTypeHelper.pdfExtensions.contains(ext) {
-            self = .pdf
-        } else if AttachmentTypeHelper.textExtensions.contains(ext) {
-            self = .text
-        } else if AttachmentTypeHelper.officeExtensions.contains(ext) {
-            self = .document
-        } else {
-            self = .audio
-        }
-    }
-}
-
-extension Recording {
-    var displayTitle: String {
-        if !titlePreview.isEmpty { return titlePreview }
-        let type: String
-        switch mediaKind {
-        case .audio: type = L10n.iOS.Recording.title
-        case .image: type = L10n.iOS.Recording.titlePhoto
-        case .text: type = L10n.iOS.Recording.titleNote
-        case .pdf, .document: type = L10n.iOS.Recording.titleDocument
-        }
-        return "\(type) · \(timestamp.formatted(date: .omitted, time: .shortened))"
-    }
-
-    var mediaKind: NoteMediaKind {
-        NoteMediaKind(fileURL: fileURL)
     }
 }
 

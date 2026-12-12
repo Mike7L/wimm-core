@@ -20,7 +20,7 @@ struct FeedView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if secretaryEnabled {
-                    SecretaryCard(model: secretary, isRecording: appState.isRecording)
+                    SecretaryCard(model: secretary) { appState.isCapturing }
                 }
                 if !feed.questions.isEmpty {
                     sectionTitle(L10n.iOS.Feed.questions)

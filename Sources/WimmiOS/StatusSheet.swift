@@ -41,6 +41,12 @@ struct StatusSheet: View {
                         .padding(.horizontal, 4)
                         .padding(.top, 6)
                     NavigationLink {
+                        PhoneRelaySettings()
+                    } label: {
+                        Label("Удалённый поиск (MCP)", systemImage: "iphone.radiowaves.left.and.right")
+                            .padding(12)
+                    }
+                    NavigationLink {
                         ModelSettingsView()
                     } label: {
                         HStack {

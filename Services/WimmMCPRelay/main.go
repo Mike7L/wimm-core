@@ -49,9 +49,18 @@ func main() {
 			logger.Error("invalid phone credentials")
 			os.Exit(1)
 		}
+		handler = push.withRegistration(handler, os.Getenv("DEVICE_AUTH_TOKEN"))
 	default:
 		logger.Error("unknown relay mode")
 		os.Exit(1)
+	}
+	if issuer := os.Getenv("OAUTH_ISSUER"); issuer != "" {
+		var err error
+		handler, err = protectMCP(handler, issuer, authToken, os.Getenv("OAUTH_OWNER"))
+		if err != nil {
+			logger.Error("invalid OAuth configuration")
+			os.Exit(1)
+		}
 	}
 	srv := &http.Server{
 		Addr:              ":" + port,

@@ -1636,7 +1636,12 @@ internal enum L10n {
                 return String(format: format, locale: Locale.current, count)
             }
             internal static let addOnly = NSLocalizedString("ios.queue.add_only", comment: "iOS processing queue")
-            internal static let addMessage = NSLocalizedString("ios.queue.add_message", comment: "iOS processing queue")
+            internal static func addMessage(_ model: String, cloud: Bool) -> String {
+                let format = cloud
+                    ? NSLocalizedString("ios.queue.add_cloud_fmt", comment: "Confirm cloud transcription")
+                    : NSLocalizedString("ios.queue.add_local_fmt", comment: "Confirm on-device transcription")
+                return String(format: format, locale: Locale.current, model)
+            }
             internal static let nothingFound = NSLocalizedString("ios.queue.nothing_found", comment: "iOS processing queue")
             internal static let running = NSLocalizedString("ios.queue.running", comment: "iOS processing queue")
             internal static let pausing = NSLocalizedString("ios.queue.pausing", comment: "iOS processing queue")

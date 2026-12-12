@@ -26,29 +26,32 @@ final class RecordingListLoadingTests: XCTestCase {
     func testCaptureDuringLoadKeepsBothExistingLibraryAndNewNote() async throws {
         let old = try writeNote("old")
         let other = try writeNote("other")
-        let state = PausedListAppState(startServices: false)
-        let load = Task { await state.loadRecordings() }
-        await fulfillment(of: [state.paused], timeout: 2)
+        let reader = PausedReader()
+        let state = RecordingListModel { await reader.read($0) }
+        let load = Task { await state.reload() }
+        await fulfillment(of: [reader.paused], timeout: 2)
 
         let new = try writeNote("new")
-        await state.publishRecording(at: new)
+        await state.publish(at: new)
         XCTAssertEqual(state.recordings.map(\.fileURL), [new])
-        state.resume()
+        reader.resume()
         await load.value
 
         XCTAssertEqual(Set(state.recordings.map(\.fileURL)), Set([old, other, new]))
+        XCTAssertEqual(Set(state.allURLs), Set([old, other, new]))
         XCTAssertFalse(state.isLoading)
     }
 
     func testFirstBatchIsVisibleBeforeWholeLibraryFinishes() async throws {
         for index in 0..<51 { _ = try writeNote("note-\(index)") }
-        let state = PausedListAppState(startServices: false)
-        state.pauseAt = 51
-        let load = Task { await state.loadRecordings() }
-        await fulfillment(of: [state.paused], timeout: 5)
+        let reader = PausedReader()
+        let state = RecordingListModel { await reader.read($0) }
+        reader.pauseAt = 51
+        let load = Task { await state.reload() }
+        await fulfillment(of: [reader.paused], timeout: 5)
         XCTAssertEqual(state.recordings.count, 50)
         XCTAssertTrue(state.isLoading)
-        state.resume()
+        reader.resume()
         await load.value
         XCTAssertEqual(state.recordings.count, 51)
         XCTAssertFalse(state.isLoading)
@@ -56,14 +59,14 @@ final class RecordingListLoadingTests: XCTestCase {
 
     func testNewerReloadWinsOverSuspendedOldSnapshot() async throws {
         let old = try writeNote("old")
-        let state = PausedListAppState(startServices: false)
-        let load = Task { await state.loadRecordings() }
-        await fulfillment(of: [state.paused], timeout: 2)
+        let reader = PausedReader()
+        let state = RecordingListModel { await reader.read($0) }
+        let load = Task { await state.reload() }
+        await fulfillment(of: [reader.paused], timeout: 2)
         try FileManager.default.removeItem(at: old)
         let replacement = try writeNote("replacement")
-        await state.fileRepository.invalidateCache()
-        await state.loadRecordings()
-        state.resume()
+        await state.reload()
+        reader.resume()
         await load.value
         XCTAssertEqual(state.recordings.map(\.fileURL), [replacement])
         XCTAssertFalse(state.isLoading)
@@ -73,24 +76,24 @@ final class RecordingListLoadingTests: XCTestCase {
     /// note of the library. Only the newest page is built; scrolling adds a
     /// page, a search loads the rest.
     func testListBuildsOnlyTheNewestPageUntilAskedForMore() async throws {
-        let total = AppState.listPageSize * 2 + 5
+        let total = RecordingListModel.pageSize * 2 + 5
         for index in 0..<total { _ = try writeNote(String(format: "note-%04d", index)) }
-        let state = AppState(startServices: false)
-        await state.loadRecordings()
-        XCTAssertEqual(state.recordings.count, AppState.listPageSize)
-        XCTAssertEqual(state.listItemBuilds, AppState.listPageSize)
-        XCTAssertEqual(state.allRecordingURLs.count, total, "the folder is listed whole, without sidecar reads")
-        XCTAssertTrue(state.hasMoreRecordings)
+        let state = RecordingListModel()
+        await state.reload()
+        XCTAssertEqual(state.recordings.count, RecordingListModel.pageSize)
+        XCTAssertEqual(state.listItemBuilds, RecordingListModel.pageSize)
+        XCTAssertEqual(state.allURLs.count, total, "the folder is listed whole, without sidecar reads")
+        XCTAssertTrue(state.hasMore)
 
-        await state.showMoreRecordings()
-        XCTAssertEqual(state.recordings.count, AppState.listPageSize * 2)
-        XCTAssertEqual(state.listItemBuilds, AppState.listPageSize * 2, "rows already built are reused")
-        XCTAssertTrue(state.hasMoreRecordings)
+        await state.showMore()
+        XCTAssertEqual(state.recordings.count, RecordingListModel.pageSize * 2)
+        XCTAssertEqual(state.listItemBuilds, RecordingListModel.pageSize * 2, "rows already built are reused")
+        XCTAssertTrue(state.hasMore)
 
-        await state.showAllRecordings()
+        await state.setScope(.search)
         XCTAssertEqual(state.recordings.count, total)
-        XCTAssertFalse(state.hasMoreRecordings)
-        await state.showMoreRecordings()
+        XCTAssertFalse(state.hasMore)
+        await state.showMore()
         XCTAssertEqual(state.recordings.count, total)
     }
 
@@ -100,96 +103,152 @@ final class RecordingListLoadingTests: XCTestCase {
             try Data().write(to: folder.appendingPathComponent(String(format: "a-%04d.jpg", index)))
         }
         for index in 0..<900 { _ = try writeNote(String(format: "z-%04d", index)) }
-        let state = AppState(startServices: false)
-        await state.loadRecordings()
-        XCTAssertEqual(state.recordings.filter { $0.facets?.kind == .photo }.count, 0)
+        let state = RecordingListModel()
+        await state.reload()
+        XCTAssertEqual(state.recordings.filter { $0.facets.kind == .photo }.count, 0)
         let start = ContinuousClock.now
-        await state.setListScope(.browse(.photo))
+        await state.setScope(.browse(.photo))
         print("First photo page (970 notes): \(start.duration(to: .now))")
-        XCTAssertEqual(state.listItemBuilds, AppState.listPageSize + 50)
-        XCTAssertEqual(state.recordings.filter { $0.facets?.kind == .photo }.count, 50)
-        XCTAssertTrue(state.hasMoreRecordings)
-        await state.showMoreRecordings()
-        XCTAssertEqual(state.recordings.filter { $0.facets?.kind == .photo }.count, 70)
-        XCTAssertFalse(state.hasMoreRecordings)
-        await state.setListScope(.browse(.voice))
-        XCTAssertEqual(state.recordings.count, AppState.listPageSize)
-        XCTAssertFalse(state.hasMoreRecordings)
-        await state.setListScope(.browse(.all))
-        XCTAssertTrue(state.hasMoreRecordings)
-        XCTAssertEqual(state.listItemBuilds, AppState.listPageSize + 70)
-        let baseline = AppState(startServices: false)
-        await baseline.loadRecordings()
+        XCTAssertEqual(state.listItemBuilds, RecordingListModel.pageSize + 50)
+        XCTAssertEqual(state.recordings.filter { $0.facets.kind == .photo }.count, 50)
+        XCTAssertTrue(state.hasMore)
+        await state.showMore()
+        XCTAssertEqual(state.recordings.filter { $0.facets.kind == .photo }.count, 70)
+        XCTAssertFalse(state.hasMore)
+        await state.setScope(.browse(.voice))
+        XCTAssertEqual(state.recordings.count, RecordingListModel.pageSize)
+        XCTAssertFalse(state.hasMore)
+        await state.setScope(.browse(.all))
+        XCTAssertTrue(state.hasMore)
+        XCTAssertEqual(state.listItemBuilds, RecordingListModel.pageSize + 70)
+        let baseline = RecordingListModel()
+        await baseline.reload()
         let searchStart = ContinuousClock.now
-        await baseline.showAllRecordings()
+        await baseline.setScope(.search)
         print("Full load (970 notes): \(searchStart.duration(to: .now))")
         XCTAssertEqual(baseline.listItemBuilds, 970)
-        await state.showAllRecordings()
+        await state.setScope(.search)
         XCTAssertEqual(state.recordings.count, 970)
     }
 
-    /// Battery drain 2026-11-12: every note listed the whole folder again, O(N²)
-    /// over the library on each launch and return to the foreground.
-    func testListLoadListsTheFolderOncePerLoadNotPerNote() async throws {
+    func testUnchangedLoadDoesNotRepublishCachedBatches() async throws {
         for index in 0..<120 { _ = try writeNote("note-\(index)") }
-        let state = AppState(startServices: false)
-        await state.loadRecordings()
+        let state = RecordingListModel()
+        await state.reload()
         XCTAssertEqual(state.recordings.count, 120)
-        XCTAssertEqual(state.listDirectoryIndexBuilds, 1)
-        await state.loadRecordings()
-        XCTAssertEqual(state.listDirectoryIndexBuilds, 1, "a load that reuses every row lists nothing")
+        let revision = state.revision
+        await state.reload()
+        XCTAssertEqual(state.revision, revision)
+        XCTAssertEqual(state.listItemBuilds, 120)
     }
 
     /// A repeat load reuses rows whose file and sidecar are unchanged and
     /// rebuilds only the changed ones.
     func testRepeatLoadReusesUnchangedRowsAndRebuildsChangedOnes() async throws {
         for index in 0..<30 { _ = try writeNote("note-\(index)") }
-        let state = AppState(startServices: false)
-        await state.loadRecordings()
+        let state = RecordingListModel()
+        await state.reload()
         XCTAssertEqual(state.listItemBuilds, 30)
 
-        await state.fileRepository.invalidateCache()
-        await state.loadRecordings()
+        await state.reload()
         XCTAssertEqual(state.listItemBuilds, 30, "nothing changed, nothing rebuilt")
 
         let edited = FileStore.recordingsDirectory().appendingPathComponent("note-7.txt")
         try "edited body text".write(to: edited, atomically: true, encoding: .utf8)
         let added = try writeNote("added")
         try FileManager.default.removeItem(at: FileStore.recordingsDirectory().appendingPathComponent("note-3.txt"))
-        await state.fileRepository.invalidateCache()
-        await state.loadRecordings()
+        await state.reload()
         XCTAssertEqual(state.listItemBuilds, 32, "only the edited and the added note")
         XCTAssertEqual(state.recordings.count, 30)
         XCTAssertEqual(state.recordings.first { $0.fileURL == edited }?.titlePreview, "edited body text")
         XCTAssertTrue(state.recordings.contains { $0.fileURL == added })
 
-        let sidecar = FileStore.metadataURL(forRecordingURL: added)
-        try #"{"duration": 12.5}"#.write(to: sidecar, atomically: true, encoding: .utf8)
-        await state.fileRepository.invalidateCache()
-        await state.loadRecordings()
+        try RecordingMetadata(recordingURL: added, duration: 12.5, isComplete: true).save()
+        await state.reload()
         XCTAssertEqual(state.listItemBuilds, 33, "a sidecar change rebuilds its row")
         XCTAssertEqual(state.recordings.first { $0.fileURL == added }?.durationSeconds, 12.5)
+    }
+
+    func testRepublishWinsOverOlderRowAlreadyReadByReload() async throws {
+        let url = try writeNote("before")
+        let reader = PausedReader()
+        let state = RecordingListModel { await reader.read($0) }
+        let load = Task { await state.reload() }
+        await fulfillment(of: [reader.paused], timeout: 2)
+        try "after".write(to: url, atomically: true, encoding: .utf8)
+        await state.publish(at: url)
+        reader.resume()
+        await load.value
+        XCTAssertEqual(state.recordings.map(\.titlePreview), ["after"])
+        await state.reload()
+        XCTAssertEqual(state.recordings.map(\.titlePreview), ["after"])
+    }
+
+    func testOlderPublicationCannotOverwriteNewerEdit() async throws {
+        let url = try writeNote("original")
+        let reader = PausedReader()
+        let state = RecordingListModel { await reader.read($0) }
+        let older = Task { await state.publish(at: url) }
+        await fulfillment(of: [reader.paused], timeout: 2)
+        try "edited".write(to: url, atomically: true, encoding: .utf8)
+        await state.publish(at: url)
+        reader.resume()
+        await older.value
+        XCTAssertEqual(state.recordings.map(\.titlePreview), ["edited"])
+        XCTAssertEqual(state.allURLs, [url])
+    }
+
+    func testImportedNoteUsesCaptureDateBeforeAndAfterReload() async throws {
+        let url = try writeNote("Wimm_2024-04-02_10-20-30_12345678")
+        let captured = try XCTUnwrap(FileStore.recordingDateFromFileName(url))
+        let state = RecordingListModel()
+        await state.publish(at: url)
+        XCTAssertEqual(state.recordings.first?.timestamp, captured)
+        await state.reload()
+        XCTAssertEqual(state.recordings.first?.timestamp, captured)
+    }
+
+    func testPublishedAudioHasTheSameDurationAndFilterStateAsReload() async throws {
+        let url = FileStore.recordingsDirectory().appendingPathComponent("audio.aac")
+        try Data().write(to: url)
+        FileStore.upsertMetadata(for: url, updates: ["transcription": [
+            "transcript": "file text", "provider": "parakeet", "audioDurationSec": 8.5
+        ]])
+        let state = RecordingListModel()
+        await state.publish(at: url)
+        let first = try XCTUnwrap(state.recordings.first)
+        XCTAssertEqual(first.durationSeconds, 8.5)
+        XCTAssertEqual(first.facets, RecordingFacets(kind: .voice, needsRun: false))
+        XCTAssertEqual(first.titlePreview, "file text")
+        await state.reload()
+        let reloaded = try XCTUnwrap(state.recordings.first)
+        XCTAssertEqual(first.facets, reloaded.facets)
+        XCTAssertEqual(first.timestamp, reloaded.timestamp)
+        XCTAssertEqual(first.durationSeconds, reloaded.durationSeconds)
+        XCTAssertEqual(first.titlePreview, reloaded.titlePreview)
     }
 
     func testAudioListUsesStoredDurationEvenWhenAudioCannotBeOpened() async throws {
         let url = FileStore.recordingsDirectory().appendingPathComponent("unfinished.m4a")
         try Data().write(to: url)
         try RecordingMetadata(recordingURL: url, duration: 42, isComplete: true).save()
-        let state = AppState(startServices: false)
-        await state.loadRecordings()
+        let state = RecordingListModel()
+        await state.reload()
         XCTAssertEqual(state.recordings.map(\.fileURL), [url])
         XCTAssertEqual(state.recordings.first?.durationSeconds, 42)
     }
 }
 
 @MainActor
-private final class PausedListAppState: AppState {
+private final class PausedReader {
+    private let reader = RecordingReader()
     let paused = XCTestExpectation(description: "List scan paused")
     var pauseAt = 1
     private var count = 0
     private var continuation: CheckedContinuation<Void, Never>?
 
-    override func recordingListItem(for url: URL) async -> Recording {
+    func read(_ url: URL) async -> Recording {
+        let row = await reader.read(url)
         count += 1
         if count == pauseAt {
             await withCheckedContinuation { continuation in
@@ -197,7 +256,7 @@ private final class PausedListAppState: AppState {
                 paused.fulfill()
             }
         }
-        return await super.recordingListItem(for: url)
+        return row
     }
 
     func resume() {

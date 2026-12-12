@@ -196,7 +196,7 @@ final class SecretaryRecallCacheTests: XCTestCase {
         XCTAssertEqual(lines.count, 2)
         let built = lines.sorted().joined(separator: "\n")
         let hash = SHA256.hash(data: Data(built.utf8)).map { String(format: "%02x", $0) }.joined()
-        let pinned = (builder: 3, hash: "66a99de1e28045032f3717eabdfae3aa47d3b6cb21b87cb03e2722dbeaa30eb6")
+        let pinned = (builder: 4, hash: "66a99de1e28045032f3717eabdfae3aa47d3b6cb21b87cb03e2722dbeaa30eb6")
         XCTAssertEqual(LibraryRecallSource.cacheBuilderVersion, pinned.builder)
         XCTAssertEqual(hash, pinned.hash, "Built notes changed; raise cacheBuilderVersion and pin the new form:\n\(built)")
     }

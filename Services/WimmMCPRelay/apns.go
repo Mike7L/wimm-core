@@ -26,6 +26,8 @@ type applePush struct {
 	key                 *ecdsa.PrivateKey
 	kid, team, url, jwt string
 	issued              time.Time
+	deviceURL           string
+	environment         string
 }
 
 func configuredPush() (*applePush, error) {
@@ -48,14 +50,54 @@ func configuredPush() (*applePush, error) {
 		return nil, bad
 	}
 	token := os.Getenv("APNS_DEVICE_TOKEN")
-	if _, err := hex.DecodeString(token); err != nil || token == "" {
+	if token != "" && !validDeviceToken(token) {
 		return nil, bad
 	}
 	p := &applePush{key: key, team: os.Getenv("APNS_TEAM_ID"), kid: os.Getenv("APNS_KEY_ID"), url: "https://" + host + "/3/device/" + token}
+	p.environment = os.Getenv("APNS_ENV")
+	if token == "" {
+		p.deviceURL = p.url
+		p.url = ""
+	}
 	if p.team == "" || p.kid == "" {
 		return nil, bad
 	}
 	return p, nil
+}
+
+func validDeviceToken(token string) bool {
+	_, err := hex.DecodeString(token)
+	return err == nil && len(token) >= 32 && len(token) <= 512
+}
+
+// No write access to Secret Manager. When no fixed device token is configured,
+// a signed-in device registers the current token in this process only.
+func (p *applePush) withRegistration(next http.Handler, secret string) http.Handler {
+	if p.deviceURL == "" {
+		return next
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", next)
+	mux.HandleFunc("POST /device/token", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !authorized(r.Header.Get("Authorization"), secret) {
+			w.WriteHeader(401)
+			return
+		}
+		var input struct {
+			Token       string `json:"token"`
+			Environment string `json:"environment"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&input) != nil || !validDeviceToken(input.Token) || input.Environment != p.environment {
+			w.WriteHeader(400)
+			return
+		}
+		p.mu.Lock()
+		p.url = p.deviceURL + input.Token
+		p.mu.Unlock()
+		w.WriteHeader(204)
+	})
+	return mux
 }
 
 func (p *applePush) bearer() (string, error) {
@@ -83,13 +125,19 @@ func (p *applePush) bearer() (string, error) {
 }
 
 func (p *applePush) send(ctx context.Context, id string) error {
+	p.mu.Lock()
+	destination := p.url
+	p.mu.Unlock()
+	if destination == "" {
+		return errUnregistered
+	}
 	token, err := p.bearer()
 	if err != nil {
 		return err
 	}
 	deadline, _ := ctx.Deadline()
 	body, _ := json.Marshal(map[string]any{"req_id": id, "aps": map[string]any{"mutable-content": 1, "alert": map[string]string{"title": "Wimm", "body": "Запрос к заметкам…"}}})
-	req, err := http.NewRequestWithContext(ctx, "POST", p.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", destination, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

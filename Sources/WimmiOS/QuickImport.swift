@@ -49,7 +49,7 @@ extension AppState {
                 refined_edited_at: Date()
             )
             NoteMeta.upsertNoteCard(for: url, card: card, lang: nil)
-            await publishRecording(at: url)
+            await recordingList.publish(at: url)
             scheduleRecordingSync(for: url)
             return url
         } catch {
@@ -98,7 +98,7 @@ extension AppState {
                 print("[QuickImport] Failed to save image: \(error)")
             }
         }
-        await loadRecordings()
+        await recordingList.reload()
         return saved
     }
 
@@ -121,10 +121,10 @@ extension AppState {
             )
         } catch {
             print("[QuickImport] Failed to save scan: \(error)")
-            await loadRecordings()
+            await recordingList.reload()
             return nil
         }
-        await loadRecordings()
+        await recordingList.reload()
         return destination
     }
 
@@ -162,7 +162,7 @@ extension AppState {
                 print("[QuickImport] Failed to copy \(source.lastPathComponent): \(error)")
             }
         }
-        await loadRecordings()
+        await recordingList.reload()
         return allSupported
     }
 
@@ -208,7 +208,7 @@ extension AppState {
                 try? fm.removeItem(at: sidecar)
             }
         }
-        if imported { await loadRecordings() }
+        if imported { await recordingList.reload() }
     }
 
     func importPasteboard() async -> PasteOutcome {
@@ -236,7 +236,7 @@ extension AppState {
             } catch {
                 print("[QuickImport] Failed to save pasted text: \(error)")
             }
-            await loadRecordings()
+            await recordingList.reload()
             return .imported
         }
 

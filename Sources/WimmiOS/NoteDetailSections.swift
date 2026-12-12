@@ -179,13 +179,19 @@ private struct RerunButtons: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if queue.isActive(url) {
+            if let job = queue.activeJob(for: url) {
                 HStack(spacing: 10) {
-                    ProgressView()
-                    Text(L10n.iOS.Reprocess.running)
-                        .font(.system(size: 15))
+                    if job.state == .running {
+                        ProgressView()
+                        Text(L10n.iOS.Reprocess.running)
+                    } else if job.state == .waiting || queue.isPaused {
+                        Label(L10n.iOS.Queue.paused, systemImage: "pause.circle")
+                    } else {
+                        Label(L10n.iOS.Queue.queued, systemImage: "clock")
+                    }
                     Spacer()
                 }
+                .font(.system(size: 15))
                 .padding(14)
             } else {
                 option(L10n.iOS.Note.transcribeOnIPhone, detail: L10n.iOS.Note.transcribeOnIPhoneDetail,
@@ -260,22 +266,17 @@ struct NearbyNotesSection: View {
 
 private struct NearbyTile: View {
     let recording: Recording
-    @State private var facets: RecordingFacets?
 
     var body: some View {
         HStack(spacing: 8) {
-            if let facets {
-                NotePreviewSquare(recording: recording, facets: facets)
-                    .scaleEffect(48 / 56)
-                    .frame(width: 48, height: 48)
-            } else {
-                Color.clear.frame(width: 48, height: 48)
-            }
+            NotePreviewSquare(recording: recording)
+                .scaleEffect(48 / 56)
+                .frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(recording.timestamp.formatted(date: .omitted, time: .shortened))
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(WimmTheme.secondaryText)
-                if let facets, let text = NoteRow.previewText(recording, facets: facets) {
+                if let text = NoteRow.previewText(recording) {
                     Text(text)
                         .font(.system(size: 12))
                         .lineLimit(2)
@@ -286,10 +287,6 @@ private struct NearbyTile: View {
         }
         .padding(8)
         .background(WimmTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .task(id: recording.id) {
-            let url = recording.fileURL
-            facets = await Task.detached(priority: .utility) { RecordingFacets.read(url) }.value
-        }
     }
 }
 

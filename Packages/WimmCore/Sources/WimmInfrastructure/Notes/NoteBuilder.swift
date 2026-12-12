@@ -18,6 +18,7 @@ public enum NoteBuilder {
         transcriptRepo: any TranscriptRepositoryProtocol,
         directoryIndex: RecordingsDirectoryIndex? = nil,
         includeSearchMetadata: Bool = true,
+        includeScreenshot: Bool = true,
         prefetchedSidecar: (dictionary: [String: Any], noteCard: NoteCard?)? = nil
     ) async -> Note {
         let nameCreated = FileStore.recordingDateFromFileName(file)
@@ -83,7 +84,7 @@ public enum NoteBuilder {
         let hasRaw = info.hasRaw
 
         // ── Assets: direct path computation (no fileExists) ──
-        let screenshotURL = fastScreenshotURL(for: file, directoryIndex: directoryIndex)
+        let screenshotURL = includeScreenshot ? fastScreenshotURL(for: file, directoryIndex: directoryIndex) : nil
         let metadataURL = FileStore.metadataURL(forRecordingURL: file)
         let metadataSearchText = built.searchText
 

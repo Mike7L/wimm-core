@@ -21,6 +21,21 @@ final class VikRequestTests: XCTestCase {
         }
     }
 
+    func testPastWeekdayUsesLocalDaysAndNeverSelectsTodayOrAFuturePlan() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+        // Just after midnight following the autumn clock change.
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 26, minute: 5)))
+        for (phrase, expectedDay) in [("в прошлое воскресенье", 25), ("прошлую среду", 21),
+                                      ("В прошлый понедельник", 19), ("в прошлой четверг", 22)] {
+            let date = try XCTUnwrap(VikRequest.pastWeekday(in: phrase, now: now, calendar: calendar))
+            XCTAssertEqual(calendar.component(.day, from: date), expectedDay, phrase)
+            XCTAssertEqual(date, calendar.startOfDay(for: date))
+        }
+        XCTAssertNil(VikRequest.pastWeekday(in: "В четверг пойду туда", now: now, calendar: calendar))
+        XCTAssertNil(VikRequest.pastWeekday(in: "На прошлой неделе", now: now, calendar: calendar))
+    }
+
     func testCodeTaskPhraseAndDraftLink() throws {
         XCTAssertNil(VikCodeTask.extract(from: "где клиенты?"))
         XCTAssertNil(VikCodeTask.extract(from: "у меня задача для кода"))

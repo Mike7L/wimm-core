@@ -20,12 +20,12 @@ final class RecordingSearchIndexTests: XCTestCase {
             card = NoteCard(note_file: id, lang: nil, title: "", summary: summary, refined_text: refined)
         }
         return Recording(
-            id: id,
             fileURL: URL(fileURLWithPath: "/tmp/\(id)"),
             timestamp: date,
             durationSeconds: 0,
             note: card,
-            titlePreview: title
+            titlePreview: title,
+            facets: RecordingFacets.read(URL(fileURLWithPath: "/tmp/\(id)"), sidecar: [:])
         )
     }
 

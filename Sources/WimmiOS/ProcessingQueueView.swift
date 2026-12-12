@@ -32,6 +32,7 @@ struct ProcessingQueueView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isScanning = false
     @State private var found: [URL] = []
+    @State private var selectedModel = Config.transcribeModel
     @State private var showAddConfirmation = false
     @State private var showNothingFound = false
 
@@ -103,8 +104,8 @@ struct ProcessingQueueView: View {
                 ToolbarItem(placement: .primaryAction) {
                     if queue.isRunning && !queue.isPaused {
                         Button(L10n.iOS.Queue.pause) { queue.pause() }
-                    } else if activeJobs.contains(where: { $0.state == .queued }) {
-                        Button(L10n.iOS.Queue.start) { queue.start() }.fontWeight(.semibold)
+                    } else if !activeJobs.isEmpty {
+                        Button(L10n.iOS.Queue.start) { queue.start(includingWaiting: true) }.fontWeight(.semibold)
                     }
                 }
             }
@@ -114,15 +115,15 @@ struct ProcessingQueueView: View {
                 titleVisibility: .visible
             ) {
                 Button(L10n.iOS.Queue.addAndStart(found.count)) {
-                    queue.enqueue(found, kind: .auto)
+                    queue.enqueue(found, kind: .auto, model: selectedModel)
                     queue.start()
                 }
                 Button(L10n.iOS.Queue.addOnly) {
-                    queue.enqueue(found, kind: .auto)
+                    queue.enqueue(found, kind: .auto, model: selectedModel, startLater: true)
                 }
                 Button(L10n.iOS.Recording.cancel, role: .cancel) {}
             } message: {
-                Text(L10n.iOS.Queue.addMessage)
+                Text(L10n.iOS.Queue.addMessage(selectedModel, cloud: TranscriptKind.ofModel(selectedModel) == .cloud))
             }
             .alert(L10n.iOS.Queue.nothingFound, isPresented: $showNothingFound) {
                 Button(L10n.Common.ok, role: .cancel) {}
@@ -140,6 +141,8 @@ struct ProcessingQueueView: View {
         isScanning = true
         defer { isScanning = false }
         found = await appState.unprocessedNotes()
+        guard !Task.isCancelled else { return }
+        selectedModel = PrivateMode.isEnabled ? ParakeetModel.ultra : Config.transcribeModel
         if found.isEmpty { showNothingFound = true } else { showAddConfirmation = true }
     }
 
@@ -150,7 +153,7 @@ struct ProcessingQueueView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(titles[job.url.lastPathComponent] ?? job.url.deletingPathExtension().lastPathComponent)
                     .lineLimit(1)
-                Text(kindLabel(job.kind))
+                Text(kindLabel(job))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if case .failed(let message) = job.state {
@@ -166,6 +169,7 @@ struct ProcessingQueueView: View {
     @ViewBuilder
     private func stateIcon(_ state: ProcessingJob.State) -> some View {
         switch state {
+        case .waiting: Image(systemName: "pause.circle").foregroundStyle(.secondary)
         case .queued: Image(systemName: "clock").foregroundStyle(.secondary)
         case .running: ProgressView()
         case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
@@ -186,15 +190,11 @@ struct ProcessingQueueView: View {
         return titles
     }
 
-    private func kindLabel(_ kind: ProcessingJobKind) -> String {
-        switch kind {
-        case .transcribe: return L10n.iOS.Reprocess.retranscribe
-        case .transcribeLocal: return L10n.iOS.Reprocess.retranscribeOnDevice
-        case .transcribeCloud:
-            return L10n.iOS.Reprocess.retranscribeCloud(TranscriptKind.cloud.retranscriptionModel() ?? "")
-        case .analyze: return L10n.iOS.Reprocess.reanalyze
-        case .auto: return L10n.iOS.Queue.kindAuto
-        }
+    private func kindLabel(_ job: ProcessingJob) -> String {
+        guard let model = job.transcriptionModel else { return L10n.iOS.Reprocess.reanalyze }
+        let title = job.kind == .auto ? L10n.iOS.Queue.kindAuto : L10n.iOS.Reprocess.retranscribe
+        let prefix = job.state == .waiting ? L10n.iOS.Queue.paused + " · " : ""
+        return prefix + title + " · " + model
     }
 }
 private extension ProcessingJob {

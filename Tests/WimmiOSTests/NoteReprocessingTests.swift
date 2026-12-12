@@ -37,13 +37,12 @@ final class NoteReprocessingTests: XCTestCase {
         state.keyedModels = []
 
         do {
-            try await state.retranscribe(url)
+            _ = try await state.perform(ProcessingJob(url: url, kind: .transcribeCloud))
             XCTFail("Expected missing key")
         } catch let error as NoteReprocessingError {
             XCTAssertEqual(error, .missingKey(.gemini))
         }
         XCTAssertEqual(state.calls, [])
-        XCTAssertTrue(state.reprocessingURLs.isEmpty)
         XCTAssertEqual(state.syncedURLs, [])
     }
 
@@ -51,13 +50,12 @@ final class NoteReprocessingTests: XCTestCase {
         let url = try audioNote()
         let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
 
-        try await state.retranscribe(url)
+        _ = try await state.perform(ProcessingJob(url: url, kind: .transcribeCloud))
         await state.waitForSync()
 
-        XCTAssertEqual(state.calls, ["transcribe"])
+        XCTAssertEqual(state.calls, ["transcribe:gemini-test-hear"])
         XCTAssertEqual(state.recordings.map(\.fileURL), [url])
         XCTAssertEqual(state.syncedURLs, [url])
-        XCTAssertFalse(state.isReprocessing(url))
     }
 
     /// "Transcribe again → On-device / Cloud" runs that model for this note
@@ -67,8 +65,8 @@ final class NoteReprocessingTests: XCTestCase {
         let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
         state.keyedModels.insert(ParakeetModel.ultra)
 
-        _ = try await state.perform(.transcribeLocal, url: url)
-        _ = try await state.perform(.transcribeCloud, url: url)
+        _ = try await state.perform(ProcessingJob(url: url, kind: .transcribeLocal))
+        _ = try await state.perform(ProcessingJob(url: url, kind: .transcribeCloud))
 
         XCTAssertEqual(state.calls, [
             "transcribe:\(ParakeetModel.ultra)",
@@ -77,15 +75,34 @@ final class NoteReprocessingTests: XCTestCase {
         XCTAssertEqual(Config.transcribeModel, "gemini-test-hear")
     }
 
+    func testAutomaticBatchKeepsTheConfirmedModelAndRechecksTheFile() async throws {
+        let url = try audioNote()
+        let state = StubEngineAppState(startServices: false)
+        state.keyedModels.insert(ParakeetModel.ultra)
+        ModelSelection.setModel(ParakeetModel.ultra, for: .hear)
+        let job = ProcessingJob(url: url, kind: .auto)
+        ModelSelection.setModel("gemini-test-hear", for: .hear)
+        let done = try await state.perform(job)
+        XCTAssertEqual(done, .done)
+        XCTAssertEqual(state.calls, ["transcribe:\(ParakeetModel.ultra)"])
+        let skipped = try await state.perform(job)
+        XCTAssertEqual(skipped, .skipped)
+        XCTAssertEqual(state.calls.count, 1)
+        // The explicit cloud command still allows a re-run.
+        let rerun = try await state.perform(ProcessingJob(url: url, kind: .transcribeCloud))
+        XCTAssertEqual(rerun, .done)
+        XCTAssertEqual(state.calls.last, "transcribe:gemini-test-hear")
+    }
+
     func testRetranscribeShowsNewTextWithoutACard() async throws {
         let url = try audioNote()
         let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
         state.keyedModels = ["gemini-test-hear"]
         state.transcript = "Новый текст от модели. Дальше."
 
-        try await state.retranscribe(url)
+        _ = try await state.perform(ProcessingJob(url: url, kind: .transcribeCloud))
 
-        XCTAssertEqual(state.calls, ["transcribe"])
+        XCTAssertEqual(state.calls, ["transcribe:gemini-test-hear"])
         XCTAssertEqual(state.recordings.first?.displayTitle, "Новый текст от модели. Дальше.")
         XCTAssertNil(state.recordings.first?.note)
     }
@@ -97,7 +114,7 @@ final class NoteReprocessingTests: XCTestCase {
         state.keyedModels = ["vendor/test-think"]
 
         do {
-            try await state.retranscribe(url)
+            _ = try await state.perform(ProcessingJob(url: url, kind: .transcribeCloud))
             XCTFail("Text notes have no audio to transcribe")
         } catch let error as NoteReprocessingError {
             XCTAssertEqual(error, .notAudio)
@@ -110,14 +127,14 @@ final class NoteReprocessingTests: XCTestCase {
         // UICollectionView aborted with "invalid number of items in section".
         let old = try audioNote("old.m4a")
         let newer = try audioNote("newer.m4a")
-        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
+        let state = RecordingListModel()
         let lastYear = Date(timeIntervalSince1970: 1_700_000_000)
-        state.recordings = [
-            Recording(id: "newer.m4a", fileURL: newer, timestamp: Date(), durationSeconds: 3, note: nil),
-            Recording(id: "old.m4a", fileURL: old, timestamp: lastYear, durationSeconds: 7, note: nil),
-        ]
-
-        await state.publishRecording(at: old)
+        try FileManager.default.setAttributes([.creationDate: lastYear], ofItemAtPath: old.path)
+        try RecordingMetadata(recordingURL: old, duration: 7, isComplete: true).save()
+        await state.publish(at: newer)
+        await state.publish(at: old)
+        try FileManager.default.setAttributes([.creationDate: Date()], ofItemAtPath: old.path)
+        await state.publish(at: old)
 
         XCTAssertEqual(state.recordings.map(\.id), ["newer.m4a", "old.m4a"])
         XCTAssertEqual(state.recordings[1].timestamp, lastYear)
@@ -126,13 +143,12 @@ final class NoteReprocessingTests: XCTestCase {
 
     func testPublishingANewNoteInsertsItInDateOrder() async throws {
         let fresh = try audioNote("fresh.m4a")
-        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
+        let old = try audioNote("old.m4a")
+        let state = RecordingListModel()
         let lastYear = Date(timeIntervalSince1970: 1_700_000_000)
-        state.recordings = [
-            Recording(id: "old.m4a", fileURL: directory.appendingPathComponent("old.m4a"), timestamp: lastYear, durationSeconds: 7, note: nil),
-        ]
-
-        await state.publishRecording(at: fresh)
+        try FileManager.default.setAttributes([.creationDate: lastYear], ofItemAtPath: old.path)
+        await state.publish(at: old)
+        await state.publish(at: fresh)
 
         XCTAssertEqual(state.recordings.map(\.id), ["fresh.m4a", "old.m4a"])
     }
@@ -162,15 +178,18 @@ final class NoteReprocessingTests: XCTestCase {
         let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
         state.holdTranscription = true
 
-        let first = Task { try await state.retranscribe(url) }
+        let queue = state.processingQueue
+        let first = Task { await queue.run(url, kind: .transcribeCloud) }
         await fulfillment(of: [state.transcriptionStarted], timeout: 2)
-        XCTAssertTrue(state.isReprocessing(url))
-        try await state.retranscribe(url)
+        XCTAssertEqual(queue.activeJob(for: url)?.state, .running)
+        let second = queue.enqueue(url, kind: .transcribeCloud)
+        XCTAssertEqual(queue.activeJob(for: url)?.id, second)
         state.releaseTranscription()
-        try await first.value
+        let result = await first.value
 
-        XCTAssertEqual(state.calls, ["transcribe"])
-        XCTAssertFalse(state.isReprocessing(url))
+        XCTAssertEqual(result, .done)
+        XCTAssertEqual(state.calls, ["transcribe:gemini-test-hear"])
+        XCTAssertNil(queue.activeJob(for: url))
     }
 }
 
@@ -189,17 +208,12 @@ private final class StubEngineAppState: AppState {
         keyedModels.contains(model)
     }
 
-    override func runTranscription(of url: URL) async throws -> String {
-        calls.append("transcribe")
+    override func runTranscription(of url: URL, model: String) async throws -> String {
+        calls.append("transcribe:\(model)")
         if holdTranscription { transcriptionStarted.fulfill() }
         if holdTranscription {
             await withCheckedContinuation { transcriptionGate = $0 }
         }
-        return storeTranscript(for: url)
-    }
-
-    override func runTranscription(of url: URL, model: String) async throws -> String {
-        calls.append("transcribe:\(model)")
         return storeTranscript(for: url)
     }
 

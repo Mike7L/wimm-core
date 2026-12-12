@@ -4,6 +4,21 @@ import WimmDomain
 
 @MainActor
 final class RecordingCompletionTests: XCTestCase {
+    func testSecretaryChecksTheCurrentRecorderStateAtTap() async {
+        let recorder = StubRecorder()
+        let state = AppState(audioRecorder: recorder, startServices: false)
+        let model = IOSSecretaryModel()
+        let card = SecretaryCard(model: model) { state.isCapturing }
+        XCTAssertFalse(card.isRecording())
+        recorder.begin(at: FileManager.default.temporaryDirectory.appendingPathComponent("test.aac"), transcript: "")
+        guard card.isRecording() else { return XCTFail("The card retained the idle state") }
+        await model.run(isRecording: card.isRecording)
+        XCTAssertFalse(model.isRunning)
+        XCTAssertEqual(model.errorMessage, L10n.iOS.Secretary.recordingFirst)
+        recorder.isRecording = false
+        XCTAssertFalse(card.isRecording())
+    }
+
     func testFinishPublishesLocallyAndAllowsNextRecordingWhileUploadIsSuspended() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

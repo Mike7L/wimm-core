@@ -2,18 +2,21 @@
 import Foundation
 import UIKit
 import WimmDomain
+import WimmInfrastructure
 
 enum ProcessingJobKind: String, Codable {
-    /// Transcription with the hear model from Settings, then analysis.
-    case transcribe
-    /// On-device (Parakeet) transcription.
-    case transcribeLocal
-    /// Cloud transcription (`TranscriptKind.cloud.retranscriptionModel()`), then analysis.
-    case transcribeCloud
-    /// Analysis of the current text only.
-    case analyze
-    /// Whatever the note still lacks; nothing if it lacks nothing.
-    case auto
+    case transcribe, transcribeLocal, transcribeCloud
+    case analyze  // Only for decoding older queues.
+    case auto     // Only if there is still no file run.
+
+    var selectedModel: String? {
+        switch self {
+        case .transcribe, .auto: Config.transcribeModel
+        case .transcribeLocal: TranscriptKind.local.retranscriptionModel()
+        case .transcribeCloud: TranscriptKind.cloud.retranscriptionModel()
+        case .analyze: nil
+        }
+    }
 }
 
 enum ProcessingOutcome: Equatable {
@@ -24,10 +27,10 @@ enum ProcessingOutcome: Equatable {
 
 struct ProcessingJob: Identifiable, Codable, Equatable {
     enum State: Codable, Equatable {
-        case queued, running, done, skipped
+        case waiting, queued, running, done, skipped
         case failed(String)
 
-        var isActive: Bool { self == .queued || self == .running }
+        var isActive: Bool { self == .waiting || self == .queued || self == .running }
     }
 
     let id: UUID
@@ -35,18 +38,35 @@ struct ProcessingJob: Identifiable, Codable, Equatable {
     let relativePath: String
     let kind: ProcessingJobKind
     var state: State
+    /// Freeze the choice at confirmation. Old queue files have no model.
+    fileprivate var model: String?
+
+    init(url: URL, kind: ProcessingJobKind, model: String? = nil, state: State = .queued) {
+        id = UUID()
+        relativePath = FileStore.relativePath(for: url)
+        self.kind = kind
+        self.state = state
+        self.model = model ?? kind.selectedModel
+    }
+
+    var transcriptionModel: String? {
+        switch kind {
+        case .transcribeLocal, .analyze: kind.selectedModel
+        case .auto, .transcribe, .transcribeCloud: model ?? kind.selectedModel
+        }
+    }
 
     var url: URL { FileStore.resolveRelativePath(relativePath) }
 }
 
 @MainActor
 protocol ProcessingPerformer: AnyObject {
-    func perform(_ kind: ProcessingJobKind, url: URL) async throws -> ProcessingOutcome
+    func perform(_ job: ProcessingJob) async throws -> ProcessingOutcome
     /// A note is being recorded: no next job starts until it stops.
     var isCapturing: Bool { get }
 }
 
-/// The phone's visible queue for cloud transcription and analysis.
+/// The phone's visible queue for local and cloud transcription.
 ///
 /// One job at a time, owned by the app rather than a screen, persisted so a
 /// queue cut short by iOS resumes on the next launch. Cloud jobs are enqueued
@@ -89,15 +109,13 @@ final class ProcessingQueue: ObservableObject {
         return jobs.first { $0.relativePath == path && $0.state.isActive }
     }
 
-    func isActive(_ url: URL) -> Bool { activeJob(for: url) != nil }
-
     // MARK: - Changing
 
     /// Adds a job unless the note already has an active one; returns that job's id.
     @discardableResult
     func enqueue(_ url: URL, kind: ProcessingJobKind, atFront: Bool = false) -> UUID {
         if let existing = activeJob(for: url) { return existing.id }
-        let job = ProcessingJob(id: UUID(), relativePath: FileStore.relativePath(for: url), kind: kind, state: .queued)
+        let job = ProcessingJob(url: url, kind: kind)
         if atFront, let firstQueued = jobs.firstIndex(where: { $0.state == .queued }) {
             jobs.insert(job, at: firstQueued)
         } else {
@@ -107,23 +125,46 @@ final class ProcessingQueue: ObservableObject {
         return job.id
     }
 
-    func enqueue(_ urls: [URL], kind: ProcessingJobKind) {
-        for url in urls { enqueue(url, kind: kind) }
+    /// One pass over active paths and one atomic save for the entire selection.
+    func enqueue(_ urls: [URL], kind: ProcessingJobKind, model: String? = nil, startLater: Bool = false) {
+        let selection = model ?? kind.selectedModel
+        var paths = Set(jobs.lazy.filter { $0.state.isActive }.map(\.relativePath))
+        let batch = urls.compactMap { url -> ProcessingJob? in
+            let job = ProcessingJob(url: url, kind: kind, model: selection, state: startLater ? .waiting : .queued)
+            return paths.insert(job.relativePath).inserted ? job : nil
+        }
+        guard !batch.isEmpty else { return }
+        jobs.append(contentsOf: batch)
+        persist()
     }
 
     /// The note menu's path: jump the queue, run, and report how it ended.
     func run(_ url: URL, kind: ProcessingJobKind) async -> ProcessingJob.State {
+        if activeJob(for: url)?.state == .waiting { return .skipped }
         let id = enqueue(url, kind: kind, atFront: true)
         start()
         return await waitForEnd(of: id)
     }
 
-    func start() {
-        if isPaused {
+    /// Only the queue's Start button releases jobs marked "start later".
+    func start(includingWaiting: Bool = false) {
+        if includingWaiting {
+            jobs = jobs.map { job in
+                var ready = job
+                if ready.state == .waiting { ready.state = .queued }
+                return ready
+            }
+        }
+        if isPaused || includingWaiting {
             isPaused = false
             persist()
         }
-        guard runTask == nil, jobs.contains(where: { $0.state == .queued }) else { return }
+        resumeIfNeeded()
+    }
+
+    func resumeIfNeeded() {
+        guard !isPaused, runTask == nil, performer?.isCapturing == false,
+              jobs.contains(where: { $0.state == .queued }) else { return }
         // Set here, not inside the task: the UI must not see "stopped"
         // between the tap and the task's first turn.
         isRunning = true
@@ -138,26 +179,19 @@ final class ProcessingQueue: ObservableObject {
         persist()
     }
 
-    /// After a relaunch: carry on with a queue the user had started.
-    func resumeIfNeeded() {
-        if !isPaused { start() }
-    }
-
     func retry(_ id: UUID) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }), !jobs[index].state.isActive else { return }
+        guard let index = jobs.firstIndex(where: { $0.id == id }),
+              case .failed = jobs[index].state, activeJob(for: jobs[index].url) == nil else { return }
         jobs[index].state = .queued
         persist()
         start()
     }
 
     func remove(_ id: UUID) {
-        jobs.removeAll { $0.id == id && $0.state != .running }
+        guard let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].state != .running else { return }
+        jobs.remove(at: index)
         persist()
-    }
-
-    func removeQueued() {
-        jobs.removeAll { $0.state == .queued }
-        persist()
+        waiters.removeValue(forKey: id)?.forEach { $0.resume(returning: .skipped) }
     }
 
     func clearFinished() {
@@ -184,7 +218,7 @@ final class ProcessingQueue: ObservableObject {
 
             let end: ProcessingJob.State
             do {
-                switch try await performer.perform(job.kind, url: job.url) {
+                switch try await performer.perform(job) {
                 case .done: end = .done
                 case .skipped: end = .skipped
                 }
@@ -197,12 +231,10 @@ final class ProcessingQueue: ObservableObject {
             } catch {
                 end = .failed(error.localizedDescription)
             }
-            if Task.isCancelled {
-                // Out of background time: the job did not finish, it did not fail.
-                setState(.queued, for: job.id)
-                break
-            }
+            // A completed run may already be durable when background time
+            // expires. Only an actually cancelled operation goes back in line.
             setState(end, for: job.id)
+            if end == .queued { break }
         }
     }
 
@@ -254,6 +286,12 @@ final class ProcessingQueue: ObservableObject {
         var kept: [ProcessingJob] = []
         for var job in stored.jobs.reversed() {
             if job.state == .running { job.state = .queued }
+            // Old batches did not distinguish "later" from "now". A generic
+            // job could also change from local to paid after a Settings edit.
+            if job.model == nil, job.state == .queued {
+                job.model = job.kind.selectedModel
+                if job.kind == .auto || job.kind == .transcribe { job.state = .waiting }
+            }
             if job.state == .done || job.state == .skipped {
                 guard finishedLeft > 0 else { continue }
                 finishedLeft -= 1

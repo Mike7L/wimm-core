@@ -12,10 +12,11 @@ struct StudioLibraryCache: Sendable {
     /// different `StudioLibraryNote`**: `NoteBuilder`, `NoteContent`,
     /// `Note.displayTitle`, `StudioNoteLabel`, `StudioTimeline.Kind.classify`,
     /// `StudioTimeline.minutes`, the canceled flag, the note's date or id.
+    /// 3: capture time for legacy Wimm_Stream_ filenames.
     /// 2: `headLength` (the list's bold heading).
     /// Installed builds otherwise keep showing the old form of every note
     /// whose files did not change.
-    static let projectionVersion: UInt32 = 2
+    static let projectionVersion: UInt32 = 3
 
     /// The file's own layout (`Writer`/`Reader` below).
     private static let layoutVersion: UInt32 = 2

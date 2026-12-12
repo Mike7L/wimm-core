@@ -1047,8 +1047,8 @@
 
 /* iOS processing queue */
 "ios.queue.title" = "Verarbeitung";
-"ios.queue.find_unprocessed" = "Unverarbeitete Notizen finden";
-"ios.queue.find_footer" = "Audio nur mit Transkript vom Gerät und Notizen, die noch kein Modell analysiert hat. Jeder Auftrag ist ein kostenpflichtiger Modellaufruf, daher läuft nichts ohne Bestätigung.";
+"ios.queue.find_unprocessed" = "Aufnahmen ohne Transkript finden";
+"ios.queue.find_footer" = "Sucht Audio ohne Dateitranskription. Live-Text allein zählt nicht. Aufnahmen ohne Sprache werden übersprungen.";
 "ios.queue.empty" = "Warteschlange ist leer";
 "ios.queue.background_footer" = "Läuft, während du die App benutzt. Im Hintergrund erlaubt iOS etwa eine halbe Minute; der Rest wird beim nächsten Öffnen von WIMM fortgesetzt.";
 "ios.queue.retry" = "Wiederholen";
@@ -1059,13 +1059,14 @@
 "ios.queue.add_title_fmt" = "%ld Notizen brauchen Verarbeitung";
 "ios.queue.add_and_start_fmt" = "%ld jetzt verarbeiten";
 "ios.queue.add_only" = "Zur Warteschlange hinzufügen, später starten";
-"ios.queue.add_message" = "Verwendet die Modelle aus „Modelle & Schlüssel“. Du kannst jederzeit pausieren.";
-"ios.queue.nothing_found" = "Alles ist bereits verarbeitet";
+"ios.queue.add_cloud_fmt" = "Die Audiodateien werden zur Transkription mit %@ in die Cloud gesendet. Dabei können Kosten entstehen.";
+"ios.queue.add_local_fmt" = "%@ transkribiert die Aufnahmen auf diesem iPhone.";
+"ios.queue.nothing_found" = "Keine Aufnahmen zum Transkribieren";
 "ios.queue.running" = "Läuft";
 "ios.queue.pausing" = "Stoppt nach der aktuellen Notiz";
 "ios.queue.paused" = "Pausiert";
 "ios.queue.queued" = "Warteschlange";
-"ios.queue.kind_auto" = "Transkription und Analyse nach Bedarf";
+"ios.queue.kind_auto" = "Bei Bedarf transkribieren";
 
 /* Privatmodus (Einstellungen → Agent, Reader → ··· → Vorschau des privaten Texts) */
 "vocabulary.editor.kind" = "Bezeichnet";

@@ -1048,8 +1048,8 @@
 
 /* iOS processing queue */
 "ios.queue.title" = "Processing";
-"ios.queue.find_unprocessed" = "Find unprocessed notes";
-"ios.queue.find_footer" = "Audio with only the on-device transcript, and notes no model has analyzed yet. Each job is a paid model call, so nothing runs until you confirm.";
+"ios.queue.find_unprocessed" = "Find recordings without a transcript";
+"ios.queue.find_footer" = "Finds audio without a file transcription. Live text alone does not count. Recordings marked as silent are skipped.";
 "ios.queue.empty" = "Nothing in the queue";
 "ios.queue.background_footer" = "Keeps going while you use the app. In the background iOS allows about half a minute; whatever is left resumes the next time you open WIMM.";
 "ios.queue.retry" = "Retry";
@@ -1060,13 +1060,14 @@
 "ios.queue.add_title_fmt" = "%ld notes need processing";
 "ios.queue.add_and_start_fmt" = "Process %ld notes now";
 "ios.queue.add_only" = "Add to queue, start later";
-"ios.queue.add_message" = "Uses the models from Models & Keys. You can pause at any time.";
-"ios.queue.nothing_found" = "Everything is already processed";
+"ios.queue.add_cloud_fmt" = "Audio will be sent to the cloud for transcription with %@. Charges may apply.";
+"ios.queue.add_local_fmt" = "%@ will transcribe the audio on this iPhone.";
+"ios.queue.nothing_found" = "No recordings need transcription";
 "ios.queue.running" = "Running";
 "ios.queue.pausing" = "Stops after the current note";
 "ios.queue.paused" = "Paused";
 "ios.queue.queued" = "Queue";
-"ios.queue.kind_auto" = "Transcription and analysis as needed";
+"ios.queue.kind_auto" = "Transcribe if needed";
 
 /* Private mode (Settings → Agent, Reader → ··· → Private text preview) */
 "vocabulary.editor.kind" = "Refers to";

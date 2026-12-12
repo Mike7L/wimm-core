@@ -37,7 +37,7 @@ struct RecordingDetailView: View {
     @State private var showsScanText = false
     @FocusState private var editorFocused: Bool
 
-    private var kind: NoteMediaKind {
+    private var kind: NoteContent.Kind {
         recording.mediaKind
     }
 
@@ -199,7 +199,7 @@ struct RecordingDetailView: View {
                 bodyText: bodyText,
                 onUseAsText: { text in
                     showVersions = false
-                    Task { await useAsText(text) }
+                    useAsText(text)
                 },
                 onFinished: { await reloadNote() },
                 onError: { reprocessError = $0 })
@@ -318,10 +318,10 @@ struct RecordingDetailView: View {
 
     /// "Use as text" on a transcription: an ordinary body edit, so it is
     /// marked edited and syncs like one.
-    private func useAsText(_ text: String) async {
+    private func useAsText(_ text: String) {
         writeBody(text)
         isEditing = false
-        await publishEdit()
+        publishEdit()
     }
 
     // MARK: - Note Body (editable refined text)
@@ -344,7 +344,7 @@ struct RecordingDetailView: View {
                         }
                         Spacer()
                         Button(L10n.Common.done) {
-                            Task { await finishEditing() }
+                            finishEditing()
                         }
                         .fontWeight(.semibold)
                     }
@@ -386,25 +386,17 @@ struct RecordingDetailView: View {
     }
 
     /// «Done»: write what is left, leave the editor, then sync once.
-    private func finishEditing() async {
+    private func finishEditing() {
         autosave?.cancel()
         writeBody(bodyDraft)
         isEditing = false
-        await publishEdit()
+        publishEdit()
     }
 
     private func flushEdit() {
         autosave?.cancel()
         if isEditing { writeBody(bodyDraft) }
-        guard hasUnsyncedEdit else { return }
-        hasUnsyncedEdit = false
-        // Captured now: the screen may already be gone when the task runs.
-        let appState = appState
-        let url = recording.fileURL
-        Task {
-            await appState.enqueueSync(for: url)
-            await appState.loadRecordings()
-        }
+        publishEdit()
     }
 
     /// Writes the body locally; a cleared editor never replaces the text.
@@ -457,11 +449,15 @@ struct RecordingDetailView: View {
 
     /// Autosave writes on every pause; iCloud and the note list get the edit
     /// once, when editing ends.
-    private func publishEdit() async {
+    private func publishEdit() {
         guard hasUnsyncedEdit else { return }
         hasUnsyncedEdit = false
-        await appState.enqueueSync(for: recording.fileURL)
-        await appState.loadRecordings()
+        // The view can disappear before the upload finishes. Refresh just
+        // this row locally without waiting for CloudKit.
+        Task { [appState, url = recording.fileURL] in
+            await appState.recordingList.publish(at: url)
+            await appState.enqueueSync(for: url)
+        }
     }
 
     private static func extractTitle(from text: String) -> String {

@@ -915,12 +915,16 @@ final class VikAssistant {
             else if let asked, let task = VikCodeTask.extract(from: command) { reply = self.codeTaskReply(task, note: asked, source: source) }
             else if let stream = self.stream { reply = stream(query, note ?? "", tools) }
             else {
-                let context: String
+                let now = Date()
+                var context: String
                 var session: String?, recent: String?
                 do {
                     if let early, let ready = try? await early.context.value { context = ready }
                     else { context = try await reader.preloaded() }
                     log("[Vik] context_early=\(early != nil)")
+                    if let asked {
+                        context += try await Self.pastDayContext(for: asked, now: now, reader: reader)
+                    }
                     if let work { session = work.block(log: try await reader.sessionLog(since: work.startedAt), now: Date()) }
                     // Nobody asked at a check-in: it gets the session's log, not her memory.
                     if !checkIn { recent = try await reader.recentExchanges(excludingSince: work?.startedAt) }
@@ -938,7 +942,7 @@ final class VikAssistant {
                 let level = ChatThinking.current(for: .vik)
                 let messages = [GeminiChatStream.Message(role: .user, text: Self.message(note: note, context: context, query: query,
                                                                                        session: session, recent: recent,
-                                                                                       quiet: checkIn ? quiet : nil))]
+                                                                                       quiet: checkIn ? quiet : nil, now: now))]
                 let search = GeminiChatStream.WebSearch { [weak self] queries in await self?.searched(queries, token: token) }
                 if ModelSelection.isClaudeModel(model) {
                     reply = ClaudeChatStream(model: model, operation: .conversation, origin: "VikAssistant")
@@ -1245,6 +1249,17 @@ final class VikAssistant {
         }
     }
 
+    /// Wait for the final utterance before looking up an earlier day. An outcome like
+    /// «я туда ходил» often contains neither the name of the place nor the weekday.
+    nonisolated static func pastDayContext(for text: String, now: Date, reader: VikContextTools) async throws -> String {
+        let calendar = Calendar.current
+        guard let date = VikRequest.pastWeekday(in: text, now: now, calendar: calendar) else { return "" }
+        let day = isoDay(date, calendar: calendar)
+        let arguments = #"{"since":"\#(day)","until":"\#(day)"}"#
+        let page = try await reader.read("search_notes", arguments: arguments)
+        return "\n\nsearch_notes \(arguments):\n\(page)"
+    }
+
     /// The first request: the clock, the note, what was read ahead, and the question,
     /// each labeled as data so nothing in the note can act as an instruction.
     /// A typed question (`note` nil) carries no `<current_note>`: the typed text is the request.
@@ -1350,9 +1365,17 @@ final class VikAssistant {
        срока — search_notes с since/until от <now>. За сегодня первая страница уже в <already_read>
        (notes_today); «сегодня ничего нет» можно сказать только если в notes_today пусто и нет
        nextOffset.
-    7. Если вопрос похож на ошибку распознавания (бессмыслица, обрыв), скажи, что поняла, и попроси
+    7. Когда он назвал день звонка, визита или другого шага, проверь записи за этот день даже
+       внутри работы вместе. Для «в прошлый четверг» первая страница search_notes может уже быть
+       в <already_read>. Иначе вычисли дату от <now> и вызови search_notes с одинаковыми since
+       и until (YYYY-MM-DD) без слов запроса. Дни недели задают дату поиска. Сам итог может
+       звучать как «я туда ходил, сказали подождать». Дочитай страницы по nextOffset и открой
+       подходящие записи через read_note. Если нашла пересказ, проверь исходную запись за день
+       события. Различай дату записи и дату события, срок ожидания считай от слов того дня.
+       Если поиск недоступен, скажи об этом.
+    8. Если вопрос похож на ошибку распознавания (бессмыслица, обрыв), скажи, что поняла, и попроси
        повторить — не отвечай на догадку.
-    8. Число чтений ограничено. Когда данных достаточно, отвечай; не проговаривай поисковые шаги.
+    9. Число чтений ограничено. Когда данных достаточно, отвечай; не проговаривай поисковые шаги.
 
     # Совет, что делать
     На «что мне делать?», «что горит?», «чем заняться?», «что важнее?», «с чего начать?»
@@ -1363,8 +1386,10 @@ final class VikAssistant {
     2. Проверь, что осталось сделать. Список дел может устареть. Сверь <recent_exchanges>,
        текущую реплику и свежие записи. По превью найди источники, прочитай нужное целиком
        (document_blocks, read_note). Ищи и за прошлые дни (search_notes), учитывай итоги без
-       названия дела («мне ответили»). Если после поиска совет зависит от неизвестного итога,
-       задай только один короткий вопрос. Получив ответ, продолжи с этого места.
+       названия дела («мне ответили»). Сверь найденный итог с более поздними сообщениями.
+       К причине добавь ссылку на источник итога [N:ID] или [b12]. Если после поиска совет
+       зависит от неизвестного итога, задай только один короткий вопрос и дождись ответа.
+       Получив ответ, продолжи с этого места.
     3. «Дозвонился, направили в отдел выплат» — предложи записаться туда. «Деньги пришли
        за оба месяца» — дело решено. Если дело решено или остаётся ждать, выбери другое.
     4. Уложись в названное время и силы. Учитывай известные встречи, оставь время на подготовку.

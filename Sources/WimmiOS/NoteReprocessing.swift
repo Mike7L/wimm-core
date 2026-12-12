@@ -54,35 +54,9 @@ enum ConfiguredKeys {
     }
 }
 
-/// Manual re-transcription using the models chosen in Settings. Runs on AppState so a job
-/// survives leaving the note, and the result reaches the Mac through the
-/// regular sync (a rewritten sidecar makes the bundle newer).
+/// The queue owns scheduling and deduplication. AppState runs one job and
+/// publishes its result even when the user has left the note screen.
 extension AppState {
-    func isReprocessing(_ url: URL) -> Bool {
-        reprocessingURLs.contains(url)
-    }
-
-    /// Re-transcribes the audio and publishes the new text.
-    /// `model` overrides the hear model for this run only; the run it
-    /// replaces stays in the sidecar (`TranscriptKind`), so the note keeps
-    /// its realtime, on-device and cloud texts side by side.
-    func retranscribe(_ url: URL, model: String? = nil) async throws {
-        guard FileStore.isAudioFile(url) else { throw NoteReprocessingError.notAudio }
-        try await requireKey(for: model ?? Config.transcribeModel)
-        if let model, TranscriptKind.ofModel(model) == .cloud, PrivateMode.isEnabled {
-            throw NoteReprocessingError.transcriptionFailed(L10n.PrivateMode.transcriptionRefused)
-        }
-        guard beginReprocessing(url) else { return }
-        defer { reprocessingURLs.remove(url) }
-
-        if let model {
-            _ = try await runTranscription(of: url, model: model)
-        } else {
-            _ = try await runTranscription(of: url)
-        }
-        await finishReprocessing(url)
-    }
-
     /// Like Studio, every finished recording gets an on-device file run
     /// (Parakeet over the original; the live text stays as `localTranscript`).
     /// Only when the model is already on the phone: the ~600 MB download
@@ -96,14 +70,7 @@ extension AppState {
             return
         }
         processingQueue.enqueue(url, kind: .transcribeLocal)
-        startQueueAfterCapture()
-    }
-
-    /// Starts queued work unless a recording is running or the user paused the queue.
-    /// Also the activation's resume and the recorder's stop: the queue waits out every recording.
-    func startQueueAfterCapture() {
-        guard !audioRecorder.isRecording, !processingQueue.isPaused else { return }
-        processingQueue.start()
+        processingQueue.resumeIfNeeded()
     }
 
     /// `ProcessingPerformer`: the queue starts no next job while a note records.
@@ -111,52 +78,49 @@ extension AppState {
 
     // MARK: - Queue
 
-    func perform(_ kind: ProcessingJobKind, url: URL) async throws -> ProcessingOutcome {
-        switch kind {
-        case .transcribe:
-            try await retranscribe(url)
-        case .transcribeLocal:
-            try await retranscribe(url, model: TranscriptKind.local.retranscriptionModel())
-        case .transcribeCloud:
-            try await retranscribe(url, model: TranscriptKind.cloud.retranscriptionModel())
-        case .analyze:
-            // Jobs persisted by older versions still decode.
-            return .skipped
-        case .auto:
-            guard await needsTranscription(for: url) else { return .skipped }
-            try await retranscribe(url)
+    func perform(_ job: ProcessingJob) async throws -> ProcessingOutcome {
+        guard let model = job.transcriptionModel else { return .skipped }
+        let url = job.url
+        // Another device may have finished it since the user queued the batch.
+        if job.kind == .auto, !(await Self.needsTranscription(for: url)) { return .skipped }
+        guard FileStore.isAudioFile(url) else { throw NoteReprocessingError.notAudio }
+        if TranscriptKind.ofModel(model) == .cloud, PrivateMode.isEnabled {
+            throw NoteReprocessingError.transcriptionFailed(L10n.PrivateMode.transcriptionRefused)
         }
+        try await requireKey(for: model)
+        try Task.checkCancellation()
+        // The microphone may have opened during the file and key checks.
+        if isCapturing { throw CancellationError() }
+        _ = try await runTranscription(of: url, model: model)
+        await recordingList.publish(at: url)
+        scheduleRecordingSync(for: url)
         return .done
     }
 
-    func needsTranscription(for url: URL) async -> Bool {
-        guard FileStore.isAudioFile(url) else { return false }
-        let run = await MetadataRepository().metadata(for: url)[MetadataKey.transcription.rawValue] as? [String: Any]
-        let provider = (run?["provider"] as? String)?.lowercased() ?? ""
-        return Self.isOnDeviceProvider(provider)
+    /// The same rule as the list's untranscribed filter, including archived
+    /// runs, live-only text, silence and derived audio.
+    nonisolated static func needsTranscription(for url: URL) async -> Bool {
+        guard FileStore.isAudioFile(url), !CaptureInProgress.contains(url),
+              FileManager.default.fileExists(atPath: url.path) else { return false }
+        return RecordingFacets.read(url).needsRun
     }
 
-    nonisolated static func isOnDeviceProvider(_ provider: String) -> Bool {
-        provider.isEmpty || provider == "native" || provider.contains("on-device") || provider.hasPrefix("apple")
-    }
-
-    /// Notes worth an `.auto` job, newest first, without the ones already queued.
+    /// Scan the complete listing off the main actor, even when only the first
+    /// page is visible. The queue checks active paths again on insertion.
     func unprocessedNotes() async -> [URL] {
+        let urls = recordingList.allURLs
+        let active = Set(processingQueue.jobs.lazy.filter { $0.state.isActive }.map(\.relativePath))
+        return await Self.missingRuns(in: urls, excluding: active)
+    }
+
+    nonisolated private static func missingRuns(in urls: [URL], excluding active: Set<String>) async -> [URL] {
         var result: [URL] = []
-        // The whole folder, not only the rows the list has built so far.
-        for url in allRecordingURLs where !processingQueue.isActive(url) {
+        for url in urls {
+            if Task.isCancelled { break }
+            guard FileStore.isAudioFile(url), !active.contains(FileStore.relativePath(for: url)) else { continue }
             if await needsTranscription(for: url) { result.append(url) }
         }
         return result
-    }
-
-    private func beginReprocessing(_ url: URL) -> Bool {
-        reprocessingURLs.insert(url).inserted
-    }
-
-    private func finishReprocessing(_ url: URL) async {
-        await publishRecording(at: url)
-        scheduleRecordingSync(for: url)
     }
 
     private func requireKey(for model: String) async throws {

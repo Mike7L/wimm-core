@@ -189,6 +189,11 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
     /// 2026-07-27 and 2026-07-31, and the `Wimm_Stream_` segments.
     public func recordingDateFromFileName(_ url: URL) -> Date? {
         let base = url.deletingPathExtension().lastPathComponent
+        if base.hasPrefix("Wimm_Stream_") {
+            let suffix = base.dropFirst("Wimm_Stream_".count)
+            let stamp = String(suffix.prefix(15))
+            return dfStreamFileName.date(from: stamp)
+        }
         if base.hasPrefix("Wimm_") {
             let rawStamp = String(base.dropFirst("Wimm_".count))
             let stamp = String(rawStamp.prefix(19))
@@ -196,11 +201,6 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
                 return date
             }
             return dfMinuteFileName.date(from: String(rawStamp.prefix(16)))
-        }
-        if base.hasPrefix("Wimm_Stream_") {
-            let suffix = base.dropFirst("Wimm_Stream_".count)
-            let stamp = String(suffix.prefix(15))
-            return dfStreamFileName.date(from: stamp)
         }
         return nil
     }

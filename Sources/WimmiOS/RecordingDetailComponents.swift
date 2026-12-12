@@ -112,6 +112,7 @@ final class AudioPlayerController {
     private static let skipSilenceDefaultsKey = "skipSilencePlayback"
 
     private let engine: NoteAudioPlayer
+    @ObservationIgnored private var startTask: Task<Void, Never>?
 
     var currentTime: Double { engine.position }
     var duration: Double { engine.duration }
@@ -128,32 +129,33 @@ final class AudioPlayerController {
     init() {
         let savedSkipSilence = UserDefaults.standard.bool(forKey: Self.skipSilenceDefaultsKey)
         self.skipSilence = savedSkipSilence
-        self.engine = NoteAudioPlayer(skipSilence: savedSkipSilence) {
-            // The recorder leaves the shared session in .record; switch to
-            // playback or the device stays silent (also respects the mute switch).
-            do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playback, mode: .default)
-                try session.setActive(true)
-            } catch {
-                print("Failed to activate playback session: \(error)")
-            }
-        }
+        self.engine = NoteAudioPlayer(skipSilence: savedSkipSilence)
     }
 
     func load(url: URL) async {
+        startTask?.cancel()
         await engine.load(url)
     }
 
     func play(url: URL) {
-        engine.play(url: url)
+        startTask?.cancel()
+        startTask = Task { [weak self] in
+            do {
+                guard try await RecordingAudioSession.shared.activatePlayback(), !Task.isCancelled else { return }
+                self?.engine.play(url: url)
+            } catch {
+                log("[IOSPlayback] activation failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     func pause() {
+        startTask?.cancel()
         engine.pause()
     }
 
     func stop() {
+        startTask?.cancel()
         engine.stop()
     }
 

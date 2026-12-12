@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+var errUnregistered = errors.New("open Wimm on iPhone to register for this session")
+
 // A personal relay. Never queue another push behind a slow device.
 type phoneRelay struct {
 	mu      sync.Mutex
@@ -49,6 +51,9 @@ func (p *phoneRelay) SearchNotes(ctx context.Context, args SearchArgs) (string, 
 	p.mu.Unlock()
 	defer func() { p.mu.Lock(); delete(p.pending, id); p.mu.Unlock() }()
 	if err := p.push(ctx, id); err != nil {
+		if errors.Is(err, errUnregistered) {
+			return "", errUnregistered
+		}
 		return "", errors.New("push unavailable")
 	}
 	select {
@@ -69,6 +74,10 @@ func (p *phoneRelay) SearchNotes(ctx context.Context, args SearchArgs) (string, 
 
 func (p *phoneRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
 	if !authorized(r.Header.Get("Authorization"), p.token) {
 		w.WriteHeader(401)
 		return

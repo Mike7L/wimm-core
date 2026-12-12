@@ -168,17 +168,125 @@ final class ProcessingQueueTests: XCTestCase {
         XCTAssertTrue(names.contains("n\(finished - 1).m4a"))
     }
 
-    func testOnDeviceTranscriptsCountAsNeedingCloudTranscription() {
-        XCTAssertTrue(AppState.isOnDeviceProvider(""))
-        XCTAssertTrue(AppState.isOnDeviceProvider("native"))
-        XCTAssertTrue(AppState.isOnDeviceProvider("apple-speech"))
-        XCTAssertFalse(AppState.isOnDeviceProvider("gemini"))
-        XCTAssertFalse(AppState.isOnDeviceProvider("openrouter"))
+    func testLegacyUnspecifiedModelWaitsForStartButLocalJobsCanResume() throws {
+        let store = note("queue.json")
+        let jobs: [[String: Any]] = ["auto", "transcribe", "transcribeLocal"].map { kind in
+            ["id": UUID().uuidString, "relativePath": "Recordings/\(kind).aac", "kind": kind,
+             "state": ["queued": [String: Any]()]]
+        }
+        try JSONSerialization.data(withJSONObject: ["jobs": jobs, "isPaused": false]).write(to: store)
+        let queue = ProcessingQueue(storeURL: store)
+        XCTAssertEqual(queue.jobs.map(\.state), [.waiting, .waiting, .queued])
+        XCTAssertEqual(queue.jobs.last?.transcriptionModel, ParakeetModel.ultra)
+        queue.start(includingWaiting: true)
+        let relaunched = ProcessingQueue(storeURL: store)
+        XCTAssertEqual(relaunched.jobs.map(\.state), [.queued, .queued, .queued])
+    }
+
+    func testScanAgreesWithListAndSkipsExistingRunsAndUnfinishedFiles() async throws {
+        let state = AppState(startServices: false)
+        let fixtures: [(String, [String: Any], Bool)] = [
+            ("new.aac", [:], true),
+            ("legacy.aac", ["transcription": "live"], true),
+            ("live.aac", ["transcription": ["localTranscript": "live", "transcript": "live"]], true),
+            ("native.aac", ["transcription": ["provider": "native", "transcript": "complete"]], false),
+            ("local.aac", ["transcription": ["provider": "parakeet", "transcript": "complete"]], false),
+            ("cloud.aac", ["transcription": ["provider": "gemini", "transcript": "complete"]], false),
+            ("archive.aac", ["transcription": ["previousRuns": [["transcript": "older"]]]], false),
+            ("silent.aac", ["transcription": ["speechStatus": TranscriptionSpeechStatus.noSpeech.rawValue]], false),
+            ("file_micro.m4a", [:], false),
+            ("body.txt", [:], false)
+        ]
+        for (name, sidecar, expected) in fixtures {
+            let url = note(name)
+            try Data().write(to: url)
+            FileStore.upsertMetadata(for: url, updates: sidecar)
+            await state.recordingList.publish(at: url)
+            let row = try XCTUnwrap(state.recordings.first { $0.id == name })
+            XCTAssertEqual(RecordingFilter.untranscribed.admits(row.facets), expected, name)
+            let needed = await AppState.needsTranscription(for: url)
+            XCTAssertEqual(needed, expected, name)
+        }
+        let tap = note("short.aac")
+        try Data().write(to: tap)
+        try RecordingMetadata(recordingURL: tap, duration: 0.2, isComplete: true).save()
+        await state.recordingList.publish(at: tap)
+        state.processingQueue.enqueue(note("new.aac"), kind: .transcribeLocal)
+        CaptureInProgress.insert(note("live.aac"))
+        defer { CaptureInProgress.remove(note("live.aac")) }
+        let found = await state.unprocessedNotes()
+        XCTAssertEqual(found, [note("legacy.aac")])
+        try FileManager.default.removeItem(at: note("legacy.aac"))
+        let gone = await state.unprocessedNotes()
+        XCTAssertTrue(gone.isEmpty)
+    }
+
+    func testStartLaterSurvivesRelaunchAndOtherJobs() async {
+        let store = note("queue.json")
+        let first = ProcessingQueue(storeURL: store)
+        first.enqueue([note("a.aac"), note("a.aac")], kind: .auto, model: "test-model", startLater: true)
+        let queue = ProcessingQueue(storeURL: store)
+        let performer = StubPerformer()
+        queue.performer = performer
+        queue.resumeIfNeeded()
+        XCTAssertFalse(queue.isRunning)
+        XCTAssertEqual(queue.jobs.map(\.state), [.waiting])
+        XCTAssertEqual(queue.jobs.first?.transcriptionModel, "test-model")
+        queue.enqueue(note("b.aac"), kind: .transcribeLocal)
+        queue.resumeIfNeeded()
+        await waitUntilIdle(queue)
+        XCTAssertEqual(performer.calls, ["b.aac"])
+        queue.start(includingWaiting: true)
+        await waitUntilIdle(queue)
+        XCTAssertEqual(performer.calls, ["b.aac", "a.aac"])
+    }
+
+    func testCancellationRequeuesWithoutAnImmediateRetryLoop() async {
+        let queue = ProcessingQueue(storeURL: nil)
+        let performer = StubPerformer()
+        queue.performer = performer
+        performer.errors["a.aac"] = CancellationError()
+        queue.enqueue(note("a.aac"), kind: .transcribeLocal)
+        queue.start()
+        await waitUntilIdle(queue)
+        XCTAssertEqual(performer.calls, ["a.aac"])
+        XCTAssertEqual(queue.jobs.first?.state, .queued)
+        performer.errors.removeAll()
+        queue.resumeIfNeeded()
+        await waitUntilIdle(queue)
+        XCTAssertEqual(queue.jobs.first?.state, .done)
+    }
+
+    func testRemovingQueuedMenuRequestCompletesItsWaiter() async throws {
+        let queue = ProcessingQueue(storeURL: nil)
+        let performer = StubPerformer()
+        performer.isCapturing = true
+        queue.performer = performer
+        let request = Task { await queue.run(note("later.aac"), kind: .transcribeLocal) }
+        for _ in 0..<100 where queue.jobs.isEmpty { await Task.yield() }
+        queue.remove(try XCTUnwrap(queue.jobs.first?.id))
+        let end = await request.value
+        XCTAssertEqual(end, .skipped)
+        XCTAssertTrue(performer.calls.isEmpty)
+    }
+
+    func testRetryDoesNotDuplicateAnActiveJob() async {
+        let queue = ProcessingQueue(storeURL: nil)
+        let performer = StubPerformer()
+        queue.performer = performer
+        performer.errors["a.aac"] = NoteReprocessingError.transcriptionFailed("failure")
+        let failed = queue.enqueue(note("a.aac"), kind: .transcribeCloud)
+        queue.start()
+        await waitUntilIdle(queue)
+        queue.enqueue(note("a.aac"), kind: .transcribeLocal)
+        queue.retry(failed)
+        XCTAssertEqual(queue.activeCount, 1)
+        XCTAssertFalse(queue.isRunning)
     }
 
     func testLegacyAnalysisJobIsSkipped() async throws {
         let appState = AppState(startServices: false)
-        let outcome = try await appState.perform(.analyze, url: note("test.m4a"))
+        let outcome = try await appState.perform(ProcessingJob(url: note("test.m4a"), kind: .analyze))
         XCTAssertEqual(outcome, .skipped)
     }
 
@@ -203,10 +311,10 @@ private final class StubPerformer: ProcessingPerformer {
     private var gate: CheckedContinuation<Void, Never>?
     private var callWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
 
-    func perform(_ kind: ProcessingJobKind, url: URL) async throws -> ProcessingOutcome {
-        let name = url.lastPathComponent
+    func perform(_ job: ProcessingJob) async throws -> ProcessingOutcome {
+        let name = job.url.lastPathComponent
         calls.append(name)
-        kinds.append(kind)
+        kinds.append(job.kind)
         concurrent += 1
         maxConcurrent = max(maxConcurrent, concurrent)
         defer { concurrent -= 1 }

@@ -125,10 +125,6 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         log("[IOSRecording] background=\(background) levelMeter=\(levelTimer != nil) livePoll=\(transcriptionMonitorTask != nil)")
     }
     
-    private func activateAudioSession() throws {
-        try RecordingAudioSession.activate()
-    }
-    
     /// The recording screen opened or closed: the level meter (and the speech
     /// detector it feeds) runs only while it is open.
     func setCaptureScreenVisible(_ visible: Bool) {
@@ -190,15 +186,6 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             return false
         }
 
-        do {
-            // Activate immediately before recording. The shared session may have been
-            // changed by playback or another audio feature since app launch.
-            try activateAudioSession()
-        } catch {
-            log("[IOSRecording] start failed: audio session did not activate: \(error)")
-            return false
-        }
-        
         // Request speech recognition permission (the transcriber itself is
         // made only after the file has started)
         let speechPermission = await IOSStreamingTranscriber.requestPermission()
@@ -215,24 +202,32 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             print("Failed to prepare recordings directory: \(error)")
             return false
         }
-        recordingURL = FileStore.newRecordingURL(
+        let url = FileStore.newRecordingURL(
             identity: identity,
             extension: Self.fileExtension,
             in: DefaultFileStore.shared.audioDirectory()
         )
-        
-        guard let url = recordingURL else { return false }
+        guard !Task.isCancelled else { return false }
+        let plan: RecordingAudioSession.Plan
+        do {
+            plan = try await RecordingAudioSession.shared.activate()
+        } catch {
+            log("[IOSRecording] start failed: audio session did not activate: \(error)")
+            return false
+        }
+        recordingURL = url
         
         let settings = Self.recordingSettings
 
         do {
+            try Task.checkCancellation()
             var started = try await startCapture(url: url, settings: settings)
             var startedOnBuiltInFallback = false
             if started == nil, !Task.isCancelled,
                RecordingAudioSession.shouldStartOnBuiltInMic(
                    preference: .load(), input: RecordingAudioSession.currentInputPort()) {
                 log("[IOSRecording] headset refused every start; starting on the iPhone mic input=\(RecordingAudioSession.currentInputDescription())")
-                try RecordingAudioSession.useBuiltInMicKeepingSetting()
+                try await RecordingAudioSession.shared.switchInput(to: .builtInOnly, save: false)
                 started = try await startCapture(url: url, settings: settings, reapplyPreferredInput: false)
                 startedOnBuiltInFallback = started != nil
             }
@@ -246,7 +241,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             if started.attempts > 1 {
                 log("[IOSRecording] record() started on attempt \(started.attempts) input=\(RecordingAudioSession.currentInputDescription())")
             }
-            voiceProcessingActive = RecordingAudioSession.voiceProcessingActive
+            voiceProcessingActive = plan.mode == .videoChat
             beginNote(recorder: started.recorder, url: url, identity: identity)
             startObservingRouteChanges()
 
@@ -275,7 +270,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             return true
         } catch {
             log("[IOSRecording] start failed (\(url.lastPathComponent)): \(error.localizedDescription) input=\(RecordingAudioSession.currentInputDescription())")
-            abandonFailedStart()
+            await abandonFailedStart()
             return false
         }
     }
@@ -388,7 +383,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 }
                 // The fallback keeps the iPhone mic; re-pinning by the saved
                 // setting would bring the refused headset back.
-                if reapplyPreferredInput { RecordingAudioSession.reapplyPreferredInput() }
+                if reapplyPreferredInput { await RecordingAudioSession.shared.reapplyPreferredInput() }
             },
             onStartedDespiteRefusal: { attempt in
                 log("[IOSRecording] record() refused on attempt \(attempt) but the recorder runs; keeping it")
@@ -412,11 +407,12 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             guard let self, !Task.isCancelled, self.isRecording, self.recordingURL == url else { return }
             let before = self.audioRecorder?.currentTime ?? 0
             do {
-                try RecordingAudioSession.switchActiveSession(to: .bluetoothWhenConnected)
+                try await RecordingAudioSession.shared.switchInput(to: .bluetoothWhenConnected, save: false)
             } catch {
                 log("[IOSRecording] return to the headset failed: \(error.localizedDescription)")
                 return
             }
+            guard !Task.isCancelled, self.isRecording, self.recordingURL == url else { return }
             self.refreshMicrophoneState()
             self.resumeRecorderIfStopped()
             self.noteInputChange(reason: "headsetAfterFallback")
@@ -438,10 +434,11 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
         log("[IOSRecording] recorder stalled on the headset (\(String(format: "%.1f", after - timeBefore))s in \(Self.headsetCheckDelay)s); back to the iPhone mic")
         do {
-            try RecordingAudioSession.useBuiltInMicKeepingSetting()
+            try await RecordingAudioSession.shared.switchInput(to: .builtInOnly, save: false)
         } catch {
             log("[IOSRecording] return to the iPhone mic failed: \(error.localizedDescription)")
         }
+        guard !Task.isCancelled, isRecording, recordingURL == url else { return }
         refreshMicrophoneState()
         resumeRecorderIfStopped()
         noteInputChange(reason: "headsetStalled")
@@ -470,7 +467,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         start: (Recorder) -> Bool,
         isRunning: (Recorder) -> Bool = { _ in false },
         cleanup: (Recorder) -> Void,
-        onRetry: ((Int) -> Void)? = nil,
+        onRetry: ((Int) async -> Void)? = nil,
         onStartedDespiteRefusal: ((Int) -> Void)? = nil
     ) async throws -> (recorder: Recorder, attempts: Int)? {
         var current = try makeRecorder()
@@ -482,7 +479,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
 
         for delay in retryDelays {
-            onRetry?(attempts)
+            await onRetry?(attempts)
             do {
                 try await sleep(delay)
             } catch is CancellationError {
@@ -510,23 +507,19 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     /// A start that never recorded: drop its header-only file (it holds no
     /// audio, so it is not an original) and leave no state that a caller could
     /// mistake for a running note, including the previous note's live text.
-    private func abandonFailedStart() {
+    private func abandonFailedStart() async {
         if let recorder = audioRecorder { retire(recorder, deletingIfEmpty: true) }
         audioRecorder = nil
         recordingURL = nil
         transcribedText = ""
-        releaseSession()
+        await RecordingAudioSession.shared.deactivate()
     }
 
-    /// Deactivate the shared session so other apps' audio can resume.
-    func releaseSession() {
-        do {
-            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        } catch {
-            print("Failed to deactivate audio session: \(error)")
-        }
+    func releaseSession() async {
+        guard !isRecording, !isStarting else { return }
+        await RecordingAudioSession.shared.deactivate()
     }
-    
+
     func pauseRecording() {
         guard isRecording else { return }
         audioRecorder?.pause()
@@ -543,19 +536,25 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         print("Recording resumed")
     }
     
-    /// `keepingSessionActive`: a split starts the next note at once. Turning
-    /// the session off and on between them made iOS rebuild the route and
-    /// stop the new recorder within milliseconds (iPhone log, 18.11).
+    /// Only a call may keep the session after stopping. Splits never stop it.
     func stopRecording(keepingSessionActive: Bool = false) async {
-        guard isRecording, let url = recordingURL else { return }
+        guard isRecording else { return }
+        closeCurrentFile()
+        if !keepingSessionActive { await releaseSession() }
+    }
 
+    /// The delegate error path must stop the same meters, route observer and
+    /// live transcriber as an ordinary stop. ReliableRecorder owns final save.
+    private func closeCurrentFile() {
+        micSwitchTask?.cancel()
+        micSwitchTask = nil
         headsetTask?.cancel()
         headsetTask = nil
         stopObservingRouteChanges()
         stopLevelMonitoring()
         stopSilenceSplit()
         stopStreamingTranscription()
-        noteVoiceProcessing(url: url, atStop: true)
+        if let recordingURL { noteVoiceProcessing(url: recordingURL, atStop: true) }
         voiceProcessingActive = false
         heartRate?.noteStopped()
         
@@ -564,11 +563,6 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         isPaused = false
         canSwitchMicrophone = false
 
-        if !keepingSessionActive { releaseSession() }
-        
-        print("Recording saved to: \(url)")
-        print("Final transcription: \(transcribedText)")
-        
         audioRecorder = nil
         recordingURL = nil
         inputName = nil
@@ -603,7 +597,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         ) { [weak self] note in
             let raw = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             let reason = AVAudioSession.RouteChangeReason(rawValue: raw) ?? .unknown
-            Task { @MainActor in self?.handleRouteChange(reason) }
+            Task { @MainActor in await self?.handleRouteChange(reason) }
         }
     }
 
@@ -627,16 +621,11 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             await earlier?.value
             guard let self, self.isRecording, self.recordingURL == url else { return }
             let before = self.audioRecorder?.currentTime ?? 0
-            let failure = await Task.detached(priority: .userInitiated) { () -> String? in
-                do {
-                    try RecordingAudioSession.switchActiveSession(to: preference)
-                    return nil
-                } catch {
-                    return error.localizedDescription
-                }
-            }.value
-            if let failure {
-                log("[IOSRecording] mic switch to \(preference.rawValue) failed: \(failure)")
+            do {
+                try await RecordingAudioSession.shared.switchInput(to: preference, save: true)
+            } catch {
+                log("[IOSRecording] mic switch to \(preference.rawValue) failed: \(error.localizedDescription)")
+                return
             }
             // The note may have ended while the session moved.
             guard self.isRecording, self.recordingURL == url else { return }
@@ -667,9 +656,10 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
     /// AirPods in or out mid-recording: keep the file going on the new input and
     /// note the switch in the sidecar (`audioInputChanges`).
-    private func handleRouteChange(_ reason: AVAudioSession.RouteChangeReason) {
+    private func handleRouteChange(_ reason: AVAudioSession.RouteChangeReason) async {
         guard isRecording, let recorder = audioRecorder else { return }
-        RecordingAudioSession.reapplyPreferredInput()
+        await RecordingAudioSession.shared.reapplyPreferredInput()
+        guard isRecording, audioRecorder === recorder else { return }
         log("[IOSRecording] route change reason=\(RecordingAudioSession.describe(reason)) input=\(RecordingAudioSession.currentInputDescription()) recording=\(recorder.isRecording)")
         let timeBefore = recorder.currentTime
         resumeRecorderIfStopped()
@@ -875,11 +865,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             return
         }
         log("[IOSRecording] \(reason)")
-        heartRate?.noteStopped()
-        retire(recorder)
-        isRecording = false
-        audioRecorder = nil
-        recordingURL = nil
+        closeCurrentFile()
     }
 
     // MARK: - AVAudioRecorderDelegate

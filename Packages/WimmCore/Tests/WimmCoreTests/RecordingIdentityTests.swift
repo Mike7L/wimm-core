@@ -70,6 +70,9 @@ final class RecordingIdentityTests: XCTestCase {
             fileURLWithPath: "/tmp/Wimm_2026-07-23_21-53-33_1781553213722.m4a"
         )
 
+        let stream = URL(fileURLWithPath: "/tmp/Wimm_Stream_20260723_215333.aac")
+        XCTAssertEqual(FileStore.recordingDateFromFileName(stream),
+                       FileStore.recordingDateFromFileName(withSeconds))
         XCTAssertNotNil(FileStore.recordingDateFromFileName(withSeconds))
         XCTAssertNotNil(FileStore.recordingDateFromFileName(minuteOnly))
         XCTAssertNotNil(FileStore.recordingDateFromFileName(legacyEpochSuffix))

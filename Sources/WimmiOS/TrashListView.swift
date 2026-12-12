@@ -20,7 +20,7 @@ struct TrashListView: View {
                 Section {
                     ForEach(group.items) { item in
                         HStack(spacing: 12) {
-                            NoteRow(recording: item.recording, facets: item.facets)
+                            NoteRow(recording: item.recording)
                             Button {
                                 Task { await restore(item) }
                             } label: {
@@ -121,7 +121,6 @@ struct TrashItem: Identifiable, Sendable {
     let url: URL
     let deletedAt: Date
     let recording: Recording
-    let facets: RecordingFacets
 }
 
 struct TrashDayGroup: Identifiable, Sendable {
@@ -155,10 +154,10 @@ struct TrashDayGroup: Identifiable, Sendable {
             let preview = String(body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
             let facets = RecordingFacets.read(url, sidecar: sidecar)
             let recording = Recording(
-                id: url.lastPathComponent, fileURL: url,
+                fileURL: url,
                 timestamp: timestamp ?? fileDate ?? deletedAt,
                 durationSeconds: duration, note: nil, titlePreview: preview, facets: facets)
-            return TrashItem(url: url, deletedAt: deletedAt, recording: recording, facets: facets)
+            return TrashItem(url: url, deletedAt: deletedAt, recording: recording)
         }
         let calendar = Calendar.current
         let byDay = Dictionary(grouping: items) { calendar.startOfDay(for: $0.deletedAt) }

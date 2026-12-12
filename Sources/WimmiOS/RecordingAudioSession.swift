@@ -6,7 +6,7 @@ import WimmDomain
 import WimmInfrastructure
 
 /// Which microphone a voice recording may use.
-enum RecordingMicrophonePreference: String, CaseIterable, Identifiable {
+enum RecordingMicrophonePreference: String, CaseIterable, Identifiable, Sendable {
     /// AirPods or another Bluetooth headset (HFP) when connected, else the iPhone mic.
     case bluetoothWhenConnected
     /// Always the iPhone's built-in mic, even with a headset connected.
@@ -46,8 +46,15 @@ enum RecordingVoiceIsolationSetting {
 /// The one place that configures `AVAudioSession` for voice capture. The file
 /// recorder and the live transcriber share the session, so they must never set
 /// their own category (the later call used to overwrite the earlier one).
-enum RecordingAudioSession {
-    struct Plan: Equatable {
+/// Session mutations run serially off the main actor. No session operation
+/// suspends between configuring the route and committing its plan.
+actor RecordingAudioSession {
+    static let shared = RecordingAudioSession()
+    private init() {}
+
+    private(set) var activePlan: Plan?
+
+    struct Plan: Equatable, Sendable {
         let category: AVAudioSession.Category
         let mode: AVAudioSession.Mode
         let options: AVAudioSession.CategoryOptions
@@ -61,21 +68,11 @@ enum RecordingAudioSession {
     /// (`.playAndRecord` + `.videoChat`; `.measurement` turns it off), which is
     /// what makes the system microphone modes available.
     static func plan(for preference: RecordingMicrophonePreference, voiceProcessing: Bool = false) -> Plan {
-        let base = basePlan(for: preference)
-        guard voiceProcessing else { return base }
-        return Plan(category: .playAndRecord, mode: .videoChat,
-                    options: base.options, pinBuiltInMic: base.pinBuiltInMic)
-    }
-
-    private static func basePlan(for preference: RecordingMicrophonePreference) -> Plan {
-        switch preference {
-        case .bluetoothWhenConnected:
-            return Plan(category: .record, mode: .measurement,
-                        options: [.duckOthers, .allowBluetoothHFP], pinBuiltInMic: false)
-        case .builtInOnly:
-            return Plan(category: .record, mode: .measurement,
-                        options: [.duckOthers], pinBuiltInMic: true)
-        }
+        let builtIn = preference == .builtInOnly
+        return Plan(category: voiceProcessing ? .playAndRecord : .record,
+                    mode: voiceProcessing ? .videoChat : .measurement,
+                    options: builtIn ? [.duckOthers] : [.duckOthers, .allowBluetoothHFP],
+                    pinBuiltInMic: builtIn)
     }
 
     /// Inputs that count as headphones: Bluetooth (HFP/LE) first, then a wired headset.
@@ -98,26 +95,54 @@ enum RecordingAudioSession {
     /// available (with no headset it just keeps the iPhone mic).
     /// The recording screen does not go by this: it shows `MicrophoneSwitch`,
     /// which also knows the session that keeps the iPhone mic while the setting
-    /// says headset (`useBuiltInMicKeepingSetting`).
+    /// says headset (temporary fallback).
     static func canSwitchMicrophone(preference: RecordingMicrophonePreference,
                                     availablePorts: [AVAudioSession.Port]) -> Bool {
         preference == .builtInOnly || availablePorts.contains { headsetPorts.contains($0) }
     }
 
-    /// Configure and activate the session for recording.
-    /// Voice processing of the running recording, read once at activation so a
-    /// settings change mid-recording does not change the session under it.
-    nonisolated(unsafe) private(set) static var voiceProcessingActive = false
+    /// Reconfigure even after a call. Playback or the system can have
+    /// changed the shared session since the last note.
+    @discardableResult
+    func activate(preference: RecordingMicrophonePreference = .load(),
+                  voiceProcessing: Bool = RecordingVoiceIsolationSetting.isEnabled()) throws -> Plan {
+        let plan = Self.plan(for: preference, voiceProcessing: voiceProcessing)
+        try configure(plan, activating: true)
+        log("[IOSRecording] session active mic=\(preference.rawValue) voiceProcessing=\(voiceProcessing) micMode=\(Self.activeMicrophoneModeName()) input=\(Self.currentInputDescription())")
+        return plan
+    }
 
-    static func activate(preference: RecordingMicrophonePreference = .load(),
-                         voiceProcessing: Bool = RecordingVoiceIsolationSetting.isEnabled()) throws {
+    /// Playback may borrow the session only when capture has released it.
+    /// This also protects the gap between a call and a background restart.
+    func activatePlayback() throws -> Bool {
+        guard activePlan == nil, !Task.isCancelled else { return false }
         let session = AVAudioSession.sharedInstance()
-        let plan = plan(for: preference, voiceProcessing: voiceProcessing)
-        try session.setCategory(plan.category, mode: plan.mode, options: plan.options)
+        try session.setCategory(.playback, mode: .default)
         try session.setActive(true)
-        voiceProcessingActive = voiceProcessing
-        applyPreferredInput(plan: plan)
-        log("[IOSRecording] session active mic=\(preference.rawValue) voiceProcessing=\(voiceProcessing) micMode=\(activeMicrophoneModeName()) input=\(currentInputDescription())")
+        return true
+    }
+
+    /// The session stays active through a split or a pending call restart.
+    /// A failed retry and the call handler can both request the final release.
+    func deactivate() {
+        guard activePlan != nil else { return }
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            activePlan = nil
+        } catch {
+            log("[IOSRecording] session deactivation failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func configure(_ plan: Plan, activating: Bool, insist: Bool = false) throws {
+        let session = AVAudioSession.sharedInstance()
+        if activating || session.category != plan.category || session.mode != plan.mode
+            || session.categoryOptions != plan.options {
+            try session.setCategory(plan.category, mode: plan.mode, options: plan.options)
+        }
+        if activating { try session.setActive(true) }
+        activePlan = plan
+        Self.applyPreferredInput(plan: plan, insist: insist)
     }
 
     /// The system microphone mode now in effect (standard / voiceIsolation / wideSpectrum).
@@ -135,22 +160,15 @@ enum RecordingAudioSession {
         AVCaptureDevice.showSystemUserInterface(.microphoneModes)
     }
 
-    /// Switch the microphone while a recording runs: apply the new plan to the
-    /// already active session and keep it as the setting. The session stays
-    /// active; the recorder and the live transcriber follow the route change
-    /// they are notified of. The setting is saved only if the session took it.
-    static func switchActiveSession(to preference: RecordingMicrophonePreference) throws {
-        let session = AVAudioSession.sharedInstance()
-        let plan = plan(for: preference, voiceProcessing: voiceProcessingActive)
-        if session.category != plan.category || session.mode != plan.mode
-            || session.categoryOptions != plan.options {
-            try session.setCategory(plan.category, mode: plan.mode, options: plan.options)
-        }
-        // The user asked for this microphone: name it again even if it is
-        // already the preferred one while another input records.
-        applyPreferredInput(plan: plan, insist: true)
-        preference.save()
-        log("[IOSRecording] mic switched to \(preference.rawValue) input=\(currentInputDescription())")
+    /// A temporary route after a headset failure never changes the saved
+    /// preference. Both kinds of switch retain the current voice mode.
+    func switchInput(to preference: RecordingMicrophonePreference, save: Bool) throws {
+        try Task.checkCancellation()
+        guard let activePlan else { return }
+        let next = Self.plan(for: preference, voiceProcessing: activePlan.mode == .videoChat)
+        try configure(next, activating: false, insist: save || preference == .bluetoothWhenConnected)
+        if save { preference.save() }
+        log("[IOSRecording] mic switched to \(preference.rawValue) saved=\(save) input=\(Self.currentInputDescription())")
     }
 
     /// Pure: start the note on the iPhone mic after every attempt on the
@@ -170,27 +188,15 @@ enum RecordingAudioSession {
         timeAfter - timeBefore < waited / 3
     }
 
-    /// The iPhone mic for the running session without saving it as the
-    /// setting: the start fallback, and the way back when the headset stalls.
-    static func useBuiltInMicKeepingSetting() throws {
-        let session = AVAudioSession.sharedInstance()
-        let plan = plan(for: .builtInOnly, voiceProcessing: voiceProcessingActive)
-        if session.category != plan.category || session.mode != plan.mode
-            || session.categoryOptions != plan.options {
-            try session.setCategory(plan.category, mode: plan.mode, options: plan.options)
-        }
-        applyPreferredInput(plan: plan)
-        log("[IOSRecording] iPhone mic for now (setting kept) input=\(currentInputDescription())")
-    }
-
     static func currentInputPort() -> AVAudioSession.Port? {
         AVAudioSession.sharedInstance().currentRoute.inputs.first?.portType
     }
 
     /// Re-pin the preferred input after a route change (a wired headset can still
     /// take over the input when Bluetooth is off).
-    static func reapplyPreferredInput(preference: RecordingMicrophonePreference = .load()) {
-        applyPreferredInput(plan: plan(for: preference, voiceProcessing: voiceProcessingActive))
+    func reapplyPreferredInput() {
+        // A route notification during fallback must not undo the fallback.
+        if let activePlan { Self.applyPreferredInput(plan: activePlan) }
     }
 
     static func availableInputPorts() -> [AVAudioSession.Port] {
@@ -226,7 +232,7 @@ enum RecordingAudioSession {
     /// What the microphone switch needs to know, read from the session now.
     /// Safe off the main thread; the name is a Bluetooth headset's only (a wired
     /// headset's port is called "headset microphone", which is no name).
-    static func microphoneReading() -> MicrophoneSwitch.Reading {
+    func microphoneReading() -> MicrophoneSwitch.Reading {
         let session = AVAudioSession.sharedInstance()
         let inputs = session.availableInputs ?? []
         let current = session.currentRoute.inputs.first
@@ -409,9 +415,7 @@ final class MicrophoneSwitchModel: ObservableObject {
         readCount += 1
         let read = readCount
         Task { [weak self] in
-            let reading = await Task.detached(priority: .userInitiated) {
-                RecordingAudioSession.microphoneReading()
-            }.value
+            let reading = await RecordingAudioSession.shared.microphoneReading()
             // A newer read is on its way: this one may be older than the screen.
             guard let self, read == self.readCount else { return }
             var next = self.state

@@ -279,7 +279,7 @@ class ReliableRecorder: ObservableObject {
         if baseRecorder.isRecording {
             await baseRecorder.stopRecording(keepingSessionActive: keepingSessionActive)
         } else if !keepingSessionActive {
-            baseRecorder.releaseSession()   // it ended on its own and kept the session
+            await baseRecorder.releaseSession()   // it ended on its own and kept the session
         }
         BatteryProbe.shared.recordingStopped()
 
@@ -294,9 +294,9 @@ class ReliableRecorder: ObservableObject {
     }
 
     /// Let go of a session kept through a call once no new note will start.
-    func releaseSession() {
-        guard !isRecording else { return }
-        baseRecorder.releaseSession()
+    func releaseSession() async {
+        guard !isRecording, !isStartingRecording else { return }
+        await baseRecorder.releaseSession()
     }
 
     private func endSession() {

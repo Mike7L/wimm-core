@@ -110,9 +110,9 @@ final class IOSSecretaryModel: ObservableObject {
     }
 
     /// One packet. Only a tap starts it; nothing here runs by itself.
-    func run(isRecording: Bool) async {
+    func run(isRecording: () -> Bool) async {
         guard !isRunning else { return }
-        guard !isRecording else { errorMessage = L10n.iOS.Secretary.recordingFirst; return }
+        guard canStartPass(isRecording: isRecording()) else { return }
         isRunning = true
         errorMessage = nil
         UIApplication.shared.isIdleTimerDisabled = true
@@ -127,6 +127,8 @@ final class IOSSecretaryModel: ObservableObject {
         do {
             // The newest copy first: a pass on a stale one could not be installed on the Mac.
             if let sync = Self.sync { _ = try await sync.exchangeNow() }
+            // A shortcut can start recording while the workspace is syncing.
+            guard canStartPass(isRecording: isRecording()) else { return }
             let report = try await Task.detached(priority: .utility) {
                 try await workspace.runPass(model: model, budgetUSD: budget)
             }.value
@@ -137,6 +139,14 @@ final class IOSSecretaryModel: ObservableObject {
             errorMessage = Self.describe(error)
         }
         await readState()
+    }
+
+    private func canStartPass(isRecording: Bool) -> Bool {
+        guard !isRecording else {
+            errorMessage = L10n.iOS.Secretary.recordingFirst
+            return false
+        }
+        return IOSSecretarySettings.isEnabled && UIApplication.shared.applicationState == .active
     }
 
     func acknowledgeDroppedPasses() {
@@ -167,7 +177,7 @@ final class IOSSecretaryModel: ObservableObject {
 /// The secretary's card at the top of "Лента".
 struct SecretaryCard: View {
     @ObservedObject var model: IOSSecretaryModel
-    let isRecording: Bool
+    let isRecording: @MainActor () -> Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

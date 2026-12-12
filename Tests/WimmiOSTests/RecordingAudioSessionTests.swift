@@ -3,6 +3,28 @@ import AVFoundation
 @testable import WimmiOSApp
 
 final class RecordingAudioSessionTests: XCTestCase {
+    func testTemporaryInputDoesNotChangeTheSavedSettingAndReleaseIsIdempotent() async throws {
+        guard AVAudioApplication.shared.recordPermission == .granted else { throw XCTSkip("no microphone permission") }
+        let session = RecordingAudioSession.shared
+        let saved = RecordingMicrophonePreference.load()
+        let initial = try await session.activate(preference: .bluetoothWhenConnected, voiceProcessing: false)
+        addTeardownBlock { await session.deactivate() }
+        XCTAssertFalse(initial.pinBuiltInMic)
+        let playback = try await session.activatePlayback()
+        XCTAssertFalse(playback)
+        XCTAssertEqual(AVAudioSession.sharedInstance().category, initial.category)
+        try await session.switchInput(to: .builtInOnly, save: false)
+        await session.reapplyPreferredInput()
+        let fallback = await session.activePlan
+        XCTAssertEqual(fallback, RecordingAudioSession.plan(for: .builtInOnly))
+        XCTAssertEqual(RecordingMicrophonePreference.load(), saved)
+        await session.deactivate()
+        await session.deactivate()
+        try await session.switchInput(to: .bluetoothWhenConnected, save: false)
+        let released = await session.activePlan
+        XCTAssertNil(released)
+    }
+
     func testBluetoothPreferenceAllowsHFPAndDoesNotPinMic() {
         let plan = RecordingAudioSession.plan(for: .bluetoothWhenConnected)
         XCTAssertEqual(plan.category, .record)
@@ -66,7 +88,7 @@ final class RecordingAudioSessionTests: XCTestCase {
     }
 
     /// Setting = headset, session without Bluetooth, so iOS lists no AirPods:
-    /// what `useBuiltInMicKeepingSetting` leaves after a refused or stalled headset.
+    /// what a temporary switch leaves after a refused or stalled headset.
     private var keptOnIPhone: MicrophoneSwitch.Reading {
         reading(bluetoothAllowed: false, input: .builtInMic, ports: [.builtInMic], headset: nil)
     }

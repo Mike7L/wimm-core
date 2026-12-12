@@ -23,8 +23,9 @@ final class RecordingCrashSafeFormatTests: XCTestCase {
         let live = directory.appendingPathComponent("live.\(IOSAudioRecorder.fileExtension)")
         let killed = directory.appendingPathComponent("killed.\(IOSAudioRecorder.fileExtension)")
 
-        try RecordingAudioSession.activate(preference: .builtInOnly, voiceProcessing: false)
-        defer { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        let session = RecordingAudioSession.shared
+        try await session.activate(preference: .builtInOnly, voiceProcessing: false)
+        addTeardownBlock { await session.deactivate() }
         let recorder = try AVAudioRecorder(url: live, settings: IOSAudioRecorder.recordingSettings)
         guard recorder.record() else { throw XCTSkip("the microphone refused to start") }
         defer { recorder.stop() }

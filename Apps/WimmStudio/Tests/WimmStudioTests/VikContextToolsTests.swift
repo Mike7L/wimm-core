@@ -171,6 +171,31 @@ final class VikContextToolsTests: XCTestCase {
                    filePath: file ?? "/fixture/\(id).txt")
     }
 
+    func testPastVisitFindsUnnamedOutcomeByDayAndLetsAlyonaReadBeyondPreview() async throws {
+        let source = StoragePaths.baseDirectory().appendingPathComponent("Wimm_2026-12-08_19-00-00_CURRENT.aac")
+        let asked = try XCTUnwrap(FileStore.recordingDateFromFileName(source))
+        let thursday = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 3)))
+        let outcome = "Я туда ходил. " + String(repeating: "Была очередь. ", count: 25) + "Сказали ждать до среды."
+        let library = RecallLibrary([
+            libraryNote("before", "Накануне", at: thursday.addingTimeInterval(-1)),
+            libraryNote("visit", outcome, at: thursday.addingTimeInterval(23 * 3600)),
+            libraryNote("after", "На следующий день", at: thursday.addingTimeInterval(24 * 3600))
+        ])
+        let tools = VikContextTools(document: "", source: source, asOf: asked, isAllowed: { true },
+                                    files: { [] }, library: { library })
+        let context = try await VikAssistant.pastDayContext(for: "Я был в кассе в прошлый четверг. Что дальше?",
+                                                            now: asked, reader: tools)
+        XCTAssertTrue(context.contains("2026-12-03"))
+        XCTAssertTrue(context.contains("Я туда ходил"))
+        XCTAssertFalse(context.contains("Накануне"))
+        XCTAssertFalse(context.contains("На следующий день"))
+        XCTAssertFalse(context.contains("ждать до среды"))
+        let read = try await tools.read("read_note", arguments: #"{"id":"visit"}"#)
+        XCTAssertTrue(read.contains("Сказали ждать до среды"))
+        let evidence = await tools.transcript()
+        XCTAssertTrue(evidence.contains("### search_notes") && evidence.contains("### read_note"))
+    }
+
     func testSearchNotesFindsOlderNotesExcludesCurrentAndReadsThem() async throws {
         let asked = try XCTUnwrap(FileStore.recordingDateFromFileName(current))
         let library = RecallLibrary([

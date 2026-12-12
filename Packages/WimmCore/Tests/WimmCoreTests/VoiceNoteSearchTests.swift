@@ -11,6 +11,28 @@ final class VoiceNoteSearchTests: XCTestCase {
         }
     }
 
+    func testFirstPublicationReportsFailureAndRetriesEmptyLibrary() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let old = ProcessInfo.processInfo.environment["WIMM_BASE_DIR"]
+        setenv("WIMM_BASE_DIR", root.path, 1)
+        defer {
+            if let old { setenv("WIMM_BASE_DIR", old, 1) } else { unsetenv("WIMM_BASE_DIR") }
+            try? FileManager.default.removeItem(at: root)
+        }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let dir = root.appendingPathComponent("blocked")
+        try Data().write(to: dir)
+        let source = LibraryRecallSource(includeFingerprints: true, cacheDirectory: dir)
+        do {
+            try await source.publishForVoiceSearch()
+            XCTFail("Could not write the snapshot")
+        } catch { }
+        try FileManager.default.removeItem(at: dir)
+        try await source.publishForVoiceSearch()
+        let hits = try VoiceNoteSearch.search(.init(query: "калитка"), in: dir, isPrivate: { false })
+        XCTAssertEqual(hits, [])
+    }
+
     func testMappedSearch() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         let old = ProcessInfo.processInfo.environment["WIMM_BASE_DIR"]

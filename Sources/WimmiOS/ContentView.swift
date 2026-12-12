@@ -36,7 +36,7 @@
                         NoteFilterBar(filter: $filter, showsChats: hasChats || filter == .chat)
                     }
                     .overlay {
-                        if appState.isLoading && appState.recordings.isEmpty {
+                        if appState.recordingList.isLoading && appState.recordings.isEmpty {
                             ProgressView(L10n.iOS.Root.loading)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(.regularMaterial)
@@ -49,7 +49,7 @@
                     }
                     .refreshable {
                         await appState.syncNow(fullScan: true)
-                        await appState.loadRecordings()
+                        await appState.recordingList.reload()
                     }
                     .toolbar {
                         if editMode.isEditing {
@@ -142,7 +142,7 @@
             let remaining = selection.subtracting(visible.map(\.id))
             var audio = visible.filter { $0.mediaKind == .audio }.map(\.fileURL)
             if !remaining.isEmpty {
-                audio += appState.allRecordingURLs.filter {
+                audio += appState.recordingList.allURLs.filter {
                     remaining.contains($0.lastPathComponent) && NoteContent.kind(of: $0) == .audio
                 }
             }
@@ -209,17 +209,17 @@
         @Binding var hasChats: Bool
 
         @State private var groups: [RecordingDayGroup] = []
-        @State private var facets: [String: RecordingFacets] = [:]
         @State private var isFiltered = false
         @State private var searchIndex = RecordingSearchIndex()
         @State private var shownRun: PhotoRunSelection?
 
+        private var list: RecordingListModel { appState.recordingList }
         private var isEditing: Bool { editMode?.wrappedValue.isEditing == true }
 
         private var refreshKey: RecordingsRefreshKey {
             RecordingsRefreshKey(
                 query: RecordingSearchIndex.normalize(searchText),
-                revision: appState.recordingsRevision,
+                revision: list.revision,
                 filter: filter,
                 groupsPhotos: !isEditing
             )
@@ -236,12 +236,11 @@
             guard let result = await searchIndex.groups(recordings: recordings, key: key),
                   !Task.isCancelled else { return }
             groups = result.groups
-            facets = result.facets
-            hasChats = result.hasChats || appState.foundOlderChats
+            hasChats = result.hasChats || list.foundOlderChats
             isFiltered = !key.query.isEmpty || key.filter != .all
         }
 
-        private var scope: AppState.ListScope {
+        private var scope: RecordingListModel.Scope {
             refreshKey.query.isEmpty ? .browse(filter) : .search
         }
 
@@ -286,12 +285,12 @@
                         sectionHeader(dayLabel(group.id))
                     }
                 }
-                if appState.hasMoreRecordings && !appState.loadingPage && appState.listScope == scope && !groups.isEmpty {
+                if list.hasMore && !list.isLoading && list.scope == scope && !groups.isEmpty {
                     // The end of the built rows: the next page loads as it scrolls into view.
                     HStack { Spacer(); ProgressView(); Spacer() }
                         .listRowBackground(Color.clear)
                         .selectionDisabled()
-                        .onAppear { Task { await appState.showMoreRecordings() } }
+                        .onAppear { Task { await list.showMore() } }
                 }
             }
             .listStyle(.insetGrouped)
@@ -303,9 +302,9 @@
                     try? await Task.sleep(for: .milliseconds(150))
                 }
                 guard !Task.isCancelled else { return }
-                await appState.setListScope(scope)
+                await list.setScope(scope)
             }
-            .onChange(of: appState.foundOlderChats) { _, found in
+            .onChange(of: list.foundOlderChats) { _, found in
                 if found { hasChats = true }
             }
             .task(id: refreshKey) { await refresh(refreshKey) }
@@ -314,11 +313,11 @@
                     .environmentObject(appState)
             }
             .overlay {
-                if groups.isEmpty && documentHits.isEmpty && appState.loadingPage {
+                if groups.isEmpty && documentHits.isEmpty && list.isLoading {
                     ProgressView()
                 } else if isFiltered && groups.isEmpty && documentHits.isEmpty && !appState.recordings.isEmpty {
                     ContentUnavailableView.search(text: searchText)
-                } else if appState.recordings.isEmpty && !appState.isLoading {
+                } else if appState.recordings.isEmpty && !list.isLoading {
                     ContentUnavailableView(
                         L10n.iOS.List.emptyTitle,
                         systemImage: "mic.circle",
@@ -342,7 +341,7 @@
                 NavigationLink {
                     RecordingDetailView(recording: recording)
                 } label: {
-                    NoteRow(recording: recording, facets: facets[recording.id] ?? .unknown,
+                    NoteRow(recording: recording,
                             cloud: appState.cloudStates?.state(of: recording.fileURL))
                 }
                 .tag(recording.id)
@@ -392,20 +391,19 @@
     /// Decision 13: preview square on the left; time and text on the right.
     struct NoteRow: View {
         let recording: Recording
-        let facets: RecordingFacets
         /// Nil shows no cloud glyph (no sync on this device).
         var cloud: NoteCloudState?
 
         var body: some View {
             HStack(alignment: .center, spacing: 12) {
-                NotePreviewSquare(recording: recording, facets: facets)
+                NotePreviewSquare(recording: recording)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
                         Text(recording.timestamp.formatted(date: .omitted, time: .shortened))
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(WimmTheme.secondaryText)
                         if let cloud { NoteCloudGlyph(state: cloud) }
-                        if facets.needsRun {
+                        if recording.facets.needsRun {
                             Spacer(minLength: 0)
                             Text(L10n.iOS.List.untranscribed)
                                 .font(.system(size: 11, weight: .medium))
@@ -415,7 +413,7 @@
                                 .background(WimmTheme.rgb(0xFFF1D6), in: Capsule())
                         }
                     }
-                    if let text = NoteRow.previewText(recording, facets: facets) {
+                    if let text = NoteRow.previewText(recording) {
                         Text(text)
                             .font(.system(size: 14))
                             .lineSpacing(2)
@@ -429,10 +427,10 @@
         }
 
         /// The start of the text; nothing for a photo without text (no word "Фото").
-        static func previewText(_ recording: Recording, facets: RecordingFacets) -> String? {
+        static func previewText(_ recording: Recording) -> String? {
             let text = recording.titlePreview.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
-            if facets.kind == .photo,
+            if recording.facets.kind == .photo,
                [L10n.iOS.Capture.photo, L10n.iOS.Recording.titlePhoto, "Photo", "Фото"].contains(text) {
                 return nil
             }
@@ -530,12 +528,11 @@
     /// glyph. Duration and page count stand on the square itself.
     struct NotePreviewSquare: View {
         let recording: Recording
-        let facets: RecordingFacets
         @State private var pageImage: UIImage?
         @State private var pageCount: Int?
 
         private var glyph: String {
-            switch facets.kind {
+            switch recording.facets.kind {
             case .voice: "mic"
             case .photo: "photo"
             case .scan: "doc.viewfinder"
@@ -545,7 +542,7 @@
         }
 
         private var kindLabel: String {
-            switch facets.kind {
+            switch recording.facets.kind {
             case .voice: L10n.iOS.List.Filter.voice
             case .photo: L10n.iOS.List.Filter.photo
             case .scan: L10n.iOS.List.Filter.scan
@@ -555,7 +552,7 @@
         }
 
         private var caption: String? {
-            switch facets.kind {
+            switch recording.facets.kind {
             case .voice:
                 guard recording.durationSeconds > 0 else { return nil }
                 return Duration.seconds(recording.durationSeconds.rounded())
@@ -569,7 +566,7 @@
 
         var body: some View {
             ZStack(alignment: .bottom) {
-                switch facets.kind {
+                switch recording.facets.kind {
                 case .photo:
                     NoteThumbnailView(url: recording.fileURL, side: 56)
                 case .scan where pageImage != nil:
@@ -582,7 +579,7 @@
                         Image(systemName: glyph)
                             .font(.system(size: 20, weight: .regular))
                             .foregroundStyle(WimmTheme.rgb(0x9AA0A6))
-                        if let caption, facets.kind != .scan {
+                        if let caption, recording.facets.kind != .scan {
                             Text(caption)
                                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                                 .foregroundStyle(WimmTheme.secondaryText)
@@ -591,7 +588,7 @@
                     .frame(width: 56, height: 56)
                     .background(WimmTheme.paper)
                 }
-                if facets.kind == .scan, let caption {
+                if recording.facets.kind == .scan, let caption {
                     Text(caption)
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white)
@@ -607,7 +604,7 @@
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(caption.map { "\(kindLabel), \($0)" } ?? kindLabel)
             .task(id: recording.id) {
-                guard facets.kind == .scan, pageImage == nil else { return }
+                guard recording.facets.kind == .scan, pageImage == nil else { return }
                 let url = recording.fileURL
                 let side = 56 * UIScreen.main.scale
                 let key = NoteThumbnailCache.key(for: url, maxPixel: side)
@@ -693,7 +690,8 @@
 
         var body: some View {
             Menu {
-                Button(L10n.iOS.Reprocess.retranscribe) { enqueue(.transcribe) }
+                // The two explicit choices cover the configured model too.
+                // Never offer a generic action that could conceal a cloud run.
                 Button(L10n.iOS.Reprocess.retranscribeOnDevice) { enqueue(.transcribeLocal) }
                 if !PrivateMode.isEnabled, let cloud = TranscriptKind.cloud.retranscriptionModel() {
                     Button(L10n.iOS.Reprocess.retranscribeCloud(cloud)) { enqueue(.transcribeCloud) }

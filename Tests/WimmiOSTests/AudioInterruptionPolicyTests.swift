@@ -88,6 +88,7 @@ final class CallInterruptionFlowTests: XCTestCase {
         state.callInterruption?.declinesRestart = true
         await state.handleAudioInterruption(.ended(shouldResume: true))
         XCTAssertEqual(recorder.startCount, 0)
+        XCTAssertEqual(recorder.sessionReleases, 1)
         XCTAssertFalse(state.restartAfterInterruption)
     }
 
@@ -99,6 +100,7 @@ final class CallInterruptionFlowTests: XCTestCase {
 
         await state.handleAudioInterruption(.ended(shouldResume: true))
         XCTAssertEqual(recorder.startCount, 3)
+        XCTAssertEqual(recorder.sessionReleases, 0)
         XCTAssertTrue(recorder.isRecording)
         XCTAssertTrue(state.showCapture)
         XCTAssertNil(state.restartFailedAt)
@@ -114,6 +116,7 @@ final class CallInterruptionFlowTests: XCTestCase {
         XCTAssertFalse(recorder.isRecording)
         XCTAssertFalse(state.showCapture, "No recording screen without a recording")
         XCTAssertEqual(state.callInterruption?.callEnded, true)
+        XCTAssertEqual(recorder.sessionReleases, 1)
         let failedAt = try XCTUnwrap(state.restartFailedAt)
 
         await state.retryRestartAfterInterruption(now: failedAt.addingTimeInterval(30))
@@ -130,6 +133,7 @@ final class CallInterruptionFlowTests: XCTestCase {
         state.interruptionRestartDelays = [0]
 
         await state.handleAudioInterruption(.ended(shouldResume: true))
+        XCTAssertEqual(recorder.sessionReleases, 1)
         let failedAt = try XCTUnwrap(state.restartFailedAt)
         await state.retryRestartAfterInterruption(
             now: failedAt.addingTimeInterval(AudioInterruptionPolicy.foregroundRetryWindow + 1))
@@ -160,6 +164,7 @@ final class CallInterruptionFlowTests: XCTestCase {
         await state.handleAudioInterruption(.began)
         await state.handleAudioInterruption(.ended(shouldResume: false))
         XCTAssertEqual(recorder.startCount, 0)
+        XCTAssertEqual(recorder.sessionReleases, 1)
         XCTAssertFalse(state.restartAfterInterruption)
     }
 }
@@ -168,6 +173,11 @@ private final class CallStubRecorder: ReliableRecorder {
     private var url: URL?
     private(set) var startCount = 0
     private(set) var keptSession: [Bool] = []
+    private(set) var sessionReleases = 0
+
+    // A stubbed call must never deactivate the device's real audio session.
+    override func releaseSession() async { sessionReleases += 1 }
+
     /// Starts that iOS refuses before one works.
     var refusals = 0
     override var recordingURL: URL? { url }
