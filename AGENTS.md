@@ -549,6 +549,9 @@ still apply.
   TestFlight, not direct device installation. Studio updates are a separate,
   explicitly named request.
 
+- **Wimm builds and integration:** use Sol, Hydrogen, or Sonnet for builds,
+  branch integration, and preparing commits for push. Do not use Astra.
+
 For “update Studio”, follow this order:
 
 1. **Finish integration first.** Inspect the current branch and changes,

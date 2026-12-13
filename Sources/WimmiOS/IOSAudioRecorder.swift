@@ -44,6 +44,8 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
     private var audioRecorder: AVAudioRecorder?
     private var isStarting = false
+    private var readyCueTask: Task<Void, Never>?
+    private var readyCuePlayer: AVAudioPlayer?
     private var levelTimer: Timer?
     /// Made a moment after Wimm comes on screen, or by the first recording
     /// after its file has started: a background launch (CloudKit, refresh)
@@ -248,6 +250,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             isRecording = true
             isPaused = false
 
+            scheduleReadyCue(for: url)
             diagnostics = BatteryDiagnosticsSettings.current
 
             // Start level monitoring (only while the recording screen shows it)
@@ -272,6 +275,28 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             log("[IOSRecording] start failed (\(url.lastPathComponent)): \(error.localizedDescription) input=\(RecordingAudioSession.currentInputDescription())")
             await abandonFailedStart()
             return false
+        }
+    }
+
+    /// A complete frame in this note's ADTS file confirms microphone audio
+    /// reached the recorder, including silence. Poll only during capture startup.
+    private func scheduleReadyCue(for url: URL) {
+        readyCueTask?.cancel()
+        readyCueTask = Task { [weak self] in
+            guard let file = try? FileHandle(forReadingFrom: url) else { return }
+            defer { try? file.close() }
+            for _ in 0..<100 {
+                guard !Task.isCancelled, let self,
+                      self.isRecording, !self.isPaused, self.recordingURL == url else { return }
+                if self.audioRecorder?.isRecording == true,
+                   RecordingReadyCue.hasCompleteFrame(in: file) {
+                    guard let tone = Bundle.main.url(forResource: "RecordingReady", withExtension: "wav") else { return }
+                    self.readyCuePlayer = try? AVAudioPlayer(contentsOf: tone)
+                    self.readyCuePlayer?.play()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
         }
     }
 
@@ -546,6 +571,10 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     /// The delegate error path must stop the same meters, route observer and
     /// live transcriber as an ordinary stop. ReliableRecorder owns final save.
     private func closeCurrentFile() {
+        readyCueTask?.cancel()
+        readyCueTask = nil
+        readyCuePlayer?.stop()
+        readyCuePlayer = nil
         micSwitchTask?.cancel()
         micSwitchTask = nil
         headsetTask?.cancel()
