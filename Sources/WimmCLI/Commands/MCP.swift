@@ -15,7 +15,14 @@ struct MCP: AsyncParsableCommand {
         abstract: "Serve the note library to an AI agent over MCP (stdio)"
     )
 
+    @Flag(help: "Serve only temporary synthetic test tasks, without note tools or workers.")
+    var taskProbe = false
+
     func run() async throws {
+        if taskProbe {
+            await MCPTaskProbe.serve()
+            return
+        }
         // Changed notes are built by `mcp-build` in a child process, so the
         // parsing garbage leaves with it instead of staying in this one.
         let mode: LibraryRecallSource.BuildMode = Bundle.main.executableURL.map {

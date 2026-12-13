@@ -76,7 +76,7 @@ type DocumentOpenItemsArgs struct {
 	LimitBytes int `json:"limit_bytes,omitempty"`
 }
 
-// ToolExecutor executes a read-only MCP tool call.
+// ToolExecutor executes a validated MCP tool call.
 type ToolExecutor interface {
 	CallTool(ctx context.Context, call ToolCall) (string, error)
 }
@@ -254,7 +254,11 @@ func handleMCPPost(w http.ResponseWriter, r *http.Request, executor ToolExecutor
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		resp.Result = buildToolsListResult()
+		list := buildToolsListResult()
+		if canProbe(r.Context(), executor) {
+			list["tools"] = append(list["tools"].([]map[string]any), probeTools()...)
+		}
+		resp.Result = list
 	case "tools/call":
 		tool, resp.Result, resp.Error, outcome, replyBytes = executeToolCall(r.Context(), req.Params, executor)
 	default:
@@ -496,7 +500,18 @@ func executeToolCall(ctx context.Context, rawParams json.RawMessage, executor To
 		return "", nil, &jsonRPCError{Code: -32602, Message: "invalid tools/call params"}, "invalid_args", 0
 	}
 
-	call, rpcErr, validationMsg := validateAndNormalizeCall(params.Name, params.Arguments)
+	var call ToolCall
+	var rpcErr *jsonRPCError
+	var validationMsg string
+	if canProbe(ctx, executor) && (params.Name == "create_test_task" || params.Name == "get_test_task") {
+		var ok bool
+		call, ok = probeCall(params.Name, params.Arguments)
+		if !ok {
+			validationMsg = "invalid test arguments"
+		}
+	} else {
+		call, rpcErr, validationMsg = validateAndNormalizeCall(params.Name, params.Arguments)
+	}
 	if rpcErr != nil {
 		return params.Name, nil, rpcErr, "unknown_tool", 0
 	}

@@ -31,6 +31,7 @@ public struct MCPRecallServer: Sendable {
     private let allowedTools: Set<String>?
     private let noteDirectory: @Sendable () -> URL
     private let extraTools: [ExtraTool]
+    private let instructionsOverride: String?
     private let extraInstructions: String?
 
     /// A read tool supplied by a module above this one (the document tools live in
@@ -42,10 +43,12 @@ public struct MCPRecallServer: Sendable {
         /// JSON object of the call's arguments → the text result; throw `ToolError`.
         let call: @Sendable (Data) async throws -> String
 
-        public init(name: String, description: String, inputSchema: [String: Any],
+        public init(name: String, description: String, inputSchema: [String: Any], annotations: [String: Bool]? = nil,
                     call: @escaping @Sendable (Data) async throws -> String) {
             self.name = name
-            self.definition = ["name": name, "description": description, "inputSchema": inputSchema]
+            var definition: [String: Any] = ["name": name, "description": description, "inputSchema": inputSchema]
+            if let annotations { definition["annotations"] = annotations }
+            self.definition = definition
             self.call = call
         }
     }
@@ -74,10 +77,12 @@ public struct MCPRecallServer: Sendable {
         noteDirectory: @escaping @Sendable () -> URL = { FileStore.recordingsDirectory() },
         extraTools: [ExtraTool] = [],
         extraInstructions: String? = nil,
+        instructionsOverride: String? = nil,
         library: @escaping @Sendable () async -> RecallLibrary
     ) {
         self.allowedTools = allowedTools
         self.extraTools = extraTools
+        self.instructionsOverride = instructionsOverride
         self.extraInstructions = extraInstructions
         self.noteDirectory = noteDirectory
         self.readLog = readLog
@@ -126,7 +131,7 @@ public struct MCPRecallServer: Sendable {
                 "protocolVersion": params["protocolVersion"] as? String ?? Self.defaultProtocolVersion,
                 "capabilities": ["tools": [String: Any]()],
                 "serverInfo": ["name": Self.serverName, "version": version],
-                "instructions": extraInstructions.map { Self.instructions + "\n\n" + $0 } ?? Self.instructions,
+                "instructions": instructionsOverride ?? extraInstructions.map { Self.instructions + "\n\n" + $0 } ?? Self.instructions,
             ]
         case "ping":
             result = [:]

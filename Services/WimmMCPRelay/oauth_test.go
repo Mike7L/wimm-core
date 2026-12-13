@@ -80,4 +80,28 @@ func TestOwnerAuthorization(t *testing.T) {
 	if post("/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.Refresh}}).Code != 200 {
 		t.Fatal("refresh")
 	}
+
+	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.Refresh}, "scope": {bothScopes}}
+	if post("/token", refresh).Code != 400 {
+		t.Fatal("read token gained task access")
+	}
+	q.Set("scope", "notes:read tasks:run")
+	if authorize(owner).Code != 400 {
+		t.Fatal("unexpected permission")
+	}
+	q.Set("scope", bothScopes)
+	if !strings.Contains(doMCPRequest(t, h, "GET", "/authorize?"+q.Encode(), "", "").Body.String(), "тестовых поручений") {
+		t.Fatal("missing consent")
+	}
+	if err := json.Unmarshal(post("/token", exchange()).Body.Bytes(), &tokens); err != nil {
+		t.Fatal(err)
+	}
+	refresh.Set("refresh_token", tokens.Refresh)
+	var issued struct {
+		Access string `json:"access_token"`
+		Scope  string `json:"scope"`
+	}
+	if err := json.Unmarshal(post("/token", refresh).Body.Bytes(), &issued); err != nil || issued.Scope != bothScopes || call(issued.Access) != 200 {
+		t.Fatal("test grant not preserved")
+	}
 }

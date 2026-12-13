@@ -9,6 +9,7 @@ final class NotificationService: UNNotificationServiceExtension {
     private var worker: Task<Void, Never>?
 
     private enum RelayJob: Decodable {
+        case probe(VoiceTaskProbe.Request)
         case searchNotes(VoiceNoteSearch.Request)
         case recentNotes(VoiceNoteSearch.RecentRequest)
         case getNote(VoiceNoteSearch.NoteRequest)
@@ -26,6 +27,15 @@ final class NotificationService: UNNotificationServiceExtension {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             let tool = try container.decode(String.self, forKey: .tool)
             switch tool {
+            case "create_test_task":
+                guard try container.decode([String: String].self, forKey: .arguments) == ["fixture": "ping"]
+                else { throw CocoaError(.coderInvalidValue) }
+                self = .probe(.create)
+            case "get_test_task":
+                let args = try container.decode([String: Int].self, forKey: .arguments)
+                guard args.count == 1, let id = args["id"], (100000...999999).contains(id)
+                else { throw CocoaError(.coderInvalidValue) }
+                self = .probe(.read(id))
             case "search_notes":
                 self = .searchNotes(try container.decode(VoiceNoteSearch.Request.self, forKey: .arguments))
             case "recent_notes":
@@ -129,8 +139,15 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 
     private static func execute(_ job: RelayJob, fixture: Bool) throws -> (text: String, status: String) {
+        func probe(_ request: VoiceTaskProbe.Request) throws -> (String, String) {
+            let cache = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: true)
+            let file = cache.appendingPathComponent("wimm-test-receipts.json")
+            return (try VoiceTaskProbe.execute(request, in: file), "MCP · тест поручения")
+        }
         if fixture {
             switch job {
+            case .probe(let request): return try probe(request)
             case .searchNotes:
                 return ("[PHONE-TEST] Выдуманная заметка. У зелёной калитки семь ступеней.", "MCP · тест iPhone")
             case .recentNotes:
@@ -149,6 +166,7 @@ final class NotificationService: UNNotificationServiceExtension {
         }
 
         switch job {
+        case .probe(let request): return try probe(request)
         case .searchNotes(let args):
             let hits = try VoiceNoteSearch.search(args)
             let (text, count) = try encodeFragments(hits)
