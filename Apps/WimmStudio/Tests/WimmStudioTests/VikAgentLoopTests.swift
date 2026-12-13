@@ -41,7 +41,7 @@ final class VikAgentLoopTests: XCTestCase {
         let tools = VikContextTools(document: "# Документ\n\n## Семья\n\nПусто.", source: source, asOf: asked.addingTimeInterval(5),
                                     isAllowed: { true }, files: { [] }, library: { library })
         let context = try await tools.preloaded()
-        let message = VikAssistant.message(note: "Алёна, куда переехала тётя Роза?", context: context,
+        let message = VikModelRequest.message(note: "Алёна, куда переехала тётя Роза?", context: context,
                                            query: "куда переехала тётя Роза?", now: asked)
         let step = OSAllocatedUnfairLock(initialState: 0)
         ScriptedGemini.handler = { request in
@@ -51,7 +51,7 @@ final class VikAgentLoopTests: XCTestCase {
             switch n {
             case 1:
                 let system = ((body["systemInstruction"] as? [String: Any])?["parts"] as? [[String: String]])?.first?["text"]
-                XCTAssertEqual(system, VikAssistant.prompt)
+                XCTAssertEqual(system, VikModelRequest.prompt)
                 let first = try XCTUnwrap((contents[0]["parts"] as? [[String: String]])?.first?["text"])
                 XCTAssertTrue(first.contains("<now>") && first.contains("## Семья"), "Clock and preloaded outline go first")
                 let declared = ((body["tools"] as? [[String: Any]])?.first?["functionDeclarations"] as? [[String: Any]])?
@@ -71,7 +71,7 @@ final class VikAgentLoopTests: XCTestCase {
         let chat = GeminiChatStream(model: "gemini-3.8-flash", operation: .conversation, origin: "VikAgentLoopTests",
                                     transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
         var answer = ""
-        for try await piece in chat.stream(system: VikAssistant.prompt, messages: [.init(role: .user, text: message)],
+        for try await piece in chat.stream(system: VikModelRequest.prompt, messages: [.init(role: .user, text: message)],
                                            thinking: .lowLevel, tools: tools.tools) { answer += piece }
         XCTAssertEqual(answer, "В Киль, весной [N:old-kiel].")
         XCTAssertEqual(VikAssistant.withoutCitations(answer), "В Киль, весной.")
@@ -115,12 +115,12 @@ extension VikAgentLoopTests {
         let chat = GeminiChatStream(model: "gemini-3.8-flash-search-ok", operation: .conversation, origin: "VikAgentLoopTests",
                                     transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
         var answer = ""
-        for try await piece in chat.stream(system: VikAssistant.prompt, messages: [.init(role: .user, text: "что экономичнее?")],
+        for try await piece in chat.stream(system: VikModelRequest.prompt, messages: [.init(role: .user, text: "что экономичнее?")],
                                            thinking: .lowLevel, tools: tools.tools,
                                            webSearch: .init { found in queries.withLock { $0 += found } }) { answer += piece }
         XCTAssertEqual(answer, "В интернете пишут, что приложение экономичнее.")
         XCTAssertEqual(queries.withLock { $0 }, ["spotify web player vs desktop app battery"])
-        XCTAssertTrue(VikAssistant.prompt.contains("Никогда не вставляй в поисковый запрос"))
+        XCTAssertTrue(VikModelRequest.prompt.contains("Никогда не вставляй в поисковый запрос"))
     }
 
     /// A model that refuses the preview combination still answers, without search, and is not asked again.

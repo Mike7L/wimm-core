@@ -284,21 +284,15 @@ struct ResponsiveHUDView: View {
         island?.isEnabled == true && layout.showsList && !placesControlBarAtTop
     }
 
-    private enum VikPlacement: Equatable { case hidden, afterNote(UUID), afterNotes, afterLive }
-
     private var vikSourceNote: Note? {
         guard let path = vik?.replySource?.standardizedFileURL.path else { return nil }
         return recentNotes.notes.last { $0.fileURL.standardizedFileURL.path == path }
     }
 
-    /// One rule: Vik's reply follows the note it was asked in. While that
-    /// note is still the live one, that is right under the live row.
-    private var vikPlacement: VikPlacement {
-        guard let vik, showsVikReply else { return .hidden }
-        if vik.phase == .listening { return .afterLive }
-        if capture.isRecording, let source = vik.replySource, source == capture.recordingURL { return .afterLive }
-        if let note = vikSourceNote { return .afterNote(note.id) }
-        return .afterNotes
+    private func replyPlacement(for source: Note?) -> HUDReplyPlacement {
+        guard let vik else { return .hidden }
+        return HUDReplyPlacement(listening: vik.phase == .listening, source: vik.replySource,
+                                 recording: capture.isRecording ? capture.recordingURL : nil, savedID: source?.id)
     }
 
     /// `reservesCorner`: the collapse button floats in the top-right corner, so the
@@ -319,7 +313,10 @@ struct ResponsiveHUDView: View {
                             }
                     }
 
-                    if recentNotes.notes.isEmpty && !capture.isRecording && capture.anchors.isEmpty && !showsVikReply {
+                    let visible = showsVikReply
+                    let source = visible ? vikSourceNote : nil
+                    let placement = visible ? replyPlacement(for: source) : .hidden
+                    if recentNotes.notes.isEmpty && !capture.isRecording && capture.anchors.isEmpty && !visible {
                         Text(recentNotes.isLoading ? "Loading library…" : "No recent notes")
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(.secondary)
@@ -329,18 +326,17 @@ struct ResponsiveHUDView: View {
 
                     // Today's notes, at least the last 30 (`HUDNoteWindow`);
                     // the whole library is the timeline (list button in the bar).
-                    let placement = vikPlacement
                     let active = activeNote?.id
                     ForEach(recentNotes.notes) { note in
                         noteRow(note, isActive: note.id == active)
                             .id(note.id)
                         if let vik, placement == .afterNote(note.id) {
-                            ObservedRow { vikReply(vik) }.id(Self.vikReplyID)
+                            vikReply(vik, source: source)
                         }
                     }
 
                     if let vik, placement == .afterNotes {
-                        ObservedRow { vikReply(vik) }.id(Self.vikReplyID)
+                        vikReply(vik, source: source)
                     }
 
                     ForEach(capture.anchors) { anchor in
@@ -353,7 +349,7 @@ struct ResponsiveHUDView: View {
                     }
 
                     if let vik, placement == .afterLive {
-                        ObservedRow { vikReply(vik) }.id(Self.vikReplyID)
+                        vikReply(vik, source: source)
                     }
 
                     if let error = capture.errorMessage, !capture.isRecording {
@@ -411,7 +407,8 @@ struct ResponsiveHUDView: View {
 
     /// A reply that sits mid-stream is followed itself, not the tail.
     private func scrollToVik(_ proxy: ScrollViewProxy) {
-        guard case .afterNote = vikPlacement, vik?.isResponding == true else { return scrollToBottom(proxy) }
+        guard vik?.isResponding == true, showsVikReply, case .afterNote = replyPlacement(for: vikSourceNote)
+        else { return scrollToBottom(proxy) }
         proxy.scrollTo(Self.vikReplyID, anchor: .bottom)
     }
 
@@ -442,92 +439,10 @@ struct ResponsiveHUDView: View {
         )
     }
 
-    private func vikIsCollapsed(_ vik: VikAssistant) -> Bool {
-        guard vik.phase == .idle, !vik.answer.isEmpty, expandedVikRequest != vik.request,
-              let source = vikSourceNote else { return false }
-        return recentNotes.notes.last?.id != source.id
-    }
-
-    private func vikReply(_ vik: VikAssistant) -> some View {
-        let source = vikSourceNote
-        let finished = vik.phase == .idle && !vik.answer.isEmpty
-        let collapsed = vikIsCollapsed(vik)
-        let title = source.map { "Алёна · \($0.absoluteDate.formatted(.dateTime.hour().minute()))" } ?? "Алёна"
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.turn.down.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .accessibilityHidden(true)
-                Text(finished ? title : vik.status)
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                    .lineLimit(2)
-                Spacer(minLength: 0)
-                if vik.phase == .listening, !vik.request.isEmpty {
-                    Button { vik.sendNow() } label: { Image(systemName: "paperplane.fill") }
-                        .help("Отправить запрос Алёне")
-                }
-                if vik.isResponding || vik.phase == .listening {
-                    Button { vik.cancel() } label: { Image(systemName: "stop.circle") }
-                        .help("Остановить Алёну")
-                } else {
-                    if finished {
-                        Button { copyText(vik.answer) } label: { Image(systemName: "doc.on.doc") }
-                            .help("Скопировать ответ")
-                    }
-                    if let url = vik.savedReply {
-                        Button { NSWorkspace.shared.open(url) } label: { Image(systemName: "arrow.up.forward.square") }
-                            .help("Открыть сохранённый ответ")
-                    }
-                    Button { vik.dismiss() } label: { Image(systemName: "xmark") }
-                        .help("Убрать ответ из ленты")
-                }
-            }
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(.secondary)
-            if source == nil, vik.phase != .listening, !vik.request.isEmpty {
-                Text("Ты: \(vik.request)").foregroundStyle(.secondary)
-            }
-            if !vik.answer.isEmpty {
-                Text(VikReplyText.attributed(vik.answer, noteLabel: vikNoteLabel))
-                    .lineLimit(collapsed ? 2 : nil)
-                    .textSelection(.enabled)
-                    .environment(\.openURL, OpenURLAction { url in
-                        openVikReference(url)
-                        return .handled
-                    })
-            }
-            if collapsed {
-                Button("Показать целиком") { expandedVikRequest = vik.request }
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-            }
-            if let error = vik.errorMessage {
-                Text(error).foregroundStyle(.secondary)
-            }
-        }
-        .font(.system(size: 12, weight: .medium, design: .rounded))
-        .buttonStyle(.plain)
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-        .padding(.leading, source == nil ? 0 : 16)
-    }
-
-    private func vikNote(id: String) -> Note? {
-        recentNotes.notes.first { $0.id.uuidString.caseInsensitiveCompare(id) == .orderedSame }
-    }
-
-    private func vikNoteLabel(_ id: String) -> String? {
-        vikNote(id: id).map { "заметка \($0.absoluteDate.formatted(.dateTime.hour().minute()))" }
-    }
-
-    private func openVikReference(_ url: URL) {
-        guard url.scheme == VikReplyText.scheme else { return }
-        if url.host == "note" {
-            if let note = vikNote(id: url.lastPathComponent) { onOpenNote(note.fileURL) }
-        } else {
-            onOpenDocument()
-        }
+    private func vikReply(_ vik: VikAssistant, source: Note?) -> some View {
+        HUDReplyRow(vik: vik, source: source, recentNotes: recentNotes, expandedRequest: $expandedVikRequest,
+                    onOpenNote: onOpenNote, onOpenDocument: onOpenDocument, copyText: copyText)
+            .id(Self.vikReplyID)
     }
 
     private func anchorRow(_ anchor: VoiceAnchor) -> some View {
@@ -874,14 +789,6 @@ struct ResponsiveHUDView: View {
 
 /// Isolated row view so row-hover and 1 Hz recording clock updates never invalidate
 /// sibling rows or the outer HUD hierarchy.
-/// Runs its content inside its own `body`, so the `@Observable` reads there are
-/// tracked for this row. Built inline in a `LazyVStack`'s `ForEach`, Alyona's row
-/// kept showing «завершаю live-текст…» after the reply had been spoken (2026-11-17).
-private struct ObservedRow<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-    var body: some View { content() }
-}
-
 private struct HUDNoteRow: View {
     let note: Note
     /// The newest note is read in full; older ones show a two-line preview.
@@ -991,37 +898,6 @@ private extension View {
     /// A tooltip only when it is shown at all, instead of an empty `.help("")`.
     @ViewBuilder func help(ifShown shown: Bool, _ text: LocalizedStringKey) -> some View {
         if shown { help(text) } else { self }
-    }
-}
-
-/// Vik's citations as short links instead of raw `[N:UUID]` / `[b12]` tokens.
-enum VikReplyText {
-    static let scheme = "wimm-hud"
-
-    /// `noteLabel` returns a label for a note the HUD can open, or nil.
-    static func attributed(_ text: String, noteLabel: (String) -> String?) -> AttributedString {
-        let token = #/\[(?:(D\d+|b\d+)|N:([A-Za-z0-9-]+))\]/#
-        var out = AttributedString()
-        var rest = text[...]
-        while let match = rest.firstMatch(of: token) {
-            out += AttributedString(String(rest[..<match.range.lowerBound]))
-            var chip: AttributedString
-            if let block = match.output.1 {
-                chip = AttributedString(String(block))
-                chip.link = URL(string: "\(scheme)://doc/\(block)")
-            } else {
-                let id = String(match.output.2 ?? "")
-                let label = noteLabel(id)
-                chip = AttributedString(label ?? "заметка")
-                if label != nil { chip.link = URL(string: "\(scheme)://note/\(id)") }
-                else { chip.foregroundColor = .secondary }
-            }
-            chip.font = .system(size: 10.5, weight: .semibold, design: .rounded)
-            out += chip
-            rest = rest[match.range.upperBound...]
-        }
-        out += AttributedString(String(rest))
-        return out
     }
 }
 

@@ -3,146 +3,31 @@ import Darwin
 import WimmDomain
 import WimmInfrastructure
 
-/// The timeline needs no transcript, attachment text or searchable sidecar JSON.
-///
-/// One immutable object per note, shared by the list, the store's table, both
-/// link indexes and the panels' models (a reference each, not a copy). The file
-/// is kept as its path: a stored `URL` cost ~0.5 KB a note with its Foundation
-/// caches, two of them a note. `fileURL` and `metadataURL` are made on demand;
-/// code that only needs a name reads `fileName` / `metadataName`.
-final class StudioLibraryNote: Identifiable, Equatable, Sendable {
-    /// Where `Note.metadataURL` points, without storing it.
-    enum Sidecar: Equatable, Sendable {
-        case none
-        /// `{base}.meta.json` beside the file.
-        case primary
-        /// `{base}.metadata.json` beside the file.
-        case legacy
-        /// Anywhere else: its path.
-        case other(String)
-    }
-
-    let id: UUID
-    let path: String
-    let sidecar: Sidecar
-    let absoluteDate: Date
-    /// `StudioNoteLabel.title`, the same label the HUD shows.
-    let studioTitle: String
-    /// How much of `studioTitle` is the text's first line when that line is a
-    /// Markdown heading (`StudioNoteLabel.headingLength`); 0 otherwise. The list
-    /// shows that part bold, without its `#`.
-    let headLength: Int
-    let kind: StudioTimeline.Kind
-    let contentKind: NoteContent.Kind
-    let minutes: Double
-
-    convenience init(_ note: Note) { self.init(note, path: note.fileURL.path) }
-
-    /// `path`: the note's file as the caller already names it.
-    init(_ note: Note, path: String) {
-        id = note.id; self.path = path
-        if let metadata = note.metadataURL?.path {
-            let base = StudioNotePath.withoutExtension(path)
-            sidecar = metadata == base + ".meta.json" ? .primary
-                : metadata == base + ".metadata.json" ? .legacy : .other(metadata)
-        } else {
-            sidecar = .none
-        }
-        absoluteDate = note.absoluteDate
-        let title = String(note.studioTitle.prefix(200))
-        studioTitle = title
-        headLength = StudioNoteLabel.headingLength(text: note.refinedText ?? note.text, title: title)
-        let kind = StudioTimeline.Kind.classify(note)
-        self.kind = kind
-        contentKind = note.contentKind
-        minutes = StudioTimeline.minutes(of: note, kind: kind)
-    }
-
-    /// A note as `StudioLibraryCache` kept it.
-    init(id: UUID, path: String, sidecar: Sidecar, absoluteDate: Date, studioTitle: String, headLength: Int = 0,
-         kind: StudioTimeline.Kind, contentKind: NoteContent.Kind, minutes: Double) {
-        self.id = id; self.path = path; self.sidecar = sidecar; self.absoluteDate = absoluteDate
-        self.studioTitle = studioTitle; self.headLength = headLength
-        self.kind = kind; self.contentKind = contentKind; self.minutes = minutes
-    }
-
-    var fileURL: URL { StudioNotePath.url(path) }
-    var fileName: String { StudioNotePath.name(of: path) }
-
-    var metadataPath: String? {
-        switch sidecar {
-        case .none: nil
-        case .primary: StudioNotePath.withoutExtension(path) + ".meta.json"
-        case .legacy: StudioNotePath.withoutExtension(path) + ".metadata.json"
-        case .other(let path): path
-        }
-    }
-    var metadataURL: URL? { metadataPath.map(StudioNotePath.url) }
-    var metadataName: String? { metadataPath.map(StudioNotePath.name(of:)) }
-
-    static func == (lhs: StudioLibraryNote, rhs: StudioLibraryNote) -> Bool {
-        lhs === rhs || (lhs.id == rhs.id && lhs.path == rhs.path && lhs.sidecar == rhs.sidecar
-                        && lhs.absoluteDate == rhs.absoluteDate && lhs.studioTitle == rhs.studioTitle
-                        && lhs.headLength == rhs.headLength
-                        && lhs.kind == rhs.kind && lhs.contentKind == rhs.contentKind && lhs.minutes == rhs.minutes)
-    }
-}
-
-/// A note file's path read as text, the way `URL` cuts it for a file name with
-/// an ordinary extension (`…/Wimm_x.m4a`), without making a `URL`.
-enum StudioNotePath {
-    /// The file's `URL` spelled as `FileRepository` lists it (`NSURL`: a `;`
-    /// in a name is `%3B` there), so a note equals its listed file.
-    static func url(_ path: String) -> URL { NSURL(fileURLWithPath: path, isDirectory: false) as URL }
-
-    /// What follows the last `/`.
-    static func name(of path: String) -> String {
-        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return path }
-        return String(path[path.utf8.index(after: slash)...])
-    }
-
-    /// The folder, without a trailing `/`.
-    static func directory(of path: String) -> String {
-        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return "" }
-        return String(path[..<slash])
-    }
-
-    /// `path` (or a bare name) up to its extension: `…/Wimm_x.m4a` → `…/Wimm_x`.
-    static func withoutExtension(_ path: String) -> String {
-        let bytes = path.utf8
-        let nameStart = bytes.lastIndex(of: UInt8(ascii: "/")).map { bytes.index(after: $0) } ?? bytes.startIndex
-        guard let dot = bytes[nameStart...].lastIndex(of: UInt8(ascii: ".")), dot != nameStart,
-              bytes.index(after: dot) != bytes.endIndex else { return path }
-        return String(path[..<dot])
-    }
-}
-
-/// What a note was built from, as one comparable value: the stamps
-/// (modification time, size, inode, birth time) of its file, of its sidecar and
-/// of the legacy `_mini` sidecar. A changed, replaced, added or removed file
-/// gives another value.
-struct StudioNoteStamps: Equatable, Sendable {
-    let low: UInt64
-    let high: UInt64
-}
-
 /// How many of the newest notes the HUD keeps in full: every note made today,
 /// and at least `minimum` (the last 30, plus what scrolling asked for).
-enum HUDNoteWindow {
+struct HUDNoteWindow {
     static let page = 30
+    private let minimum: Int
+    private let start: Date?
 
-    /// `ordered`: oldest first. `today` nil counts no day at all.
-    static func count(_ ordered: [StudioLibraryNote], minimum: Int, today: Date?,
-                      calendar: Calendar = .current) -> Int {
-        var todays = 0
-        if let today {
-            let start = calendar.startOfDay(for: today)
-            for note in ordered.reversed() {
-                guard note.absoluteDate >= start else { break }
-                todays += 1
-            }
+    init(minimum: Int, today: Date?, calendar: Calendar = .current) {
+        self.minimum = minimum
+        start = today.map { calendar.startOfDay(for: $0) }
+    }
+
+    /// The light projection counts only notes that survived cancellation.
+    func needs(_ date: Date, after newer: Int) -> Bool {
+        newer < minimum || (start.map { date >= $0 } ?? false)
+    }
+
+    /// Oldest first, with canceled notes already removed.
+    func count<Element>(_ ordered: [Element], date: (Element) -> Date) -> Int {
+        var count = 0
+        for item in ordered.reversed() {
+            guard needs(date(item), after: count) else { break }
+            count += 1
         }
-        return min(ordered.count, max(minimum, todays))
+        return count
     }
 }
 
@@ -287,19 +172,8 @@ actor StudioLibraryStore {
         var decoded = 0
         var entriesChanged = false
     }
-    /// Builds a reconcile left for later steps (`buildMore`), so that a save
-    /// or a HUD page asked meanwhile waits for one step, not for all of them.
-    private struct Backlog {
-        var small: [String]
-        var large: [String]
-        var readings: [String: StudioNoteStamps]
-        let index: RecordingsDirectoryIndex?
-        var count: Int { small.count + large.count }
-    }
     /// More changed notes than this re-sort the list instead of moving each.
     private static let patchLimit = 128
-    /// One `buildMore` step: this many notes, or one large one.
-    private static let stepBuilds = 128
     /// Steps hand the whole list and indexes over after this many builds (and
     /// at the last step); between, only the HUD slice.
     private static let handOverBuilds = 2048
@@ -331,7 +205,7 @@ actor StudioLibraryStore {
     /// The indexes were left behind `lastEntries` (a preview does not wait for them).
     private var indexesStale = false
     private var pass = Pass()
-    private var backlog: Backlog?
+    private var backlog: StudioBuildQueue?
     private var builtSinceHandOver = 0
     /// A step changed the projection without handing it over (nor its revision).
     private var heldBack = false
@@ -399,19 +273,12 @@ actor StudioLibraryStore {
         pass = Pass()
         pass.holdsNewest = false
         let previousCount = items.count
-        var index: RecordingsDirectoryIndex?
-        if var left = backlog {
-            index = left.index
-            let chunk: [String], width: Int
-            if !left.small.isEmpty {
-                chunk = Array(left.small.prefix(Self.stepBuilds)); left.small.removeFirst(chunk.count); width = 2
-            } else {
-                chunk = [left.large.removeFirst()]; width = 1
-            }
-            for path in chunk { pass.readings[path] = left.readings.removeValue(forKey: path) }
-            backlog = left.count == 0 ? nil : left
-            await build(chunk, width: width, priority: bulkPriority, index: index)
-            builtSinceHandOver += chunk.count
+        let index = backlog?.index
+        if let step = backlog?.next() {
+            if backlog?.count == 0 { backlog = nil }
+            pass.readings = step.readings
+            await build(step.paths, width: step.width, priority: bulkPriority, index: index)
+            builtSinceHandOver += step.paths.count
         }
         return await finish(previousCount: previousCount, firstReconcile: false,
                             handOver: backlog == nil || builtSinceHandOver >= Self.handOverBuilds, index: index)
@@ -476,12 +343,8 @@ actor StudioLibraryStore {
             candidates = Array(Set(changedFiles.map { StoragePaths.listingForm(of: $0).path }))
             snapshot = nil
             // Built now, at the caller's priority: not again in a later step.
-            if var left = backlog {
-                let named = Set(candidates)
-                left.small.removeAll { named.contains($0) }
-                left.large.removeAll { named.contains($0) }
-                backlog = left.count == 0 ? nil : left
-            }
+            backlog?.discard(candidates)
+            if backlog?.count == 0 { backlog = nil }
         } else {
             candidates = await listedPaths()
             snapshot = DirectorySnapshot(Set(candidates.map(StudioNotePath.directory(of:))))
@@ -529,6 +392,7 @@ actor StudioLibraryStore {
             await build(changed.filter { largeSet.contains($0) }, width: 1, priority: nil, index: index)
             await build(first.filter { pass.readings[$0] == nil && hud[$0] == nil }, width: 4, priority: nil,
                         index: index, forHUDOnly: true)
+            for path in changed { pass.readings.removeValue(forKey: path) }
             small.removeAll { pass.keep.contains($0) }
             large.removeAll { pass.keep.contains($0) }
             if firstReconcile, let preview, !first.isEmpty {
@@ -548,9 +412,7 @@ actor StudioLibraryStore {
             }
         }
         if defers, !(small.isEmpty && large.isEmpty) {
-            var readings: [String: StudioNoteStamps] = [:]
-            for path in small + large { readings[path] = pass.readings[path] }
-            backlog = Backlog(small: small, large: large, readings: readings, index: index)
+            backlog = StudioBuildQueue(small: small, large: large, readings: pass.readings, index: index)
         } else {
             await build(small, width: 4, priority: nil, index: index)
             await build(large, width: 1, priority: nil, index: index)
@@ -565,7 +427,7 @@ actor StudioLibraryStore {
                         index: RecordingsDirectoryIndex?) async -> Snapshot {
         settleEntries(updatingIndexes: handOver)
         let ordered = lastEntries
-        let hudCount = HUDNoteWindow.count(ordered, minimum: limit, today: today())
+        let hudCount = HUDNoteWindow(minimum: limit, today: today()).count(ordered, date: \.absoluteDate)
         let wanted = ordered.suffix(hudCount).map(\.path)
         let wantedSet = Set(wanted)
         hud = hud.filter { wantedSet.contains($0.key) }
@@ -604,24 +466,20 @@ actor StudioLibraryStore {
     /// `limit` and every note of today, by the date an unchanged note keeps and
     /// `noteDate` reads for a changed one.
     private func newestListed(_ candidates: [String]) -> [String] {
-        let start = today().map { Calendar.current.startOfDay(for: $0) }
-        guard limit > 0 || start != nil else { return [] }
-        var dated: [(date: Date, path: String)] = []
+        let day = today()
+        guard limit > 0 || day != nil else { return [] }
+        var dated: [Anchor] = []
         dated.reserveCapacity(candidates.count)
         for path in candidates {
             if let known = items[path], pass.readings[path] == nil {
-                if let entry = known.entry { dated.append((entry.absoluteDate, path)) }
+                if let entry = known.entry { dated.append(Anchor(date: entry.absoluteDate, path: path)) }
             } else if pass.readings[path] != nil,
                       let date = Self.noteDate(of: URL(fileURLWithPath: path, isDirectory: false), checkExists: false) {
-                dated.append((date, path))
+                dated.append(Anchor(date: date, path: path))
             }
         }
-        dated.sort { $0.date == $1.date ? $0.path < $1.path : $0.date < $1.date }
-        var count = 0
-        for item in dated.reversed() {
-            guard count < limit || (start.map { item.date >= $0 } ?? false) else { break }
-            count += 1
-        }
+        dated.sort(by: Self.isOlder)
+        let count = HUDNoteWindow(minimum: limit, today: day).count(dated, date: \.date)
         return dated.suffix(count).map(\.path)
     }
 
@@ -629,23 +487,35 @@ actor StudioLibraryStore {
     /// arrives. `forHUDOnly`: the note is unchanged; only the HUD wants it in full.
     private func build(_ paths: [String], width: Int, priority: TaskPriority?,
                        index: RecordingsDirectoryIndex?, forHUDOnly: Bool = false) async {
-        guard !paths.isEmpty else { return }
+        await decode(paths.indices, width: width, priority: priority, index: index,
+                     file: { StudioNotePath.url(paths[$0]) }) { slot, note in
+            if forHUDOnly { takeForHUD(paths[slot], note) } else { take(paths[slot], note) }
+        }
+    }
+
+    /// Both projections stream results as they arrive. Only the parent task
+    /// touches the store or the caller's slots, even for an out-of-order build.
+    private func decode(_ slots: some Collection<Int>, width: Int, priority: TaskPriority?,
+                        index: RecordingsDirectoryIndex?, file: (Int) -> URL,
+                        receive: (Int, Note) -> Void) async {
+        guard !slots.isEmpty else { return }
         let metaRepo = metadata
         let transcriptRepo = transcripts
-        await withTaskGroup(of: (String, Note).self) { group in
-            var iterator = paths.makeIterator()
+        await withTaskGroup(of: (Int, Note).self) { group in
+            var iterator = slots.makeIterator()
             func enqueue() {
-                guard let path = iterator.next() else { return }
+                guard let slot = iterator.next() else { return }
+                let url = file(slot)
                 group.addTask(priority: priority) {
-                    let note = await NoteBuilder.build(file: StudioNotePath.url(path), index: 0,
-                                                       metaRepo: metaRepo, transcriptRepo: transcriptRepo,
-                                                       directoryIndex: index, includeSearchMetadata: false)
-                    return (path, note)
+                    let note = await NoteBuilder.build(file: url, index: 0, metaRepo: metaRepo,
+                                                       transcriptRepo: transcriptRepo, directoryIndex: index,
+                                                       includeSearchMetadata: false)
+                    return (slot, note)
                 }
             }
-            for _ in 0..<min(width, paths.count) { enqueue() }
-            while let (path, note) = await group.next() {
-                if forHUDOnly { takeForHUD(path, note) } else { take(path, note) }
+            for _ in 0..<min(width, slots.count) { enqueue() }
+            while let (slot, note) = await group.next() {
+                receive(slot, note)
                 enqueue()
             }
         }
@@ -840,8 +710,7 @@ actor StudioLibraryStore {
 
         let checkAll = changedFiles == nil
         let changed = changedFiles ?? []
-        let start = today().map { Calendar.current.startOfDay(for: $0) }
-        func isToday(_ date: Date) -> Bool { start.map { date >= $0 } ?? false }
+        let policy = HUDNoteWindow(minimum: limit, today: today())
         var decoded = 0
         var kept: [URL: Built] = [:]
         var gone: Set<URL> = []
@@ -855,7 +724,7 @@ actor StudioLibraryStore {
             var batch: [Anchor] = []
             var assumed = window.count
             var index = cursor - 1
-            while index >= 0, assumed < limit || isToday(list[index].date) {
+            while index >= 0, policy.needs(list[index].date, after: assumed) {
                 batch.append(list[index]); assumed += 1; index -= 1
             }
             guard !batch.isEmpty else { break }
@@ -914,34 +783,13 @@ actor StudioLibraryStore {
                 pending.append(slot)
             }
         }
-        guard !pending.isEmpty else { return results }
-        let metaRepo = metadata
-        let transcriptRepo = transcripts
-        var count = 0
-        await withTaskGroup(of: (Int, Note).self) { group in
-            var iterator = pending.makeIterator()
-            func enqueue() {
-                guard let slot = iterator.next() else { return }
-                let file = batch[slot].url
-                group.addTask {
-                    // No directory index: listing a 40k-name folder to look up one
-                    // screenshot per note costs more than asking the disk.
-                    let note = await NoteBuilder.build(file: file, index: 0, metaRepo: metaRepo,
-                                                       transcriptRepo: transcriptRepo, directoryIndex: nil,
-                                                       includeSearchMetadata: false)
-                    return (slot, note)
-                }
-            }
-            for _ in 0..<min(16, pending.count) { enqueue() }
-            while let (slot, note) = await group.next() {
-                count += 1
-                if let stamps = stamps[slot] {
-                    results[slot] = Built(stamps: stamps, note: note.isCanceled ? nil : note)
-                }
-                enqueue()
+        // A directory index would list the entire folder for just the HUD.
+        await decode(pending, width: 16, priority: nil, index: nil, file: { batch[$0].url }) { slot, note in
+            if let stamps = stamps[slot] {
+                results[slot] = Built(stamps: stamps, note: note.isCanceled ? nil : note)
             }
         }
-        decoded += count
+        decoded += pending.count
         return results
     }
 }

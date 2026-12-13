@@ -70,7 +70,7 @@ final class StudioTranscriptQueueTests: XCTestCase {
 
     /// The sweep's first cut reads names only. It may keep too much, never too little:
     /// the exact check picks the same recordings from it as from the full URL listing.
-    func testTheNameCutKeepsEveryRecordingTheSweepWouldPick() throws {
+    func testTheNameCutKeepsEveryRecordingTheSweepWouldPick() async throws {
         let dir = try temporaryFolder()
         let now = Date()
         let formatter = DateFormatter()
@@ -118,6 +118,16 @@ final class StudioTranscriptQueueTests: XCTestCase {
         XCTAssertTrue(cutNames.allSatisfy { FileStore.isAudioFile(URL(fileURLWithPath: $0)) })
 
         let queue = RetranscriptionQueue(directory: dir.appendingPathComponent("queue"))
+        let active = folder.appendingPathComponent(wanted[0])
+        let candidates = await StudioTranscriptCatchUp.launchCandidates(in: folder, excluding: active,
+                                                                         queue: queue, now: now)
+        XCTAssertEqual(Set(candidates.map(\.lastPathComponent)), Set(wanted.dropFirst()))
+        let cancelled = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await StudioTranscriptCatchUp.launchCandidates(in: folder, excluding: nil, queue: queue, now: now)
+        }.value
+        XCTAssertTrue(cancelled.isEmpty)
+
         for minimumAge in [0, StudioTranscriptCatchUp.minimumAge] {
             let fromURLs = StudioTranscriptCatchUp.needingRun(listed, queue: queue, minimumAge: minimumAge, now: now)
             let fromNames = StudioTranscriptCatchUp.needingRun(cut, queue: queue, minimumAge: minimumAge, now: now)

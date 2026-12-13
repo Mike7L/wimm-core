@@ -12,7 +12,21 @@ import (
 	"time"
 )
 
-var errUnregistered = errors.New("open Wimm on iPhone to register for this session")
+const (
+	maxPendingCalls  = 6
+	maxReplyTextSize = 24576
+	maxReplyBodySize = 32768
+)
+
+var (
+	errUnregistered      = errors.New("open Wimm on iPhone to register for this session")
+	errPhoneBusy         = errors.New("phone busy")
+	errPushUnavailable   = errors.New("push unavailable")
+	errPrivateMode       = errors.New("private_mode")
+	errDisabled          = errors.New("disabled")
+	errSearchUnavailable = errors.New("search_unavailable")
+	errInvalidReply      = errors.New("invalid phone reply")
+)
 
 // A personal relay. Never queue another push behind a slow device.
 type phoneRelay struct {
@@ -22,7 +36,7 @@ type phoneRelay struct {
 	push    func(context.Context, string) error
 }
 type pendingSearch struct {
-	args    SearchArgs
+	call    ToolCall
 	fetched bool
 	result  chan phoneReply
 }
@@ -31,21 +45,15 @@ type phoneReply struct {
 	Error string `json:"error"`
 }
 
-func (p *phoneRelay) SearchNotes(ctx context.Context, args SearchArgs) (string, error) {
-	if len(args.Query) > 512 || len(args.Since) > 64 || len(args.Until) > 64 || args.Limit < 0 {
-		return "", errors.New("invalid arguments")
-	}
-	if args.Limit == 0 || args.Limit > 2 {
-		args.Limit = 2
-	}
+func (p *phoneRelay) CallTool(ctx context.Context, call ToolCall) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	id := rand.Text()
-	job := &pendingSearch{args: args, result: make(chan phoneReply, 1)}
+	job := &pendingSearch{call: call, result: make(chan phoneReply, 1)}
 	p.mu.Lock()
-	if len(p.pending) >= 2 {
+	if len(p.pending) >= maxPendingCalls {
 		p.mu.Unlock()
-		return "", errors.New("phone busy")
+		return "", errPhoneBusy
 	}
 	p.pending[id] = job
 	p.mu.Unlock()
@@ -54,21 +62,25 @@ func (p *phoneRelay) SearchNotes(ctx context.Context, args SearchArgs) (string, 
 		if errors.Is(err, errUnregistered) {
 			return "", errUnregistered
 		}
-		return "", errors.New("push unavailable")
+		return "", errPushUnavailable
 	}
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	case reply := <-job.result:
 		switch reply.Error {
-		case "private_mode", "disabled", "search_unavailable":
-			return "", errors.New(reply.Error)
+		case "private_mode":
+			return "", errPrivateMode
+		case "disabled":
+			return "", errDisabled
+		case "search_unavailable":
+			return "", errSearchUnavailable
 		case "":
-			if reply.Text != "" && len(reply.Text) <= 8192 {
+			if reply.Text != "" && len(reply.Text) <= maxReplyTextSize {
 				return reply.Text, nil
 			}
 		}
-		return "", errors.New("invalid phone reply")
+		return "", errInvalidReply
 	}
 }
 
@@ -85,7 +97,7 @@ func (p *phoneRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var reply phoneReply
 	if r.Method == http.MethodPost {
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16384))
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxReplyBodySize))
 		if err != nil || json.Unmarshal(data, &reply) != nil {
 			w.WriteHeader(400)
 			return
@@ -106,7 +118,7 @@ func (p *phoneRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		job.fetched = true
 		p.mu.Unlock()
-		writeJSON(w, 200, job.args)
+		writeJSON(w, 200, job.call)
 		return
 	}
 	if !job.fetched && reply.Error == "" {

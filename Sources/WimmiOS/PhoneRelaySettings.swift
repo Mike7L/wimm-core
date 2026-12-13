@@ -97,10 +97,13 @@ final class PhoneRelayState: ObservableObject {
                 let source = LibraryRecallSource(includeFingerprints: true, cacheDirectory: directory)
                 try await source.publishForVoiceSearch()
                 guard !Task.isCancelled, PhoneRelay.current() == relay else { return }
+                let docCache = PersonalDocumentSnapshotCache()
+                docCache.ensureReadableAfterFirstUnlock()
                 let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
                 guard attrs[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication,
                       let date = attrs[.modificationDate] as? Date else { throw URLError(.cannotOpenFile) }
-                status = "Снимок готов. " + date.formatted(date: .abbreviated, time: .shortened)
+                let docLabel = docCache.exists ? "заметки и документ" : "заметки; документ ещё не загружен"
+                status = "Снимок готов (\(docLabel)). " + date.formatted(date: .abbreviated, time: .shortened)
             } catch {
                 if !Task.isCancelled {
                     status = "Не удалось подготовить снимок. Нажмите «Обновить поиск» и оставьте Wimm открытым."
@@ -157,7 +160,7 @@ struct PhoneRelaySettings: View {
                     Toggle("Только тестовая заметка", isOn: $fixture)
                 } footer: {
                     Text(fixture ? "Тест возвращает выдуманную заметку без доступа к библиотеке." :
-                        "Шлюз и подключённый помощник смогут получать до двух фрагментов с датами и номерами за запрос без подтверждения. Подключайте только свой защищённый шлюз.")
+                        "Шлюз и подключённый помощник смогут читать фрагменты заметок и личного документа без подтверждения каждого запроса. Подключайте только свой защищённый шлюз.")
                 }
                 Button("Включить поиск") {
                     activation = Task {

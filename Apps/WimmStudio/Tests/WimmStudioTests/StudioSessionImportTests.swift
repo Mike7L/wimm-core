@@ -210,4 +210,71 @@ final class StudioSessionImportTests: XCTestCase {
         let changed = await StudioSessionImport(home: home, recordings: recordings, defaults: defaults).run()
         XCTAssertEqual(changed.count, 1)
     }
+
+    func testSkipsAgentsMdBlockAndAutomatedVoiceOrWakePrompts() async throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: home) }
+
+        let codex = home.appendingPathComponent(".codex/sessions")
+        let conversations = home.appendingPathComponent(".gemini/antigravity/conversations")
+        let recordings = home.appendingPathComponent("Recordings")
+        for directory in [codex, conversations, recordings] {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+
+        // 1. Codex session starting with "# AGENTS.md instructions\n\n<INSTRUCTIONS>..." followed by real prompt
+        let realCodexLog = codex.appendingPathComponent("rollout-\(UUID()).jsonl")
+        try Data("""
+        {"type":"session_meta","payload":{"timestamp":"2026-12-11T10:00:00Z","source":"vscode"}}
+        {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions\\n\\n<INSTRUCTIONS>\\nHuge instructions"}]}}
+        {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Настоящий вопрос пользователя"}]}}
+        {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Ответ"}]}}
+        """.utf8).write(to: realCodexLog)
+
+        // 2. Codex session with only <realtime_delegation>
+        let delegationLog = codex.appendingPathComponent("rollout-\(UUID()).jsonl")
+        try Data("""
+        {"type":"session_meta","payload":{"timestamp":"2026-12-11T10:05:00Z","source":"vscode"}}
+        {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<realtime_delegation>\\n<source>transcript_tail_flush</source>"}]}}
+        {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}}
+        """.utf8).write(to: delegationLog)
+
+        // 3. Antigravity DB with only <voice_instructions> / <talker_agent_context>
+        func field(_ number: Int, bytes: [UInt8]) -> [UInt8] {
+            let key = number << 3 | 2
+            let head: [UInt8] = key < 128 ? [UInt8(key)] : [UInt8(key & 0x7F | 0x80), UInt8(key >> 7)]
+            return head + [UInt8(bytes.count)] + bytes
+        }
+        let voiceUser = field(19, bytes: field(2, bytes: Array("<voice_instructions> Talker rules".utf8)))
+        let talkerUser = field(19, bytes: field(2, bytes: Array("<talker_agent_context> [2026]".utf8)))
+        let time = field(5, bytes: field(1, bytes: [0x08, 0x80, 0xE2, 0xCF, 0xD0, 0x06]))
+        let model = field(20, bytes: field(1, bytes: Array("Talker reply".utf8)))
+        let dbURL = conversations.appendingPathComponent("\(UUID()).db")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        sqlite3_exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, step_payload blob)", nil, nil, nil)
+        for (idx, type, payload) in [(0, 14, time + voiceUser), (1, 14, time + talkerUser), (2, 15, time + model)] {
+            var st: OpaquePointer?
+            sqlite3_prepare_v2(db, "INSERT INTO steps VALUES (?,?,?)", -1, &st, nil)
+            sqlite3_bind_int(st, 1, Int32(idx)); sqlite3_bind_int(st, 2, Int32(type))
+            payload.withUnsafeBytes { _ = sqlite3_bind_blob(st, 3, $0.baseAddress, Int32(payload.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+            sqlite3_step(st); sqlite3_finalize(st)
+        }
+        sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil)
+        sqlite3_close(db)
+        try? fm.removeItem(atPath: dbURL.path + "-wal")
+        try? fm.removeItem(atPath: dbURL.path + "-shm")
+
+        let old = Date().addingTimeInterval(-7200)
+        for url in [realCodexLog, delegationLog, dbURL] {
+            try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        }
+
+        let files = await StudioSessionImport(home: home, recordings: recordings).run()
+        XCTAssertEqual(files.count, 1)
+        let body = try String(contentsOf: XCTUnwrap(files.first), encoding: .utf8)
+        XCTAssertTrue(body.hasPrefix("# Codex — Настоящий вопрос пользователя\n"))
+        XCTAssertFalse(body.contains("AGENTS.md instructions"))
+    }
 }

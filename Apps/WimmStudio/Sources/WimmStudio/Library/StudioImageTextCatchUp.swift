@@ -89,6 +89,11 @@ final class StudioImageTextCatchUp {
         DocumentImporter.imageExtensions.contains(file.pathExtension.lowercased())
     }
 
+    private nonisolated static let placeholderCaptions: Set<String> = [
+        "foto", "photo", "фото", "image", "bild", "изображение",
+        "screenshot", "скриншот", "bildschirmfoto",
+    ]
+
     /// An image note with no recognition result and no text of its own yet.
     nonisolated static func needsText(file: URL, meta: [String: Any]) -> Bool {
         guard isImage(file), meta["ocr"] == nil else { return false }
@@ -97,7 +102,10 @@ final class StudioImageTextCatchUp {
             (meta[MetadataKey.transcription.rawValue] as? [String: Any])?["transcript"] as? String,
             (meta["document"] as? [String: Any])?["text"] as? String,
         ]
-        return texts.allSatisfy { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return texts.allSatisfy { raw in
+            let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty || placeholderCaptions.contains(trimmed.lowercased())
+        }
     }
 
     private func run() {

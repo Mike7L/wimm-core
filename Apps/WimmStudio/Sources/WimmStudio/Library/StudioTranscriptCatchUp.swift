@@ -35,18 +35,23 @@ final class StudioTranscriptCatchUp {
         enqueue([file], reason: "studio: local file run after recording")
     }
 
-    /// Recent recordings without text that the queue has never seen.
-    func sweep(excluding active: URL?) {
-        let queue = self.queue
-        Task.detached(priority: .utility) { [weak self] in
-            // Names, not URLs: the folder lists every note, sidecar and derived file
-            // (tens of thousands), and only a few recent recordings can need a run.
-            let directory = FileStore.recordingsDirectory()
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-            let files = Self.needingRun(Self.recentAudio(named: names, in: directory), excluding: active,
-                                        queue: queue, minimumAge: Self.minimumAge)
-            await self?.enqueue(files, reason: "studio: recording without a transcript at launch")
-        }
+    /// Wait for discovery so the image sweep does not list the same folder
+    /// concurrently. Queue writes and transcription still run independently.
+    func sweep(excluding active: URL?) async {
+        let files = await Self.launchCandidates(in: FileStore.recordingsDirectory(), excluding: active, queue: queue)
+        guard !Task.isCancelled else { return }
+        enqueue(files, reason: "studio: recording without a transcript at launch")
+    }
+
+    /// The launch task owns the scan and its cancellation. Keep directory
+    /// enumeration and sidecar reads off the main actor.
+    nonisolated static func launchCandidates(in directory: URL, excluding active: URL?,
+                                             queue: RetranscriptionQueue, now: Date = Date()) async -> [URL] {
+        guard !Task.isCancelled,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
+        let audio = recentAudio(named: names, in: directory, now: now)
+        guard !Task.isCancelled else { return [] }
+        return needingRun(audio, excluding: active, queue: queue, minimumAge: minimumAge, now: now)
     }
 
     /// Notes another device just sent through iCloud. They arrive finished,

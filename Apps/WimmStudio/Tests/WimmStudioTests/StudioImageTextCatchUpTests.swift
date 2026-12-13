@@ -25,6 +25,13 @@ final class StudioImageTextCatchUpTests: XCTestCase {
         XCTAssertTrue(StudioImageTextCatchUp.needsText(file: shot, meta: ["transcription": ["transcript": " "]]))
     }
 
+    func testPlaceholderCaptionsStillNeedOCR() {
+        for placeholder in ["Foto", "Photo", "Фото", "  foto \n"] {
+            XCTAssertTrue(StudioImageTextCatchUp.needsText(file: shot, meta: ["transcription": placeholder]), placeholder)
+        }
+        XCTAssertFalse(StudioImageTextCatchUp.needsText(file: shot, meta: ["ocr": ["text": ""], "transcription": "Foto"]))
+    }
+
     /// The file-only check reads a sidecar only for an image and answers what
     /// the check over the read sidecar answers.
     func testFileCheckMatchesTheSidecarCheck() throws {

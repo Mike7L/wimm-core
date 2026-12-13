@@ -99,10 +99,10 @@ final class StudioLibraryTests: XCTestCase {
             StudioLibraryNote(Note(id: UUID(), index: i, fileURL: URL(fileURLWithPath: "/tmp/hud-\(i).txt"),
                                     fileCreated: date, start: 0, end: 0, text: "n", isFailed: false, hasRaw: false))
         }
-        XCTAssertEqual(HUDNoteWindow.count(notes, minimum: 2, today: now, calendar: calendar), 3)
-        XCTAssertEqual(HUDNoteWindow.count(notes, minimum: 4, today: now, calendar: calendar), 4)
-        XCTAssertEqual(HUDNoteWindow.count(notes, minimum: 9, today: now, calendar: calendar), 5)
-        XCTAssertEqual(HUDNoteWindow.count(notes, minimum: 1, today: nil, calendar: calendar), 1)
+        XCTAssertEqual(HUDNoteWindow(minimum: 2, today: now, calendar: calendar).count(notes, date: \.absoluteDate), 3)
+        XCTAssertEqual(HUDNoteWindow(minimum: 4, today: now, calendar: calendar).count(notes, date: \.absoluteDate), 4)
+        XCTAssertEqual(HUDNoteWindow(minimum: 9, today: now, calendar: calendar).count(notes, date: \.absoluteDate), 5)
+        XCTAssertEqual(HUDNoteWindow(minimum: 1, today: nil, calendar: calendar).count(notes, date: \.absoluteDate), 1)
     }
 
     @MainActor func testLibraryStorePreindexesNotesAndReportsUnchangedEntries() async throws {

@@ -71,6 +71,8 @@ targets:
     dependencies:
       - package: WimmCore
         product: WimmInfrastructure
+      - package: WimmCore
+        product: WimmSecretary
     settings:
       INFOPLIST_FILE: Sources/WimmNotificationService/Info.plist
       CODE_SIGN_ENTITLEMENTS: Sources/WimmNotificationService/Notification.entitlements

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -66,8 +68,15 @@ func TestPhone(t *testing.T) {
 				t.Error("refusal")
 			}
 		case "answer":
-			if post(`{"text":"early"}`) != 409 || !strings.Contains(get(d).Body.String(), "bicycle") || get(d).Code != 410 {
-				t.Error("fetch")
+			if post(`{"text":"early"}`) != 409 {
+				t.Error("expected 409 before fetch")
+			}
+			fetched := get(d)
+			var payload ToolCall
+			if fetched.Code != 200 || json.Unmarshal(fetched.Body.Bytes(), &payload) != nil ||
+				payload.Tool != "search_notes" || !strings.Contains(string(payload.Arguments), "bicycle") ||
+				get(d).Code != 410 {
+				t.Errorf("unexpected fetch payload: %d %s", fetched.Code, fetched.Body.String())
 			}
 			if post(`{"text":"answer"}`) != 204 {
 				t.Error("reply")
@@ -78,6 +87,86 @@ func TestPhone(t *testing.T) {
 		if !strings.Contains(msg, mode) || get(d).Code != 410 || post(`{}`) != 410 {
 			t.Fatal(msg)
 		}
+	}
+}
+
+func TestPhoneConcurrencyAndLargeReplyThroughOAuth(t *testing.T) {
+	m, d, owner := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	ids := make(chan string, 10)
+	push := func(ctx context.Context, id string) error { ids <- id; return nil }
+	var logBuf bytes.Buffer
+	phone, err := phoneHandler(m, d, push, slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := protectMCP(phone, "https://relay.example", m, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Issue a valid access token using oauth helper directly.
+	a := &oauth{issuer: "https://relay.example", key: m, owner: owner}
+	access := a.issue("access", "client-1", time.Now().Add(time.Hour))
+
+	const callBody = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"document_find","arguments":{"queries":["friends"]}}}`
+	results := make(chan string, 6)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	for range 6 {
+		go func() {
+			r := httptest.NewRequest("POST", "/mcp", strings.NewReader(callBody)).WithContext(ctx)
+			r.Header.Set("Authorization", "Bearer "+access)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			results <- w.Body.String()
+		}()
+	}
+
+	pendingIDs := make([]string, 0, 6)
+	for range 6 {
+		pendingIDs = append(pendingIDs, <-ids)
+	}
+
+	// 7th concurrent request must fail fast with phone busy.
+	rec7 := doMCPRequest(t, h, "POST", "/mcp", callBody, "Bearer "+access)
+	if !strings.Contains(rec7.Body.String(), "phone busy") {
+		t.Fatalf("expected 7th concurrent call to fail with phone busy, got: %s", rec7.Body.String())
+	}
+
+	// Reply to the first pending call with a 20 KB payload (> 16 KB old OAuth cap).
+	bigText := strings.Repeat("я", 10000) // 20000 UTF-8 bytes
+	firstID := pendingIDs[0]
+	if code := doMCPRequest(t, h, "GET", "/req/"+firstID, "", "Bearer "+d).Code; code != 200 {
+		t.Fatalf("GET /req/%s = %d", firstID, code)
+	}
+	replyJSON, _ := json.Marshal(map[string]string{"text": bigText})
+	if code := doMCPRequest(t, h, "POST", "/req/"+firstID+"/reply", string(replyJSON), "Bearer "+d).Code; code != 204 {
+		t.Fatalf("POST large reply through OAuth middleware = %d, expected 204", code)
+	}
+
+	// Finish the remaining 5 calls cleanly.
+	for _, id := range pendingIDs[1:] {
+		_ = doMCPRequest(t, h, "GET", "/req/"+id, "", "Bearer "+d)
+		_ = doMCPRequest(t, h, "POST", "/req/"+id+"/reply", `{"text":"ok"}`, "Bearer "+d)
+	}
+
+	var sawBig bool
+	for range 6 {
+		res := <-results
+		if strings.Contains(res, bigText) {
+			sawBig = true
+		}
+	}
+	if !sawBig {
+		t.Fatal("did not observe 20KB reply")
+	}
+	logs := logBuf.String()
+	if !strings.Contains(logs, `"outcome":"phone_busy"`) || !strings.Contains(logs, `"reply_bytes":20000`) {
+		t.Fatalf("expected phone_busy and reply_bytes:20000 in logs, got: %s", logs)
+	}
+	if strings.Contains(logs, "я") {
+		t.Fatal("reply text leaked to logs")
 	}
 }
 

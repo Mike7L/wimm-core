@@ -114,11 +114,31 @@ public struct PersonalDocumentSnapshotCache: Sendable {
         return size.intValue == info.byteCount
     }
 
+    public var exists: Bool {
+        guard let info else { return false }
+        return holdsText(of: info)
+    }
+
+    /// Marks the cached document copy readable after first unlock so background
+    /// app extensions can read it while the iPhone screen is locked.
+    public func ensureReadableAfterFirstUnlock() {
+        #if os(iOS)
+        let fm = FileManager.default
+        for url in [textURL, infoURL] where fm.fileExists(atPath: url.path) {
+            try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+        }
+        #endif
+    }
+
     /// Text first, info last: a reader that sees the new info finds the new text.
     func store(_ info: PersonalDocumentSnapshotInfo, text: Data) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try text.write(to: textURL, options: .atomic)
-        try JSONEncoder.wimmSyncEncoder.encode(info).write(to: infoURL, options: .atomic)
+        var options: Data.WritingOptions = .atomic
+        #if os(iOS)
+        options.insert(.completeFileProtectionUntilFirstUserAuthentication)
+        #endif
+        try text.write(to: textURL, options: options)
+        try JSONEncoder.wimmSyncEncoder.encode(info).write(to: infoURL, options: options)
     }
 
     var published: PersonalDocumentSnapshotInfo? { Self.read(publishedURL) }

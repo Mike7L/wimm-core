@@ -183,7 +183,7 @@ final class VikContextToolsTests: XCTestCase {
         ])
         let tools = VikContextTools(document: "", source: source, asOf: asked, isAllowed: { true },
                                     files: { [] }, library: { library })
-        let context = try await VikAssistant.pastDayContext(for: "Я был в кассе в прошлый четверг. Что дальше?",
+        let context = try await VikModelRequest.pastDayContext(for: "Я был в кассе в прошлый четверг. Что дальше?",
                                                             now: asked, reader: tools)
         XCTAssertTrue(context.contains("2026-12-03"))
         XCTAssertTrue(context.contains("Я туда ходил"))
@@ -358,7 +358,7 @@ final class VikContextToolsTests: XCTestCase {
         let none = try await VikContextTools(document: document, source: current, isAllowed: { true }, files: { [] })
             .read("open_items", arguments: "{}")
         XCTAssertTrue(none.hasPrefix("not_found"))
-        XCTAssertTrue(VikAssistant.prompt.contains("# Совет, что делать"))
+        XCTAssertTrue(VikModelRequest.prompt.contains("# Совет, что делать"))
     }
 
     func testDeniedAccessNeverLoadsTheLibrary() async {

@@ -1,11 +1,50 @@
 import Foundation
 import UserNotifications
 import WimmInfrastructure
+import WimmSecretary
 
 final class NotificationService: UNNotificationServiceExtension {
     private let lock = NSLock()
     private var completion: ((String) -> Void)?
     private var worker: Task<Void, Never>?
+
+    private enum RelayJob: Decodable {
+        case searchNotes(VoiceNoteSearch.Request)
+        case recentNotes(VoiceNoteSearch.RecentRequest)
+        case getNote(VoiceNoteSearch.NoteRequest)
+        case documentOutline(VoiceDocumentSearch.OutlineRequest)
+        case documentSection(VoiceDocumentSearch.SectionRequest)
+        case documentFind(VoiceDocumentSearch.FindRequest)
+        case documentOpenItems(VoiceDocumentSearch.OpenItemsRequest)
+
+        enum CodingKeys: String, CodingKey {
+            case tool
+            case arguments
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let tool = try container.decode(String.self, forKey: .tool)
+            switch tool {
+            case "search_notes":
+                self = .searchNotes(try container.decode(VoiceNoteSearch.Request.self, forKey: .arguments))
+            case "recent_notes":
+                self = .recentNotes(try container.decode(VoiceNoteSearch.RecentRequest.self, forKey: .arguments))
+            case "get_note":
+                self = .getNote(try container.decode(VoiceNoteSearch.NoteRequest.self, forKey: .arguments))
+            case "document_outline":
+                self = .documentOutline(try container.decode(VoiceDocumentSearch.OutlineRequest.self, forKey: .arguments))
+            case "document_section":
+                self = .documentSection(try container.decode(VoiceDocumentSearch.SectionRequest.self, forKey: .arguments))
+            case "document_find":
+                self = .documentFind(try container.decode(VoiceDocumentSearch.FindRequest.self, forKey: .arguments))
+            case "document_open_items":
+                self = .documentOpenItems(try container.decode(VoiceDocumentSearch.OpenItemsRequest.self, forKey: .arguments))
+            default:
+                throw DecodingError.dataCorruptedError(forKey: .tool, in: container, debugDescription: "Unknown relay tool")
+            }
+        }
+    }
 
     override func didReceive(_ request: UNNotificationRequest,
                              withContentHandler handler: @escaping (UNNotificationContent) -> Void) {
@@ -61,27 +100,16 @@ final class NotificationService: UNNotificationServiceExtension {
             else { throw URLError(.badServerResponse) }
             var data = Data()
             for try await byte in bytes {
-                guard data.count < 4096 else { throw URLError(.dataLengthExceedsMaximum) }
+                guard data.count < 8192 else { throw URLError(.dataLengthExceedsMaximum) }
                 data.append(byte)
             }
             return data
         }
         do {
             let data = try await transfer()
-            let args = try JSONDecoder().decode(VoiceNoteSearch.Request.self, from: data)
+            let job = try JSONDecoder().decode(RelayJob.self, from: data)
             guard PhoneRelay.current() == relay else { throw CancellationError() }
-            let text: String
-            let status: String
-            if relay.fixture {
-                text = "[PHONE-TEST] Выдуманная заметка. У зелёной калитки семь ступеней."
-                status = "MCP · тест iPhone"
-            } else {
-                let hits = try VoiceNoteSearch.search(args)
-                let encoder = JSONEncoder()
-                encoder.dateEncodingStrategy = .iso8601
-                text = String(decoding: try encoder.encode(hits), as: UTF8.self)
-                status = "MCP · найдено \(hits.count)"
-            }
+            let (text, status) = try execute(job, fixture: relay.fixture)
             _ = try await transfer(["text": text])
             return status
         } catch {
@@ -98,5 +126,69 @@ final class NotificationService: UNNotificationServiceExtension {
             }
             return "MCP · поиск не выполнен"
         }
+    }
+
+    private static func execute(_ job: RelayJob, fixture: Bool) throws -> (text: String, status: String) {
+        if fixture {
+            switch job {
+            case .searchNotes:
+                return ("[PHONE-TEST] Выдуманная заметка. У зелёной калитки семь ступеней.", "MCP · тест iPhone")
+            case .recentNotes:
+                return ("[PHONE-TEST] Недавняя выдуманная заметка: у зелёной калитки семь ступеней.", "MCP · тест iPhone")
+            case .getNote:
+                return ("[PHONE-TEST] Полный текст выдуманной заметки: у зелёной калитки семь ступеней.", "MCP · тест iPhone")
+            case .documentOutline:
+                return ("{\"version\":\"test\",\"headings\":[{\"id\":\"b1\",\"title\":\"## Тестовая глава\",\"depth\":2,\"bytes\":120}],\"total\":1}", "MCP · тест iPhone")
+            case .documentSection:
+                return ("{\"version\":\"test\",\"sections\":[{\"query\":\"b1\",\"read\":{\"status\":\"complete\",\"blocks\":[{\"id\":\"b1\",\"section\":\"Тестовая глава\",\"text\":\"[PHONE-TEST] Выдуманный раздел документа.\"}]}}]}", "MCP · тест iPhone")
+            case .documentFind:
+                return ("{\"version\":\"test\",\"blocks\":[{\"id\":\"b2\",\"section\":\"Тестовая глава\",\"text\":\"[PHONE-TEST] Выдуманная запись документа.\"}]}", "MCP · тест iPhone")
+            case .documentOpenItems:
+                return ("{\"version\":\"test\",\"items\":[{\"number\":1,\"id\":\"b3\",\"text\":\"[PHONE-TEST] **[D12]** Тестовое дело.\"}],\"total\":1}", "MCP · тест iPhone")
+            }
+        }
+
+        switch job {
+        case .searchNotes(let args):
+            let hits = try VoiceNoteSearch.search(args)
+            let (text, count) = try encodeFragments(hits)
+            return (text, "MCP · найдено \(count)")
+        case .recentNotes(let args):
+            let hits = try VoiceNoteSearch.recent(args)
+            let (text, count) = try encodeFragments(hits)
+            return (text, "MCP · недавних \(count)")
+        case .getNote(let args):
+            guard let detail = try VoiceNoteSearch.note(args) else {
+                return ("Заметка не найдена.", "MCP · заметка не найдена")
+            }
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let text = String(decoding: try encoder.encode(detail), as: UTF8.self)
+            return (text, "MCP · заметка")
+        case .documentOutline(let args):
+            let outcome = try VoiceDocumentSearch.outline(args)
+            return (outcome.text, outcome.available ? "MCP · оглавление документа" : "MCP · нет копии документа")
+        case .documentSection(let args):
+            let outcome = try VoiceDocumentSearch.section(args)
+            return (outcome.text, outcome.available ? "MCP · раздел документа" : "MCP · нет копии документа")
+        case .documentFind(let args):
+            let outcome = try VoiceDocumentSearch.find(args)
+            return (outcome.text, outcome.available ? "MCP · поиск по документу: \(outcome.count)" : "MCP · нет копии документа")
+        case .documentOpenItems(let args):
+            let outcome = try VoiceDocumentSearch.openItems(args)
+            return (outcome.text, outcome.available ? "MCP · открытые дела: \(outcome.count)" : "MCP · нет копии документа")
+        }
+    }
+
+    private static func encodeFragments(_ hits: [VoiceNoteSearch.Fragment]) throws -> (text: String, count: Int) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var trimmed = hits
+        var data = try encoder.encode(trimmed)
+        while data.count > 23_500 && trimmed.count > 1 {
+            trimmed.removeLast()
+            data = try encoder.encode(trimmed)
+        }
+        return (String(decoding: data, as: UTF8.self), trimmed.count)
     }
 }

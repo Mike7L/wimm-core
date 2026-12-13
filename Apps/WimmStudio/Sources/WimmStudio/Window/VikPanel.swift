@@ -19,6 +19,7 @@ struct VikPanel: View {
 
     @State private var feed: [VikReplyLog.Saved] = []
     @State private var draft = ""
+    @State private var showTasks = false
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -34,6 +35,7 @@ struct VikPanel: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
             }
+            if vik.enabled, !panels.privateMode { taskCard }
             stream
             inputBar
         }
@@ -77,6 +79,10 @@ struct VikPanel: View {
             if vik.isResponding || vik.phase == .listening {
                 HeaderButton(symbol: "stop.fill", help: "Остановить Алёну") { vik.cancel() }
             }
+            if vik.enabled, !panels.privateMode {
+                HeaderButton(symbol: "checklist", help: "Поручения Antigravity") { showTasks.toggle() }
+                    .popover(isPresented: $showTasks) { taskHistory }
+            }
             HeaderButton(symbol: "gearshape", help: "Настройки Алёны (⌘,)", action: openModelsWindow)
             HeaderButton(symbol: capture.isRecording ? "stop.circle.fill" : "mic.fill", tint: .red,
                          filled: capture.isRecording,
@@ -90,6 +96,53 @@ struct VikPanel: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(.bar)
+    }
+
+    @ViewBuilder private var taskCard: some View {
+        if let request = vik.tasks.draft?.request {
+            BannerCard(symbol: "paperplane") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(request.conversation == nil ? "Поручение Antigravity" : "Продолжение в Antigravity").bold()
+                    Text(request.folder.path).foregroundStyle(.secondary).textSelection(.enabled)
+                    ScrollView { Text(verbatim: request.prompt).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                        .frame(maxHeight: 84)
+                    Text("Агент получит задание и доступ к проекту. Используется лимит agy.")
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Button("Запустить") { vik.taskButton(.start) }.buttonStyle(.borderedProminent)
+                        Button("Отменить") { vik.taskButton(.cancel) }
+                    }
+                }
+                .font(.callout)
+            }.padding(.horizontal)
+        } else if let job = vik.tasks.jobs.first {
+            HStack {
+                if vik.tasks.running { ProgressView().controlSize(.small) }
+                Button("Antigravity · " + job.state.rawValue) { showTasks = true }
+                Text(verbatim: job.prompt).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                if vik.tasks.running { Button("Остановить") { vik.taskButton(.cancel) } }
+            }
+            .padding(.horizontal).padding(.vertical, 6).controlSize(.small)
+        }
+    }
+
+    private var taskHistory: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Поручения Antigravity").font(.headline)
+                Text("«Задача для Antigravity» и текст поручения. «Продолжи Antigravity» добавит запрос к последнему ответу. Для запуска скажи «Алёна, запусти Antigravity».")
+                    .foregroundStyle(.secondary)
+                if let warning = vik.tasks.warning { Text(warning).foregroundStyle(.orange) }
+                ForEach(vik.tasks.jobs) { job in
+                    Divider()
+                    Text(job.state.rawValue + " · " + job.created.formatted()).bold()
+                    Text(job.folder.path).foregroundStyle(.secondary)
+                    Text(verbatim: job.prompt).bold()
+                    Text(verbatim: job.report)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding().textSelection(.enabled)
+        }.frame(width: 420, height: 380)
     }
 
     private var phaseIcon: String {

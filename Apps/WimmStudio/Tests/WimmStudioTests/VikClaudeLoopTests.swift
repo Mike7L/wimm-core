@@ -46,7 +46,7 @@ final class VikClaudeLoopTests: XCTestCase {
         ])
         let tools = VikContextTools(document: "# Документ\n\n## Семья\n\nПусто.", source: source, asOf: asked.addingTimeInterval(5),
                                     isAllowed: { true }, files: { [] }, library: { library })
-        let message = VikAssistant.message(note: "Алёна, куда переехала тётя Роза?", context: try await tools.preloaded(),
+        let message = VikModelRequest.message(note: "Алёна, куда переехала тётя Роза?", context: try await tools.preloaded(),
                                            query: "куда переехала тётя Роза?", now: asked)
         let step = OSAllocatedUnfairLock(initialState: 0)
         ScriptedClaude.handler = { request in
@@ -62,7 +62,7 @@ final class VikClaudeLoopTests: XCTestCase {
                 // top-level field follows the end of the conversation.
                 let system = try XCTUnwrap(body["system"] as? [[String: Any]])
                 XCTAssertEqual(system.count, 1)
-                XCTAssertEqual(system[0]["text"] as? String, VikAssistant.prompt)
+                XCTAssertEqual(system[0]["text"] as? String, VikModelRequest.prompt)
                 XCTAssertEqual((system[0]["cache_control"] as? [String: String])?["type"], "ephemeral")
                 XCTAssertEqual((body["cache_control"] as? [String: String])?["type"], "ephemeral")
                 XCTAssertEqual(body["stream"] as? Bool, true)
@@ -92,7 +92,7 @@ final class VikClaudeLoopTests: XCTestCase {
             default:
                 XCTAssertEqual(history.count, 3)
                 // Same prefix in the second round, and no marker written into the turns.
-                XCTAssertEqual((body["system"] as? [[String: Any]])?.first?["text"] as? String, VikAssistant.prompt)
+                XCTAssertEqual((body["system"] as? [[String: Any]])?.first?["text"] as? String, VikModelRequest.prompt)
                 XCTAssertNotNil(body["cache_control"])
                 XCTAssertTrue((history[0]["content"] as? String)?.contains("<now>") == true)
                 let turn = try XCTUnwrap(history[1]["content"] as? [[String: Any]])
@@ -117,7 +117,7 @@ final class VikClaudeLoopTests: XCTestCase {
             }
         }
         var pieces: [String] = []
-        for try await piece in chat("claude-sonnet-5-5").stream(system: VikAssistant.prompt, messages: [.init(role: .user, text: message)],
+        for try await piece in chat("claude-sonnet-5-5").stream(system: VikModelRequest.prompt, messages: [.init(role: .user, text: message)],
                                                                effort: ChatThinking.off.claudeEffort, tools: tools.tools) { pieces.append(piece) }
         XCTAssertEqual(pieces, ["В Киль, ", "весной [N:old-kiel]."], "Text reaches the voice piece by piece")
         XCTAssertEqual(step.withLock { $0 }, 2)

@@ -180,7 +180,7 @@ final class VikAdviceScenarioTests: XCTestCase {
                                     isAllowed: { true }, files: { urls },
                                     load: { selected in RecallLibrary(selected.compactMap { byPath[$0.path] }) },
                                     library: { library }, replies: { _ in replies })
-        let message = VikAssistant.message(note: note, context: try await tools.preloaded(), query: query,
+        let message = VikModelRequest.message(note: note, context: try await tools.preloaded(), query: query,
                                            recent: try await tools.recentExchanges(), now: asked)
         let model = Self.model
         let transport = LLMTransport(geminiRotator: APIKeyRotator())
@@ -188,10 +188,10 @@ final class VikAdviceScenarioTests: XCTestCase {
         // The same branch as `VikAssistant`: the model id picks the provider.
         let reply = ModelSelection.isClaudeModel(model)
             ? ClaudeChatStream(model: model, operation: .conversation, origin: "VikAdviceScenarioTests", transport: transport)
-                .stream(system: VikAssistant.prompt, messages: messages, timeout: 90,
+                .stream(system: VikModelRequest.prompt, messages: messages, timeout: 90,
                         effort: ChatThinking.low.claudeEffort, tools: tools.tools)
             : GeminiChatStream(model: model, operation: .conversation, origin: "VikAdviceScenarioTests", transport: transport)
-                .stream(system: VikAssistant.prompt, messages: messages, timeout: 90,
+                .stream(system: VikModelRequest.prompt, messages: messages, timeout: 90,
                         thinking: ChatThinking.low.config, tools: tools.tools)
         var answer = ""
         for try await piece in reply { answer += piece }

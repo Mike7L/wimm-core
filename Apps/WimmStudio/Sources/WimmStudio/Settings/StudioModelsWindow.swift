@@ -220,7 +220,7 @@ struct ModelsWindowView: View {
                     .padding(.top, 4)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Папка для задач Claude Code")
+                        Text("Папка для Claude Code и Antigravity")
                             .font(.subheadline)
                         HStack {
                             TextField("Не задана", text: Bindable(vik).codeTaskFolder)
@@ -230,7 +230,7 @@ struct ModelsWindowView: View {
                                 Button("Сбросить") { vik.codeTaskFolder = "" }
                             }
                         }
-                        Text("Открывается по командам «задача для кода» и «идея».")
+                        Text("«Задача для кода» и «идея» открывают Claude Code. «Задача для Antigravity» готовит поручение для agy. Выбери доверенную папку. После подтверждения агент сможет работать с её файлами.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

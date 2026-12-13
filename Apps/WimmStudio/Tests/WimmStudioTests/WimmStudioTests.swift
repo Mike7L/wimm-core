@@ -122,6 +122,15 @@ final class WimmStudioTests: XCTestCase {
         XCTAssertEqual(StudioTimeline.minutes(of: ocrImage), 1.0, accuracy: 0.0001)
     }
 
+    func testReplyFollowsTheLiveNoteThenItsSavedRow() {
+        let file = URL(fileURLWithPath: "/tmp/example.aac")
+        let id = UUID()
+        XCTAssertEqual(HUDReplyPlacement(listening: true, source: nil, recording: nil, savedID: nil), .afterLive)
+        XCTAssertEqual(HUDReplyPlacement(listening: false, source: file, recording: file, savedID: id), .afterLive)
+        XCTAssertEqual(HUDReplyPlacement(listening: false, source: file, recording: nil, savedID: id), .afterNote(id))
+        XCTAssertEqual(HUDReplyPlacement(listening: false, source: nil, recording: nil, savedID: nil), .afterNotes)
+    }
+
     func testResponsiveHUDLayoutAcrossContinuousSizes() {
         // Nano pill size (78 x 32):
         let pill = ResponsiveHUDLayout(width: 78, height: 32)

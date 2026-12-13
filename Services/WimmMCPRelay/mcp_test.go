@@ -50,6 +50,7 @@ func TestInitializeNotificationPingAndToolsList(t *testing.T) {
 			ServerInfo      struct {
 				Name string `json:"name"`
 			} `json:"serverInfo"`
+			Instructions string `json:"instructions"`
 		} `json:"result"`
 		Error *jsonRPCError `json:"error"`
 	}
@@ -64,6 +65,9 @@ func TestInitializeNotificationPingAndToolsList(t *testing.T) {
 	}
 	if initResp.Result.ServerInfo.Name != "wimm-iphone-relay" {
 		t.Fatalf("unexpected server name: %s", initResp.Result.ServerInfo.Name)
+	}
+	if !strings.Contains(initResp.Result.Instructions, "document_find") || !strings.Contains(initResp.Result.Instructions, "recent_notes") {
+		t.Fatalf("expected instructions to mention new tools, got: %s", initResp.Result.Instructions)
 	}
 
 	// initialize with unsupported protocol version falls back to defaultProtocolVersion
@@ -111,15 +115,39 @@ func TestInitializeNotificationPingAndToolsList(t *testing.T) {
 	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("decode tools/list: %v", err)
 	}
-	if len(listResp.Result.Tools) != 1 || listResp.Result.Tools[0].Name != "search_notes" {
-		t.Fatalf("unexpected tools list: %+v", listResp.Result.Tools)
+
+	expectedRequired := map[string]string{
+		"search_notes":        "query",
+		"recent_notes":        "",
+		"get_note":            "id",
+		"document_outline":    "",
+		"document_section":    "sections",
+		"document_find":       "queries",
+		"document_open_items": "",
 	}
-	tool := listResp.Result.Tools[0]
-	if !tool.Annotations.ReadOnlyHint || tool.Annotations.DestructiveHint || tool.Annotations.OpenWorldHint {
-		t.Fatalf("unexpected annotations: %+v", tool.Annotations)
+	if len(listResp.Result.Tools) != len(expectedRequired) {
+		t.Fatalf("expected %d tools, got %d: %+v", len(expectedRequired), len(listResp.Result.Tools), listResp.Result.Tools)
 	}
-	if len(tool.InputSchema.Required) != 1 || tool.InputSchema.Required[0] != "query" {
-		t.Fatalf("unexpected required fields: %+v", tool.InputSchema.Required)
+	seen := make(map[string]bool)
+	for _, tool := range listResp.Result.Tools {
+		reqField, ok := expectedRequired[tool.Name]
+		if !ok {
+			t.Fatalf("unexpected tool: %s", tool.Name)
+		}
+		seen[tool.Name] = true
+		if !tool.Annotations.ReadOnlyHint || tool.Annotations.DestructiveHint || tool.Annotations.OpenWorldHint {
+			t.Fatalf("unexpected annotations on %s: %+v", tool.Name, tool.Annotations)
+		}
+		if reqField == "" {
+			if len(tool.InputSchema.Required) != 0 {
+				t.Fatalf("expected no required fields for %s, got %+v", tool.Name, tool.InputSchema.Required)
+			}
+		} else if len(tool.InputSchema.Required) != 1 || tool.InputSchema.Required[0] != reqField {
+			t.Fatalf("unexpected required fields for %s: %+v", tool.Name, tool.InputSchema.Required)
+		}
+	}
+	if len(seen) != len(expectedRequired) {
+		t.Fatalf("missing tools in tools/list: %+v", seen)
 	}
 }
 
@@ -168,14 +196,82 @@ func TestToolsCallSearchNotesDelayAndPrivacyLogs(t *testing.T) {
 		t.Fatalf("unexpected stub response text: %s", text)
 	}
 
-	// Verify server logs never contain query text or note body text.
+	// Verify server logs contain outcome and reply_bytes, and never contain query text or note body text.
 	logs := logBuf.String()
 	if strings.Contains(logs, secretQuery) || strings.Contains(logs, "STUB-0001") || strings.Contains(logs, "4829") {
 		t.Fatalf("privacy leak in logs: %s", logs)
 	}
-	if !strings.Contains(logs, `"method":"tools/call"`) || !strings.Contains(logs, `"tool":"search_notes"`) {
-		t.Fatalf("expected method and tool metadata in logs, got: %s", logs)
+	if !strings.Contains(logs, `"method":"tools/call"`) || !strings.Contains(logs, `"tool":"search_notes"`) ||
+		!strings.Contains(logs, `"outcome":"ok"`) || !strings.Contains(logs, `"reply_bytes":`) {
+		t.Fatalf("expected method, tool, outcome and reply_bytes in logs, got: %s", logs)
 	}
+}
+
+func TestAllToolValidationsAndNormalization(t *testing.T) {
+	var seen []ToolCall
+	exec := toolFunc(func(_ context.Context, call ToolCall) (string, error) {
+		seen = append(seen, call)
+		return "ok", nil
+	})
+	var logBuf bytes.Buffer
+	h := NewHandler(exec, "", slog.New(slog.NewJSONHandler(&logBuf, nil)))
+
+	validCalls := []struct {
+		name string
+		args string
+		want string
+	}{
+		{"search_notes", `{"query":"  калитка  ","limit":99}`, `"limit":8`},
+		{"recent_notes", `{"days":500,"limit":20}`, `"days":365`},
+		{"get_note", `{"id":"  abc-123  "}`, `"id":"abc-123"`},
+		{"document_outline", `{}`, `"max_depth":3`},
+		{"document_section", `{"sections":["  Люди  ","Друзья"],"limit_bytes":500}`, `"limit_bytes":1000`},
+		{"document_find", `{"queries":["  друзья  "],"limit_bytes":99999}`, `"limit_bytes":18000`},
+		{"document_open_items", `{"offset":2}`, `"limit_bytes":14000`},
+	}
+	for _, tc := range validCalls {
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tc.name + `","arguments":` + tc.args + `}}`
+		rec := doMCPRequest(t, h, http.MethodPost, "/mcp", body, "")
+		if rec.Code != 200 || strings.Contains(rec.Body.String(), `"isError":true`) {
+			t.Fatalf("%s failed unexpectedly: %s", tc.name, rec.Body.String())
+		}
+		last := seen[len(seen)-1]
+		if last.Tool != tc.name || !strings.Contains(string(last.Arguments), tc.want) {
+			t.Fatalf("%s normalized args = %s, want %s", tc.name, string(last.Arguments), tc.want)
+		}
+	}
+
+	invalidCalls := []struct {
+		name string
+		args string
+	}{
+		{"search_notes", `{"query":"   "}`},
+		{"recent_notes", `{"days":0}`},
+		{"recent_notes", `{"limit":-1}`},
+		{"get_note", `{"id":"   "}`},
+		{"document_outline", `{"max_depth":-1}`},
+		{"document_section", `{"sections":[]}`},
+		{"document_section", `{"sections":["a","b"],"offset":1}`},
+		{"document_find", `{"queries":["","   "]}`},
+		{"document_find", `{"queries":["1","2","3","4","5","6"]}`},
+		{"document_open_items", `{"offset":-5}`},
+	}
+	for _, tc := range invalidCalls {
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tc.name + `","arguments":` + tc.args + `}}`
+		rec := doMCPRequest(t, h, http.MethodPost, "/mcp", body, "")
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"isError":true`) {
+			t.Fatalf("%s %s expected isError:true, got %s", tc.name, tc.args, rec.Body.String())
+		}
+	}
+	if !strings.Contains(logBuf.String(), `"outcome":"invalid_args"`) {
+		t.Fatalf("expected invalid_args outcome in logs, got %s", logBuf.String())
+	}
+}
+
+type toolFunc func(context.Context, ToolCall) (string, error)
+
+func (f toolFunc) CallTool(ctx context.Context, call ToolCall) (string, error) {
+	return f(ctx, call)
 }
 
 func TestStubSearcherContextCancellation(t *testing.T) {
@@ -183,7 +279,7 @@ func TestStubSearcherContextCancellation(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, err := StubSearcher{Delay: 2 * time.Second}.SearchNotes(ctx, SearchArgs{Query: "test"})
+	_, err := StubSearcher{Delay: 2 * time.Second}.CallTool(ctx, ToolCall{Tool: "search_notes", Arguments: json.RawMessage(`{"query":"test"}`)})
 	elapsed := time.Since(start)
 	if err == nil {
 		t.Fatalf("expected context error, got nil")

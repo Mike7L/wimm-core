@@ -41,7 +41,7 @@ struct WimmStudioApp: App {
                 vik: appDelegate.vik,
                 cloudSync: appDelegate.cloudSync,
                 onNoteSaved: { appDelegate.noteChanged([$0]) },
-                onPrivateModeChanged: { appDelegate.playCue($0 ? .lockOn : .lockOff) }
+                onPrivateModeChanged: { appDelegate.privateModeChanged($0) }
             )
             .frame(minWidth: 480, minHeight: 460) } }
         }
@@ -190,7 +190,7 @@ private struct StudioAppCommands: Commands {
                     get: { PrivateMode.isEnabled },
                     set: {
                         appDelegate.panels.setPrivateMode($0)
-                        appDelegate.playCue(PrivateMode.isEnabled ? .lockOn : .lockOff)
+                        appDelegate.privateModeChanged(PrivateMode.isEnabled)
                     }
                 ))
 
@@ -305,11 +305,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     /// first touched from the menu's body, inside `runApp`. Wimm creates its
     /// service well after launch too. Nil in a document-profile run.
     private(set) var cloudSync: StudioCloudSync?
-    @ObservationIgnored private let transcriptCatchUp = StudioTranscriptCatchUp()
-    @ObservationIgnored private let imageTextCatchUp = StudioImageTextCatchUp()
-    @ObservationIgnored private var catchUpTask: Task<Void, Never>?
-    /// True while the launch preload of the live-text model runs; the image sweep waits on it.
-    @ObservationIgnored private var liveTextPreloadRunning = false
+    @ObservationIgnored private let catchUps = StudioCatchUps()
     @ObservationIgnored private var menuTrackingObserver: NSObjectProtocol?
     var importsAgentSessions = UserDefaults.standard.object(forKey: "studioImportsAgentSessions") as? Bool ?? true {
         didSet {
@@ -403,6 +399,11 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func privateModeChanged(_ enabled: Bool) {
+        if enabled { loadedVik?.tasks.suspend() }
+        playCue(enabled ? .lockOn : .lockOff)
+    }
+
     /// Headphones mode (`keepMicOpen`) is the user's word that cues cannot reach the microphone.
     func playCue(_ cue: HUDSound.Cue) {
         HUDSound.play(cue, recording: capture.isRecording, headphones: headphones)
@@ -476,7 +477,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
                 let files = try await make()
                 capture.errorMessage = nil
                 noteChanged(files)
-                imageTextCatchUp.recognize(files)
+                catchUps.images.recognize(files)
                 if !files.isEmpty {
                     saveConfirmation.show(count: files.count)
                     playCue(.saved)
@@ -551,12 +552,12 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             self.friendPresenter.noteTranscribed(file, text: text)
         }
         capture.onTranscriptMissing = { [weak self] file in
-            self?.transcriptCatchUp.transcriptMissing(file)
+            self?.catchUps.transcripts.transcriptMissing(file)
         }
-        transcriptCatchUp.onNoteTranscribed = { [weak self] file in
+        catchUps.transcripts.onNoteTranscribed = { [weak self] file in
             self?.noteChanged([file])
         }
-        imageTextCatchUp.onNoteRecognized = { [weak self] file in
+        catchUps.images.onNoteRecognized = { [weak self] file in
             self?.noteChanged([file])
         }
         documentModel.onNoteCreated = { [weak self] file in
@@ -586,9 +587,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             // The owner voice model is small and gates a pressed button, so it loads before
             // Parakeet's long warm-up takes the local-inference queue (2026-12-01).
             let ownerVoiceWarmup = capture.warmOwnerVoice()
-            liveTextPreloadRunning = true
+            catchUps.liveTextPreloadRunning = true
             let parakeetPreload = Task(priority: .utility) { [weak self] in
-                defer { self?.liveTextPreloadRunning = false }
+                defer { self?.catchUps.liveTextPreloadRunning = false }
                 await ownerVoiceWarmup?.value
                 let started = Date()
                 do {
@@ -633,67 +634,16 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         showHUD()
-        startCatchUps()
+        catchUps.start(capture: capture, importsEnabled: { [weak self] in self?.importsAgentSessions == true },
+                       onImported: { [weak self] in self?.noteChanged($0) })
         // One run-loop turn later, so launch has fully finished before CloudKit is touched.
         DispatchQueue.main.async { [weak self] in self?.startCloudSync() }
-    }
-
-    /// The first agent-chat import runs this long after launch: a chat is offered an hour
-    /// after it went quiet, so nothing needs it in the minutes when recording starts.
-    private static let firstSessionImportDelay: Duration = .seconds(5 * 60)
-    private static let sessionImportInterval: Duration = .seconds(15 * 60)
-    /// How soon the import looks again when a recording held it back.
-    private static let sessionImportRetry: Duration = .seconds(60)
-    /// The image sweep starts when live text is ready, or this long after launch when
-    /// non-stop capture keeps the preload waiting.
-    private static let imageSweepLatestDelay: Duration = .seconds(3 * 60)
-
-    /// The launch catch-ups, one after another in one utility task: each lists the library
-    /// folder once, and their listings overlap neither each other nor the first seconds.
-    /// Every wait is counted from launch, so a slow step cannot hold back the next for long.
-    private func startCatchUps() {
-        let launched = ContinuousClock.now
-        catchUpTask = Task(priority: .utility) { [weak self] in
-            // Requests left over from a quit mid-run, then recordings that never got text.
-            self?.transcriptCatchUp.drain()
-            self?.transcriptCatchUp.sweep(excluding: self?.capture.recordingURL)
-
-            // Reading pictures compiles Vision's models for the Neural Engine, as the
-            // Parakeet preload does for live text, and live text comes first.
-            await StudioImageTextCatchUp.wait(while: { self?.liveTextPreloadRunning == true },
-                                              until: launched + Self.imageSweepLatestDelay)
-            guard !Task.isCancelled else { return }
-            await self?.imageTextCatchUp.sweep()
-
-            guard !StoragePaths.isTestProcess else { return }
-            let importer = await Self.makeSessionImport()
-            do { try await Task.sleep(until: launched + Self.firstSessionImportDelay) } catch { return }
-            while !Task.isCancelled {
-                let pause = await self?.importAgentSessions(with: importer) ?? Self.sessionImportInterval
-                do { try await Task.sleep(for: pause) } catch { break }
-            }
-        }
-    }
-
-    /// Async, so the importer reads its saved state off the main actor.
-    private nonisolated static func makeSessionImport() async -> StudioSessionImport { StudioSessionImport() }
-
-    /// One import pass; returns how long to wait for the next. Never beside a recording:
-    /// it lists the library and parses whole chat logs.
-    private func importAgentSessions(with importer: StudioSessionImport) async -> Duration {
-        guard importsAgentSessions else { return Self.sessionImportInterval }
-        guard capture.phase == .idle else { return Self.sessionImportRetry }
-        let files = await importer.run(isRecording: { @MainActor [weak self] in
-            (self?.capture.phase ?? .idle) != .idle
-        })
-        if !files.isEmpty { noteChanged(files) }
-        return Self.sessionImportInterval
     }
 
     private func startCloudSync() {
         let sync = StudioCloudSync(
             onRemoteChanges: { [weak self] in self?.recentNotes.reload() },
-            onDownloaded: { [weak self] files in self?.transcriptCatchUp.synced(files) },
+            onDownloaded: { [weak self] files in self?.catchUps.transcripts.synced(files) },
             tracksCloudStates: !isLight)
         cloudSync = sync
         if sync.isAvailable {
@@ -872,7 +822,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         loadedVik?.shutdown()
         secretaryOfferTask?.cancel()
-        catchUpTask?.cancel()
+        catchUps.stop()
         capture.finishForTermination()
         cloudSync?.stop()
         if externalShoulderVoiceStarted { externalShoulderVoice.stop() }
@@ -941,7 +891,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         eveningPresenter.show(recentNotes: recentNotes, capture: capture,
                               onOpenNote: { [weak self] in self?.openHUDNote($0) },
                               onNoteChanged: { [weak self] in self?.noteChanged($0) },
-                              onAnswerRecorded: { [weak self] in self?.transcriptCatchUp.transcriptMissing($0) })
+                              onAnswerRecorded: { [weak self] in self?.catchUps.transcripts.transcriptMissing($0) })
     }
 
     func showFriend() {

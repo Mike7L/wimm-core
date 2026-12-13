@@ -36,6 +36,13 @@ actor StudioSessionImport {
     private var ignoredVersions: [String: Date]
     private let defaults: UserDefaults?
     private static let ignoredKey = "WimmStudio.sessionImport.ignoredVersions.v2"
+    private static let servicePrefixes = [
+        "# AGENTS.md instructions",
+        "<environment_context>", "<external_codex_apps_open_page>",
+        "<subagent_notification>", "<user_shell_command>", "<local-command-", "<command-name>",
+        "<command-message>", "[Request interrupted by user", "<task-notification>", "<teammate-message",
+        "<realtime_delegation>", "<voice_instructions>", "<talker_agent_context>", "<wake ",
+    ]
     /// Where `HeaderIndex` is kept; nil keeps nothing between launches.
     private let headerIndex: URL?
 
@@ -307,12 +314,7 @@ actor StudioSessionImport {
                     .replacingOccurrences(of: "</?user_query>", with: "", options: .regularExpression)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            let servicePrefixes = [
-                "# AGENTS.md instructions for ", "<environment_context>", "<external_codex_apps_open_page>",
-                "<subagent_notification>", "<user_shell_command>", "<local-command-", "<command-name>",
-                "<command-message>", "[Request interrupted by user", "<task-notification>", "<teammate-message",
-            ]
-            guard !cleaned.isEmpty, !servicePrefixes.contains(where: { cleaned.hasPrefix($0) }) else { return true }
+            guard !cleaned.isEmpty, !Self.servicePrefixes.contains(where: { cleaned.hasPrefix($0) }) else { return true }
             if date == nil { date = parseDate(row["timestamp"]) }
             if role == "user", firstPrompt == nil {
                 // A scripted model run, not a chat; stop before reading the rest of its log.
@@ -385,6 +387,7 @@ actor StudioSessionImport {
             let text = isUser ? fields.message(19)?.string(2) : fields.message(20)?.string(1)
             guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { continue }
             if (text + "/").contains("/secretary/runs/") { return nil }
+            guard !Self.servicePrefixes.contains(where: { text.hasPrefix($0) }) else { continue }
             if date == nil, let seconds = fields.message(5)?.message(1)?.varint(1), seconds > 0 {
                 date = Date(timeIntervalSince1970: TimeInterval(seconds))
             }

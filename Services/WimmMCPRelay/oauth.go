@@ -93,7 +93,11 @@ func protectMCP(next http.Handler, issuer, key, owner string) (http.Handler, err
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
-		r.Body = http.MaxBytesReader(w, r.Body, 16384)
+		maxBody := int64(16384)
+		if strings.HasPrefix(r.URL.Path, "/req/") {
+			maxBody = 49152
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		mux.ServeHTTP(w, r)
 	}), nil
 }
