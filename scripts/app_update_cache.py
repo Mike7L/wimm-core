@@ -58,12 +58,13 @@ def fluidaudio_pin_digest(root):
 
 
 def input_digest(root, binary, cli, kind='wimm'):
+    # Helper receipts gate compilation and ANE warm-up. Hash each helper's
+    # installer, but keep edits to this shared packaging script out of its key.
     if kind == 'parakeet':
         paths = {str(p): p for p in (
             root / 'Packages/WimmCore/Sources/WimmParakeetRuntime',
             root / 'Sources/WimmParakeet',
             root / 'scripts/make_parakeet.sh',
-            root / 'scripts/app_update_cache.py',
         )}
         metadata = {key: os.environ.get(key, '') for key in (
             'CODESIGN_ID', 'ALLOW_ADHOC', 'WIMM_BUILD_SIGNING_IDENTITIES',
@@ -76,7 +77,6 @@ def input_digest(root, binary, cli, kind='wimm'):
             root / 'Packages/WimmCore/Sources/WimmTeraRuntime',
             root / 'Sources/WimmTera',
             root / 'scripts/make_tera.sh',
-            root / 'scripts/app_update_cache.py',
         )}
         metadata = {key: os.environ.get(key, '') for key in (
             'CODESIGN_ID', 'ALLOW_ADHOC', 'WIMM_BUILD_SIGNING_IDENTITIES',

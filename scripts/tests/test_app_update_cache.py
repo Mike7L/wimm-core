@@ -114,6 +114,20 @@ class UpdateCacheTests(unittest.TestCase):
         os.environ['WIMM_BUILD_SIGNING_IDENTITIES'] = 'new certificate'
         self.assertNotEqual(signed, cache.input_digest(self.root, self.binary, None, 'studio'))
 
+    def test_cache_script_edits_invalidate_studio_but_keep_helpers(self):
+        script = self.root / 'scripts/app_update_cache.py'
+        script.parent.mkdir()
+        for kind in ('parakeet', 'tera', 'studio'):
+            with self.subTest(kind=kind):
+                script.write_text('studio packaging v1')
+                before = cache.input_digest(self.root, self.binary, None, kind)
+                script.write_text('studio packaging v2')
+                after = cache.input_digest(self.root, self.binary, None, kind)
+                if kind == 'studio':
+                    self.assertNotEqual(before, after)
+                else:
+                    self.assertEqual(before, after)
+
     def test_parakeet_receipt_ignores_unrelated_app_and_package_changes(self):
         runtime_file = self.root / 'Packages/WimmCore/Sources/WimmParakeetRuntime/Loader.swift'
         helper_src = self.root / 'Sources/WimmParakeet/main.swift'
