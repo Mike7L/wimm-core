@@ -150,6 +150,10 @@ fn canonical_legacy_note_path(rel_path: &str) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Stamp {
+    #[cfg(unix)]
+    file_identity: Option<(u64, i64, i64)>,
+    #[cfg(unix)]
+    sidecar_identity: Option<(u64, i64, i64)>,
     file_modified: Option<SystemTime>,
     file_len: u64,
     sidecar_modified: Option<SystemTime>,
@@ -180,9 +184,41 @@ impl Library {
 
     /// Lists the library again and rebuilds what changed.
     pub fn refresh(&mut self) -> Result<&[Arc<Note>]> {
+        let pending = crate::outbox::pending(&self.store)?;
         self.notes = refresh_entries(&self.store, &mut self.cache, build_note)?;
+        if !pending.is_empty() {
+            let mirrored: HashSet<_> = self.notes.iter().map(|n| n.id.clone()).collect();
+            self.notes.extend(pending.into_iter().filter(|n| !mirrored.contains(&n.id)).map(Arc::new));
+        }
         self.notes.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.file_name.cmp(&a.file_name)));
         Ok(&self.notes)
+    }
+}
+
+/// One cache per Studio library. Refresh only at exchange boundaries, never
+/// between pages. Exclusions belong to the snapshot, not to the cache.
+#[cfg(target_os = "macos")]
+pub(crate) struct StudioLibrary {
+    store: Store,
+    entries: HashMap<PathBuf, (Stamp, Arc<crate::recall::SearchEntry>)>,
+}
+
+#[cfg(target_os = "macos")]
+impl StudioLibrary {
+    pub(crate) fn new(store: Store) -> Self {
+        Self { store, entries: HashMap::new() }
+    }
+
+    pub(crate) fn snapshot(&mut self, excluded: &str) -> Result<crate::recall::SearchSnapshot> {
+        use crate::recall::{SearchEntry, SearchSnapshot};
+        let mut entries = refresh_entries(&self.store, &mut self.entries,
+            |store, file| SearchEntry::new(build_note(store, file)))?;
+        entries.retain(|entry| {
+            let n = &entry.note;
+            n.file_name != excluded && n.path.file_name().and_then(|name| name.to_str())
+                .is_some_and(|name| !is_sidecar_name(name))
+        });
+        Ok(SearchSnapshot::new(entries))
     }
 }
 
@@ -766,7 +802,18 @@ impl NoteFile {
     fn stamp(&self) -> Stamp {
         let file = self.path.as_deref().and_then(|p| fs::metadata(p).ok());
         let sidecar = self.sidecar.as_deref().and_then(|p| fs::metadata(p).ok());
+        // Atomic replacement can preserve size and mtime. ctime also covers
+        // in-place edits followed by restoring the previous timestamp.
+        #[cfg(unix)]
+        fn identity(meta: &fs::Metadata) -> (u64, i64, i64) {
+            use std::os::unix::fs::MetadataExt;
+            (meta.ino(), meta.ctime(), meta.ctime_nsec())
+        }
         Stamp {
+            #[cfg(unix)]
+            file_identity: file.as_ref().map(identity),
+            #[cfg(unix)]
+            sidecar_identity: sidecar.as_ref().map(identity),
             file_modified: file.as_ref().and_then(|m| m.modified().ok()),
             file_len: file.as_ref().map(|m| m.len()).unwrap_or(0),
             sidecar_modified: sidecar.as_ref().and_then(|m| m.modified().ok()),

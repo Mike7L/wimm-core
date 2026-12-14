@@ -65,63 +65,100 @@ pub fn stem(word: &str) -> String {
 }
 
 fn query_stems(query: &str) -> Vec<String> {
-    let mut stems: Vec<String> = words(query).map(|word| stem(&word)).collect();
-    stems.sort();
-    stems.dedup();
-    stems
+    words(query).map(|word| stem(&word)).collect()
 }
 
-fn fold(c: char) -> impl Iterator<Item = char> {
-    c.to_lowercase().map(|c| if c == 'ё' { 'е' } else { c })
+fn folded(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).map(|c| if c == 'ё' { 'е' } else { c }).collect()
 }
 
-/// Whether `word`, lowercased, begins with `stem` (already lowercase).
-fn starts_with_folded(word: &str, stem: &str) -> bool {
-    let mut letters = word.chars().flat_map(fold);
-    stem.chars().all(|expected| letters.next() == Some(expected))
+struct FoldedText {
+    title: String,
+    summary: String,
+    body: String,
+    ocr: Option<String>,
+    live: Option<String>,
 }
 
-/// The index of the query stem `word` reduces to, if any. A word's stem is a
-/// prefix of the word, so only a word that begins with a query stem is folded
-/// and stemmed; the scan allocates nothing for all the others.
-fn matching_stem(word: &str, stems: &[String]) -> Option<usize> {
-    stems.iter().position(|candidate| {
-        starts_with_folded(word, candidate) && {
-            let folded: String = word.chars().flat_map(fold).collect();
-            stem(&folded) == *candidate
-        }
-    })
-}
-
-/// How often each query stem occurs among the words of `text`.
-fn count_stems(text: &str, stems: &[String], counts: &mut [usize]) {
-    for word in text.split(|c: char| !c.is_alphanumeric()) {
-        if word.is_empty() {
-            continue;
-        }
-        if let Some(index) = matching_stem(word, stems) {
-            counts[index] += 1;
+impl FoldedText {
+    fn new(note: &Note) -> Self {
+        Self {
+            title: folded(note.title.as_deref().unwrap_or_default()),
+            summary: folded(note.summary.as_deref().unwrap_or_default()),
+            body: folded(&note.text),
+            ocr: note.ocr_text.as_deref().map(folded),
+            live: note.live_text.as_deref().map(folded),
         }
     }
 }
 
-fn score(note: &Note, stems: &[String]) -> Option<usize> {
-    let mut body = vec![0usize; stems.len()];
-    count_stems(&note.text, stems, &mut body);
-    for extra in [note.ocr_text.as_deref(), note.live_text.as_deref(), note.summary.as_deref()] {
-        count_stems(extra.unwrap_or(""), stems, &mut body);
+// Keep the folded text with its immutable note version. Snapshots can
+// outlive the cache and share unchanged versions across exchanges.
+#[cfg(target_os = "macos")]
+pub(crate) struct SearchEntry {
+    pub(crate) note: Arc<Note>,
+    folded: Arc<std::sync::OnceLock<FoldedText>>,
+}
+
+#[cfg(target_os = "macos")]
+impl SearchEntry {
+    pub(crate) fn new(note: Note) -> Self {
+        Self { note: Arc::new(note), folded: Arc::default() }
     }
-    let mut title = vec![0usize; stems.len()];
-    count_stems(note.title.as_deref().unwrap_or(""), stems, &mut title);
-    // Every word of the query must occur somewhere in the note.
-    if body.iter().zip(&title).any(|(b, t)| b + t == 0) {
-        return None;
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) struct SearchSnapshot {
+    notes: Vec<Arc<Note>>,
+    cache: Vec<Arc<std::sync::OnceLock<FoldedText>>>,
+}
+
+#[cfg(target_os = "macos")]
+impl SearchSnapshot {
+    pub(crate) fn new(entries: Vec<Arc<SearchEntry>>) -> Self {
+        let (notes, cache) = entries.into_iter()
+            .map(|entry| (entry.note.clone(), entry.folded.clone())).unzip();
+        Self { notes, cache }
     }
-    Some(body.iter().sum::<usize>() + 5 * title.iter().sum::<usize>())
+
+    pub(crate) fn search(&self, query: &str, window: &Window, offset: usize, limit: usize) -> Page<Hit> {
+        search_impl(&self.notes, query, window, offset, limit, Some(&self.cache))
+    }
+}
+
+// Swift NoteRecall scores non-overlapping substrings, stemming only the query.
+// Keep secondary OCR/live text searchable within the same per-term body cap.
+fn score(note: &Note, stems: &[String], cache: Option<&std::sync::OnceLock<FoldedText>>) -> Option<usize> {
+    let temporary;
+    let FoldedText { title, summary, body, ocr, live } = match cache {
+        Some(cell) => cell.get_or_init(|| FoldedText::new(note)),
+        None => {
+            temporary = FoldedText::new(note);
+            &temporary
+        }
+    };
+    let mut score = 0;
+    for term in stems {
+        let hits = [Some(body.as_str()), ocr.as_deref(), live.as_deref()]
+            .into_iter().flatten().flat_map(|text| text.matches(term.as_str())).take(10).count();
+        let points = 5 * title.matches(term.as_str()).count() + 3 * summary.matches(term.as_str()).count() + hits;
+        if points == 0 && !note.id.get(..term.len()).is_some_and(|id| id.eq_ignore_ascii_case(term)) {
+            return None;
+        }
+        score += points;
+    }
+    Some(score)
 }
 
 /// Best matches first; equal scores newest first.
 pub fn search(notes: &[Arc<Note>], query: &str, window: &Window, offset: usize, limit: usize) -> Page<Hit> {
+    search_impl(notes, query, window, offset, limit, None)
+}
+
+fn search_impl(
+    notes: &[Arc<Note>], query: &str, window: &Window, offset: usize, limit: usize,
+    cache: Option<&[Arc<std::sync::OnceLock<FoldedText>>]>,
+) -> Page<Hit> {
     let stems = query_stems(query);
     if stems.is_empty() {
         return Page { items: Vec::new(), total: 0 };
@@ -133,18 +170,22 @@ pub fn search(notes: &[Arc<Note>], query: &str, window: &Window, offset: usize, 
     let mut matches: Vec<(usize, &Arc<Note>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = notes
             .chunks(chunk)
-            .map(|part| {
+            .enumerate()
+            .map(|(block, part)| {
                 scope.spawn(move || {
-                    part.iter()
-                        .filter(|note| window.contains(note))
-                        .filter_map(|note| score(note, stems_ref).map(|score| (score, note)))
+                    part.iter().enumerate()
+                        .filter(|(_, note)| window.contains(note))
+                        .filter_map(|(i, note)| {
+                            let cell = cache.map(|cells| cells[block * chunk + i].as_ref());
+                            score(note, stems_ref, cell).map(|score| (score, note))
+                        })
                         .collect::<Vec<_>>()
                 })
             })
             .collect();
         handles.into_iter().flat_map(|handle| handle.join().unwrap_or_default()).collect()
     });
-    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.date.cmp(&a.1.date)));
+    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.date.cmp(&a.1.date)).then_with(|| a.1.id.cmp(&b.1.id)));
     let total = matches.len();
     let items = matches
         .into_iter()
@@ -183,7 +224,7 @@ fn snippet(note: &Note, stems: &[String]) -> String {
     preview(note)
 }
 
-/// Character offset of the first word whose stem is one of `stems`.
+/// Character offset of the first matching word.
 fn first_match(chars: &[char], stems: &[String]) -> Option<usize> {
     let mut start = None;
     for index in 0..=chars.len() {
@@ -191,8 +232,8 @@ fn first_match(chars: &[char], stems: &[String]) -> Option<usize> {
         match (start, in_word) {
             (None, true) => start = Some(index),
             (Some(begin), false) => {
-                let word: String = chars[begin..index].iter().collect();
-                if matching_stem(&word, stems).is_some() {
+                let word = folded(&chars[begin..index].iter().collect::<String>());
+                if stems.iter().any(|term| word.contains(term.as_str())) {
                     return Some(begin);
                 }
                 start = None;
@@ -513,6 +554,26 @@ mod tests {
         assert_eq!(search(&notes, "елка", &Window::default(), 0, 10).total, 1, "ё reads as е");
         assert_eq!(search(&notes, "TOOL", &Window::default(), 0, 10).total, 1);
         assert_eq!(search(&notes, "  ", &Window::default(), 0, 10).total, 0);
+    }
+
+    #[test]
+    fn ranking_is_stable_across_pages_and_input_orders() {
+        let a = note("AAAA0001", 1, None, "берег");
+        let b = note("BBBB0002", 1, None, "берег");
+        for notes in [[a.clone(), b.clone()], [b, a]] {
+            let page = |offset| search(&notes, "берег", &Window::default(), offset, 1);
+            assert_eq!(page(0).items[0].note.id, "AAAA0001");
+            assert_eq!(page(1).items[0].note.id, "BBBB0002");
+        }
+    }
+
+    #[test]
+    fn secondary_text_shares_body_cap() {
+        let mut n = note("AAAA0001", 1, None, "берег");
+        let data = Arc::make_mut(&mut n);
+        data.live_text = Some("камень ".repeat(12));
+        data.ocr_text = Some("песок".into());
+        assert_eq!(score(&n, &query_stems("берег камень песок"), None), Some(12));
     }
 
     #[test]

@@ -1,0 +1,231 @@
+{
+  "files" : {
+    "recording_2026-05-21T18-34-24Z.m4a" : {
+      "body" : "",
+      "metadata" : {
+        "fileExtension" : "m4a",
+        "transcription" : {
+          "speechStatus" : "speech",
+          "transcript" : "План маршрут"
+        }
+      },
+      "mtime" : 1779388464
+    },
+    "Wimm_2026-12-13_23-59-59_AAAAAAAA.md" : {
+      "body" : "Ёлка маяк маяк маршрут подписку",
+      "metadata" : {
+        "fileExtension" : "md"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-14_00-00-00_BBBBBBBB.aac" : {
+      "body" : "",
+      "metadata" : {
+        "fileExtension" : "aac",
+        "noteCard" : {
+          "note_file" : "Wimm_2026-12-14_00-00-00_BBBBBBBB.aac",
+          "schema" : "NoteCard@v1",
+          "summary" : "маяк",
+          "title" : "План"
+        },
+        "transcription" : {
+          "speechStatus" : "speech",
+          "transcript" : "Маршрут елка подлодка"
+        }
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-14_01-00-00_CCCCCCCC.txt" : {
+      "body" : "река река река река река река река река река река река река река река река берег",
+      "metadata" : {
+        "fileExtension" : "txt"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-14_01-00-00_DDDDDDDD.txt" : {
+      "body" : "река река река река река река река река река река берег",
+      "metadata" : {
+        "fileExtension" : "txt"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-14_02-00-00_EEEEEEEE.txt" : {
+      "body" : "река река река река река река река река река река лес",
+      "metadata" : {
+        "fileExtension" : "txt"
+      },
+      "mtime" : 1797206400
+    }
+  },
+  "notes" : {
+    "recording_2026-05-21T18-34-24Z.m4a" : {
+      "date" : 1779388464,
+      "id" : "7373156D-55B7-9A2E-A0E8-65F9EBD693EA",
+      "kind" : "audio",
+      "text" : "План маршрут"
+    },
+    "Wimm_2026-12-13_23-59-59_AAAAAAAA.md" : {
+      "date" : 1797206399,
+      "id" : "B1CFD516-2874-326B-0034-0F7B5AAC06A8",
+      "kind" : "text",
+      "text" : "Ёлка маяк маяк маршрут подписку"
+    },
+    "Wimm_2026-12-14_00-00-00_BBBBBBBB.aac" : {
+      "date" : 1797206400,
+      "id" : "2025D2FA-D442-5BE4-F3E5-67CF51C75914",
+      "kind" : "audio",
+      "text" : "Маршрут елка подлодка"
+    },
+    "Wimm_2026-12-14_01-00-00_CCCCCCCC.txt" : {
+      "date" : 1797210000,
+      "id" : "F9250E0F-3C5A-4629-B966-14E08804D762",
+      "kind" : "text",
+      "text" : "река река река река река река река река река река река река река река река берег"
+    },
+    "Wimm_2026-12-14_01-00-00_DDDDDDDD.txt" : {
+      "date" : 1797210000,
+      "id" : "042DB30D-35DE-36F9-5C39-412EBA884804",
+      "kind" : "text",
+      "text" : "река река река река река река река река река река берег"
+    },
+    "Wimm_2026-12-14_02-00-00_EEEEEEEE.txt" : {
+      "date" : 1797213600,
+      "id" : "2869C483-298F-00B9-AC78-4B3C03B8FD66",
+      "kind" : "text",
+      "text" : "река река река река река река река река река река лес"
+    }
+  },
+  "search" : [
+    {
+      "case" : {
+        "name" : "summary",
+        "query" : "маяк"
+      },
+      "ids" : [
+        "2025D2FA-D442-5BE4-F3E5-67CF51C75914",
+        "B1CFD516-2874-326B-0034-0F7B5AAC06A8"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "title",
+        "query" : "план"
+      },
+      "ids" : [
+        "2025D2FA-D442-5BE4-F3E5-67CF51C75914",
+        "7373156D-55B7-9A2E-A0E8-65F9EBD693EA"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "body-cap",
+        "query" : "река"
+      },
+      "ids" : [
+        "2869C483-298F-00B9-AC78-4B3C03B8FD66",
+        "042DB30D-35DE-36F9-5C39-412EBA884804",
+        "F9250E0F-3C5A-4629-B966-14E08804D762"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "tie",
+        "query" : "берег"
+      },
+      "ids" : [
+        "042DB30D-35DE-36F9-5C39-412EBA884804",
+        "F9250E0F-3C5A-4629-B966-14E08804D762"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "substring",
+        "query" : "лодка"
+      },
+      "ids" : [
+        "2025D2FA-D442-5BE4-F3E5-67CF51C75914"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "ending",
+        "query" : "подписка"
+      },
+      "ids" : [
+        "B1CFD516-2874-326B-0034-0F7B5AAC06A8"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "all",
+        "query" : "маршрут маяк"
+      },
+      "ids" : [
+        "2025D2FA-D442-5BE4-F3E5-67CF51C75914",
+        "B1CFD516-2874-326B-0034-0F7B5AAC06A8"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "empty",
+        "query" : "  "
+      },
+      "ids" : [
+        "2869C483-298F-00B9-AC78-4B3C03B8FD66",
+        "042DB30D-35DE-36F9-5C39-412EBA884804",
+        "F9250E0F-3C5A-4629-B966-14E08804D762",
+        "2025D2FA-D442-5BE4-F3E5-67CF51C75914",
+        "B1CFD516-2874-326B-0034-0F7B5AAC06A8",
+        "7373156D-55B7-9A2E-A0E8-65F9EBD693EA"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "since",
+        "query" : "маршрут",
+        "since" : 1797206400
+      },
+      "ids" : [
+        "2025D2FA-D442-5BE4-F3E5-67CF51C75914"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "until",
+        "query" : "маршрут",
+        "until" : 1797206400
+      },
+      "ids" : [
+        "B1CFD516-2874-326B-0034-0F7B5AAC06A8",
+        "7373156D-55B7-9A2E-A0E8-65F9EBD693EA"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "id",
+        "query" : "7373156D"
+      },
+      "ids" : [
+        "7373156D-55B7-9A2E-A0E8-65F9EBD693EA"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "yo",
+        "query" : "ёлка"
+      },
+      "ids" : [
+        "B1CFD516-2874-326B-0034-0F7B5AAC06A8"
+      ]
+    },
+    {
+      "case" : {
+        "name" : "ye",
+        "query" : "елка"
+      },
+      "ids" : [
+        "2025D2FA-D442-5BE4-F3E5-67CF51C75914"
+      ]
+    }
+  ]
+}

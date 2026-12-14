@@ -1,0 +1,8 @@
+name: Recall parity
+on: [push, pull_request]
+jobs:
+  frozen-swift-reference:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/check-recall.sh --rust-only

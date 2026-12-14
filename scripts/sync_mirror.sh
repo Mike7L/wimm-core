@@ -5,6 +5,7 @@
 #
 # Environment:
 #   WIMM_LIBRARY    Source library (default: ~/Library/Application Support/Wimm)
+#   WIMM_PULL_BIN  Optional absolute path to wimm for pulling Outbox before rclone sync
 #   WIMM_DOCUMENT   Optional personal Markdown document (e.g. me_structured.md)
 #   WIMM_SYNC_DEST  Required destination over Tailscale:
 #                     - rclone:<remote>:<path>  (e.g. rclone:win-sftp:/D:/WimmData)
@@ -50,16 +51,45 @@ if [[ -n "$document" && ! -f "$document" ]]; then
     exit 1
 fi
 
-lock_dir="/tmp/wimm-sync-mirror.lock"
-if ! mkdir "$lock_dir" 2>/dev/null; then
+dest_hash="$(printf '%s' "$dest" | shasum -a 256 | cut -c1-12)"
+lock_dir="/tmp/wimm-sync-mirror-${dest_hash}.lock"
+release_lock() {
+    if [[ -n "${pid_lock:-}" ]]; then
+        rm -f -- "$pid_lock"
+    else
+        rmdir "$lock_dir" 2>/dev/null || true
+    fi
+}
+if [[ -x /usr/bin/shlock ]]; then
+    # macOS shlock recovers a dead owner's lock after a killed launchd job.
+    pid_lock="${TMPDIR:-/tmp}/wimm-sync-mirror-${dest_hash}.pid"
+    /usr/bin/shlock -f "$pid_lock" -p "$$" || exit 0
+elif ! mkdir "$lock_dir" 2>/dev/null; then
     echo "sync_mirror.sh: another sync is already running ($lock_dir)" >&2
     exit 0
 fi
-trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT
+trap release_lock EXIT
 
 if [[ "$dest" == rclone:* ]]; then
     remote_base="${dest#rclone:}"
     remote_base="${remote_base%/}"
+    pull_bin="${WIMM_PULL_BIN:-}"
+    batch=""
+    pull_failed=0
+    if [[ -n "$pull_bin" && "$dry_run" == 0 ]]; then
+        # A fresh snapshot keeps late arrivals and incomplete transfers out of the ACK list.
+        umask 077
+        batch="$(mktemp -d "${TMPDIR:-/tmp}/wimm-pull.XXXXXXXX")"
+        trap 'rm -rf -- "$batch"; release_lock' EXIT
+        if rclone copy "$remote_base/Outbox" "$batch" --max-depth 1 --include '*.json' --max-size 6100000; then
+            if ! "$pull_bin" --library "$library" notes import-outbox --dir "$batch" > "$batch/ack"; then
+                pull_failed=1
+            fi
+        else
+            pull_failed=1
+            echo "Outbox pull failed, retrying next cycle" >&2
+        fi
+    fi
     rclone_args=(
         sync "$src_recordings" "$remote_base/Recordings"
         --transfers 16
@@ -74,12 +104,17 @@ if [[ "$dest" == rclone:* ]]; then
     )
     (( dry_run )) && rclone_args+=(--dry-run)
     rclone "${rclone_args[@]}"
+    # Keep pending notes searchable until the mirror has caught up.
+    if [[ "$pull_failed" == 0 && -n "$batch" && -s "$batch/ack" ]]; then
+        rclone move "$remote_base/Outbox" "$remote_base/Sent" --files-from-raw "$batch/ack" --no-traverse --immutable
+    fi
 
     if [[ -n "$document" ]]; then
         doc_args=(copyto "$document" "$remote_base/$(basename "$document")")
         (( dry_run )) && doc_args+=(--dry-run)
         rclone "${doc_args[@]}"
     fi
+    exit "$pull_failed"
 elif [[ "$dest" == /* ]]; then
     dest="${dest%/}"
     if [[ ! -d "$dest" ]]; then

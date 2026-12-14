@@ -12,6 +12,9 @@ and MCP server (`notes`, `mcp`, `info`) also build natively on Windows and Linux
 | `crates/wimm-cli` | `wimm`: `record`, `transcribe`, `devices`, `notes …`, `mcp`, `hud`, `info` |
 | `crates/wimm-hud` | `wimm-hud`: GPUI panel that rests as a pill on a screen edge — record button, timer, level meter, live text, the notes and a reader |
 
+See [ADR 001: Shared Rust core](docs/adr-001-shared-rust-core.md) for the
+target architecture and the first Studio compatibility milestone.
+
 ## Build
 
 ```bash

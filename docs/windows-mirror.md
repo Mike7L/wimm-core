@@ -119,8 +119,8 @@ rclone lsd <windows-host>:/C:/Users/<User>
 
 ### 4. Run the initial mirror sync
 
-[`scripts/sync_mirror.sh`](../scripts/sync_mirror.sh) creates a lock directory
-(`/tmp/wimm-sync-mirror.lock`) so overlapping runs exit cleanly, filters
+[`scripts/sync_mirror.sh`](../scripts/sync_mirror.sh) takes a per-destination lock
+(`shlock` on macOS, directory fallback elsewhere) so overlapping runs exit cleanly, filters
 `Recordings/` to `*.meta.json`, `*.metadata.json`, `*.md`, `*.txt`, and
 `*.markdown` (with deletion propagation), and optionally copies your personal
 Markdown document:
@@ -213,6 +213,56 @@ read-only mode:
 
 Restricting `WIMM_MCP_TOOLS` omits `create_note` so the mirror stays strictly
 one-way and read-only.
+
+### 8. Optional agent writes through Outbox (rclone, macOS importer)
+
+Build the current `wimm-cli` on both hosts. On Windows, enable routing for
+this library before granting MCP write access. Keep the marker in place.
+
+```powershell
+$env:WIMM_BASE_DIR = "$HOME\WimmData"
+New-Item -ItemType Directory -Force "$env:WIMM_BASE_DIR\Outbox"
+New-Item -ItemType File -Force "$env:WIMM_BASE_DIR\.wimm-outbox"
+$env:WIMM_MCP_TOOLS = "search_notes,recent_notes,get_note,create_note"
+wimm notes create --title "Summary" --file summary.md
+wimm notes outbox
+```
+
+Persist the tool list in the MCP client's environment and restart that server.
+An absolute `WIMM_OUTBOX_DIR` overrides the marker for all libraries used
+by that process. The sync script expects the remote directory named `Outbox`
+beside `Recordings`. Keep queued UUID JSON files immutable. Search, recent and
+get include pending notes by the same path-based ID used after delivery.
+
+On Mac set `WIMM_PULL_BIN` in the relevant LaunchAgent's EnvironmentVariables
+to the absolute path of the new binary and reload the agent. The script pulls
+a snapshot, runs `wimm --library "$WIMM_LIBRARY" notes import-outbox --dir DIR`
+and moves acknowledged files to `Sent` only after a successful mirror sync.
+Dry runs skip the pull. Sent contains full text and has no automatic expiry.
+
+Back up `Import/receipts` with the Mac library. Each UUID directory keeps a
+SHA-256 digest and any files still awaiting atomic publication. Removing
+receipts allows deleted notes to be imported again. Invalid and conflicting
+messages stay in Outbox for investigation. Check stderr for `Retaining`.
+Use a fresh UUID for a new note. Never edit a delivered message to update Studio.
+
+#### Rebuilding the Windows agent on vic
+
+This machine uses the GNU Rust toolchain with Rust LLD and LLVM dlltool.
+Keep the verified dlltool and its runtime DLLs in `target\dlltools`.
+Use a separate output directory so a running MCP process can keep its binary.
+
+```powershell
+$env:PATH = "$PWD\target\dlltools;$env:PATH"
+$env:CARGO_PROFILE_RELEASE_LTO = "false"
+$env:CARGO_PROFILE_RELEASE_STRIP = "none"
+$env:RUSTFLAGS = "-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes"
+cargo +stable-x86_64-pc-windows-gnu build --locked --release -p wimm-cli --target-dir target/outbox-lld
+```
+
+Check create and search in a temporary marked library before deploying
+`target\outbox-lld\release\wimm.exe` to `target\release\wimm.exe`.
+Restart existing MCP connections to load the new executable and tool list.
 
 ## Verification & Operations
 

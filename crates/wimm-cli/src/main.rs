@@ -24,7 +24,7 @@ use wimm_core::recall::{self, Window};
 use wimm_core::store::BASE_DIR_ENV;
 #[cfg(target_os = "macos")]
 use wimm_core::{recorder, transcribe, LiveMode, Recorder};
-use wimm_core::{markdown, mcp::McpServer, privacy, Library, NoteKind, Store};
+use wimm_core::{outbox, mcp::McpServer, privacy, Library, NoteKind, Store};
 
 #[derive(Parser)]
 #[command(name = "wimm", version, about = "Wimm in Rust: record voice notes, read and search the library, serve it over MCP")]
@@ -55,7 +55,11 @@ enum Command {
     #[command(subcommand)]
     Notes(NotesCommand),
     /// Serve the note library to an AI agent over MCP (stdio)
-    Mcp,
+    Mcp {
+        /// Serve only synthetic test tasks for this process, without library tools
+        #[arg(long)]
+        task_probe: bool,
+    },
     /// Open the recording HUD
     #[cfg(target_os = "macos")]
     Hud {
@@ -95,6 +99,14 @@ struct RecordArgs {
 
 #[derive(Subcommand)]
 enum NotesCommand {
+    /// Import queued JSON files and print acknowledged filenames, one per line
+    #[cfg(target_os = "macos")]
+    ImportOutbox {
+        #[arg(long)]
+        dir: PathBuf,
+    },
+    /// List pending deliveries
+    Outbox,
     /// Newest notes first
     Recent {
         /// Only the last N days
@@ -186,7 +198,7 @@ fn run(cli: Cli) -> Result<()> {
         #[cfg(target_os = "macos")]
         Command::Devices => devices(),
         Command::Notes(command) => notes(&store, command),
-        Command::Mcp => serve_mcp(store),
+        Command::Mcp { task_probe } => serve_mcp(store, task_probe),
         #[cfg(target_os = "macos")]
         Command::Hud { record, edge, no_island } => open_hud(&store, record, edge, no_island),
         Command::Info => info(store),
@@ -367,6 +379,17 @@ fn notes(store: &Store, command: NotesCommand) -> Result<()> {
             let note = recall::resolve(notes, &note).map_err(anyhow::Error::msg)?;
             print!("{}", recall::render_note(note, full));
         }
+        #[cfg(target_os = "macos")]
+        NotesCommand::ImportOutbox { dir } => {
+            for name in outbox::import(store, &dir)? {
+                println!("{name}");
+            }
+        }
+        NotesCommand::Outbox => {
+            for note in outbox::pending(store)? {
+                println!("{}  {}  {}", note.id, note.date, note.title.unwrap_or_default());
+            }
+        }
         NotesCommand::Create { title, file } => {
             let body = match file {
                 Some(path) => {
@@ -378,9 +401,9 @@ fn notes(store: &Store, command: NotesCommand) -> Result<()> {
                     body
                 }
             };
-            let path = markdown::save(store, &title, &body, "cli", Local::now())?;
-            eprintln!("Note id: {}", wimm_core::library::stable_id(store, &path));
-            println!("{}", path.display());
+            let saved = outbox::create(store, &title, &body, "cli", Local::now())?;
+            eprintln!("{} id: {}", if saved.queued { "Queued note" } else { "Note" }, saved.id);
+            println!("{}", saved.path.display());
         }
     }
     Ok(())
@@ -388,7 +411,7 @@ fn notes(store: &Store, command: NotesCommand) -> Result<()> {
 
 // MARK: - mcp, hud, info
 
-fn serve_mcp(store: Store) -> Result<()> {
+fn serve_mcp(store: Store, task_probe: bool) -> Result<()> {
     #[cfg(unix)]
     {
         // The client exiting normally closes stdin and ends the loop; a client
@@ -403,7 +426,9 @@ fn serve_mcp(store: Store) -> Result<()> {
             }
         });
     }
-    McpServer::new(store).serve_stdio().context("serving MCP on stdio")
+    let server = McpServer::new(store);
+    let mut server = if task_probe { server.with_task_probe() } else { server };
+    server.serve_stdio().context("serving MCP on stdio")
 }
 
 #[cfg(target_os = "macos")]

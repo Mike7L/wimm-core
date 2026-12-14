@@ -9,9 +9,7 @@ use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Local};
 use serde_json::json;
 
-use crate::identity::{
-    iso8601, RecordingIdentity, CREATED_AT_KEY, FILE_EXTENSION_KEY, RECORDING_ID_KEY,
-};
+use crate::identity::{iso8601, RecordingIdentity, CREATED_AT_KEY, FILE_EXTENSION_KEY, RECORDING_ID_KEY};
 use crate::sidecar;
 use crate::store::{sidecar_path, Store};
 
@@ -20,14 +18,15 @@ pub const MAX_MARKDOWN_BYTES: usize = 1_000_000;
 
 /// Writes `<Recordings>/Wimm_<stamp>_<id>.md` with the Markdown verbatim and a
 /// sidecar carrying the identity, the title and where the note came from.
-pub fn save(store: &Store, title: &str, markdown: &str, source: &str, date: DateTime<Local>) -> Result<PathBuf> {
+pub fn save(
+    store: &Store,
+    title: &str,
+    markdown: &str,
+    source: &str,
+    date: DateTime<Local>,
+) -> Result<PathBuf> {
+    validate(title, markdown)?;
     let title = title.trim();
-    if title.is_empty() || markdown.trim().is_empty() {
-        bail!("title and markdown must be non-empty");
-    }
-    if title.len() > MAX_TITLE_BYTES || markdown.len() > MAX_MARKDOWN_BYTES {
-        bail!("title exceeds 1,000 bytes or markdown exceeds 1,000,000 bytes");
-    }
     store.ensure_dirs().context("creating the library directories")?;
     let identity = RecordingIdentity::at(date);
     let file = store.recordings_dir().join(identity.file_name("md", 32));
@@ -40,23 +39,43 @@ pub fn save(store: &Store, title: &str, markdown: &str, source: &str, date: Date
     let written = handle.write_all(markdown.as_bytes()).and_then(|()| handle.sync_all());
     drop(handle);
 
-    let stamped = written.map_err(anyhow::Error::from).and_then(|()| {
-        sidecar::mutate(&sidecar_path(&file), |metadata| {
-            metadata.insert(RECORDING_ID_KEY.into(), json!(identity.uuid_string()));
-            metadata.insert(CREATED_AT_KEY.into(), json!(iso8601(date)));
-            metadata.insert(FILE_EXTENSION_KEY.into(), json!("md"));
-            metadata.insert("title".into(), json!(title));
-            metadata.insert("origin".into(), json!({ "source": source }));
-            // The file is the body; a second copy here would go stale.
-            metadata.insert("document".into(), json!({ "title": title }));
-            true
-        })
-    });
+    let stamped = written.map_err(anyhow::Error::from).and_then(|()| stamp(&file, title, source, &identity));
     if let Err(error) = stamped {
         let _ = std::fs::remove_file(&file);
         return Err(error);
     }
     Ok(file)
+}
+
+pub(crate) fn validate(title: &str, markdown: &str) -> Result<()> {
+    let title = title.trim();
+    if title.is_empty() || markdown.trim().is_empty() {
+        bail!("title and markdown must be non-empty");
+    }
+    if title.len() > MAX_TITLE_BYTES || markdown.len() > MAX_MARKDOWN_BYTES {
+        bail!("title exceeds 1,000 bytes or markdown exceeds 1,000,000 bytes");
+    }
+    Ok(())
+}
+
+pub(crate) fn stamp(
+    file: &std::path::Path,
+    title: &str,
+    source: &str,
+    identity: &RecordingIdentity,
+) -> Result<()> {
+    let date = identity.created_at;
+    sidecar::mutate(&sidecar_path(file), |metadata| {
+        metadata.insert(RECORDING_ID_KEY.into(), json!(identity.uuid_string()));
+        metadata.insert(CREATED_AT_KEY.into(), json!(iso8601(date)));
+        metadata.insert(FILE_EXTENSION_KEY.into(), json!("md"));
+        metadata.insert("title".into(), json!(title));
+        metadata.insert("origin".into(), json!({ "source": source }));
+        // The file is the body; a second copy here would go stale.
+        metadata.insert("document".into(), json!({ "title": title }));
+        true
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]

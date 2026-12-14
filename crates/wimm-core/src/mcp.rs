@@ -4,6 +4,9 @@
 //!
 //! stdout is the protocol: nothing this module reaches may print to it.
 
+#[path = "task_probe.rs"]
+mod task_probe;
+
 use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 
@@ -11,7 +14,6 @@ use chrono::{DateTime, Duration, Local};
 use serde_json::{json, Map, Value};
 
 use crate::library::Library;
-use crate::markdown;
 use crate::privacy;
 use crate::recall::{self, Window};
 use crate::store::Store;
@@ -37,6 +39,7 @@ const PRIVATE_MODE_REFUSAL: &str =
 
 pub struct McpServer {
     library: Library,
+    probe: Option<task_probe::Probe>,
     allowed_tools: Option<HashSet<String>>,
     is_private: Box<dyn Fn() -> bool + Send>,
     now: Box<dyn Fn() -> DateTime<Local> + Send>,
@@ -51,10 +54,20 @@ impl McpServer {
         });
         McpServer {
             library: Library::new(store),
+            probe: None,
             allowed_tools,
             is_private: Box::new(privacy::is_private),
             now: Box::new(Local::now),
         }
+    }
+
+    pub fn with_task_probe(mut self) -> Self {
+        self.probe = Some(task_probe::Probe::default());
+        self
+    }
+
+    fn definitions(&self) -> Vec<Value> {
+        if self.probe.is_some() { task_probe::tools() } else { tools() }
     }
 
     pub fn with_private_mode(mut self, is_private: impl Fn() -> bool + Send + 'static) -> McpServer {
@@ -105,11 +118,11 @@ impl McpServer {
                     .unwrap_or(DEFAULT_PROTOCOL_VERSION),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
-                "instructions": INSTRUCTIONS,
+                "instructions": if self.probe.is_some() { task_probe::HELP } else { INSTRUCTIONS },
             }),
             "ping" => json!({}),
             "tools/list" => json!({
-                "tools": tools().into_iter().filter(|tool| self.allows(tool["name"].as_str().unwrap_or("")))
+                "tools": self.definitions().into_iter().filter(|tool| self.allows(tool["name"].as_str().unwrap_or("")))
                     .collect::<Vec<_>>()
             }),
             "tools/call" => {
@@ -138,12 +151,15 @@ impl McpServer {
     }
 
     fn call_tool(&mut self, name: &str, arguments: &Map<String, Value>) -> Result<String, ToolError> {
-        if !tools().iter().any(|tool| tool["name"] == name) || !self.allows(name) {
+        if !self.definitions().iter().any(|tool| tool["name"] == name) || !self.allows(name) {
             return Err(ToolError(format!("Unknown tool: {name}")));
         }
         // Every tool here reads or writes note text, so all of them fail closed.
         if (self.is_private)() {
             return Err(ToolError(PRIVATE_MODE_REFUSAL.to_string()));
+        }
+        if let Some(probe) = &mut self.probe {
+            return probe.call(name, arguments);
         }
         match name {
             "create_note" => {
@@ -154,12 +170,11 @@ impl McpServer {
                     return Err(ToolError("title and markdown are required strings".into()));
                 };
                 let store = self.library.store().clone();
-                let file = markdown::save(&store, title, body, "agent-discussion", (self.now)())
+                let saved = crate::outbox::create(&store, title, body, "agent-discussion", (self.now)())
                     .map_err(|error| ToolError(format!("{error:#}")))?;
                 Ok(format!(
-                    "Created Markdown note.\nid: {}\nfile: {}",
-                    crate::library::stable_id(&store, &file),
-                    file.display()
+                    "{} Markdown note.\nid: {}\nfile: {}",
+                    if saved.queued { "Queued" } else { "Created" }, saved.id, saved.path.display()
                 ))
             }
             "search_notes" => {

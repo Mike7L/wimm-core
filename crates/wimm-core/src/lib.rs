@@ -7,12 +7,15 @@ pub mod identity;
 pub mod library;
 pub mod markdown;
 pub mod mcp;
+pub mod outbox;
 pub mod privacy;
 pub mod recall;
 #[cfg(target_os = "macos")]
 pub mod recorder;
 pub mod sidecar;
 pub mod store;
+#[cfg(target_os = "macos")]
+mod studio;
 #[cfg(target_os = "macos")]
 pub mod transcribe;
 
