@@ -1,6 +1,8 @@
-# Studio keyword search through Rust
+# Studio note reads through Rust
 
-Studio runs Alyona's keyword `search_notes` directly through the bundled
+Alyona uses one Rust snapshot for keyword and date-only `search_notes`,
+`notes_today`, `notes_last_hour`, `previous_note`, `read_note` and the work
+session's note log. Studio calls the bundled
 `libwimm_core.dylib`. The library is built from the sibling `../wimm_rust`
 checkout (override with `WIMM_RUST_ROOT`). See ADR 001 in that checkout.
 
@@ -8,21 +10,26 @@ The standard `scripts/make_studio.sh -i` package includes Rust. For a
 Swift-only build use `WIMM_STUDIO_RUST_SEARCH=0 scripts/make_studio.sh -i`. The packaging receipt includes
 the dylib contents. Setting `WIMM_STUDIO_RUST_SEARCH=0` at launch disables
 the bundled backend. Missing or incompatible symbols leave Swift active.
-An error during a Rust search fails that request.
+An error during a Rust read fails that request.
 
 VikContextTools checks access before and after each read. Studio owns a
-single actor for the shared Rust cache. At the first keyword search of each
+single actor for the shared Rust cache. At the first note read of each
 exchange, Rust lists local files and checks original and sidecar stamps
 (size, modification time and, on macOS, inode and change time). Unchanged
 notes share their lazily folded text. Changed notes get new versions and
 deleted notes drop out. Each exchange excludes its own source and retains
 a frozen snapshot, so pagination survives refreshes and idle eviction.
 The shared cache is memory-only and expires after 15 minutes without a
-search. Switching library roots also drops the previous cache.
+read. Switching library roots also drops the previous cache.
 
-Only a page crosses the ABI. Period-only listings and full note reads use
-the existing Swift reader and may load a second library. Rust-enabled
-Studio skips speculative Swift whole-library prewarming.
+The ABI returns a listing page, a single note or a batch of whole session
+texts limited by the session budget. Rust resolves IDs, unique prefixes
+and filenames among notes strictly before the question. A missing match
+returns JSON null. Swift uses the shared MCP formatter for the selected
+file, including current sidecar evidence and speaker labels. It caches the
+rendered text for pagination. Membership is frozen at snapshot creation,
+but the file and sidecar can change before the first full read.
+The Rust path skips Swift library prewarming and loading.
 
 ## Measuring a configured library
 
@@ -32,7 +39,7 @@ Release reader outside XCTest. It uses StoragePaths and respects private
 mode. It does not write notes or persist results, IDs or a disk cache.
 The synthetic check below remains the automated regression suite.
 
-The three processes run Rust with eviction before each exchange, Rust
+The first three processes run Rust with eviction before each exchange, Rust
 with shared entries and Swift in process with disk caching disabled.
 Each performs nine exchanges of four queries. The first call is reported
 separately. Compare the medians of the eight following opening calls and
@@ -40,6 +47,34 @@ separately. Compare the medians of the eight following opening calls and
 and total counts against a fresh load after measuring peak RSS. The
 operating system file cache is left intact. This measures the reader,
 including Swift/Rust page conversion, not the model, UI or microphone.
+
+## Configured library, 2026-12-14
+
+The `flow` process runs nine exchanges with four rotating queries. It
+searches notes older than a week, reads the first hit by ID, lists a
+period and lists today. The table gives one paired run on the same Mac.
+The first call used a fresh process. Warm values are medians of the next
+eight exchanges in milliseconds. Each row has its own median.
+
+| Operation | Previous first | Shared first | Previous warm | Shared warm |
+| --- | ---: | ---: | ---: | ---: |
+| Keyword search | 671 | 743 | 123 | 138 |
+| Read first hit | 7203 | 147 | 1435 | 25 |
+| Period | 27 | 2.8 | 24 | 2.8 |
+| Today after other reads | 1.0 | 1.6 | 0.95 | 1.56 |
+| Entire exchange | 7903 | 895 | 1581 | 169 |
+
+Peak reader RSS was 598 MiB before and 402 MiB after, excluding the CLI
+child. A separate run measured 475 and 375 MiB, with warm totals of 1587
+and 162 ms. The previous build used Rust keyword search plus the Swift
+CLI builder with in-memory reuse and its disk cache disabled. Installed
+Swift builds can restore from disk, so cold times can differ.
+
+Studio normally preloads today's list. Separate `swift-today` and
+`rust-today` processes measure this operation first, including file
+discovery. Swift took 1608 ms initially and 1397 ms warm. Rust took
+678 ms initially and 123 ms warm. These times are independent of the
+search-first sequence above.
 
 ## Synthetic Release baseline before cross-exchange sharing, 2026-12-14
 

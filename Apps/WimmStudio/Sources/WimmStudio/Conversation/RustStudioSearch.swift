@@ -14,7 +14,7 @@ actor RustStudioSearch {
     let create: Create
     let release: Close
     let open: Open
-    let search: Search
+    nonisolated let search, read, sessionLog: Search
     let free: Free
     nonisolated let close: Close
 
@@ -36,6 +36,8 @@ actor RustStudioSearch {
               let release = dlsym(image, "wimm_studio_release_v1"),
               let open = dlsym(image, "wimm_studio_snapshot_v1"),
               let search = dlsym(image, "wimm_studio_search_v1"),
+              let read = dlsym(image, "wimm_studio_read_v1"),
+              let sessionLog = dlsym(image, "wimm_studio_session_v1"),
               let free = dlsym(image, "wimm_studio_free_v1"),
               let close = dlsym(image, "wimm_studio_close_v1") else {
             dlclose(image)
@@ -45,6 +47,8 @@ actor RustStudioSearch {
         self.release = unsafeBitCast(release, to: Close.self)
         self.open = unsafeBitCast(open, to: Open.self)
         self.search = unsafeBitCast(search, to: Search.self)
+        self.read = unsafeBitCast(read, to: Search.self)
+        self.sessionLog = unsafeBitCast(sessionLog, to: Search.self)
         self.free = unsafeBitCast(free, to: Free.self)
         self.close = unsafeBitCast(close, to: Close.self)
     }
@@ -76,11 +80,30 @@ actor RustStudioSearch {
         if !Task.isCancelled { evict() }
     }
 
-    nonisolated func reader(base: URL, excluding source: URL) -> VikContextTools.Search {
+    nonisolated func reader(base: URL, excluding source: URL) -> VikContextTools.Reader {
         let session = Session(close: close)
-        return { query, since, until, offset, limit in
-            try await self.page(session, base, source.lastPathComponent, query, since, until, offset, limit)
-        }
+        let excluded = source.lastPathComponent
+        @Sendable func ms(_ date: Date) -> Int64 { Int64(ceil(date.timeIntervalSince1970 * 1000)) }
+        return VikContextTools.Reader(search: { query, since, until, offset, limit in
+            let body = Request(query: query, since: since.map(ms), until: ms(until), offset: offset, limit: limit)
+            return try await self.request(session, base, excluded, self.search, body)
+        }, read: { id, until in
+            try await self.request(session, base, excluded, self.read, ReadRequest(id: id, until: ms(until)))
+        }, session: { since, until, bytes in
+            let body = SessionRequest(since: ms(since), until: ms(until), bytes: bytes)
+            return try await self.request(session, base, excluded, self.sessionLog, body)
+        })
+    }
+
+    private struct ReadRequest: Encodable {
+        let id: String?
+        let until: Int64
+    }
+
+    private struct SessionRequest: Encodable {
+        let since: Int64
+        let until: Int64
+        let bytes: Int
     }
 
     private struct Request: Encodable {
@@ -100,8 +123,9 @@ actor RustStudioSearch {
         deinit { if let handle { close(handle) } }
     }
 
-    private func page(_ session: Session, _ base: URL, _ excluded: String, _ query: String,
-                      _ since: Date?, _ until: Date, _ offset: Int, _ limit: Int) throws -> VikContextTools.SearchPage {
+    private func request<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ session: Session, _ base: URL, _ excluded: String, _ call: Search, _ body: Body
+    ) throws -> Response {
         try Task.checkCancellation()
         try PrivateMode.checkCloudEgress(provider: "Vik search")
         if session.handle == nil {
@@ -117,14 +141,11 @@ actor RustStudioSearch {
         guard let handle = session.handle else { throw CocoaError(.fileReadUnknown) }
         try Task.checkCancellation()
         try PrivateMode.checkCloudEgress(provider: "Vik search")
-        let encoder = JSONEncoder()
-        func ms(_ date: Date) -> Int64 { Int64(ceil(date.timeIntervalSince1970 * 1000)) }
-        let request = Request(query: query, since: since.map(ms), until: ms(until), offset: offset, limit: limit)
-        let json = String(decoding: try encoder.encode(request), as: UTF8.self)
-        guard let response = search(handle, json) else { throw CocoaError(.fileReadCorruptFile) }
+        let json = String(decoding: try JSONEncoder().encode(body), as: UTF8.self)
+        guard let response = call(handle, json) else { throw CocoaError(.fileReadCorruptFile) }
         defer { free(response) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
-        return try decoder.decode(VikContextTools.SearchPage.self, from: Data(bytes: response, count: strlen(response)))
+        return try decoder.decode(Response.self, from: Data(bytes: response, count: strlen(response)))
     }
 }

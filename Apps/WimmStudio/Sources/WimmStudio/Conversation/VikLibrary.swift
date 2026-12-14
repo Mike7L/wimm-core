@@ -3,7 +3,7 @@ import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 
-/// The Swift library for full reads, period listings and fallback keyword search, loaded the way
+/// Swift fallback when the bundled Rust reader is unavailable. Loaded the way
 /// `wimm-cli mcp` loads it: changed notes are built by `wimm-cli mcp-build`
 /// in a child process, so the parsing garbage leaves with it, and a disk cache
 /// of its own (`AgentState/VikRecallCache`) makes a cold start a restore.
@@ -28,7 +28,7 @@ actor VikLibrary {
 
     var isAvailable: Bool { source != nil || rust != nil }
 
-    nonisolated func keywordSearch(excluding source: URL) -> VikContextTools.Search? {
+    nonisolated func reader(excluding source: URL) -> VikContextTools.Reader? {
         rust?.reader(base: StoragePaths.baseDirectory(), excluding: source)
     }
 

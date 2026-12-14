@@ -9,7 +9,6 @@ actor StudioSessionImport {
     private enum Source: String, Hashable {
         case codex = "Codex"
         case claude = "Claude"
-        case cursor = "Cursor"
         case antigravity = "Antigravity"
 
         var marker: String { "Сессия \(rawValue) " }
@@ -20,7 +19,6 @@ actor StudioSessionImport {
                 guard name.hasPrefix("rollout-") else { return nil }
                 return UUID(uuidString: String(name.suffix(36)))
             }
-            // Cursor: <uuid>/<uuid>.jsonl; Antigravity: <uuid>.db.
             return UUID(uuidString: name)
         }
     }
@@ -147,7 +145,9 @@ actor StudioSessionImport {
     private func candidates() -> [(Source, URL)] {
         let fm = FileManager.default
         var files: [(Source, URL)] = []
-        files += externalCandidates()
+        let conversations = home.appendingPathComponent(".gemini/antigravity/conversations")
+        for file in (try? fm.contentsOfDirectory(at: conversations, includingPropertiesForKeys: nil)) ?? []
+        where file.pathExtension == "db" { files.append((.antigravity, file)) }
         for directory in [".codex/sessions", ".codex/archived_sessions", ".claude/projects"] {
             let source: Source = directory == ".claude/projects" ? .claude : .codex
             let root = home.appendingPathComponent(directory)
@@ -164,25 +164,6 @@ actor StudioSessionImport {
                 files.append((source, file))
             }
         }
-        return files
-    }
-
-    /// Cursor keeps `<project>/agent-transcripts/<id>/<id>.jsonl`; Antigravity keeps one SQLite file per chat.
-    private func externalCandidates() -> [(Source, URL)] {
-        let fm = FileManager.default
-        var files: [(Source, URL)] = []
-        let projects = home.appendingPathComponent(".cursor/projects")
-        for project in (try? fm.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
-        where !project.lastPathComponent.hasPrefix(".") && !project.lastPathComponent.contains("secretary-runs") {
-            let root = project.appendingPathComponent("agent-transcripts")
-            for folder in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
-                let file = folder.appendingPathComponent(folder.lastPathComponent + ".jsonl")
-                if fm.fileExists(atPath: file.path) { files.append((.cursor, file)) }
-            }
-        }
-        let conversations = home.appendingPathComponent(".gemini/antigravity/conversations")
-        for file in (try? fm.contentsOfDirectory(at: conversations, includingPropertiesForKeys: nil)) ?? []
-        where file.pathExtension == "db" { files.append((.antigravity, file)) }
         return files
     }
 
@@ -282,12 +263,7 @@ actor StudioSessionImport {
             if source == .claude, title == nil, let generated = row["aiTitle"] as? String { title = generated }
 
             let message: [String: Any]
-            if source == .cursor {
-                guard let value = row["message"] as? [String: Any] else { return true }
-                var withRole = value
-                withRole["role"] = row["role"]
-                message = withRole
-            } else if source == .codex {
+            if source == .codex {
                 guard row["type"] as? String == "response_item", payload["type"] as? String == "message" else { return true }
                 message = payload
             } else {
@@ -303,17 +279,8 @@ actor StudioSessionImport {
                 ?? (message["content"] as? [[String: Any]] ?? []).compactMap { block in
                     accepted.contains(block["type"] as? String ?? "") ? block["text"] as? String : nil
                 }.joined(separator: "\n\n")
-            var cleaned = content.replacingOccurrences(of: "(?s)<system-reminder>.*?</system-reminder>", with: "", options: .regularExpression)
+            let cleaned = content.replacingOccurrences(of: "(?s)<system-reminder>.*?</system-reminder>", with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if source == .cursor {
-                if date == nil, let range = cleaned.range(of: "(?s)<timestamp>(.*?)</timestamp>", options: .regularExpression) {
-                    let raw = cleaned[range].dropFirst(11).dropLast(12)
-                    date = Self.cursorDate(String(raw))
-                }
-                cleaned = cleaned.replacingOccurrences(of: "(?s)<timestamp>.*?</timestamp>", with: "", options: .regularExpression)
-                    .replacingOccurrences(of: "</?user_query>", with: "", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-            }
             guard !cleaned.isEmpty, !Self.servicePrefixes.contains(where: { cleaned.hasPrefix($0) }) else { return true }
             if date == nil { date = parseDate(row["timestamp"]) }
             if role == "user", firstPrompt == nil {
@@ -337,30 +304,9 @@ actor StudioSessionImport {
         }
         if !buffer.isEmpty, try !consume(buffer) { return nil }
 
-        if source == .cursor, date == nil {
-            date = (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? modificationDate(file)
-        }
         guard let firstPrompt, let date else { return nil }
         let label = (title ?? firstPrompt).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return Session(date: date, title: String(label.prefix(100)), dialogue: dialogue.joined(separator: "\n\n"))
-    }
-
-    /// "Friday, Nov 6, 2026, 1:02 AM (UTC+1)" -> Date.
-    private static func cursorDate(_ text: String) -> Date? {
-        var value = text.trimmingCharacters(in: .whitespaces)
-        var offset = 0
-        if let range = value.range(of: #"\(UTC([+-]\d+)(?::(\d+))?\)"#, options: .regularExpression) {
-            let parts = value[range].dropFirst(4).dropLast().split(separator: ":")
-            let hours = Int(parts.first ?? "0") ?? 0
-            let minutes = Int(parts.count > 1 ? parts[1] : "0") ?? 0
-            offset = hours * 3600 + (hours < 0 ? -minutes : minutes) * 60
-            value = String(value[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-        }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: offset)
-        formatter.dateFormat = "EEEE, MMM d, yyyy, h:mm a"
-        return formatter.date(from: value)
     }
 
     // MARK: Antigravity (SQLite + schema-less protobuf)

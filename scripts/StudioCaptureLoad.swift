@@ -69,7 +69,7 @@ struct CaptureLoad {
                 if case .success(let text) = result { finalized = !text.isEmpty }
             }
             if mode == "cold" { await engine.evict() }
-            let search = engine.reader(base: corpus, excluding: speech)
+            let search = engine.reader(base: corpus, excluding: speech).search
             let load = Task.detached(priority: .userInitiated) { () throws -> Int in
                 if mode == "off" || mode == "warmup" { return 0 }
                 var count = 0

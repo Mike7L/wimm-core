@@ -7,7 +7,7 @@ export WIMM_RUST_ROOT="${WIMM_RUST_ROOT:-$PWD/../wimm_rust}"
 WIMM_TEST_SEARCH_DYLIB=$(scripts/build_studio_search.sh "$WIMM_RUST_ROOT")
 export WIMM_TEST_SEARCH_DYLIB
 ( cd "$WIMM_RUST_ROOT"; export PATH="$HOME/.cargo/bin:$PATH"; MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --locked --release -j 2 -p wimm-cli )
-wimm_swift test -c release --filter 'RustStudioSearchTests.testStudioKeywordSearch|RustStudioSearchTests.testSharedSearchCache|VikContextToolsTests'
+wimm_swift test -c release --filter 'RustStudioSearchTests.testRustReadsAndDatesShareSearchSnapshot|RustStudioSearchTests.testStudioKeywordSearch|RustStudioSearchTests.testSharedSearchCache|VikContextToolsTests'
 export WIMM_BENCH_CLI="$PWD/.build/release/WimmCLI"
 python3 - <<'PY'
 import re, os, json, statistics, subprocess, tempfile

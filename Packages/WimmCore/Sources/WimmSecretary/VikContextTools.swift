@@ -22,7 +22,7 @@ public actor VikContextTools {
     private let isAllowed: @Sendable () async -> Bool
     private let files: Files
     private let load: Load
-    /// Optional in-process keyword reader. The exchange owns its immutable snapshot.
+    /// The exchange owns one snapshot for all note tools.
     public struct Listing: Codable, Sendable {
         public let id: String
         public let date: Date
@@ -35,7 +35,29 @@ public actor VikContextTools {
         public let total: Int
     }
     public typealias Search = @Sendable (String, Date?, Date, Int, Int) async throws -> SearchPage
-    private let search: Search?
+    public struct SessionNote: Decodable, Sendable {
+        let id: String
+        let date: Date
+        let text: String
+    }
+    public struct SessionPage: Decodable, Sendable {
+        let items: [SessionNote]
+        let total: Int
+    }
+    public struct Reader: Sendable {
+        public typealias Read = @Sendable (String?, Date) async throws -> RecallNote?
+        public typealias Session = @Sendable (Date, Date, Int) async throws -> SessionPage
+        public let search: Search
+        public let read: Read
+        public let session: Session
+
+        public init(search: @escaping Search, read: @escaping Read, session: @escaping Session) {
+            self.search = search
+            self.read = read
+            self.session = session
+        }
+    }
+    private let reader: Reader?
     private let library: Library
     private let replies: Replies
     private let reviewQueue: @Sendable () -> String?
@@ -50,12 +72,12 @@ public actor VikContextTools {
          files: @escaping Files = { await FileRepository().recordings() },
          load: @escaping Load = { await LibraryRecallSource.loadFiles($0) },
          library: @escaping Library = { nil },
-         search: Search? = nil,
+         reader: Reader? = nil,
          replies: @escaping Replies = { VikReplyLog.recent(before: $0, limit: 3 * VikReplyLog.memoryLimit) },
          reviewQueue: @escaping @Sendable () -> String? = { nil }) {
         self.document = document; self.source = source; self.asOf = asOf; self.calendar = calendar
         self.isAllowed = isAllowed; self.files = files; self.load = load
-        self.search = search
+        self.reader = reader
         self.library = library; self.replies = replies; self.reviewQueue = reviewQueue
     }
 
@@ -165,8 +187,9 @@ public actor VikContextTools {
             let pageLimit = query.isEmpty ? Self.periodPageLimit : Self.searchPageLimit
             guard offset <= Int.max - pageLimit - 1 else { return "error: offset is too large" }
             let items: [Listing], total: Int
-            if !query.isEmpty, let search {
-                let page = try await search(query, since, end, offset, pageLimit)
+            if let reader {
+                let page = try await reader.search(query, since, end, offset, pageLimit)
+                try await checkAccess()
                 items = page.items
                 total = page.total
             } else {
@@ -186,42 +209,38 @@ public actor VikContextTools {
                 return "not_found: no note matches \(query.isEmpty ? "this period" : "all of these words"); try fewer or other words, or a wider period"
             }
             result = try encodeListingPage(items, offset: offset, total: total, byteLimit: Self.listingByteLimit)
-        case "previous_note", "notes_today", "notes_last_hour", "read_note":
-            let library = try await notes()
-            if name == "notes_today" || name == "notes_last_hour" {
-                let since = name == "notes_today" ? todayWindowStart : asOf.addingTimeInterval(-3600)
-                let limit = name == "notes_today" ? Self.periodPageLimit : 20
-                let page = NoteRecall.recentPage(library, since: since, until: sourceDate, offset: offset, limit: limit)
-                // A listing is explicitly a preview; read_note supplies complete, paged evidence.
-                let items = page.notes.map { Listing(id: $0.id, date: $0.date, kind: $0.kind,
-                                                     speech: $0.speech, preview: String($0.text.prefix(240))) }
-                result = try encodeListingPage(items, offset: offset, total: page.total, byteLimit: Self.listingByteLimit)
+        case "notes_today", "notes_last_hour":
+            let since = name == "notes_today" ? todayWindowStart : asOf.addingTimeInterval(-3600)
+            let limit = name == "notes_today" ? Self.periodPageLimit : 20
+            let page: SearchPage
+            if let reader {
+                page = try await reader.search("", since, sourceDate, offset, limit)
+                try await checkAccess()
             } else {
-                var found: (note: RecallNote, from: RecallLibrary)?
-                if name == "previous_note" {
-                    found = NoteRecall.recent(library, until: sourceDate, limit: 1).first.map { ($0, library) }
-                } else if let id = args["id"] as? String {
-                    if let note = NoteRecall.find(library, id: id) { found = (note, library) }
-                    else if let whole = try await wholeLibrary(), let note = NoteRecall.find(whole, reference: id),
-                            URL(fileURLWithPath: note.filePath).standardizedFileURL != source.standardizedFileURL {
-                        found = (note, whole)
-                    }
-                } else { return "error: id required" }
-                guard let found else {
-                    return "not_found: no matching prior note; use an ID exactly as notes_today, notes_last_hour or search_notes returned it"
-                }
-                let note = found.note, notes = found.from
-                let text: String
-                if let cached = readTexts[note.id] { text = cached }
-                else {
-                    let reader = MCPRecallServer(library: { notes })
-                    text = reader.readNote(note, full: true, format: .secretaryPacket).text
-                    readTexts[note.id] = text
-                }
-                let page = String(text.dropFirst(offset).prefix(12_000))
-                result = try encode(NotePage(id: note.id, date: note.date, text: page, totalCharacters: text.count,
-                                             nextOffset: offset + page.count < text.count ? offset + page.count : nil))
+                let recent = NoteRecall.recentPage(try await notes(), since: since, until: sourceDate,
+                                                   offset: offset, limit: limit)
+                page = SearchPage(items: recent.notes.map {
+                    Listing(id: $0.id, date: $0.date, kind: $0.kind, speech: $0.speech, preview: String($0.text.prefix(240)))
+                }, total: recent.total)
             }
+            result = try encodeListingPage(page.items, offset: offset, total: page.total, byteLimit: Self.listingByteLimit)
+        case "previous_note", "read_note":
+            let id = name == "previous_note" ? nil : args["id"] as? String
+            guard name == "previous_note" || id != nil else { return "error: id required" }
+            guard let note = try await lookup(id) else {
+                return "not_found: no matching prior note; use an ID exactly as notes_today, notes_last_hour or search_notes returned it"
+            }
+            let text: String
+            if let cached = readTexts[note.id] { text = cached }
+            else {
+                // Render just this file and its evidence using the shared MCP formatter.
+                let formatter = MCPRecallServer(library: { RecallLibrary([note]) })
+                text = formatter.readNote(note, full: true, format: .secretaryPacket).text
+                readTexts[note.id] = text
+            }
+            let page = String(text.dropFirst(offset).prefix(12_000))
+            result = try encode(NotePage(id: note.id, date: note.date, text: page, totalCharacters: text.count,
+                                         nextOffset: offset + page.count < text.count ? offset + page.count : nil))
         case "secretary_questions":
             guard let queue = reviewQueue() else { return "not_found: the secretary's question queue is not available" }
             let questions = SecretaryReviewQueue.openQuestions(in: queue)
@@ -282,31 +301,42 @@ public actor VikContextTools {
     /// the newest are kept and the rest are counted, not cut mid-note.
     public func sessionLog(since: Date, byteLimit: Int = 24_000, calendar: Calendar = .current) async throws -> String {
         try await checkAccess()
-        let candidates = await files()
-        try await checkAccess()
-        let end = sourceDate
-        let urls = candidates.filter { url in
-            guard url.standardizedFileURL != source.standardizedFileURL,
-                  let date = FileStore.recordingDateFromFileName(url) ?? (try? FileStore.fileCreationDate(url))
-            else { return false }
-            return date >= since && date < end
+        let notes: [SessionNote], total: Int
+        if let reader {
+            let page = try await reader.session(since, sourceDate, max(0, byteLimit))
+            try await checkAccess()
+            notes = page.items
+            total = page.total
+        } else {
+            let candidates = await files()
+            try await checkAccess()
+            let end = sourceDate
+            let urls = candidates.filter { url in
+                guard url.standardizedFileURL != source.standardizedFileURL,
+                      let date = FileStore.recordingDateFromFileName(url) ?? (try? FileStore.fileCreationDate(url))
+                else { return false }
+                return date >= since && date < end
+            }
+            let library = await load(urls)
+            notes = NoteRecall.recent(library, includeEmpty: false, limit: 500).map {
+                SessionNote(id: $0.id, date: $0.date, text: $0.text)
+            }
+            total = notes.count
         }
-        let library = await load(urls)
         let said = await replies(asOf).filter { $0.date >= since }
         try await checkAccess()
         let format = DateFormatter()
         format.locale = Locale(identifier: "ru_RU"); format.calendar = calendar; format.timeZone = calendar.timeZone
         format.dateFormat = "HH:mm"
         var lines: [String] = [], bytes = 0
-        let notes = NoteRecall.recent(library, includeEmpty: false, limit: 500)
         for note in notes {
             let line = "\(format.string(from: note.date)) [N:\(note.id)] \(note.text.trimmingCharacters(in: .whitespacesAndNewlines))"
             guard lines.isEmpty || bytes + line.utf8.count <= byteLimit else { break }
             lines.append(line); bytes += line.utf8.count
         }
         var parts: [String] = []
-        if lines.count < notes.count {
-            parts.append("(ещё \(notes.count - lines.count) более ранних записей не поместились: search_notes с since)")
+        if lines.count < total {
+            parts.append("(ещё \(total - lines.count) более ранних записей не поместились: search_notes с since)")
         }
         parts += lines.reversed()
         if !said.isEmpty {
@@ -361,6 +391,20 @@ public actor VikContextTools {
         try await checkAccess()
         whole = loaded
         return loaded
+    }
+
+    private func lookup(_ id: String?) async throws -> RecallNote? {
+        if let reader {
+            let note = try await reader.read(id, sourceDate)
+            try await checkAccess()
+            return note
+        }
+        let recent = try await notes()
+        guard let id else { return NoteRecall.recent(recent, until: sourceDate, limit: 1).first }
+        if let note = NoteRecall.find(recent, id: id) { return note }
+        guard let whole = try await wholeLibrary(), let note = NoteRecall.find(whole, reference: id),
+              URL(fileURLWithPath: note.filePath).standardizedFileURL != source.standardizedFileURL else { return nil }
+        return note
     }
 
     private func notes() async throws -> RecallLibrary {

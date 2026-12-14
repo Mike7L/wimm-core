@@ -15,6 +15,6 @@ swiftc -parse-as-library -O -num-threads "$WIMM_BUILD_JOBS" -target arm64-apple-
     scripts/StudioSearchMeasure.swift Apps/WimmStudio/Sources/WimmStudio/Conversation/RustStudioSearch.swift \
     "$bin"/{WimmDomain,WimmInfrastructure,WimmSecretary,WimmTeraRuntime,WimmParakeetRuntime,FluidAudio,FastClusterWrapper,MachTaskSelfWrapper,LuxTtsG2pResources}.o \
     -L "$bin" -ltext_processing_rs -lc++ -lsqlite3 -Xlinker -dead_strip -o "$tmp/measure"
-for mode in fresh shared swift; do
+for mode in fresh shared swift flow swift-today rust-today; do
     "$tmp/measure" "$mode" "$lib"
 done

@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import WimmInfrastructure
 import XCTest
 @testable import WimmStudio
 
@@ -96,7 +97,7 @@ final class StudioSessionImportTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), updated)
     }
 
-    func testImportsCursorAndAntigravityChats() async throws {
+    func testImportsAntigravityAndLeavesExistingCursorNotesReadable() async throws {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: home) }
@@ -111,6 +112,10 @@ final class StudioSessionImportTests: XCTestCase {
         {"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Friday, Nov 6, 2026, 1:02 AM (UTC+1)</timestamp>\\n<user_query>\\nCursor question\\n</user_query>"}]}}
         {"role":"assistant","message":{"content":[{"type":"text","text":"Cursor answer"},{"type":"tool_use","name":"Shell","input":{"command":"secret tool call"}}]}}
         """.utf8).write(to: cursorLog)
+        let savedCursorID = UUID()
+        let savedCursorNote = recordings.appendingPathComponent("saved-cursor.txt")
+        let savedCursorText = "# Cursor — Saved conversation\n\nСессия Cursor \(savedCursorID)\n\nSaved conversation\n"
+        try Data(savedCursorText.utf8).write(to: savedCursorNote)
 
         func field(_ number: Int, bytes: [UInt8]) -> [UInt8] {
             let key = number << 3 | 2   // keys of fields >= 16 need two varint bytes
@@ -140,14 +145,15 @@ final class StudioSessionImportTests: XCTestCase {
         let old = Date().addingTimeInterval(-7200)
         for url in [cursorLog, dbURL] { try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path) }
         let files = await StudioSessionImport(home: home, recordings: recordings).run()
-        XCTAssertEqual(files.count, 2)
-        let bodies = try files.map { try String(contentsOf: $0, encoding: .utf8) }
-        let cursor = try XCTUnwrap(bodies.first { $0.contains("Cursor question") })
-        XCTAssertTrue(cursor.contains("Cursor answer"))
-        XCTAssertFalse(cursor.contains("secret tool call"))
-        XCTAssertFalse(cursor.contains("user_query"))
-        let anti = try XCTUnwrap(bodies.first { $0.contains("Anti question") })
+        XCTAssertEqual(files.count, 1)
+        let antigravityNote = try XCTUnwrap(files.first)
+        let anti = try String(contentsOf: antigravityNote, encoding: .utf8)
+        XCTAssertTrue(anti.contains("Anti question"))
         XCTAssertTrue(anti.contains("Anti answer"))
+        let notes = try fm.contentsOfDirectory(atPath: recordings.path).filter { $0.hasSuffix(".txt") }
+        XCTAssertEqual(Set(notes), [savedCursorNote.lastPathComponent, antigravityNote.lastPathComponent])
+        XCTAssertEqual(try String(contentsOf: savedCursorNote, encoding: .utf8), savedCursorText)
+        XCTAssertTrue(SessionJournal.isJournal(savedCursorNote))
     }
 
     func testSkipsScriptedRunsWhoseFirstPromptIsAJSONObject() async throws {
