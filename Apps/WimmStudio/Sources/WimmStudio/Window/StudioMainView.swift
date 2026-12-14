@@ -17,6 +17,7 @@ struct StudioMainView: View {
     var onNoteSaved: @MainActor (URL) -> Void = { _ in }
     /// The private-mode switch was flipped here (the delegate plays the cue).
     var onPrivateModeChanged: @MainActor (Bool) -> Void = { _ in }
+    var sleepPrevention: SleepPrevention
 
     var body: some View {
         let shown = panels.shownPanels
@@ -146,6 +147,15 @@ struct StudioMainView: View {
             }
             .toggleStyle(.button)
             .help(panels.privateMode ? "Приватный режим: ничего не уходит в облако" : "Включить приватный режим — ничего в облако")
+            Toggle(isOn: Bindable(sleepPrevention).isEnabled) {
+                Label("Не засыпать",
+                      systemImage: sleepPrevention.isEnabled ? "cup.and.saucer.fill" : "cup.and.saucer")
+                    .labelStyle(.titleAndIcon)
+            }
+            .toggleStyle(.button)
+            .help(sleepPrevention.isEnabled
+                  ? "Mac не засыпает во время работы (нажмите, чтобы разрешить сон)"
+                  : "Не давать Mac засыпать во время работы")
             StudioCaptureToolbarButton(capture: capture)
         }
     }

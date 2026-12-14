@@ -22,6 +22,20 @@ public actor VikContextTools {
     private let isAllowed: @Sendable () async -> Bool
     private let files: Files
     private let load: Load
+    /// Optional in-process keyword reader. The exchange owns its immutable snapshot.
+    public struct Listing: Codable, Sendable {
+        public let id: String
+        public let date: Date
+        public let kind: String
+        public let speech: String?
+        public let preview: String
+    }
+    public struct SearchPage: Decodable, Sendable {
+        public let items: [Listing]
+        public let total: Int
+    }
+    public typealias Search = @Sendable (String, Date?, Date, Int, Int) async throws -> SearchPage
+    private let search: Search?
     private let library: Library
     private let replies: Replies
     private let reviewQueue: @Sendable () -> String?
@@ -36,10 +50,12 @@ public actor VikContextTools {
          files: @escaping Files = { await FileRepository().recordings() },
          load: @escaping Load = { await LibraryRecallSource.loadFiles($0) },
          library: @escaping Library = { nil },
+         search: Search? = nil,
          replies: @escaping Replies = { VikReplyLog.recent(before: $0, limit: 3 * VikReplyLog.memoryLimit) },
          reviewQueue: @escaping @Sendable () -> String? = { nil }) {
         self.document = document; self.source = source; self.asOf = asOf; self.calendar = calendar
         self.isAllowed = isAllowed; self.files = files; self.load = load
+        self.search = search
         self.library = library; self.replies = replies; self.reviewQueue = reviewQueue
     }
 
@@ -135,9 +151,6 @@ public actor VikContextTools {
             result = try encode(Page(items: page, total: all.count,
                                      nextOffset: offset + page.count < all.count ? offset + page.count : nil))
         case "search_notes":
-            guard let library = try await wholeLibrary() else {
-                return "error: library search is unavailable right now; use notes_today, notes_last_hour or previous_note"
-            }
             let query = (args["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let since: Date?, until: Date?
             do {
@@ -150,13 +163,24 @@ public actor VikContextTools {
             let end = min(until ?? sourceDate, sourceDate)
             let exclude = source.standardizedFileURL.path
             let pageLimit = query.isEmpty ? Self.periodPageLimit : Self.searchPageLimit
-            let found = NoteRecall.searchPage(library, query: query, since: since, until: end,
-                                              offset: 0, limit: offset + pageLimit + 1)
-            let hits = found.hits.filter { URL(fileURLWithPath: $0.note.filePath).standardizedFileURL.path != exclude }
-            let total = found.total - (found.hits.count - hits.count)
-            let items = hits.dropFirst(offset).prefix(pageLimit).map { hit in
-                Listing(id: hit.note.id, date: hit.note.date, kind: hit.note.kind, speech: hit.note.speech,
-                        preview: String((query.isEmpty ? hit.note.text : hit.snippet).prefix(240)))
+            guard offset <= Int.max - pageLimit - 1 else { return "error: offset is too large" }
+            let items: [Listing], total: Int
+            if !query.isEmpty, let search {
+                let page = try await search(query, since, end, offset, pageLimit)
+                items = page.items
+                total = page.total
+            } else {
+                guard let library = try await wholeLibrary() else {
+                    return "error: library search is unavailable right now; use notes_today, notes_last_hour or previous_note"
+                }
+                let found = NoteRecall.searchPage(library, query: query, since: since, until: end,
+                                                  offset: 0, limit: offset + pageLimit + 1)
+                let hits = found.hits.filter { URL(fileURLWithPath: $0.note.filePath).standardizedFileURL.path != exclude }
+                total = found.total - (found.hits.count - hits.count)
+                items = hits.dropFirst(offset).prefix(pageLimit).map { hit in
+                    Listing(id: hit.note.id, date: hit.note.date, kind: hit.note.kind, speech: hit.note.speech,
+                            preview: String((query.isEmpty ? hit.note.text : hit.snippet).prefix(240)))
+                }
             }
             guard !items.isEmpty || offset > 0 else {
                 return "not_found: no note matches \(query.isEmpty ? "this period" : "all of these words"); try fewer or other words, or a wider period"
@@ -389,7 +413,6 @@ public actor VikContextTools {
     }
 
     private struct Page<Item: Encodable>: Encodable { let items: [Item]; let total: Int; let nextOffset: Int? }
-    private struct Listing: Encodable { let id: String; let date: Date; let kind: String; let speech: String?; let preview: String }
     private struct NotePage: Encodable { let id: String; let date: Date; let text: String; let totalCharacters: Int; let nextOffset: Int? }
     private struct OpenItem: Encodable { let number: Int; let id: String; let path: String; let preview: String }
     private struct BlockRead: Encodable { let blocks: [SecretaryDocumentReader.Block]; let missing: [String] }

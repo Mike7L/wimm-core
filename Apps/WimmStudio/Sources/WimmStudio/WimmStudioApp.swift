@@ -41,7 +41,8 @@ struct WimmStudioApp: App {
                 vik: appDelegate.vik,
                 cloudSync: appDelegate.cloudSync,
                 onNoteSaved: { appDelegate.noteChanged([$0]) },
-                onPrivateModeChanged: { appDelegate.privateModeChanged($0) }
+                onPrivateModeChanged: { appDelegate.privateModeChanged($0) },
+                sleepPrevention: appDelegate.sleepPrevention
             )
             .frame(minWidth: 480, minHeight: 460) } }
         }
@@ -194,6 +195,11 @@ private struct StudioAppCommands: Commands {
                     }
                 ))
 
+                Toggle("Не давать Mac засыпать", isOn: Binding(
+                    get: { appDelegate.sleepPrevention.isEnabled },
+                    set: { appDelegate.sleepPrevention.isEnabled = $0 }
+                ))
+
                 Button(appDelegate.cloudSync?.isAvailable == false ? "Sync Unavailable (no CloudKit entitlement)" : "Sync Now") {
                     Task { await appDelegate.cloudSync?.syncRequested() }
                 }
@@ -250,6 +256,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     let recentNotes = RecentNotes(projection: StudioLaunchMode.current == .light && !DocumentProfile.enabled
                                   ? .hudOnly : .full)
     let panels = StudioWindowModel()
+    let sleepPrevention = SleepPrevention()
     private var hudPanel: ResponsiveHUDPanel?
     private let webLauncher = StudioWebLauncher()
     private let saveConfirmation = StudioSaveConfirmation()
@@ -800,6 +807,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         app.addItem(item("Show / Hide HUD", #selector(lightToggleHUD), key: "h", [.option], target: self))
         app.addItem(item("Save Screenshot as Note", #selector(lightSaveScreenshot), key: "s", [.command, .option], target: self))
         app.addItem(item("Save Clipboard as Note", #selector(lightSaveClipboard), key: "c", [.option], target: self))
+        let keepAwake = item("Не давать Mac засыпать", #selector(lightToggleKeepAwake(_:)), target: self)
+        keepAwake.state = sleepPrevention.isEnabled ? .on : .off
+        app.addItem(keepAwake)
         app.addItem(.separator())
         app.addItem(item("Quit Wimm Studio", #selector(NSApplication.terminate(_:)), key: "q", target: nil))
         let edit = NSMenu(title: "Edit")
@@ -818,8 +828,13 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     @objc private func lightToggleHUD() { toggleHUD() }
     @objc private func lightSaveScreenshot() { saveQuickNote { [try await QuickNotes.screenshot()] } }
     @objc private func lightSaveClipboard() { saveQuickNote { try QuickNotes.pasteClipboard() } }
+    @objc private func lightToggleKeepAwake(_ sender: NSMenuItem) {
+        sleepPrevention.isEnabled.toggle()
+        sender.state = sleepPrevention.isEnabled ? .on : .off
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
+        sleepPrevention.shutdown()
         loadedVik?.shutdown()
         secretaryOfferTask?.cancel()
         catchUps.stop()

@@ -59,6 +59,13 @@ if [[ -z "$CODESIGN_ID" || "$CODESIGN_ID" == "-" ]]; then
   echo 'Warning: ad-hoc Studio builds may require screen-recording permission again after each update.' >&2
 fi
 export CODESIGN_ID
+# Build Rust before touching the running Studio. Set WIMM_STUDIO_RUST_SEARCH=0
+# for a Swift-only package without the sibling checkout.
+RUST_ROOT="${WIMM_RUST_ROOT:-$ROOT_DIR/../wimm_rust}"
+export WIMM_STUDIO_DYLIB=""
+if [[ "${WIMM_STUDIO_RUST_SEARCH:-1}" == 1 ]]; then
+  WIMM_STUDIO_DYLIB="$("$ROOT_DIR/scripts/build_studio_search.sh" "$RUST_ROOT")"
+fi
 wimm_swift build --product wimm-studio -c "$CONFIG" \
   --build-path "$ROOT_DIR/.build" --triple arm64-apple-macosx
 BUILD_DONE=$SECONDS
@@ -71,6 +78,19 @@ if update_receipt check; then
   echo '✓ Studio is unchanged; keeping the running app.'
 else
   process_pattern="^${APP_DIR//./\\.}/Contents/MacOS/wimm-studio$"
+  # A recording may have started while SwiftPM was building. Check the
+  # running writer here, without printing paths from the library.
+  for pid in $(pgrep -f "$process_pattern" || true); do
+    if ! descriptors=$(/usr/sbin/lsof -nP -a -p "$pid" -Ffan); then
+      echo 'Cannot check Studio audio writers. Installed bundle unchanged.' >&2
+      exit 1
+    fi
+    if awk '/^f/ {writing=0} /^a[wu]/ {writing=1} /^n.*\.(aac|m4a|caf|wav)$/ && writing {active=1} END {exit !active}' <<<"$descriptors"; then
+      echo 'Studio is recording. Installed bundle unchanged.' >&2
+      exit 1
+    fi
+    unset descriptors
+  done
   pkill -f "$process_pattern" || true
   for ((attempt = 0; attempt < 50; attempt++)); do
     if ! pgrep -f "$process_pattern" >/dev/null; then break; fi
@@ -86,6 +106,14 @@ else
   cp "$BIN" "$staged"
   chmod +x "$staged"
   mv -f "$staged" "$APP_DIR/Contents/MacOS/wimm-studio"
+  framework="$APP_DIR/Contents/Frameworks/libwimm_core.dylib"
+  if [[ -n "$WIMM_STUDIO_DYLIB" ]]; then
+    mkdir -p "$APP_DIR/Contents/Frameworks"
+    cp "$WIMM_STUDIO_DYLIB" "$framework"
+    codesign --force --options runtime -s "$CODESIGN_ID" "$framework"
+  else
+    rm -f "$framework"
+  fi
   chmod -R u+w "$APP_DIR/Contents/Resources"
   for resource in "$(dirname "$BIN")/"*.bundle; do
     [[ -d "$resource" ]] || continue

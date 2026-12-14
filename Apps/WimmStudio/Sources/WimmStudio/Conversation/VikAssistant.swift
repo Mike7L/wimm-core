@@ -1127,6 +1127,7 @@ final class VikAssistant {
         let library = self.library, queue = reviewQueue()
         return VikContextTools(document: document, source: source, isAllowed: isAllowed,
                                library: { await library?.load() },
+                               search: library?.keywordSearch(excluding: source),
                                reviewQueue: { queue.flatMap { try? String(contentsOf: $0, encoding: .utf8) } })
     }
 

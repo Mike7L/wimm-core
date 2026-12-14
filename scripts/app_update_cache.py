@@ -89,6 +89,8 @@ def input_digest(root, binary, cli, kind='wimm'):
             root / 'WimmLocal.entitlements', root / 'WimmDevCloud.entitlements',
             root / 'Apps/WimmStudio/Info.plist',
         )}
+        if os.environ.get('WIMM_STUDIO_DYLIB'):
+            paths['studio-search'] = Path(os.environ['WIMM_STUDIO_DYLIB'])
         for name in ('FluidAudio_FluidAudio.bundle', 'WimmCore_WimmInfrastructure.bundle'):
             path = binary.parent / name
             paths[str(path)] = path

@@ -89,6 +89,20 @@ class UpdateCacheTests(unittest.TestCase):
         self.assertTrue((self.root / '.build/studio-update-receipt.json').is_file())
         self.assertFalse((self.root / '.build/wimm-update-receipt.json').exists())
 
+    def test_studio_repackages_when_rust_changes_or_is_disabled(self):
+        def digest():
+            return cache.input_digest(self.root, self.binary, self.cli, kind='studio')
+        swift = digest()
+        dylib = self.root / 'libwimm_core.dylib'
+        dylib.write_bytes(b'v1')
+        os.environ['WIMM_STUDIO_DYLIB'] = str(dylib)
+        first = digest()
+        self.assertNotEqual(first, swift)
+        dylib.write_bytes(b'v2')
+        self.assertNotEqual(first, digest())
+        del os.environ['WIMM_STUDIO_DYLIB']
+        self.assertEqual(swift, digest())
+
     def test_no_receipt_is_a_cache_miss(self):
         self.assertEqual(self.action('check'), 1)
 

@@ -3,12 +3,12 @@ import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 
-/// The whole note library for Alyona's `search_notes`, loaded the way
+/// The Swift library for full reads, period listings and fallback keyword search, loaded the way
 /// `wimm-cli mcp` loads it: changed notes are built by `wimm-cli mcp-build`
 /// in a child process, so the parsing garbage leaves with it, and a disk cache
 /// of its own (`AgentState/VikRecallCache`) makes a cold start a restore.
 /// The text (~150–190 MB) is dropped after `idleSeconds` without a search.
-/// Without an installed CLI there is no search: building in Studio's own
+/// Without an installed CLI there is no Swift fallback: building in Studio's own
 /// process would keep that garbage for the life of the app.
 actor VikLibrary {
     private let source: LibraryRecallSource?
@@ -24,7 +24,13 @@ actor VikLibrary {
         }
     }
 
-    var isAvailable: Bool { source != nil }
+    private nonisolated let rust = RustStudioSearch.bundled
+
+    var isAvailable: Bool { source != nil || rust != nil }
+
+    nonisolated func keywordSearch(excluding source: URL) -> VikContextTools.Search? {
+        rust?.reader(base: StoragePaths.baseDirectory(), excluding: source)
+    }
 
     /// Nil without a CLI. Concurrent callers share one load.
     func load() async -> RecallLibrary? {
@@ -38,6 +44,7 @@ actor VikLibrary {
 
     /// Starts a load ahead of a likely search (the address was heard); no model call.
     nonisolated func prewarm() {
+        guard rust == nil else { return } // Avoid loading a second library for keyword searches.
         Task { _ = await self.load() }
     }
 
