@@ -115,10 +115,27 @@ pub(crate) struct SearchSnapshot {
 
 #[cfg(target_os = "macos")]
 impl SearchSnapshot {
-    pub(crate) fn new(entries: Vec<Arc<SearchEntry>>) -> Self {
+    pub(crate) fn new(mut entries: Vec<Arc<SearchEntry>>) -> Self {
+        // recent() expects descending dates. Equal timestamps must paginate
+        // in the same ID order as keyword hits, independent of hash-map order.
+        entries.sort_unstable_by(|a, b| b.note.date.cmp(&a.note.date)
+            .then_with(|| a.note.id.cmp(&b.note.id)));
         let (notes, cache) = entries.into_iter()
             .map(|entry| (entry.note.clone(), entry.folded.clone())).unzip();
         Self { notes, cache }
+    }
+
+    pub(crate) fn recent(&self, window: &Window, include_empty: bool, offset: usize, limit: usize) -> Page<Arc<Note>> {
+        recent(&self.notes, window, include_empty, offset, limit)
+    }
+
+    pub(crate) fn read(&self, reference: Option<&str>, until: DateTime<Local>) -> Option<&Note> {
+        let start = self.notes.partition_point(|n| n.date >= until);
+        let prior = &self.notes[start..];
+        match reference {
+            Some(id) => resolve(prior, id).ok().map(Arc::as_ref),
+            None => prior.first().map(Arc::as_ref),
+        }
     }
 
     pub(crate) fn search(&self, query: &str, window: &Window, offset: usize, limit: usize) -> Page<Hit> {
