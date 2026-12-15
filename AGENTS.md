@@ -82,7 +82,7 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   `VikReplyLog`; check-ins left out); there is no `my_recent_replies` tool.
   Nothing older or larger is attached without a new decision.
   Answer without the name (same decision): when her reply asked the user
-  something (`VikAssistant.asksTheUser`), the first note in which he speaks
+  something (including a direct offer like «Если хочешь, соберу…», `VikAssistant.asksTheUser`), the first note in which he speaks
   within `answerWindow` (120 s) is the answer and all of it is the request
   (`adoptAnswer`); one note only, never after a check-in, never in private
   mode, and the standby microphone still opens only on the name. Outside

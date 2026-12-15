@@ -11,6 +11,12 @@ enum VikRequest {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// A separate closing word, never «на приём» or a mention inside the sentence.
+    static func endsWithOver(_ query: String) -> Bool {
+        query.range(of: #"\S[.!?,…]\s+при[её]м[.!…]*$"#,
+                    options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// The thought spoken in the same note before the address.
     static func preface(from text: String) -> String {
         guard let range = address(in: text) else { return "" }

@@ -796,6 +796,32 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertTrue(open.capture.isRecording)
     }
 
+    func testDirectOfferAndSpokenSend() async {
+        XCTAssertTrue(VikAssistant.asksTheUser("Готово. Если хочешь, соберу таблицу."))
+        XCTAssertTrue(VikAssistant.asksTheUser("Если скажешь «старт», я начну."))
+        XCTAssertFalse(VikAssistant.asksTheUser("Если хочешь, отдохни."))
+        XCTAssertFalse(VikRequest.endsWithOver("Запиши на приём."))
+        XCTAssertFalse(VikRequest.endsWithOver("Слышишь? Приём сигнала плохой."))
+        XCTAssertTrue(VikRequest.endsWithOver("Готово, приём"))
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.assistant.keepMicOpen = true
+        h.assistant.pauseSeconds = 0
+        h.capture.liveText = "Проверка. Прием."
+        h.capture.quietAfterSpeech = (0.5, 1)
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .idle)
+        h.capture.liveText = "Алёна, что дальше? Прием."
+        h.capture.quietAfterSpeech = (0.1, 2)
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .listening)
+        h.capture.quietAfterSpeech = (0.5, 2)
+        h.assistant.tick()
+        await waitUntil { h.calls.count == 1 }
+        XCTAssertEqual(h.calls.first?.query, "что дальше?")
+        XCTAssertTrue(h.capture.isRecording)
+    }
+
     func testOpenMicrophoneRepliesWithoutClosingCapture() async {
         let h = VikHarness()
         defer { h.assistant.shutdown() }
@@ -1142,7 +1168,7 @@ final class VikAssistantTests: XCTestCase {
         h.capture.userStart()
         h.capture.liveText = "бормотал пока она говорила"
         h.capture.quietAfterSpeech = (10, 1)
-        await exchange("Удалось поговорить? ")
+        await exchange("Если хочешь, соберу таблицу. ")
         XCTAssertEqual(h.assistant.answerWait?.heardText, "бормотал пока она говорила")
         h.assistant.tick()
         XCTAssertEqual(h.assistant.phase, .idle)

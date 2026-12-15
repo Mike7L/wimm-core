@@ -73,8 +73,13 @@ final class VikAssistant {
     /// The note taken as an answer; it waits `answerPauseSeconds`, not `pauseSeconds`.
     @ObservationIgnored private var answerFile: URL?
 
-    /// She asked him something: any question mark in what she said (citations aside).
-    nonisolated static func asksTheUser(_ answer: String) -> Bool { withoutCitations(answer).contains("?") }
+    /// A direct offer can invite a reply even when the model omitted the question mark.
+    nonisolated static func asksTheUser(_ answer: String) -> Bool {
+        let spoken = withoutCitations(answer)
+        return spoken.contains("?") || spoken.range(
+            of: #"(?:^|[.!?]\s+)(?:Если хочешь,\s+(?:я\s+)?(?:могу|соберу|покажу|найду|расскажу|проверю|помогу)\b|Если скажешь\s+«[^»]+»,\s+я\b)"#,
+            options: [.regularExpression, .caseInsensitive]) != nil
+    }
     /// What a button press did («Запускаю секретаря.», a refusal); the host shows it as a receipt.
     @ObservationIgnored var onNotice: ((String) -> Void)?
     @ObservationIgnored private var offerSpoken = false
@@ -483,7 +488,10 @@ final class VikAssistant {
         }
         request = query
         let pause = file == answerFile ? max(pauseSeconds, Self.answerPauseSeconds) : pauseSeconds
-        if !query.isEmpty, pauseSeconds > 0, let quiet = capture.quietAfterSpeech, quiet.seconds >= pause {
+        // Only inside an addressed turn. A short silence lets live punctuation settle.
+        if !query.isEmpty, let quiet = capture.quietAfterSpeech,
+           (pauseSeconds > 0 && quiet.seconds >= pause) ||
+           (quiet.seconds >= 0.4 && VikRequest.endsWithOver(query)) {
             submit(silenceRevision: quiet.revision)
         }
     }
@@ -757,7 +765,11 @@ final class VikAssistant {
                 fail("Заметка слишком длинная для одного запроса. Она сохранена; задай вопрос отдельной записью.")
                 return
             }
-            request = query
+            if VikRequest.endsWithOver(query), let boundary = query.lastIndex(where: \.isWhitespace) {
+                request = String(query[..<boundary]).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                request = query
+            }
             runReply(note: note)
         }
     }

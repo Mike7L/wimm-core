@@ -33,9 +33,10 @@ struct HUDReplyRow: View {
                 Image(systemName: "arrow.turn.down.right")
                     .font(.system(size: 9, weight: .bold))
                     .accessibilityHidden(true)
-                Text(finished ? title : vik.status)
+                Text(finished && vik.answerWait == nil ? title : vik.status)
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                     .lineLimit(2)
+                    .truncationMode(vik.phase == .listening ? .head : .tail)
                 Spacer(minLength: 0)
                 if vik.phase == .listening, !vik.request.isEmpty {
                     Button { vik.sendNow() } label: { Image(systemName: "paperplane.fill") }
