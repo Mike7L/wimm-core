@@ -10,12 +10,15 @@ and MCP server (`notes`, `mcp`, `info`) also build natively on Windows and Linux
 |---|---|
 | `crates/wimm-core` | Library layout, sidecars, recorder (cpal → AAC/ADTS), transcription through the Swift CLI, recall, MCP server |
 | `crates/wimm-cli` | `wimm`: `record`, `transcribe`, `devices`, `notes …`, `mcp`, `hud`, `info` |
+| [`crates/wimm-worker`](crates/wimm-worker/README.md) | Studio helper for the local assignment queue and headless execution (Unix) |
 | `crates/wimm-hud` | `wimm-hud`: GPUI panel that rests as a pill on a screen edge — record button, timer, level meter, live text, the notes and a reader |
 
 See [ADR 001: Shared Rust core](docs/adr-001-shared-rust-core.md) for the
 target architecture and the first Studio compatibility milestone.
 
 ## Build
+
+Run the commands below from `Rust/` in the Wimm repository.
 
 ```bash
 . "$HOME/.cargo/env"        # rustup was installed without touching the shell profile
@@ -88,7 +91,7 @@ only pipes audio to it and reads the result. Both texts stay on the Mac.
 
 The CLI is `$WIMM_SWIFT_CLI`, else `wimm-cli` on `PATH`, else
 `~/.local/bin/wimm-cli`; it needs the `live` subcommand
-(`Sources/WimmCLI/Commands/Live.swift` in `../wimm-core`). Without it, or with an
+(`Sources/WimmCLI/Commands/Live.swift` in `..`). Without it, or with an
 older build, notes are recorded with no live text. `WIMM_LIVE=0` turns live text
 off. Each helper process loads the model anew (10 s or more, over a minute the
 first time after a build): `wimm record` gets its first words late — nothing is
@@ -139,7 +142,7 @@ past 20 000 characters is cut with a pointer to `wimm notes get --full`.
 ### MCP
 
 ```bash
-claude mcp add wimm-rust -- /Users/micha/Projects/wimm_rust/target/release/wimm mcp
+claude mcp add wimm-rust -- "$PWD/target/release/wimm" mcp
 # against the real library:
 claude mcp add wimm-rust -e WIMM_BASE_DIR="$HOME/Library/Application Support/Wimm" -- …/wimm mcp
 ```

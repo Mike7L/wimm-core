@@ -1,7 +1,7 @@
 import Foundation
 import WimmInfrastructure
 
-/// Matches wimm_rust's isolated mcp --task-probe. No device or agent is contacted.
+/// Matches the Rust CLI's isolated mcp --task-probe. No device or agent is contacted.
 actor MCPTaskProbe {
     private var receipts: [Int: (expires: ContinuousClock.Instant, code: Int)] = [:]
 

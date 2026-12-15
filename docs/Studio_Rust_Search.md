@@ -3,8 +3,8 @@
 Alyona uses one Rust snapshot for keyword and date-only `search_notes`,
 `notes_today`, `notes_last_hour`, `previous_note`, `read_note` and the work
 session's note log. Studio calls the bundled
-`libwimm_core.dylib`. The library is built from the sibling `../wimm_rust`
-checkout (override with `WIMM_RUST_ROOT`). See ADR 001 in that checkout.
+`libwimm_core.dylib`. The library is built from `Rust/` in this repository
+(override with `WIMM_RUST_ROOT`). See [ADR 001](../Rust/docs/adr-001-shared-rust-core.md).
 
 The standard `scripts/make_studio.sh -i` package includes Rust. For a
 Swift-only build use `WIMM_STUDIO_RUST_SEARCH=0 scripts/make_studio.sh -i`. The packaging receipt includes

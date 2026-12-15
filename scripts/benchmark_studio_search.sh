@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/build_budget.sh
 export WIMM_TEST_MODE=1 TZ=UTC
-export WIMM_RUST_ROOT="${WIMM_RUST_ROOT:-$PWD/../wimm_rust}"
+export WIMM_RUST_ROOT="${WIMM_RUST_ROOT:-$PWD/Rust}"
 WIMM_TEST_SEARCH_DYLIB=$(scripts/build_studio_search.sh "$WIMM_RUST_ROOT")
 export WIMM_TEST_SEARCH_DYLIB
 ( cd "$WIMM_RUST_ROOT"; export PATH="$HOME/.cargo/bin:$PATH"; MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --locked --release -j 2 -p wimm-cli )

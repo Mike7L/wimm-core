@@ -6,10 +6,12 @@ if ! command -v cargo >/dev/null; then
     export PATH="$HOME/.cargo/bin:$PATH"
 fi
 if [[ ${1:-} != --rust-only ]]; then
+    swift_root="${WIMM_SWIFT_ROOT:-..}"
+    source "$swift_root/scripts/build_budget.sh"
     tmp=$(mktemp -d)
     trap 'rm -f "$tmp/live.json"; rmdir "$tmp"' EXIT
-    WIMM_TEST_MODE=1 WIMM_PARITY_OUTPUT="$tmp/live.json" swift test \
-        --package-path "${WIMM_SWIFT_ROOT:-../wimm-core}/Packages/WimmCore" \
+    WIMM_TEST_MODE=1 WIMM_PARITY_OUTPUT="$tmp/live.json" wimm_swift test \
+        --package-path "$swift_root/Packages/WimmCore" \
         --filter RustRecallParityTests
     python3 - crates/wimm-core/tests/swift.json "$tmp/live.json" <<'PY'
 import json, sys
@@ -27,5 +29,5 @@ def load(path):
 compare("reference", *map(load, sys.argv[1:]))
 PY
 fi
-cargo test --locked -p wimm-core --test recall_parity
-cargo test --locked -p wimm-core --lib
+cargo test -j 2 --locked -p wimm-core --test recall_parity
+cargo test -j 2 --locked -p wimm-core --lib

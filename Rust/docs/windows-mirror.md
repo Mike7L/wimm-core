@@ -37,7 +37,7 @@ directly from its sidecar:
 
 1. **Extension inference** (`crates/wimm-core/src/library.rs`):
    - `fileExtension` (stamped automatically by Wimm Studio in
-     `FileStore.mutateMetadata` / `MarkdownNoteCapture` and by `wimm_rust` in
+     `FileStore.mutateMetadata` / `MarkdownNoteCapture` and by Rust in
      `RecordingIdentity::persist` / `markdown::save`)
    - Fallback to path extensions in `recordingURL`, `audioPath`, `sourcePath`
    - Fallback heuristic when no extension is present (`transcription` /
@@ -91,13 +91,13 @@ backfill script from the `wimm-core` repository:
 
 ```bash
 # Preview changes (read-only):
-python3 ../wimm-core/scripts/backfill_file_extension.py
+python3 ../scripts/backfill_file_extension.py
 
 # Apply in place (atomic writes, preserves file permissions and mtime):
-python3 ../wimm-core/scripts/backfill_file_extension.py --apply
+python3 ../scripts/backfill_file_extension.py --apply
 ```
 
-Then rebuild and launch Wimm Studio (`../wimm-core/scripts/make_studio.sh`) so
+Then rebuild and launch Wimm Studio (`../scripts/make_studio.sh`) so
 new notes and metadata updates automatically stamp `fileExtension`.
 
 ### 3. Configure `rclone` SFTP on the Mac
@@ -151,7 +151,7 @@ GUI agents automatically inherit `SSH_AUTH_SOCK` for `rclone` agent auth):
 	<string>com.wimm.sync-mirror</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/path/to/wimm_rust/scripts/sync_mirror.sh</string>
+		<string>/path/to/wimm-core/Rust/scripts/sync_mirror.sh</string>
 	</array>
 	<key>EnvironmentVariables</key>
 	<dict>
@@ -184,7 +184,7 @@ launchctl print "gui/$(id -u)/com.wimm.sync-mirror" | head -n 20
 
 ### 6. Build `wimm.exe` on Windows
 
-Inside the Windows checkout of `wimm_rust`:
+From `Rust/` in the Windows checkout of `wimm-core`:
 
 ```powershell
 cargo test -p wimm-core -p wimm-cli
@@ -205,7 +205,7 @@ Configure your Windows agent to read the synced personal document directly at
 `C:\Users\<User>\WimmData\<personal-doc>.md` and launch `wimm.exe mcp` in
 read-only mode:
 
-- **Command:** `C:\Users\<User>\Projects\wimm_rust\target\release\wimm.exe`
+- **Command:** `C:\Users\<User>\Projects\wimm-core\Rust\target\release\wimm.exe`
 - **Arguments:** `mcp`
 - **Environment:**
   - `WIMM_BASE_DIR=C:\Users\<User>\WimmData`
@@ -271,8 +271,8 @@ between Mac and Windows:
 
 ```powershell
 # Windows
-C:\Users\<User>\Projects\wimm_rust\target\release\wimm.exe --library C:\Users\<User>\WimmData info
-C:\Users\<User>\Projects\wimm_rust\target\release\wimm.exe --library C:\Users\<User>\WimmData notes recent --limit 5
+C:\Users\<User>\Projects\wimm-core\Rust\target\release\wimm.exe --library C:\Users\<User>\WimmData info
+C:\Users\<User>\Projects\wimm-core\Rust\target\release\wimm.exe --library C:\Users\<User>\WimmData notes recent --limit 5
 (Get-FileHash C:\Users\<User>\WimmData\<personal-doc>.md -Algorithm SHA256).Hash
 ```
 

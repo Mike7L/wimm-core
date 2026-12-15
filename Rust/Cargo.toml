@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/wimm-core", "crates/wimm-cli", "crates/wimm-hud"]
+members = ["crates/wimm-core", "crates/wimm-cli", "crates/wimm-hud", "crates/wimm-worker"]
 
 [workspace.package]
 version = "0.1.0"

@@ -3,7 +3,7 @@ import XCTest
 import WimmDomain
 import WimmInfrastructure
 
-/// Run via wimm_rust/scripts/check-recall.sh. Only synthetic files are exported.
+/// Run via Rust/scripts/check-recall.sh. Only synthetic files are exported.
 final class RustRecallParityTests: XCTestCase {
     struct Query: Codable {
         let name: String

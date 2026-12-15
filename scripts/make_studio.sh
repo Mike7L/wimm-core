@@ -60,8 +60,8 @@ if [[ -z "$CODESIGN_ID" || "$CODESIGN_ID" == "-" ]]; then
 fi
 export CODESIGN_ID
 # Build Rust before touching the running Studio. Set WIMM_STUDIO_RUST_SEARCH=0
-# for a Swift-only package without the sibling checkout.
-RUST_ROOT="${WIMM_RUST_ROOT:-$ROOT_DIR/../wimm_rust}"
+# for a Swift-only package.
+RUST_ROOT="${WIMM_RUST_ROOT:-$ROOT_DIR/Rust}"
 export WIMM_STUDIO_DYLIB=""
 if [[ "${WIMM_STUDIO_RUST_SEARCH:-1}" == 1 ]]; then
   WIMM_STUDIO_DYLIB="$("$ROOT_DIR/scripts/build_studio_search.sh" "$RUST_ROOT")"

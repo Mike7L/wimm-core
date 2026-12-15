@@ -15,8 +15,13 @@ This repository holds the current apps only:
 | CLI + MCP server | `Sources/WimmCLI` | `wimm-cli`: library tools, secretary bookkeeping, MCP on stdio |
 | Core | `Packages/WimmCore` | `WimmDomain`, `WimmInfrastructure`, `WimmSecretary` |
 | Shared | `Sources/WimmTranscription`, `Sources/WimmDocumentUI` | Transcription routing, shared document UI |
+| Rust workspace | [Rust/](Rust/README.md) | Studio search library and worker, Rust CLI/MCP and HUD |
 
 ## Build
+
+Studio builds its Rust components with Cargo from the included workspace.
+Install the Rust toolchain with rustup. For a Swift-only build, set
+`WIMM_STUDIO_RUST_SEARCH=0` and `WIMM_STUDIO_RUST_WORKER=0`.
 
 ```bash
 scripts/make_studio.sh -i      # Studio app (needs a signing identity, or ALLOW_ADHOC=1)

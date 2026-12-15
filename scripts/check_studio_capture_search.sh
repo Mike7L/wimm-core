@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 export WIMM_TEST_MODE=1 WIMM_BASE_DIR="$tmp/library" WIMM_PARAKEET_HELPER="$HOME/.local/share/wimm/WimmParakeet"
 [[ -x "$WIMM_PARAKEET_HELPER" ]]
 bin="$PWD/.build/release"
-lib="${WIMM_RUST_ROOT:-$PWD/../wimm_rust}/target/release/libwimm_core.dylib"
+lib="${WIMM_RUST_ROOT:-$PWD/Rust}/target/release/libwimm_core.dylib"
 [[ -f "$lib" && -f "$bin/WimmSecretary.o" ]]
 say -v Milena --data-format=LEF32@48000 -o "$tmp/speech.wav" 'Сегодня утром в городе открылась новая библиотека. В читальном зале можно выбрать книгу и послушать музыку.'
 swiftc -swift-version 5 -enable-upcoming-feature IsolatedDefaultValues -parse-as-library -O -whole-module-optimization -num-threads "$WIMM_BUILD_JOBS" -target arm64-apple-macosx14.0 -I "$bin" \

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/build_budget.sh
 [[ ${1:-} == --read-only && -z ${WIMM_TEST_MODE+x} ]] || { echo "Use --read-only outside tests"; exit 2; }
-lib=$(scripts/build_studio_search.sh "${WIMM_RUST_ROOT:-$PWD/../wimm_rust}")
+lib=$(scripts/build_studio_search.sh "${WIMM_RUST_ROOT:-$PWD/Rust}")
 wimm_swift build -c release --product wimm-studio
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/measure"; rmdir "$tmp"' EXIT

@@ -5,4 +5,4 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: scripts/check-recall.sh --rust-only
+      - run: Rust/scripts/check-recall.sh --rust-only

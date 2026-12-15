@@ -28,7 +28,7 @@ transcripts. The final pass can write metadata itself. Keep this bridge until
 the provider can return results for Rust to merge. Keep existing Swift CLI
 commands available while their callers and behavior are being migrated.
 
-Use the Swift implementation in `../wimm-core` as the initial reference for
+Use the Swift implementation in `..` as the initial reference for
 existing behavior. Add new shared rules in Rust and cover each migrated rule
 with a regression test. The cutover for each operation includes retiring its
 duplicate implementation after verifying the callers. Repository layout and
@@ -67,13 +67,13 @@ ID, and its low-level search returns every note on a blank query.
 
 ### Running the first comparison
 
-Run `scripts/check-recall.sh` from the Rust checkout on macOS with the
-Swift checkout alongside it (or set `WIMM_SWIFT_ROOT`). The Swift test
+Run `scripts/check-recall.sh` from `Rust/` on macOS with the
+Swift packages in the parent directory (or set `WIMM_SWIFT_ROOT`). The Swift test
 builds six disposable notes in UTC and exports the inputs and results.
 The script checks them against `crates/wimm-core/tests/swift.json`.
 Rust reconstructs the same fixtures in full and mirror layouts and checks
 both against that snapshot, including the reviewed exceptions above.
-CI uses `scripts/check-recall.sh --rust-only` without the sibling checkout.
+CI uses `scripts/check-recall.sh --rust-only` with the frozen Swift reference.
 Review snapshot changes against a live Swift run before accepting them.
 
 The audio files are placeholders for sidecar reads. For the migrated
