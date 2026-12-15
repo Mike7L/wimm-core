@@ -356,6 +356,20 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    @objc private func requestUpdate(_ note: Notification) {
+        guard let token = note.object as? String, UUID(uuidString: token) != nil,
+              let expires = note.userInfo?["expires"] as? Double,
+              expires > Date().timeIntervalSince1970 else { return }
+
+        let ready = !isSwitchingMode && !EveningVoiceRecorder.hasActiveAnswer && capture.prepareForUpdate()
+        if ready { EveningVoiceRecorder.exitingForUpdate = true }
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name(note.name.rawValue + ".reply"), object: token,
+            userInfo: ["status": ready ? "ready" : "busy"], deliverImmediately: true)
+        guard ready else { return }
+        NSApp.terminate(nil)
+    }
+
     private func registerExternalCaptureCommandObserver() {
         captureCommandObserver = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("com.micha.wimm.studio.captureCommand"),
@@ -522,6 +536,10 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             registerHotKeys()
             if !StoragePaths.isTestProcess { registerAirPodsPress() }
             registerExternalCaptureCommandObserver()
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(requestUpdate(_:)),
+                name: Notification.Name("com.micha.wimm.studio.update.\(ProcessInfo.processInfo.processIdentifier)"),
+                object: nil, suspensionBehavior: .deliverImmediately)
         }
         HUDSound.preload()
         capture.onRecordingStarting = { [weak self] in

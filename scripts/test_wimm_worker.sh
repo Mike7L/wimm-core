@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/build_budget.sh
+RUST_ROOT="$(cd "${WIMM_RUST_ROOT:-Rust}" && pwd)"
+export WIMM_TEST_MODE=1
+unset WIMM_BASE_DIR
+(
+  cd "$RUST_ROOT"
+  export PATH="$PATH:$HOME/.cargo/bin"
+  export CARGO_TARGET_DIR="$PWD/target"
+  cargo test --locked -p wimm-worker -j 2
+  cargo build --locked -p wimm-worker -j 2
+)
+export WIMM_TEST_WORKER="$RUST_ROOT/target/debug/wimm-worker"
+wimm_swift test --filter 'VikTasksTests|VikAssistantTests.testAntigravity'

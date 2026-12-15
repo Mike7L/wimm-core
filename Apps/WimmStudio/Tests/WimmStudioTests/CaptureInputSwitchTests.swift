@@ -11,6 +11,40 @@ final class CaptureInputSwitchTests: XCTestCase {
     private let btGeneric = AudioInputOption(uid: "bt-1", name: "Sony WH-1000XM5", transport: "bluetooth")
     private let usbMic = AudioInputOption(uid: "usb-1", name: "USB Podcast Mic", transport: "usb")
 
+    func testUpdateCannotOvertakeQueuedToggleOrRecording() async {
+        let spy = RecorderSpy()
+        let capture = CaptureSession(
+            deviceSourceFactory: { uid in SwitchTestMicrophone(uid: uid, spy: spy) },
+            liveFactory: { SwitchTestASR() },
+            availableInputsProvider: { [self.builtIn] },
+            systemDefaultUIDProvider: { self.builtIn.uid },
+            observeHardwareChanges: false
+        )
+        capture.allowsNoteCardAnalysis = false
+        defer { capture.finishForTermination() }
+        capture.onRecordingStarting = { [weak capture] in
+            XCTAssertEqual(capture?.phase, .starting)
+            XCTAssertEqual(capture?.prepareForUpdate(), false)
+        }
+        capture.toggle()
+        XCTAssertFalse(capture.prepareForUpdate())
+        let deadline = ContinuousClock.now + .seconds(5)
+        while capture.phase != .recording && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(capture.phase, .recording)
+        XCTAssertFalse(capture.prepareForUpdate())
+        await capture.stop()
+        XCTAssertTrue(capture.prepareForUpdate())
+        capture.toggle()
+        await capture.start()
+        await capture.startSingleNote()
+        await capture.start(ifUnchangedSince: capture.actionRevision)
+        await Task.yield()
+        XCTAssertEqual(capture.phase, .idle)
+        XCTAssertEqual(spy.startUIDs.count, 1)
+    }
+
     func testStartUsesBoundBuiltInUIDWhenSystemDefaultIsAirPods() async {
         let suite = "wimm.capture-switch.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

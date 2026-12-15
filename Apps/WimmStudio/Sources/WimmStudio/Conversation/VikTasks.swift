@@ -4,7 +4,7 @@ import WimmDomain
 import WimmInfrastructure
 
 enum VikTaskCommand: Equatable {
-    case draft(String, continuing: Bool), start, status, cancel
+    case draft(String, continuing: Bool), start, status, cancel, resume
 
     static func parse(_ text: String) -> Self? {
         let name = #"(?:anti[\s-]*gravity|анти[\s-]*гравити)"#
@@ -12,6 +12,7 @@ enum VikTaskCommand: Equatable {
         func match(_ prefix: String, _ suffix: String) -> Range<String.Index>? {
             text.range(of: "(?iu)^" + prefix + #"\s+"# + name + suffix, options: .regularExpression)
         }
+        if match("возобнови очередь", end) != nil { return .resume }
         if match("запусти", end) != nil { return .start }
         if match("(?:статус|результат)", end) != nil { return .status }
         if match("(?:отмени|останови)", end) != nil { return .cancel }
@@ -27,6 +28,7 @@ enum VikTaskCommand: Equatable {
 
 struct VikJob: Codable, Identifiable {
     enum State: String, Codable {
+        case queued = "В очереди", received = "Ответ сохранён"
         case running = "В работе", answered = "Получен ответ", failed = "Ошибка"
         case cancelled = "Отменено", interrupted = "Прервано"
     }
@@ -35,10 +37,12 @@ struct VikJob: Codable, Identifiable {
     let folder: URL
     let prompt: String
     var state: State
+    var resumeID: String?
     var conversation: String?
     var report = ""
 
     var summary: String {
+        if state == .queued { return "Поручение в очереди." }
         if state == .running { return "Antigravity работает." }
         guard state == .answered else { return report }
         let excerpt = String(report.prefix(320))
@@ -46,8 +50,13 @@ struct VikJob: Codable, Identifiable {
     }
 }
 
-/// One active assignment. Only user-approved turns enter the local journal.
-/// Restarting Studio never replays a possibly completed external action.
+struct VikExecution {
+    let folder: URL
+    let prompt: String
+    let conversation: String?
+}
+
+/// UI projection only. The worker owns ordering, recovery and launch intent.
 @MainActor @Observable
 final class VikTasks {
     struct Draft {
@@ -57,33 +66,67 @@ final class VikTasks {
     private(set) var draft: Draft?
     private(set) var jobs: [VikJob] = []
     private(set) var warning: String?
-    private(set) var announcement: String?
-    var running: Bool { jobs.first?.state == .running }
-    @ObservationIgnored private var worker: Task<Void, Never>?
-    @ObservationIgnored private let executor: any VikExecutor
-    @ObservationIgnored private let file: URL
+    private var announcements: [String] = []
+    var announcement: String? { announcements.first }
+    var active: VikJob? { jobs.first { $0.state == .running } }
+    var pending: [VikJob] { jobs.reversed().filter { $0.state == .queued } }
+    var current: VikJob? { active ?? pending.first ?? jobs.first }
+    var running: Bool { active != nil }
+    private(set) var ready = false
+    @ObservationIgnored private var worker: WimmWorker?
+    @ObservationIgnored private var approvedFolder: URL?
     @ObservationIgnored private let isPrivate: () -> Bool
 
-    init(executor: any VikExecutor = AntigravityExecutor(), file: URL? = nil,
-         isPrivate: @escaping () -> Bool) {
-        self.executor = executor
+    init(fixture: URL? = nil, file: URL? = nil, isPrivate: @escaping () -> Bool) {
         self.isPrivate = isPrivate
-        self.file = file ?? StoragePaths.baseDirectory().appendingPathComponent("AgentState/VikTasks/history.json")
-        guard FileManager.default.fileExists(atPath: self.file.path) else { return }
         do {
-            jobs = try JSONDecoder().decode([VikJob].self, from: Data(contentsOf: self.file))
-            if running {
-                jobs[0].state = .interrupted
-                jobs[0].report = "Studio перезапущена. Результат неизвестен. Проверь Antigravity перед повтором."
-                try save()
-            }
-        } catch { warning = "Не удалось открыть журнал поручений. Запуск заблокирован." }
+            worker = try WimmWorker(file: file ?? StoragePaths.baseDirectory()
+                .appendingPathComponent("AgentState/VikTasks/history.json"), fixture: fixture) { [weak self] event in
+                    self?.receive(event)
+                }
+        } catch { disconnected() }
     }
 
-    private func save() throws {
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                              attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(jobs).write(to: file, options: .atomic)
+    private func disconnected() {
+        ready = false
+        approvedFolder = nil
+        worker = nil
+        warning = "Нет связи с Wimm Worker. Проверь журнал после перезапуска Studio."
+        if let index = jobs.firstIndex(where: { $0.state == .running }) {
+            jobs[index].state = .interrupted
+            jobs[index].report = "Результат неизвестен. Проверь сессию перед новой попыткой."
+        }
+    }
+
+    private func receive(_ event: WimmWorker.Event?) {
+        guard let event, let worker else { disconnected(); return }
+        switch event.event {
+        case "ready" where event.version == 1: ready = true
+        case "history", "job", "duplicate":
+            guard let job = event.job else { disconnected(); return }
+            if let index = jobs.firstIndex(where: { $0.id == job.id }) { jobs[index] = job }
+            else { jobs.insert(job, at: 0) }
+            if event.event == "job", [.answered, .failed, .interrupted].contains(job.state),
+               approvedFolder != nil, !isPrivate(), !PrivateMode.isEnabled {
+                announcements.append(job.summary)
+            }
+        case "offer":
+            guard ready, let job = event.job, pending.first?.id == job.id,
+                  approvedFolder == job.folder, !isPrivate(),
+                  (try? PrivateMode.checkCloudEgress(provider: "Antigravity")) != nil else {
+                worker.send("pause")
+                return
+            }
+            worker.send("permit", id: job.id)
+        case "idle": break
+        default: disconnected()
+        }
+    }
+
+    func folderChanged() {
+        draft = nil
+        approvedFolder = nil
+        worker?.send("pause")
     }
 
     func expireDraft(now: Date = Date()) {
@@ -97,15 +140,27 @@ final class VikTasks {
         case .cancel:
             if draft != nil { draft = nil; return "Убрала черновик." }
             guard running else { return "Сейчас нет активного поручения." }
-            cancel()
-            return "Остановила Antigravity. Проверь уже внесённые изменения."
+            approvedFolder = nil
+            worker?.send("cancel", id: active?.id)
+            return "Запрошена остановка. Очередь приостановлена. Проверь уже внесённые изменения."
         case .status:
+            if let warning { return warning }
             if draft != nil { return "Поручение ждёт подтверждения в панели Алёны." }
-            announcement = nil
-            return jobs.first?.summary ?? "Поручений пока нет."
+            let count = pending.count
+            if running { return "Antigravity работает. В очереди: \(count)." }
+            if count > 0 { return "Очередь приостановлена. Ожидают: \(count). Скажи «Возобнови очередь Antigravity»." }
+            return takeAnnouncement() ?? jobs.first?.summary ?? "Поручений пока нет."
+        case .resume:
+            if let warning { return warning }
+            guard let next = pending.first else { return "Очередь пуста." }
+            guard ready, !running else { return "Дождись завершения текущего процесса." }
+            guard path.hasPrefix("/"), URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath() == next.folder
+                else { return "Папка очереди отличается от выбранной. Проверь поручения." }
+            approvedFolder = next.folder
+            worker?.send("resume")
+            return "Запросила возобновление очереди."
         case .draft(let text, let continuing):
             if let warning { return warning }
-            guard !running else { return "Antigravity уже работает. Сначала дождись ответа или отмени поручение." }
             draft = nil
             guard !text.isEmpty else { return "Добавь текст поручения после Antigravity." }
             guard text.utf8.count <= 8_000 else { return "Поручение слишком длинное. Сократи его и повтори." }
@@ -118,61 +173,37 @@ final class VikTasks {
             }
             draft = Draft(request: VikExecution(folder: url, prompt: text,
                                                 conversation: continuing ? previous?.conversation : nil), date: now)
-            announcement = nil
             return "Подготовила поручение в папке \(url.lastPathComponent). Проверь текст в панели и подтверди запуск."
         case .start:
-            guard !running, let draft else { return running ? "Antigravity уже работает." : "Нет подготовленного поручения." }
+            guard let draft else { return "Нет подготовленного поручения." }
+            guard ready, let worker else { return warning ?? "Журнал загружается. Подтверди запуск чуть позже." }
             self.draft = nil
             let request = draft.request
             guard (0...300).contains(now.timeIntervalSince(draft.date)),
                   URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath() == request.folder
             else { return "Черновик устарел или папка изменилась. Повтори поручение." }
             if let warning { return warning }
-            let job = VikJob(id: UUID(), created: now, folder: request.folder, prompt: request.prompt, state: .running)
-            let old = jobs
-            jobs = [job] + old.prefix(9)
-            do { try save() }
-            catch { jobs = old; return "Не удалось сохранить поручение. Запуск отменён." }
-            worker = Task { [weak self, executor] in
-                guard !Task.isCancelled, self?.jobs.first?.id == job.id else { return }
-                guard self?.isPrivate() == false else { self?.suspend(); return }
-                do {
-                    try PrivateMode.checkCloudEgress(provider: "Antigravity")
-                    let report = try await executor.run(request)
-                    self?.finish(job.id, .answered, report.text, conversation: report.conversation)
-                } catch {
-                    self?.finish(job.id, .failed, ((error as? AgyError) ?? .failed).rawValue)
-                }
-            }
-            return "Передаю поручение Antigravity. Сообщу, когда получу ответ."
+            let job = VikJob(id: UUID(), created: now, folder: request.folder, prompt: request.prompt,
+                             state: .queued, resumeID: request.conversation)
+            approvedFolder = request.folder
+            worker.send("enqueue", job: job)
+            return "Передаю поручение в очередь Wimm Worker."
         }
     }
 
-    private func finish(_ id: UUID, _ state: VikJob.State, _ text: String, conversation: String? = nil) {
-        guard running, jobs.first?.id == id else { return }
-        worker = nil
-        let blocked = isPrivate() || PrivateMode.isEnabled
-        jobs[0].state = blocked ? .cancelled : state
-        jobs[0].report = blocked ? "Остановлено в приватном режиме." : text
-        jobs[0].conversation = blocked ? nil : conversation
-        do { try save() } catch { warning = "Не удалось сохранить результат в журнал." }
-        if !blocked, state != .cancelled { announcement = jobs[0].summary }
-    }
-
-    private func cancel() {
-        guard running, let job = jobs.first else { return }
-        worker?.cancel()
-        finish(job.id, .cancelled, "Поручение отменено. Проверь уже внесённые изменения.")
+    func removePending(_ id: UUID) {
+        guard pending.contains(where: { $0.id == id }) else { return }
+        worker?.send("remove", id: id)
     }
 
     func suspend() {
         draft = nil
-        announcement = nil
-        cancel()
+        announcements.removeAll()
+        approvedFolder = nil
+        worker?.send("suspend")
     }
 
     func takeAnnouncement() -> String? {
-        defer { announcement = nil }
-        return announcement
+        announcements.isEmpty ? nil : announcements.removeFirst()
     }
 }

@@ -63,6 +63,11 @@ export CODESIGN_ID
 # for a Swift-only package.
 RUST_ROOT="${WIMM_RUST_ROOT:-$ROOT_DIR/Rust}"
 export WIMM_STUDIO_DYLIB=""
+export WIMM_STUDIO_WORKER=""
+if [[ "${WIMM_STUDIO_RUST_WORKER:-${WIMM_STUDIO_RUST_SEARCH:-1}}" == 1 ]]; then
+  (cd "$RUST_ROOT" && PATH="$PATH:$HOME/.cargo/bin" CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -j 2 -p wimm-worker)
+  WIMM_STUDIO_WORKER="$RUST_ROOT/target/release/wimm-worker"
+fi
 if [[ "${WIMM_STUDIO_RUST_SEARCH:-1}" == 1 ]]; then
   WIMM_STUDIO_DYLIB="$("$ROOT_DIR/scripts/build_studio_search.sh" "$RUST_ROOT")"
 fi
@@ -77,27 +82,27 @@ update_receipt() {
 if update_receipt check; then
   echo '✓ Studio is unchanged; keeping the running app.'
 else
-  process_pattern="^${APP_DIR//./\\.}/Contents/MacOS/wimm-studio$"
-  # A recording may have started while SwiftPM was building. Check the
-  # running writer here, without printing paths from the library.
-  for pid in $(pgrep -f "$process_pattern" || true); do
-    if ! descriptors=$(/usr/sbin/lsof -nP -a -p "$pid" -Ffan); then
-      echo 'Cannot check Studio audio writers. Installed bundle unchanged.' >&2
-      exit 1
+  process_pattern=$(python3 -c 'import re, sys; print("^" + re.escape(sys.argv[1]) + "$")' "$APP_DIR/Contents/MacOS/wimm-studio")
+  studio_pids() {
+    local status=0
+    pgrep -f "$process_pattern" || status=$?
+    if ((status > 1)); then
+      echo 'Cannot check running Studio processes. Update cancelled.' >&2
+      return 1
     fi
-    if awk '/^f/ {writing=0} /^a[wu]/ {writing=1} /^n.*\.(aac|m4a|caf|wav)$/ && writing {active=1} END {exit !active}' <<<"$descriptors"; then
-      echo 'Studio is recording. Installed bundle unchanged.' >&2
-      exit 1
-    fi
-    unset descriptors
+  }
+  running=$(studio_pids)
+  for pid in $running; do
+    /usr/bin/osascript -l JavaScript "$ROOT_DIR/scripts/studio_update.js" "$pid"
   done
-  pkill -f "$process_pattern" || true
+  # Consent alone is insufficient. Also catch a new process launched during shutdown.
   for ((attempt = 0; attempt < 50; attempt++)); do
-    if ! pgrep -f "$process_pattern" >/dev/null; then break; fi
+    running=$(studio_pids)
+    if [[ -z "$running" ]]; then break; fi
     sleep 0.1
   done
-  if pgrep -f "$process_pattern" >/dev/null; then
-    echo 'Studio is still shutting down; installed bundle was not changed.' >&2
+  if [[ -n "$running" ]]; then
+    echo 'Studio is still running. Update cancelled.' >&2
     exit 1
   fi
   mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
@@ -106,6 +111,14 @@ else
   cp "$BIN" "$staged"
   chmod +x "$staged"
   mv -f "$staged" "$APP_DIR/Contents/MacOS/wimm-studio"
+  worker="$APP_DIR/Contents/Helpers/wimm-worker"
+  if [[ -n "$WIMM_STUDIO_WORKER" ]]; then
+    mkdir -p "$APP_DIR/Contents/Helpers"
+    install -m 755 "$WIMM_STUDIO_WORKER" "$worker"
+    codesign --force --options runtime -s "$CODESIGN_ID" "$worker"
+  else
+    rm -f "$worker"
+  fi
   framework="$APP_DIR/Contents/Frameworks/libwimm_core.dylib"
   if [[ -n "$WIMM_STUDIO_DYLIB" ]]; then
     mkdir -p "$APP_DIR/Contents/Frameworks"

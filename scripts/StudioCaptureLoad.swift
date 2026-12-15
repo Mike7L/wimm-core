@@ -69,13 +69,25 @@ struct CaptureLoad {
                 if case .success(let text) = result { finalized = !text.isEmpty }
             }
             if mode == "cold" { await engine.evict() }
-            let search = engine.reader(base: corpus, excluding: speech).search
             let load = Task.detached(priority: .userInitiated) { () throws -> Int in
                 if mode == "off" || mode == "warmup" { return 0 }
                 var count = 0
                 while !input.completed {
-                    let page = try await search(count % 2 == 0 ? "маяк" : "парус", nil, .distantFuture, 0, 10)
-                    guard page.items.count == 10 else { throw CocoaError(.fileReadUnknown) }
+                    // Open a new exchange on every pass, including the shared cache refresh.
+                    let tools = VikContextTools(document: "", source: speech, isAllowed: { true },
+                                                reader: engine.reader(base: corpus, excluding: speech), replies: { _ in [] })
+                    let query = count % 2 == 0 ? "маяк" : "парус"
+                    let hits = try await tools.read("search_notes", arguments: #"{"query":"\#(query)"}"#)
+                    let decoder = JSONDecoder()
+                    decoder.dateDecodingStrategy = .iso8601
+                    let page = try decoder.decode(VikContextTools.SearchPage.self, from: Data(hits.utf8))
+                    guard page.items.count == 10, let id = page.items.first?.id else { throw CocoaError(.fileReadUnknown) }
+                    let body = try await tools.read("read_note", arguments: #"{"id":"\#(id)"}"#)
+                    let period = try await tools.read("search_notes", arguments: #"{"since":"2026-01-01","until":"2026-01-01"}"#)
+                    let session = try await tools.sessionLog(since: .distantPast)
+                    guard body.contains(query), session.contains("библиотека"),
+                          try decoder.decode(VikContextTools.SearchPage.self, from: Data(period.utf8)).total == 14000
+                    else { throw CocoaError(.fileReadUnknown) }
                     count += 1
                     try await Task.sleep(for: .milliseconds(50))
                 }
@@ -107,8 +119,9 @@ struct CaptureLoad {
             let pcm = Data(bytes: buffer.floatChannelData![0], count: Int(buffer.frameLength) * 4)
             let digest = Data(SHA256.hash(data: pcm))
             if reference == nil { reference = digest }
-            print("LOAD mode=\(mode) queries=\(count) file_ms=\(timing.fileMs) live_ms=\(liveMS) frames=\(buffer.frameLength) bytes=\(bytes.count) identical=\(reference == digest) worst_ms=\(String(format: "%.2f", input.worstMS))")
+            print("LOAD mode=\(mode) exchanges=\(count) file_ms=\(timing.fileMs) live_ms=\(liveMS) frames=\(buffer.frameLength) bytes=\(bytes.count) identical=\(reference == digest) worst_ms=\(String(format: "%.2f", input.worstMS))")
             fflush(nil)
+            guard reference == digest, mode == "off" || mode == "warmup" || count > 0 else { exit(7) }
         }
     }
 }

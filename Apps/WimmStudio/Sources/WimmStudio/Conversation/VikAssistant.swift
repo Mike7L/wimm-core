@@ -136,6 +136,7 @@ final class VikAssistant {
     /// Shared project folder. Antigravity requires an explicit path.
     var codeTaskFolder: String = "" {
         didSet {
+            if oldValue != codeTaskFolder { tasks.folderChanged() }
             let trimmed = codeTaskFolder.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 preferences?.removeObject(forKey: VikCodeTask.folderKey)
@@ -932,7 +933,7 @@ final class VikAssistant {
             else if asked != nil, let operation = VikTaskCommand.parse(command) {
                 self.isTaskReply = true
                 let unaddressed = self.answerFile == source && !self.isTextExchange && VikRequest.extract(from: note ?? "") == nil
-                let message = operation == .start && unaddressed
+                let message = (operation == .start || operation == .resume) && unaddressed
                     ? "Для запуска обратись ко мне по имени или нажми кнопку в панели."
                     : self.tasks.handle(operation, folder: self.codeTaskFolder)
                 reply = AsyncThrowingStream { $0.yield(message); $0.finish() }

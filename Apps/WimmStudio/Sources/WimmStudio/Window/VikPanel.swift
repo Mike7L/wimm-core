@@ -115,12 +115,16 @@ struct VikPanel: View {
                 }
                 .font(.callout)
             }.padding(.horizontal)
-        } else if let job = vik.tasks.jobs.first {
+        } else if let job = vik.tasks.current {
             HStack {
                 if vik.tasks.running { ProgressView().controlSize(.small) }
                 Button("Antigravity · " + job.state.rawValue) { showTasks = true }
                 Text(verbatim: job.prompt).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
+                if !vik.tasks.pending.isEmpty {
+                    Text("В очереди: \(vik.tasks.pending.count)")
+                    if !vik.tasks.running { Button("Возобновить") { vik.taskButton(.resume) } }
+                }
                 if vik.tasks.running { Button("Остановить") { vik.taskButton(.cancel) } }
             }
             .padding(.horizontal).padding(.vertical, 6).controlSize(.small)
@@ -137,6 +141,11 @@ struct VikPanel: View {
                 ForEach(vik.tasks.jobs) { job in
                     Divider()
                     Text(job.state.rawValue + " · " + job.created.formatted()).bold()
+                    if job.state == .queued {
+                        Button("Снять с очереди") { vik.tasks.removePending(job.id) }
+                    }
+                    Text("Запуск " + job.id.uuidString).font(.caption)
+                    if let session = job.conversation { Text("Сессия " + session).font(.caption) }
                     Text(job.folder.path).foregroundStyle(.secondary)
                     Text(verbatim: job.prompt).bold()
                     Text(verbatim: job.report)

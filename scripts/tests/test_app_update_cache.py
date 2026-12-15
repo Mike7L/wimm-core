@@ -103,6 +103,19 @@ class UpdateCacheTests(unittest.TestCase):
         del os.environ['WIMM_STUDIO_DYLIB']
         self.assertEqual(swift, digest())
 
+    def test_studio_repackages_when_worker_changes(self):
+        def digest():
+            return cache.input_digest(self.root, self.binary, self.cli, kind='studio')
+        before = digest()
+        worker = self.root / 'wimm-worker'
+        worker.write_bytes(b'v1')
+        with patch.dict(os.environ, WIMM_STUDIO_WORKER=str(worker)):
+            first = digest()
+            self.assertNotEqual(before, first)
+            worker.write_bytes(b'v2')
+            self.assertNotEqual(first, digest())
+        self.assertEqual(before, digest())
+
     def test_no_receipt_is_a_cache_miss(self):
         self.assertEqual(self.action('check'), 1)
 

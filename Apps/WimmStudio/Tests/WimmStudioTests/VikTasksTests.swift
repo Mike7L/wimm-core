@@ -3,12 +3,16 @@ import XCTest
 import WimmDomain
 @testable import WimmStudio
 
-struct VikFakeExecutor: VikExecutor {
-    let delay: Duration
-    func run(_ request: VikExecution) async throws -> VikExecutionReport {
-        try await Task.sleep(for: delay)
-        return .init(conversation: request.conversation ?? UUID().uuidString, text: "Ответ получен?")
+func syntheticWorkerFixture(_ folder: URL, body: String) throws -> URL {
+    guard ProcessInfo.processInfo.environment["WIMM_TEST_WORKER"] != nil else {
+        throw XCTSkip("Set WIMM_TEST_WORKER to the built wimm-worker executable")
     }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let binary = folder.appendingPathComponent("synthetic-agy")
+    try ("#!/bin/sh\nset -eu\nIFS= read -r line\necho \"$line\" >> launches\n" + body + "\n")
+        .write(to: binary, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+    return binary
 }
 
 @MainActor
@@ -25,85 +29,162 @@ final class VikTasksTests: XCTestCase {
         XCTAssertNil(VikTaskCommand.parse("Да"))
     }
 
-    func testApprovalContinuationPrivacyAndRestart() async throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let session = UUID().uuidString
+    var success: String {
+        """
+        echo '{"event":"result","result":{"status":"SUCCESS","conversation_id":"\(session)","response":"synthetic"}}'
+        """
+    }
+    var start: String { "echo '{\"event\":\"init\",\"conversation_id\":\"\(session)\"}'" }
+    var launches: [Substring] {
+        ((try? String(contentsOf: folder.appendingPathComponent("launches"), encoding: .utf8)) ?? "").split(separator: "\n")
+    }
+
+    private func wait(_ condition: () -> Bool, line: UInt = #line) async throws {
+        for _ in 0..<400 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("Worker response timed out", line: line)
+    }
+
+    private func open(_ body: String, isPrivate: @escaping () -> Bool = { false }) async throws -> VikTasks {
+        let binary = try syntheticWorkerFixture(folder, body: body)
+        let store = VikTasks(fixture: binary, file: journal, isPrivate: isPrivate)
+        try await wait { store.ready || store.warning != nil }
+        XCTAssertNil(store.warning)
+        return store
+    }
+
+    private func submit(_ text: String, to store: VikTasks) {
+        _ = store.handle(.draft(text, continuing: false), folder: folder.path)
+        _ = store.handle(.start, folder: folder.path)
+    }
+
+    func testApprovalContinuationPrivacyAndExclusiveOwner() async throws {
         var blocked = false
-        let store = VikTasks(executor: VikFakeExecutor(delay: .milliseconds(5)), file: journal, isPrivate: { blocked })
+        let store = try await open(success, isPrivate: { blocked })
         let draft = VikTaskCommand.draft("тест", continuing: false)
         _ = store.handle(draft, folder: folder.path)
-        XCTAssertTrue(store.jobs.isEmpty)
         _ = store.handle(.start, folder: folder.path, now: Date().addingTimeInterval(301))
         XCTAssertTrue(store.jobs.isEmpty)
         _ = store.handle(draft, folder: folder.path)
         blocked = true
         _ = store.handle(.start, folder: folder.path)
-        XCTAssertTrue(store.jobs.isEmpty)
         XCTAssertNil(store.draft)
+        XCTAssertTrue(launches.isEmpty)
         blocked = false
-        _ = store.handle(draft, folder: folder.path)
+        submit("approved", to: store)
         _ = store.handle(.start, folder: folder.path)
+        try await wait { store.jobs.first?.state == .answered }
+        XCTAssertEqual(launches.count, 1)
+        _ = store.handle(.draft("ещё", continuing: true), folder: folder.path)
+        XCTAssertEqual(store.draft?.request.conversation, session)
+        let second = VikTasks(fixture: folder.appendingPathComponent("synthetic-agy"), file: journal, isPrivate: { false })
+        try await wait { second.warning != nil }
+        XCTAssertFalse(second.ready)
         _ = store.handle(.start, folder: folder.path)
-        XCTAssertEqual(store.jobs.count, 1)
-        for _ in 0..<100 where store.running { try await Task.sleep(for: .milliseconds(10)) }
-        let id = try XCTUnwrap(store.jobs.first?.conversation)
-        let next = VikTasks(executor: VikFakeExecutor(delay: .seconds(60)), file: journal, isPrivate: { blocked })
-        _ = next.handle(.draft("ещё", continuing: true), folder: folder.path)
-        XCTAssertEqual(next.draft?.request.conversation, id)
-        _ = next.handle(.start, folder: folder.path)
-        XCTAssertTrue(next.running)
-        let restored = VikTasks(file: journal, isPrivate: { false })
-        XCTAssertEqual(restored.jobs.first?.state, .interrupted)
-        XCTAssertFalse(restored.running)
+        try await wait { store.jobs.count == 2 && store.jobs.first?.state == .answered }
+        XCTAssertEqual(store.jobs.first?.resumeID, session)
+    }
+
+    func testFIFOAndEarlySession() async throws {
+        let store = try await open("""
+        \(start)
+        while [ ! -f proceed ]; do /bin/sleep 0.02; done
+        \(success)
+        """)
+        defer { store.suspend() }
+        for word in ["first", "second", "third"] { submit(word, to: store) }
+        try await wait { store.active?.conversation != nil && store.jobs.count == 3 }
+        XCTAssertEqual(store.pending.map(\.prompt), ["second", "third"])
+        XCTAssertEqual(store.active?.conversation, session)
+        XCTAssertEqual(launches.count, 1)
+        try Data().write(to: folder.appendingPathComponent("proceed"))
+        try await wait { store.jobs.filter { $0.state == .answered }.count == 3 }
+        XCTAssertEqual(launches.count, 3)
+        for (line, word) in zip(launches, ["first", "second", "third"]) { XCTAssertTrue(line.contains(word)) }
+        for _ in 0..<3 { XCTAssertTrue(store.takeAnnouncement()?.contains("synthetic") == true) }
+        XCTAssertNil(store.takeAnnouncement())
+    }
+
+    func testChangingFolderPausesBeforeNextLaunch() async throws {
+        let store = try await open("\(start)\n/bin/sleep 0.3\n\(success)")
+        submit("one", to: store)
+        submit("two", to: store)
+        try await wait { store.active?.conversation != nil }
+        store.folderChanged()
+        try await wait { store.jobs.last?.state == .answered }
+        _ = store.handle(.resume, folder: folder.deletingLastPathComponent().path)
+        XCTAssertEqual(store.jobs.map(\.state), [.queued, .answered])
+        XCTAssertEqual(VikTaskCommand.parse("возобнови очередь Antigravity"), .resume)
+        _ = store.handle(.resume, folder: folder.path)
+        try await wait { store.jobs.first?.state == .answered }
+    }
+
+    func testPrivateModeBlocksAnOfferAndRequiresManualResume() async throws {
+        var blocked = false
+        let store = try await open(success, isPrivate: { blocked })
+        submit("first", to: store)
+        // No MainActor event can process the offer until the next await.
         blocked = true
-        next.suspend()
-        XCTAssertEqual(next.jobs.first?.state, .cancelled)
-        XCTAssertNil(next.announcement)
+        try await wait { store.pending.count == 1 }
+        store.suspend()
+        XCTAssertTrue(launches.isEmpty)
+        blocked = false
+        _ = store.handle(.resume, folder: folder.path)
+        try await wait { store.jobs.first?.state == .answered }
+        XCTAssertEqual(launches.count, 1)
     }
 
     func testCancelRunningProcessDoesNotDeliverLateSuccess() async throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let script = folder.appendingPathComponent("waiting-agy")
-        let marker = folder.appendingPathComponent("started")
-        try "#!/bin/sh\nread -r line\necho ready > started\nexec /bin/sleep 6\n"
-            .write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-        let run = Task { try await AntigravityExecutor(executable: script)
-            .run(.init(folder: folder, prompt: "тест", conversation: nil)) }
-        for _ in 0..<200 {
-            if FileManager.default.fileExists(atPath: marker.path) { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
-        let start = Date()
-        run.cancel()
-        if case .success = await run.result { XCTFail("Cancelled run returned a report") }
-        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+        let store = try await open("\(start)\n/bin/sleep 6\n\(success)")
+        submit("first", to: store)
+        submit("second", to: store)
+        try await wait { store.active?.conversation != nil }
+        _ = store.handle(.cancel, folder: folder.path)
+        try await wait { store.jobs.last?.state == .cancelled }
+        XCTAssertEqual(launches.count, 1)
+        XCTAssertEqual(store.jobs.first?.state, .queued)
+        XCTAssertNil(store.announcement)
     }
 
-    func testRealPipeAndResultValidation() async throws {
+    func testMismatchedResultKeepsOriginalSessionAndPauses() async throws {
+        let store = try await open("\(start)\n/bin/sleep 0.1\n" + success.replacingOccurrences(of: session, with: UUID().uuidString))
+        submit("first", to: store)
+        submit("second", to: store)
+        try await wait { store.jobs.last?.state == .interrupted }
+        XCTAssertEqual(store.jobs.map(\.state), [.queued, .interrupted])
+        XCTAssertEqual(store.jobs.last?.conversation, session)
+        XCTAssertEqual(launches.count, 1)
+    }
+
+    func testLostStreamAfterInitPersistsSessionWithoutReplay() async throws {
+        var store: VikTasks? = try await open("\(start)\nexit 1")
+        submit("first", to: try XCTUnwrap(store))
+        try await wait { store?.jobs.last?.state == .interrupted }
+        let id = store?.jobs.first?.id
+        store = nil
+        let reopened = try await open(success)
+        XCTAssertEqual(reopened.jobs.first?.id, id)
+        XCTAssertEqual(reopened.jobs.first?.conversation, session)
+        XCTAssertEqual(reopened.jobs.first?.state, .interrupted)
+        XCTAssertEqual(launches.count, 1)
+    }
+
+    func testLegacyHistoryAndResumeOnlyQueued() async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let script = folder.appendingPathComponent("fake-agy")
-        let id = UUID().uuidString
-        let body = """
-        #!/bin/sh
-        case "$*" in
-            *--sandbox*--disable-slash-commands*--conversation*\(id)) ;;
-            *) exit 9 ;;
-        esac
-        IFS= read -r line || exit 5
-        echo "$line" | /usr/bin/grep -q 'Задание' || exit 6
-        echo '{"event":"init"}'
-        echo '{"event":"step_update","step_update":{"text_delta":"wrong"}}'
-        echo '{"event":"result","result":{"status":"SUCCESS","conversation_id":"\(id)","response":"готово"}}'
-        """
-        try body.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-        let result = try await AntigravityExecutor(executable: script).run(.init(folder: folder, prompt: "Задание", conversation: id))
-        XCTAssertEqual(result.text, "готово")
-        XCTAssertEqual(result.conversation, id)
-        for line in [#"{"event":"result","result":{"status":"ERROR","response":"готово"}}"#,
-                     #"{"event":"result","result":{"status":"SUCCESS"}}"#, "invalid"] {
-            XCTAssertThrowsError(try AntigravityExecutor.parse(Data(line.utf8)))
-        }
+        let old = (0...12).map { VikJob(id: UUID(), created: Date(), folder: folder.resolvingSymlinksInPath(),
+            prompt: String($0), state: $0 == 0 ? .running : .queued) }
+        try JSONEncoder().encode(old.reversed().map { $0 }).write(to: journal)
+        let store = try await open(success)
+        XCTAssertEqual(store.jobs.last?.state, .interrupted)
+        XCTAssertEqual(store.pending.count, 12)
+        XCTAssertTrue(launches.isEmpty)
+        store.removePending(try XCTUnwrap(store.pending.last?.id))
+        _ = store.handle(.resume, folder: folder.path)
+        try await wait { store.jobs.filter { $0.state == .answered }.count == 11 }
+        XCTAssertEqual(store.jobs.first?.state, .cancelled)
+        XCTAssertEqual(launches.count, 11)
     }
 }

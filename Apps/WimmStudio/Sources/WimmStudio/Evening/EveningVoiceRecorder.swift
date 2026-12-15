@@ -12,7 +12,17 @@ import WimmInfrastructure
 final class EveningVoiceRecorder {
     enum Phase: Equatable { case idle, starting, recording, finishing }
 
-    private(set) var phase: Phase = .idle
+    // A window can disappear while its last answer is still finishing.
+    private static let active = NSHashTable<EveningVoiceRecorder>.weakObjects()
+    static var hasActiveAnswer: Bool { !active.allObjects.isEmpty }
+    static var exitingForUpdate = false
+
+    private(set) var phase: Phase = .idle {
+        didSet {
+            if phase == .idle { Self.active.remove(self) }
+            else { Self.active.add(self) }
+        }
+    }
     private(set) var liveText = ""
     private(set) var level: Float = 0
     /// The question being answered, while recording.
@@ -31,7 +41,7 @@ final class EveningVoiceRecorder {
     var isRecording: Bool { phase == .recording }
 
     func start(prompt: String, audioURL: URL) async {
-        guard phase == .idle else { return }
+        guard !Self.exitingForUpdate, phase == .idle else { return }
         phase = .starting
         errorMessage = nil
         liveText = ""

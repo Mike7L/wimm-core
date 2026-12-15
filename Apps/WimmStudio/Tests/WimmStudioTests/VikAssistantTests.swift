@@ -418,8 +418,11 @@ final class VikAssistantTests: XCTestCase {
     func testAntigravitySpokenDraftAndTypedConfirmation() async throws {
         let folder = StoragePaths.baseDirectory().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let store = VikTasks(executor: VikFakeExecutor(delay: .milliseconds(10)),
-                             file: folder.appendingPathComponent("history.json"), isPrivate: { false })
+        let fake = try syntheticWorkerFixture(folder, body: """
+        echo '{"event":"result","result":{"status":"SUCCESS","conversation_id":"\(UUID())","response":"Ответ получен?"}}'
+        """)
+        let store = VikTasks(fixture: fake, file: folder.appendingPathComponent("history.json"), isPrivate: { false })
+        await waitUntil { store.ready }
         let h = VikHarness(taskStore: store)
         defer { h.assistant.shutdown() }
         h.assistant.codeTaskFolder = folder.path

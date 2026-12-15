@@ -315,17 +315,30 @@ public final class CaptureSession {
     public var quietAfterSpeech: (seconds: Double, revision: UInt64)? { gate?.quietAfterSpeech() }
     public var isBusy: Bool { phase == .starting || phase == .finishing }
 
+    @ObservationIgnored private var queuedStart: UInt64?
+    @ObservationIgnored private var exitingForUpdate = false
+
+    /// Reserve the idle session synchronously, including the gap between a hotkey and its task.
+    public func prepareForUpdate() -> Bool {
+        guard !exitingForUpdate, phase == .idle, !isSending, queuedStart != actionRevision else { return false }
+        exitingForUpdate = true
+        return true
+    }
+
     public func toggle() {
+        guard !exitingForUpdate else { return }
         guard phase == .idle || phase == .recording else { return }
         let commanded = ContinuousClock.now
         let starting = phase == .idle
         actionRevision &+= 1
+        if starting { queuedStart = actionRevision }
         onUserAction?(starting ? .start : .stop)
         let revision = actionRevision
         // Revoke automation at the click, before the scheduled task can race
         // with an already queued automatic resume.
         Task {
             guard actionRevision == revision else { return }
+            queuedStart = nil
             if starting { await startRecording(commandedAt: commanded) }
             else { await stopRecording() }
         }
@@ -374,7 +387,7 @@ public final class CaptureSession {
 
     /// `commandedAt`: when the capture command reached this session; the start's timing line counts from it.
     private func startRecording(commandedAt: ContinuousClock.Instant) async {
-        guard phase == .idle else { return }
+        guard !exitingForUpdate, phase == .idle else { return }
         let revision = actionRevision
         let waitForOwner = ownerVoiceOnly
         if waitForOwner {
@@ -1043,7 +1056,7 @@ public final class CaptureSession {
     /// The wake phrase was heard: the standby microphone and its pre-roll become an
     /// ordinary note without reopening the input, so the question is whole.
     private func openNoteFromWake() {
-        guard phase == .idle, let standby = wake, standby.gate.isWaitingForOwner else { return }
+        guard !exitingForUpdate, phase == .idle, let standby = wake, standby.gate.isWaitingForOwner else { return }
         let identity = RecordingIdentity()
         let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
         let sink: AudioFileSink
