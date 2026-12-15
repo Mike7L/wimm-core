@@ -808,18 +808,34 @@ final class VikAssistantTests: XCTestCase {
         h.assistant.keepMicOpen = true
         h.assistant.pauseSeconds = 0
         h.capture.liveText = "Проверка. Прием."
-        h.capture.quietAfterSpeech = (0.5, 1)
+        h.capture.quietAfterSpeech = nil
         h.assistant.tick()
         XCTAssertEqual(h.assistant.phase, .idle)
-        h.capture.liveText = "Алёна, что дальше? Прием."
-        h.capture.quietAfterSpeech = (0.1, 2)
+        h.capture.liveText = "Алёна, что дальше?"
         h.assistant.tick()
         XCTAssertEqual(h.assistant.phase, .listening)
-        h.capture.quietAfterSpeech = (0.5, 2)
+        h.capture.liveText = "Алёна, что дальше? Прием."
+        h.assistant.tick()
+        XCTAssertEqual(h.assistant.phase, .finishing)
         h.assistant.tick()
         await waitUntil { h.calls.count == 1 }
         XCTAssertEqual(h.calls.first?.query, "что дальше?")
         XCTAssertTrue(h.capture.isRecording)
+    }
+
+    func testSpokenSendWithoutQuietStillWaitsForFinalText() async {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.assistant.keepMicOpen = false
+        h.capture.holdFinal = true
+        h.capture.quietAfterSpeech = nil
+        h.capture.liveText = "Алёна, напомни план. Приём?"
+        h.assistant.tick()
+        await waitUntil { h.capture.stops == 1 }
+        XCTAssertTrue(h.calls.isEmpty)
+        h.capture.finish(.success("Алёна, напомни план на вечер. Приём."))
+        await waitUntil { h.calls.count == 1 }
+        XCTAssertEqual(h.calls.first?.query, "напомни план на вечер.")
     }
 
     func testOpenMicrophoneRepliesWithoutClosingCapture() async {

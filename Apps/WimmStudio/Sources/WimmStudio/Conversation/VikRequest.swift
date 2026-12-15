@@ -13,7 +13,7 @@ enum VikRequest {
 
     /// A separate closing word, never «на приём» or a mention inside the sentence.
     static func endsWithOver(_ query: String) -> Bool {
-        query.range(of: #"\S[.!?,…]\s+при[её]м[.!…]*$"#,
+        query.range(of: #"\S[.!?,…]\s+при[её]м[.!?,…]*$"#,
                     options: [.regularExpression, .caseInsensitive]) != nil
     }
 

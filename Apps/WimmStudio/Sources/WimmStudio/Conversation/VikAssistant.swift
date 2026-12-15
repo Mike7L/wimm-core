@@ -487,11 +487,14 @@ final class VikAssistant {
             if stream == nil { library?.prewarm() }
         }
         request = query
+        // Spoken Send has the same authority as the button, even on a noisy mic.
+        if VikRequest.endsWithOver(query) {
+            log("[Vik] spoken_send")
+            submit(silenceRevision: nil)
+            return
+        }
         let pause = file == answerFile ? max(pauseSeconds, Self.answerPauseSeconds) : pauseSeconds
-        // Only inside an addressed turn. A short silence lets live punctuation settle.
-        if !query.isEmpty, let quiet = capture.quietAfterSpeech,
-           (pauseSeconds > 0 && quiet.seconds >= pause) ||
-           (quiet.seconds >= 0.4 && VikRequest.endsWithOver(query)) {
+        if !query.isEmpty, pauseSeconds > 0, let quiet = capture.quietAfterSpeech, quiet.seconds >= pause {
             submit(silenceRevision: quiet.revision)
         }
     }
