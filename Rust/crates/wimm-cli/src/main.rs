@@ -1,0 +1,482 @@
+//! `wimm` — the Rust command line for the Wimm note library: record and
+//! transcribe, read and search notes, serve them to an agent over MCP, open the HUD.
+
+#[cfg(target_os = "macos")]
+use std::io::{IsTerminal, Write};
+use std::io::{self, Read};
+use std::path::PathBuf;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
+#[cfg(any(target_os = "macos", unix))]
+use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::time::Instant;
+
+#[cfg(target_os = "macos")]
+use anyhow::bail;
+use anyhow::{Context, Result};
+use chrono::Local;
+use clap::{Args, Parser, Subcommand};
+use wimm_core::recall::{self, Window};
+#[cfg(target_os = "macos")]
+use wimm_core::store::BASE_DIR_ENV;
+#[cfg(target_os = "macos")]
+use wimm_core::{recorder, transcribe, LiveMode, Recorder};
+use wimm_core::{outbox, mcp::McpServer, privacy, Library, NoteKind, Store};
+
+#[derive(Parser)]
+#[command(name = "wimm", version, about = "Wimm in Rust: record voice notes, read and search the library, serve it over MCP")]
+struct Cli {
+    /// Library directory (default: $WIMM_BASE_DIR, else ~/Library/Application Support/WimmRust)
+    #[arg(long, global = true, value_name = "DIR")]
+    library: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Record from the microphone into a new note (AAC, 96 kbps), with live
+    /// text while recording and a Parakeet run over the file afterwards
+    #[cfg(target_os = "macos")]
+    Record(RecordArgs),
+    /// Run Parakeet (on-device) over a recording: id, id prefix or file name
+    #[cfg(target_os = "macos")]
+    Transcribe {
+        note: String,
+    },
+    /// List microphones
+    #[cfg(target_os = "macos")]
+    Devices,
+    /// Read, search and create notes
+    #[command(subcommand)]
+    Notes(NotesCommand),
+    /// Serve the note library to an AI agent over MCP (stdio)
+    Mcp {
+        /// Serve only synthetic test tasks for this process, without library tools
+        #[arg(long)]
+        task_probe: bool,
+    },
+    /// Open the recording HUD
+    #[cfg(target_os = "macos")]
+    Hud {
+        /// Start recording at launch
+        #[arg(long)]
+        record: bool,
+        /// Attach the pill to the middle of this screen edge: top, bottom, left or right
+        #[arg(long, value_parser = ["top", "bottom", "left", "right"])]
+        edge: Option<String>,
+        /// A free floating panel instead of the pill on a screen edge
+        #[arg(long)]
+        no_island: bool,
+    },
+    /// Show which library is in use and what it holds
+    Info,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Args)]
+struct RecordArgs {
+    /// Microphone name, or a part of it (default: the system input)
+    #[arg(long, short)]
+    device: Option<String>,
+    /// Stop after this many seconds (default: until Enter or Ctrl-C)
+    #[arg(long, short, value_name = "N")]
+    seconds: Option<f64>,
+    /// No level meter
+    #[arg(long, short)]
+    quiet: bool,
+    /// No live text while recording
+    #[arg(long)]
+    no_live: bool,
+    /// No Parakeet run over the file after recording
+    #[arg(long)]
+    no_transcribe: bool,
+}
+
+#[derive(Subcommand)]
+enum NotesCommand {
+    /// Import queued JSON files and print acknowledged filenames, one per line
+    #[cfg(target_os = "macos")]
+    ImportOutbox {
+        #[arg(long)]
+        dir: PathBuf,
+    },
+    /// List pending deliveries
+    Outbox,
+    /// Newest notes first
+    Recent {
+        /// Only the last N days
+        #[arg(long)]
+        days: Option<i64>,
+        #[command(flatten)]
+        window: WindowArgs,
+        /// Hide silent, failed and textless recordings
+        #[arg(long)]
+        hide_empty: bool,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    /// Full-text search: every word must occur, word endings are ignored
+    Search {
+        #[arg(required = true)]
+        query: Vec<String>,
+        #[command(flatten)]
+        window: WindowArgs,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    /// Read one note: id, id prefix or file name
+    Get {
+        note: String,
+        /// Do not cut long text
+        #[arg(long)]
+        full: bool,
+    },
+    /// Save Markdown as a new note (from --file, else stdin)
+    Create {
+        #[arg(long)]
+        title: String,
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+    },
+}
+
+#[derive(Args)]
+struct WindowArgs {
+    /// Recorded on/after (YYYY-MM-DD, YYYY-MM-DDTHH:MM[:SS], or ISO 8601)
+    #[arg(long)]
+    since: Option<String>,
+    /// Recorded before
+    #[arg(long)]
+    until: Option<String>,
+    /// File or metadata changed on/after
+    #[arg(long)]
+    updated_since: Option<String>,
+}
+
+impl WindowArgs {
+    fn window(&self) -> Result<Window> {
+        let parse = |name: &str, raw: &Option<String>| {
+            raw.as_deref()
+                .map(|raw| recall::parse_date(raw).map_err(|error| anyhow::anyhow!("--{name}: {error}")))
+                .transpose()
+        };
+        Ok(Window {
+            since: parse("since", &self.since)?,
+            until: parse("until", &self.until)?,
+            updated_since: parse("updated-since", &self.updated_since)?,
+        })
+    }
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(error) = run(cli) {
+        eprintln!("wimm: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let store = match &cli.library {
+        Some(path) => Store::at(path),
+        None => Store::from_env(),
+    };
+    match cli.command {
+        #[cfg(target_os = "macos")]
+        Command::Record(args) => record(&store, args),
+        #[cfg(target_os = "macos")]
+        Command::Transcribe { note } => transcribe_note(&store, &note),
+        #[cfg(target_os = "macos")]
+        Command::Devices => devices(),
+        Command::Notes(command) => notes(&store, command),
+        Command::Mcp { task_probe } => serve_mcp(store, task_probe),
+        #[cfg(target_os = "macos")]
+        Command::Hud { record, edge, no_island } => open_hud(&store, record, edge, no_island),
+        Command::Info => info(store),
+    }
+}
+
+// MARK: - record
+
+#[cfg(target_os = "macos")]
+fn record(store: &Store, args: RecordArgs) -> Result<()> {
+    if args.seconds.is_some_and(|seconds| !(seconds > 0.0)) {
+        bail!("--seconds must be positive");
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let stop = stop.clone();
+        ctrlc::set_handler(move || stop.store(true, Ordering::SeqCst)).context("installing the Ctrl-C handler")?;
+    }
+    let interactive = io::stdin().is_terminal();
+    if interactive {
+        // Enter stops too. Without a terminal stdin may be closed, which would
+        // read as an immediate Enter.
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = io::stdin().read_line(&mut line);
+            stop.store(true, Ordering::SeqCst);
+        });
+    } else if args.seconds.is_none() {
+        eprintln!("wimm: no terminal on stdin — stop with Ctrl-C (SIGINT) or pass --seconds");
+    }
+
+    let live = if !args.no_live && transcribe::live_wanted() { LiveMode::On } else { LiveMode::Off };
+    let recording = Recorder::start_with(store, args.device.as_deref(), live)?;
+    let meter = !args.quiet && io::stderr().is_terminal();
+    eprintln!("Recording from «{}» → {}", recording.device_name(), recording.path().display());
+    if recording.live_text().is_some() {
+        eprintln!("Live text is on (Parakeet); it starts once the model is loaded.");
+    }
+    eprintln!(
+        "{}",
+        match (args.seconds, interactive) {
+            (Some(seconds), _) => format!("Stops after {seconds} s (or Ctrl-C)."),
+            (None, true) => "Press Enter or Ctrl-C to stop.".to_string(),
+            (None, false) => "Send SIGINT to stop.".to_string(),
+        }
+    );
+
+    let started = Instant::now();
+    let mut device_error = None;
+    while !stop.load(Ordering::SeqCst) {
+        if args.seconds.is_some_and(|seconds| recording.elapsed().as_secs_f64() >= seconds) {
+            break;
+        }
+        // A microphone that delivers nothing would otherwise never reach --seconds.
+        if args.seconds.is_some_and(|seconds| started.elapsed().as_secs_f64() >= seconds + 5.0) {
+            break;
+        }
+        if let Some(error) = recording.stream_error() {
+            device_error = Some(error);
+            break;
+        }
+        if meter {
+            let seconds = recording.elapsed().as_secs();
+            let filled = (recording.level() * 20.0).round() as usize;
+            // The last words heard follow the meter; `ESC[K` clears what a longer line left.
+            let heard = recording.live_text().map(|text| tail(&text, 44)).unwrap_or_default();
+            eprint!(
+                "\r● {:02}:{:02}  {}{}  {heard}\x1b[K",
+                seconds / 60,
+                seconds % 60,
+                "▮".repeat(filled),
+                "▯".repeat(20 - filled)
+            );
+            let _ = io::stderr().flush();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if meter {
+        eprintln!();
+    }
+    if let Some(error) = device_error {
+        eprintln!("wimm: the microphone stopped: {error}");
+    }
+
+    let finished = recording.stop()?;
+    eprintln!(
+        "Saved {:.1} s, {} KB from «{}». Note id: {}",
+        finished.duration_seconds,
+        finished.bytes.div_ceil(1024),
+        finished.device_name,
+        finished.note_id
+    );
+    if finished.silent {
+        eprintln!(
+            "wimm: warning: the microphone delivered only silence. Check System Settings → Privacy & Security → \
+             Microphone for the app this command runs in."
+        );
+    }
+    match finished.live_text.as_deref() {
+        Some("") => eprintln!("Live text: nothing was heard."),
+        Some(text) => eprintln!("Live text: {text}"),
+        None => {}
+    }
+    if !args.no_transcribe && !finished.silent && transcribe::swift_cli().is_some() {
+        eprintln!("Parakeet reads the file…");
+        // The note is saved either way; a failed run can be repeated with `wimm transcribe`.
+        match transcribe::parakeet_file_run(store, &finished.path) {
+            Ok(summary) => eprintln!("{summary}"),
+            Err(error) => eprintln!("wimm: {error:#}"),
+        }
+    }
+    println!("{}", finished.path.display());
+    Ok(())
+}
+
+/// The end of `text` on one line, at most `width` characters.
+#[cfg(target_os = "macos")]
+fn tail(text: &str, width: usize) -> String {
+    let line: Vec<char> = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
+    if line.len() <= width {
+        return line.into_iter().collect();
+    }
+    std::iter::once('…').chain(line[line.len() - (width - 1)..].iter().copied()).collect()
+}
+
+#[cfg(target_os = "macos")]
+fn transcribe_note(store: &Store, reference: &str) -> Result<()> {
+    let mut library = Library::new(store.clone());
+    let (path, id) = {
+        let note = recall::resolve(library.refresh()?, reference).map_err(anyhow::Error::msg)?;
+        if note.kind != NoteKind::Audio {
+            bail!("[{}] is not audio ({}) — nothing to transcribe", note.id, note.kind.as_str());
+        }
+        (note.path.clone(), note.id.clone())
+    };
+    eprintln!("Parakeet reads {}…", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+    eprintln!("{}", transcribe::parakeet_file_run(store, &path)?);
+    let notes = library.refresh()?;
+    let note = recall::resolve(notes, &id).map_err(anyhow::Error::msg)?;
+    print!("{}", recall::render_note(note, true));
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn devices() -> Result<()> {
+    let devices = recorder::input_devices()?;
+    if devices.is_empty() {
+        println!("No input devices.");
+    }
+    for device in devices {
+        println!("{} {}  ({})", if device.is_default { "*" } else { " " }, device.name, device.transport);
+    }
+    Ok(())
+}
+
+// MARK: - notes
+
+fn notes(store: &Store, command: NotesCommand) -> Result<()> {
+    let mut library = Library::new(store.clone());
+    match command {
+        NotesCommand::Recent { days, window, hide_empty, limit, offset } => {
+            let mut window = window.window()?;
+            if let Some(days) = days.filter(|days| *days > 0) {
+                let cutoff = Local::now() - chrono::Duration::days(days);
+                window.since = Some(window.since.map_or(cutoff, |since| since.max(cutoff)));
+            }
+            let page = recall::recent(library.refresh()?, &window, !hide_empty, offset, limit);
+            println!("{}", recall::render_recent(&page, offset));
+        }
+        NotesCommand::Search { query, window, limit, offset } => {
+            let query = query.join(" ");
+            let page = recall::search(library.refresh()?, &query, &window.window()?, offset, limit);
+            println!("{}", recall::render_search(&page, &query, offset));
+        }
+        NotesCommand::Get { note, full } => {
+            let notes = library.refresh()?;
+            let note = recall::resolve(notes, &note).map_err(anyhow::Error::msg)?;
+            print!("{}", recall::render_note(note, full));
+        }
+        #[cfg(target_os = "macos")]
+        NotesCommand::ImportOutbox { dir } => {
+            for name in outbox::import(store, &dir)? {
+                println!("{name}");
+            }
+        }
+        NotesCommand::Outbox => {
+            for note in outbox::pending(store)? {
+                println!("{}  {}  {}", note.id, note.date, note.title.unwrap_or_default());
+            }
+        }
+        NotesCommand::Create { title, file } => {
+            let body = match file {
+                Some(path) => {
+                    std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?
+                }
+                None => {
+                    let mut body = String::new();
+                    io::stdin().read_to_string(&mut body).context("reading Markdown from stdin")?;
+                    body
+                }
+            };
+            let saved = outbox::create(store, &title, &body, "cli", Local::now())?;
+            eprintln!("{} id: {}", if saved.queued { "Queued note" } else { "Note" }, saved.id);
+            println!("{}", saved.path.display());
+        }
+    }
+    Ok(())
+}
+
+// MARK: - mcp, hud, info
+
+fn serve_mcp(store: Store, task_probe: bool) -> Result<()> {
+    #[cfg(unix)]
+    {
+        // The client exiting normally closes stdin and ends the loop; a client
+        // killed hard can leave the server reparented to launchd.
+        // SAFETY: getppid has no preconditions.
+        let parent = unsafe { libc::getppid() };
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(10));
+            // SAFETY: as above.
+            if unsafe { libc::getppid() } != parent {
+                std::process::exit(0);
+            }
+        });
+    }
+    let server = McpServer::new(store);
+    let mut server = if task_probe { server.with_task_probe() } else { server };
+    server.serve_stdio().context("serving MCP on stdio")
+}
+
+#[cfg(target_os = "macos")]
+fn open_hud(store: &Store, record: bool, edge: Option<String>, no_island: bool) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let executable = std::env::current_exe().context("locating this executable")?;
+    let hud = executable.with_file_name("wimm-hud");
+    if !hud.exists() {
+        bail!("{} is not built (cargo build -p wimm-hud)", hud.display());
+    }
+    // `exec` only returns on failure.
+    let mut command = std::process::Command::new(&hud);
+    command.env(BASE_DIR_ENV, store.base_dir());
+    if record {
+        command.arg("--record");
+    }
+    if let Some(edge) = edge {
+        command.args(["--edge", &edge]);
+    }
+    if no_island {
+        command.arg("--no-island");
+    }
+    let error = command.exec();
+    Err(error).with_context(|| format!("starting {}", hud.display()))
+}
+
+fn info(store: Store) -> Result<()> {
+    println!("library: {}", store.base_dir().display());
+    println!("notes:   {}", store.recordings_dir().display());
+    if store.is_swift_library() {
+        println!("         this is the library of the Swift apps (Studio, wimm-cli)");
+    }
+    println!("private mode: {}", if privacy::is_private() { "on" } else { "off" });
+    let mut library = Library::new(store);
+    let notes = library.refresh()?;
+    println!("{} note(s)", notes.len());
+    for kind in [NoteKind::Audio, NoteKind::Text, NoteKind::Image, NoteKind::Pdf, NoteKind::Document] {
+        let count = notes.iter().filter(|note| note.kind == kind).count();
+        if count > 0 {
+            println!("  {:<9} {count}", kind.as_str());
+        }
+    }
+    if let (Some(newest), Some(oldest)) = (notes.first(), notes.last()) {
+        println!(
+            "from {} to {}",
+            recall::format_date(oldest.date, false),
+            recall::format_date(newest.date, false)
+        );
+    }
+    Ok(())
+}

@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/wimm-core", "crates/wimm-cli", "crates/wimm-hud"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+wimm-core = { path = "crates/wimm-core" }
+anyhow = "1"
+serde_json = "1"
+
+# Dependencies carry no debug info: the GPUI graph is large and the disk is small.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+strip = true

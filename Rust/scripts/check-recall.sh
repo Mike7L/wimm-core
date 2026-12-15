@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export TZ=UTC
+if ! command -v cargo >/dev/null; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+if [[ ${1:-} != --rust-only ]]; then
+    tmp=$(mktemp -d)
+    trap 'rm -f "$tmp/live.json"; rmdir "$tmp"' EXIT
+    WIMM_TEST_MODE=1 WIMM_PARITY_OUTPUT="$tmp/live.json" swift test \
+        --package-path "${WIMM_SWIFT_ROOT:-../wimm-core}/Packages/WimmCore" \
+        --filter RustRecallParityTests
+    python3 - crates/wimm-core/tests/swift.json "$tmp/live.json" <<'PY'
+import json, sys
+def compare(path, a, b):
+    if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():
+        for key in a:
+            compare(f"{path}.{key}", a[key], b[key])
+    elif a != b:
+        sys.exit(f"{path}: expected {a!r}, Swift returned {b!r}")
+def load(path):
+    with open(path) as f:
+        data = json.load(f)
+    data["search"] = {item["case"]["name"]: item for item in data["search"]}
+    return data
+compare("reference", *map(load, sys.argv[1:]))
+PY
+fi
+cargo test --locked -p wimm-core --test recall_parity
+cargo test --locked -p wimm-core --lib
