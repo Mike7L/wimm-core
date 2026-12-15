@@ -865,6 +865,66 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertEqual(h.capture.starts, 0)
     }
 
+    func testOwnerCanInterruptBeforeLiveTextAndSendOneCorrection() async {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        h.assistant.keepMicOpen = true
+        h.capture.ownerVoiceOnly = true
+        h.send("Алёна, расскажи о маршруте")
+        await waitUntil { h.calls.count == 1 }
+        h.reply?.yield("Можно ехать поездом. ")
+        await waitUntil { h.voice.lines.count == 1 }
+        h.voice.onStarted?()
+        h.voice.isPlaying = true
+        let staleIdle = h.voice.onIdle
+        h.capture.isSpeech = true
+        h.assistant.tick()
+        XCTAssertTrue(h.voice.isPlaying)
+        h.capture.ownerMatchedFile = h.capture.recordingURL
+        h.assistant.tick()
+        XCTAssertFalse(h.voice.isPlaying)
+        XCTAssertEqual(h.assistant.phase, .listening)
+        XCTAssertTrue(h.capture.isRecording)
+        staleIdle?()
+        XCTAssertEqual(h.calls.count, 1)
+        h.capture.liveText = "Я пешком. Приём."
+        h.assistant.tick()
+        await waitUntil { h.calls.count == 2 }
+        XCTAssertEqual(h.calls.last?.query, "Я пешком.")
+        XCTAssertEqual(h.capture.stops, 0)
+    }
+
+    func testListeningCueRequiresFreshSpeechAndDoesNotSubmit() {
+        let h = VikHarness()
+        defer { h.assistant.shutdown() }
+        var now = Date()
+        h.assistant.workClock = { now }
+        h.assistant.keepMicOpen = true
+        h.assistant.pauseSeconds = 0
+        h.capture.liveText = "Алёна, " + String(repeating: "рассказываю про поездку ", count: 4)
+        h.capture.isSpeech = true
+        h.assistant.tick()
+        now.addTimeInterval(13)
+        h.assistant.tick()
+        XCTAssertTrue(h.voice.lines.isEmpty)
+        h.capture.isSpeech = false
+        h.assistant.tick()
+        now.addTimeInterval(0.3)
+        h.assistant.tick()
+        XCTAssertEqual(h.voice.lines, ["Угу."])
+        h.voice.isPlaying = true
+        h.capture.isSpeech = true
+        h.assistant.tick()
+        XCTAssertFalse(h.voice.isPlaying)
+        h.capture.isSpeech = false
+        h.assistant.tick()
+        now.addTimeInterval(30)
+        h.assistant.tick()
+        XCTAssertEqual(h.voice.lines.count, 1)
+        XCTAssertTrue(h.calls.isEmpty)
+        XCTAssertEqual(h.assistant.phase, .listening)
+    }
+
     func testOpenMicrophoneSendButtonStopWordAndNewAddress() async {
         let h = VikHarness()
         defer { h.assistant.shutdown() }
@@ -1702,6 +1762,9 @@ private final class VikHarness {
 
 @MainActor
 private final class VikTestCapture: VikCapturing {
+    var isSpeech = false
+    var ownerVoiceOnly = false
+    var ownerMatchedFile: URL?
     var isRecording = true
     var isBusy = false
     var isSending = false

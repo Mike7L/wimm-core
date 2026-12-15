@@ -14,6 +14,9 @@ protocol VikCapturing: AnyObject {
     var recordingURL: URL? { get }
     var actionRevision: UInt64 { get }
     var liveText: String { get }
+    var isSpeech: Bool { get }
+    var ownerVoiceOnly: Bool { get }
+    var ownerMatchedFile: URL? { get }
     var quietAfterSpeech: (seconds: Double, revision: UInt64)? { get }
     /// The current note was opened by the name while recording was off.
     var openedByWake: Bool { get }
@@ -72,6 +75,41 @@ final class VikAssistant {
     static let answerPauseSeconds = 3.0
     /// The note taken as an answer; it waits `answerPauseSeconds`, not `pauseSeconds`.
     @ObservationIgnored private var answerFile: URL?
+    @ObservationIgnored private var interruption: URL?
+    @ObservationIgnored private var listeningCue = ListeningCue()
+
+    /// Only acknowledge fresh dictation at a speech break. Never send text for a cue.
+    private struct ListeningCue {
+        var next = Date.distantFuture
+        var lastSize = 0
+        var speechEnded: Date?
+        var heardSpeech = false
+        var playing = false
+        var alternate = false
+    }
+
+    private func listenAlong(_ text: String) {
+        guard keepMicOpen, !text.isEmpty else { return }
+        let now = workClock()
+        if capture.isSpeech {
+            if listeningCue.playing { voice.stop(); listeningCue.playing = false }
+            listeningCue.heardSpeech = true
+            listeningCue.speechEnded = nil
+            return
+        }
+        guard listeningCue.heardSpeech else { return }
+        if listeningCue.speechEnded == nil { listeningCue.speechEnded = now }
+        guard let end = listeningCue.speechEnded, now.timeIntervalSince(end) >= 0.25 else { return }
+        listeningCue.heardSpeech = false
+        guard now >= listeningCue.next, text.count >= listeningCue.lastSize + 50,
+              pauseSeconds == 0 || pauseSeconds >= 1.2 else { return }
+        listeningCue.next = now.addingTimeInterval(25)
+        listeningCue.lastSize = text.count
+        listeningCue.playing = true
+        voice.enqueue(listeningCue.alternate ? "Слушаю." : "Угу.")
+        listeningCue.alternate.toggle()
+        log("[Vik] listening_cue")
+    }
 
     /// A direct offer can invite a reply even when the model omitted the question mark.
     nonisolated static func asksTheUser(_ answer: String) -> Bool {
@@ -457,11 +495,21 @@ final class VikAssistant {
             // Open microphone: the next note can stop the reply by voice, and
             // a new address replaces it.
             guard capture.isRecording, let file = capture.recordingURL, file != sourceFile else { return }
-            guard question(in: capture.liveText, file: file) != nil else {
-                if VikRequest.isStop(capture.liveText) { cancel(reason: "stop_phrase") }
+            if question(in: capture.liveText, file: file) != nil {
+                cancel(reason: "new_address")
+            } else if VikRequest.isStop(capture.liveText) {
+                cancel(reason: "stop_phrase")
                 return
+            } else {
+                // In owner mode the new file itself is the signal, even before ASR.
+                guard phase == .speaking, voiceBusy, !capture.isSending, !handled.contains(file),
+                      capture.ownerVoiceOnly ? capture.ownerMatchedFile == file :
+                          (capture.isSpeech && !capture.liveText.isEmpty) else { return }
+                cancel(reason: "interrupted")
+                interruption = file
+                addressedFile = file
+                answerFile = file
             }
-            cancel(reason: "new_address")
         }
         guard capture.isRecording, !capture.isSending, let file = capture.recordingURL else { return }
         if draftFile != file {
@@ -471,6 +519,13 @@ final class VikAssistant {
             if phase == .listening { phase = .idle; request = "" }
         }
         guard !handled.contains(file) else { return }
+        if interruption == file, VikRequest.isStop(capture.liveText),
+           VikRequest.extract(from: capture.liveText) == nil {
+            addressedFile = nil
+            interruption = nil
+            cancel(reason: "stop_phrase")
+            return
+        }
         adoptAnswer(file: file)
         guard let query = question(in: capture.liveText, file: file) else {
             if phase == .listening { phase = .idle; request = ""; detectedAt = nil; dropPrefetch() }
@@ -480,6 +535,7 @@ final class VikAssistant {
             phase = .listening
             isTextExchange = false
             detectedAt = Date()
+            listeningCue = ListeningCue(next: workClock().addingTimeInterval(12))
             errorMessage = nil; answer = ""; savedReply = nil
             voice.prepare()
             voice.warmUp()
@@ -496,6 +552,8 @@ final class VikAssistant {
         let pause = file == answerFile ? max(pauseSeconds, Self.answerPauseSeconds) : pauseSeconds
         if !query.isEmpty, pauseSeconds > 0, let quiet = capture.quietAfterSpeech, quiet.seconds >= pause {
             submit(silenceRevision: quiet.revision)
+        } else {
+            listenAlong(query)
         }
     }
 

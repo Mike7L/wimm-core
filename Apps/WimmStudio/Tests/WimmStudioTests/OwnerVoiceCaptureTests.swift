@@ -123,6 +123,7 @@ final class OwnerVoiceCaptureTests: XCTestCase {
         await waitUntil { capture.recordingURL != nil }
 
         let ownerNote = try XCTUnwrap(capture.recordingURL)
+        XCTAssertEqual(capture.ownerMatchedFile, ownerNote)
         XCTAssertEqual(capture.ownerVoiceStatus, .ownerConfirmed)
         XCTAssertFalse(capture.isWaitingForOwner)
         XCTAssertTrue(FileManager.default.fileExists(atPath: ownerNote.path))
@@ -169,6 +170,7 @@ final class OwnerVoiceCaptureTests: XCTestCase {
         XCTAssertLessThan(ContinuousClock.now - started, .seconds(2), "start waited for the voice model")
         XCTAssertEqual(capture.phase, .recording)
         let note = try XCTUnwrap(capture.recordingURL, "the pressed button must open a note at once")
+        XCTAssertNotEqual(capture.ownerMatchedFile, note)
         XCTAssertTrue(FileManager.default.fileExists(atPath: note.path))
         XCTAssertFalse(capture.isWaitingForOwner)
 

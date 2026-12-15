@@ -201,6 +201,8 @@ public final class CaptureSession {
     /// surrounding speakers are never saved to `Recordings/` and never trigger live ASR/Vik.
     public private(set) var ownerVoiceOnly: Bool
     public private(set) var ownerVoiceStatus: OwnerVoiceStatus = .off
+    /// Only an actual speaker match, never a manual opening or a mode change.
+    public private(set) var ownerMatchedFile: URL?
     /// True while recording in owner-only standby before the owner's voice opens a note.
     public var isWaitingForOwner: Bool {
         phase == .recording && recordingURL == nil &&
@@ -908,7 +910,9 @@ public final class CaptureSession {
                     }
                     if result.isOwner {
                         log(String(format: "[Capture] owner voice matched (score=%.2f >= %.2f)", result.score, result.threshold))
-                        _ = self.activateOwnerRecording(reason: "ownerVoice")
+                        if self.activateOwnerRecording(reason: "ownerVoice") {
+                            self.ownerMatchedFile = self.recordingURL
+                        }
                     } else {
                         log(String(format: "[Capture] non-owner voice ignored (score=%.2f < %.2f)", result.score, result.threshold))
                         self.ownerVoiceStatus = .ignoringOtherVoice

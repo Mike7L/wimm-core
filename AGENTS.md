@@ -85,7 +85,11 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   something (including a direct offer like «Если хочешь, соберу…», `VikAssistant.asksTheUser`), the first note in which he speaks
   within `answerWindow` (120 s) is the answer and all of it is the request
   (`adoptAnswer`); one note only, never after a check-in, never in private
-  mode, and the standby microphone still opens only on the name. Outside
+  mode, and the standby microphone still opens only on the name.
+  Active listening (2026-12-15): in headphones mode speech interrupting a
+  spoken reply stops playback and addresses just the interrupting note.
+  In owner-only mode require an actual owner match. Short listening cues
+  during an addressed turn are local and never submit it. Outside
   that window a note without «Алёна» never reaches a model. One exception (trial):
   «задача для кода» (short form «идея …» for the `idea-review` skill) opens
   a Claude Code draft by deep link, no model call; it
