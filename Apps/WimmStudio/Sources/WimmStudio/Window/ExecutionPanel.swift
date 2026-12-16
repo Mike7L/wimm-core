@@ -6,6 +6,8 @@ struct ExecutionPanel: View {
     @State private var draft = ExecutionDesk.Draft()
     @State private var selection = 0
     @State private var openItems: [SecretaryOpenItems.Item] = []
+    @AppStorage("WimmStudio.execution.machine") private var machine = ""
+    @AppStorage("WimmStudio.execution.hostFolder") private var hostFolder = ""
 
     private func item(_ matter: String) -> SecretaryOpenItems.Item? {
         guard let number = SecretaryOpenItems.number(matter) else { return nil }
@@ -29,7 +31,19 @@ struct ExecutionPanel: View {
                     }
                 }
             }
-            if let directory = desk.directory { Text(directory.path).font(.caption) }
+            HStack {
+                TextField("Компьютер в Herdr", text: $machine)
+                TextField("Папка адаптера на нём", text: $hostFolder)
+                Button("Подключить") {
+                    do {
+                        selection = 0
+                        desk.discover(try HerdrPlace(machine: machine, folder: hostFolder).url)
+                    } catch { desk.notice = error.localizedDescription }
+                }.disabled(machine.isEmpty || hostFolder.isEmpty)
+            }
+            if let directory = desk.directory {
+                Text(verbatim: HerdrPlace(directory).map { $0.machine + " · " + $0.folder } ?? directory.path).font(.caption)
+            }
             if desk.routes.indices.contains(selection) { form(desk.routes[selection]) }
             if !desk.notice.isEmpty { Text(desk.notice).foregroundStyle(.secondary) }
             let records = desk.history.filter { $0.workspace == vik.executionWorkspace }
@@ -75,7 +89,11 @@ struct ExecutionPanel: View {
             TextField("Разрешённый контекст или протокол", text: $draft.context, axis: .vertical)
             Toggle("Требуется запуск тестов", isOn: $draft.tests)
             Toggle("Продолжение предыдущей попытки", isOn: $draft.continuing)
-            Button("Передать поручение · " + route.host) {
+            if desk.startsRuns {
+                Text("Запуск начнётся сразу на \(route.host) и тратит лимит \(route.executor) там. Результат придёт сам.")
+                    .font(.caption)
+            }
+            Button((desk.startsRuns ? "Запустить · " : "Передать поручение · ") + route.host) {
                 desk.submit(draft, route: route, workspace: vik.executionWorkspace, document: vik.executionDocument())
             }
             if let checked = desk.checked, let number = SecretaryOpenItems.number(draft.number),

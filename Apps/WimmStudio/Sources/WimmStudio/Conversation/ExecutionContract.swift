@@ -85,11 +85,30 @@ struct ExecutionRecord: Codable, Identifiable, Sendable {
     }
 }
 
-/// Delivery has no authority to choose a project or start a process.
+/// The attempt ended on the host without a receipt: nothing to wait for.
+struct ExecutionLost: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+/// Delivery has no authority to choose a project or an executable: a route
+/// names what its host published. A delivery that starts the run itself
+/// (`startsRun`) starts only that host's fixed adapter command.
 protocol ExecutionDelivery: Sendable {
+    /// The place as it is stored with attempts (a relative host folder made absolute).
+    func resolve(_ directory: URL) throws -> URL
+    /// True when `deliver` also starts the run, so nobody confirms it on the host.
+    func startsRun(at directory: URL) -> Bool
     func routes(at directory: URL) throws -> [ExecutionRoute]
     func deliver(_ request: ExecutionRequest, at directory: URL) throws
+    /// Throws `CocoaError.fileReadNoSuchFile` while there is no receipt yet,
+    /// `ExecutionLost` when there never will be one.
     func status(_ id: UUID, at directory: URL) throws -> [ExecutionEvent]
+}
+
+extension ExecutionDelivery {
+    func resolve(_ directory: URL) throws -> URL { directory }
+    func startsRun(at directory: URL) -> Bool { false }
 }
 
 struct FolderDelivery: ExecutionDelivery {

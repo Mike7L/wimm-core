@@ -65,6 +65,14 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   `GeminiChatStream` (through `LLMTransport`, refuses in private mode); the
   agent-driven "Друг" path is `friend.md` + the `wimm-conversation` skill's
   `wait_answer.sh`.
+- Studio «Поручения» (`ExecutionDesk`) through Herdr (user's decision
+  2026-12-16; `HerdrDelivery`, `Services/WimmExecution`): «Запустить» starts
+  the run on the other computer at once, so only that button starts one,
+  never code alone and never Алёна. The Mac sends the packet, its run id and
+  SHA-256; the project, executable and command are fixed on the host by
+  `cli.mjs publish`, never taken from the Mac or a packet. The receipt file
+  contract stays the only result: no reading of terminal screens as answers,
+  and an attempt that left a receipt or a terminal is never started again.
 - Studio web «Закрытые глаза» (Диалог → вкладка) sends the model only the
   session itself — never the dossier or document — and keeps questions short
   and non-leading; his answers stay ordinary voice notes, no model summary

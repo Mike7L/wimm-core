@@ -108,3 +108,19 @@ test('sandbox preflight requires both successful execution and read-only confirm
     return { status: 0, stdout: 'read-only-ok\r\n' };
   });
 });
+
+test('a published route remembers what it starts; routes and receipt are read-only', async t => {
+  const { host, adapter, request, folder, root } = fixture(t);
+  const route = adapter.route();
+  folder.publish(route);
+  assert.deepEqual(folder.routes(), [route]);
+  assert.equal(host.launch(route), undefined);
+  host.remember(route, { project: '/export', codex: '/bin/codex', tests: false });
+  host.remember(route, { project: '/export', codex: '/bin/codex', tests: true });
+  assert.deepEqual(host.launch({ ...route, contextSnapshot: 'later' }), { project: '/export', codex: '/bin/codex', tests: true });
+  assert.equal(host.launch({ ...route, environment: 'other' }), undefined);
+  assert.deepEqual(host.events(request.runID), []);
+  assert.throws(() => readFileSync(join(root, request.runID + '.events.json')), /ENOENT/);
+  await host.run(request, adapter);
+  assert.deepEqual(host.events(request.runID).map(e => e.state), ['В работе', 'Получен ответ']);
+});

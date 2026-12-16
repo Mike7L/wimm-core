@@ -27,8 +27,16 @@ final class ExecutionDesk {
     @ObservationIgnored private var outgoing: UUID?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored weak var tasks: VikTasks?
+    /// Attempts whose receipt is fetched without a button (a delivery that starts the run).
+    @ObservationIgnored private var watched: Set<UUID> = []
+    @ObservationIgnored var watchInterval: Duration = .seconds(10)
+    /// Past this age an attempt is checked only by the button (the host stops a run at 30 minutes).
+    static let watchLimit: TimeInterval = 40 * 60
 
-    init(delivery: any ExecutionDelivery = FolderDelivery()) { self.delivery = delivery }
+    init(delivery: any ExecutionDelivery = ExecutionRouter()) { self.delivery = delivery }
+
+    /// True when handing the request over also starts the run on that computer.
+    var startsRuns: Bool { directory.map(delivery.startsRun(at:)) ?? false }
 
     func suspend() {
         checked = nil
@@ -42,7 +50,7 @@ final class ExecutionDesk {
         let new = !history.contains { $0.id == record.id }
         if new { history.insert(record, at: 0) }
         else if let i = history.firstIndex(where: { $0.id == record.id }) { history[i] = record }
-        guard !restoring else { return }
+        guard !restoring else { return watch(record) }
         busy = false
         guard tasks?.canExchange == true else { return }
         if outgoing == record.id {
@@ -77,8 +85,11 @@ final class ExecutionDesk {
         guard !busy else { return }
         routes = []
         directory = nil
-        perform({ [delivery] in try delivery.routes(at: url) }) { list in
-            self.directory = url
+        perform({ [delivery] in
+            let place = try delivery.resolve(url)
+            return (place, try delivery.routes(at: place))
+        }) { place, list in
+            self.directory = place
             self.routes = list
             if list.isEmpty { self.notice = "Нет описаний маршрутов." }
         }
@@ -134,20 +145,73 @@ final class ExecutionDesk {
 
     private func send(_ record: ExecutionRecord) {
         perform({ [delivery] in try delivery.deliver(record.request, at: record.directory) }) {
-            self.notice = "Пакет \(record.request.matter) записан в папку обмена. Запуск подтверждается на \(record.request.route.host)."
+            let host = record.request.route.host
+            guard self.delivery.startsRun(at: record.directory) else {
+                self.notice = "Пакет \(record.request.matter) записан в папку обмена. Запуск подтверждается на \(host)."
+                return
+            }
+            self.notice = "\(record.request.matter) запущено на \(host). Результат придёт сам."
+            self.watch(record)
+        }
+    }
+
+    private typealias Receipt = (events: [ExecutionEvent], lost: String?)
+
+    private func receipt(_ record: ExecutionRecord) -> @Sendable () throws -> Receipt {
+        { [delivery] in
+            do { return (try delivery.status(record.id, at: record.directory), nil) }
+            catch CocoaError.fileReadNoSuchFile { return ([], nil) }
+            catch let lost as ExecutionLost { return ([], lost.localizedDescription) }
+        }
+    }
+
+    /// Fetches the receipt of a started attempt until it is final. Never takes
+    /// `busy` for the wait itself, so the form stays usable meanwhile.
+    private func watch(_ record: ExecutionRecord) {
+        let id = record.id
+        guard !record.finished, delivery.startsRun(at: record.directory), watched.insert(id).inserted else { return }
+        Task { [weak self] in
+            while let self, await self.poll(id) {}
+            self?.watched.remove(id)
+        }
+    }
+
+    private func poll(_ id: UUID) async -> Bool {
+        try? await Task.sleep(for: watchInterval)
+        guard let record = history.first(where: { $0.id == id }), !record.finished,
+              record.created.timeIntervalSinceNow > -Self.watchLimit else { return false }
+        guard !busy, tasks?.canExchange == true else { return true }
+        let fetch = receipt(record)
+        let result = await Task.detached(priority: .utility) { Result { try fetch() } }.value
+        guard !busy, tasks?.canExchange == true,
+              history.first(where: { $0.id == id })?.revision == record.revision else { return true }
+        do {
+            let (events, lost) = try result.get()
+            if let lost {
+                notice = lost
+                checked = id
+                return false
+            }
+            var updated = record
+            try updated.merge(events)
+            if updated.revision != record.revision { try save(updated) }
+            return true
+        } catch let error as ExecutionError {
+            notice = error.localizedDescription
+            return true
+        } catch {
+            notice = error.localizedDescription
+            return false
         }
     }
 
     func refresh(_ record: ExecutionRecord, supersede: Bool = false) {
         guard history.first(where: { $0.id == record.id })?.revision == record.revision else { return }
         checked = nil
-        perform({ [delivery] in
-            do { return try delivery.status(record.id, at: record.directory) }
-            catch CocoaError.fileReadNoSuchFile { return [] }
-        }) { events in
+        perform(receipt(record)) { events, lost in
             if events.isEmpty {
                 self.checked = record.id
-                self.notice = "Нет подтверждения с компьютера. Проверь журнал на нём. Замена может привести к параллельному запуску."
+                self.notice = lost ?? "Нет подтверждения с компьютера. Проверь журнал на нём. Замена может привести к параллельному запуску."
                 return
             }
             var updated = record
@@ -161,11 +225,11 @@ final class ExecutionDesk {
 
     func redeliver(_ record: ExecutionRecord) {
         guard record.events.isEmpty, latest(record.request.matter, workspace: record.workspace)?.id == record.id else { return }
-        perform({ [delivery] in
-            do { return try delivery.status(record.id, at: record.directory) }
-            catch CocoaError.fileReadNoSuchFile { return [] }
-        }) { events in
-            if events.isEmpty { self.send(record) }
+        perform(receipt(record)) { events, lost in
+            if let lost {
+                self.checked = record.id
+                self.notice = lost
+            } else if events.isEmpty { self.send(record) }
             else {
                 var updated = record
                 try updated.merge(events)

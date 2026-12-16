@@ -93,7 +93,7 @@ final class VikTasks {
     @ObservationIgnored private var approvedFolder: URL?
     @ObservationIgnored private let isPrivate: () -> Bool
 
-    init(fixture: URL? = nil, file: URL? = nil, delivery: any ExecutionDelivery = FolderDelivery(), isPrivate: @escaping () -> Bool) {
+    init(fixture: URL? = nil, file: URL? = nil, delivery: any ExecutionDelivery = ExecutionRouter(), isPrivate: @escaping () -> Bool) {
         executions = ExecutionDesk(delivery: delivery)
         self.isPrivate = isPrivate
         executions.tasks = self

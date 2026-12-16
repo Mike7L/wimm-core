@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
-import { lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dispatchAttempt } from './adapter.mjs';
 
 export function requireThat(ok, message) {
@@ -22,6 +22,14 @@ export class Folder {
     requireThat(Buffer.byteLength(data) <= 65536, 'Oversize packet');
     writeFileSync(tmp, data, { mode: 0o600, flag: 'wx', flush: true });
     renameSync(tmp, join(this.root, name));
+  }
+  routes() {
+    return readdirSync(this.root).filter(name => name.endsWith('.route.json')).sort().map(name => {
+      const path = join(this.root, name);
+      const stat = lstatSync(path);
+      requireThat(stat.isFile() && stat.size <= 8192, 'Invalid route');
+      return JSON.parse(readFileSync(path, 'utf8'));
+    });
   }
   publish({ host, executor, environment, ...rest }) {
     const name = createHash('sha256').update(JSON.stringify([host, executor, environment])).digest('hex');
@@ -65,14 +73,24 @@ export class Host {
   constructor(path, delivery) {
     this.delivery = delivery;
     this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, request TEXT, events TEXT)');
+    this.db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, request TEXT, events TEXT); CREATE TABLE IF NOT EXISTS launch(route TEXT PRIMARY KEY, options TEXT)');
+  }
+  // What a published route starts is decided here, on this computer. A packet
+  // names a route; it never carries a project path or an executable.
+  remember({ host, executor, environment }, options) {
+    this.db.prepare('INSERT OR REPLACE INTO launch VALUES(?,?)').run(JSON.stringify([host, executor, environment]), JSON.stringify(options));
+  }
+  launch({ host, executor, environment }) {
+    const row = this.db.prepare('SELECT options FROM launch WHERE route=?').get(JSON.stringify([host, executor, environment]));
+    return row && JSON.parse(row.options);
   }
   close() { this.db.close(); }
   read(id) {
     return this.db.prepare('SELECT request, events FROM attempts WHERE id=?').get(checkID(id));
   }
+  events(id) { return JSON.parse(this.read(id)?.events ?? '[]'); }
   status(id) {
-    const events = JSON.parse(this.read(id)?.events ?? '[]');
+    const events = this.events(id);
     this.delivery.receipt(id, events);
     return events;
   }

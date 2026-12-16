@@ -15,4 +15,4 @@ unset WIMM_BASE_DIR
 )
 export WIMM_SIMULATE="$PWD/Services/WimmExecution/simulate.mjs"
 export WIMM_TEST_WORKER="$RUST_ROOT/target/debug/wimm-worker"
-wimm_swift test --filter 'ExecutionTests|VikTasksTests|VikAssistantTests.testAntigravity'
+wimm_swift test --filter 'ExecutionTests|HerdrDeliveryTests|VikTasksTests|VikAssistantTests.testAntigravity'
