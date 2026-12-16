@@ -1147,6 +1147,7 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertEqual(h.capture.starts, 0)
         XCTAssertTrue(h.capture.isRecording)
         XCTAssertEqual(h.capture.recordingURL, recording)
+        XCTAssertEqual(h.assistant.requestOrigin, .typed)
         XCTAssertNil(h.assistant.replySource)
         XCTAssertEqual(h.assistant.answer, "Ключи в куртке. ")
         let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
@@ -1650,6 +1651,7 @@ final class VikAssistantTests: XCTestCase {
         h.voice.onStarted?(); h.voice.onIdle?()
         await waitUntil { h.assistant.phase == .idle }
         let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
+        XCTAssertEqual(h.assistant.requestOrigin, .automatic)
         XCTAssertEqual(VikReplyLog.source(of: saved), VikWorkSession.checkInSource)
         XCTAssertEqual(h.capture.starts, 0, "a check-in never opens the microphone")
         XCTAssertNil(h.assistant.answerWait, "nobody asked: her nudge does not send the next note to the model")

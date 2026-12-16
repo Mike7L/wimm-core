@@ -532,6 +532,7 @@ final class VikAssistant {
             return
         }
         if phase != .listening {
+            requestOrigin = .spoken(file)
             phase = .listening
             isTextExchange = false
             detectedAt = Date()
@@ -625,6 +626,7 @@ final class VikAssistant {
         dropPrefetch()
         // Like a typed question it owns no capture and is spoken only while the user is quiet.
         isTextExchange = true; isCheckIn = true
+        requestOrigin = .automatic
         sourceFile = nil
         request = VikWorkSession.checkInRequest(quiet: checkInQuiet); answer = ""; errorMessage = nil; savedReply = nil
         resumeAfterReply = false
@@ -666,6 +668,7 @@ final class VikAssistant {
         if prefetch?.typed != true { dropPrefetch() }
         if stream == nil { library?.prewarm() }
         isTextExchange = true
+        requestOrigin = .typed
         sourceFile = nil
         request = query; answer = ""; errorMessage = nil; savedReply = nil
         resumeAfterReply = false
@@ -836,7 +839,12 @@ final class VikAssistant {
     }
 
     /// The note the current exchange was asked in; the HUD shows the reply under it.
-    var replySource: URL? { sourceFile }
+    enum RequestOrigin: Equatable { case spoken(URL), typed, automatic }
+    private(set) var requestOrigin: RequestOrigin = .automatic
+    var replySource: URL? {
+        if case .spoken(let file) = requestOrigin { return file }
+        return nil
+    }
 
     /// Hides a finished exchange from the HUD. The saved reply file stays.
     func dismiss() {
@@ -895,6 +903,7 @@ final class VikAssistant {
         invalidate()
         let token = serial
         isTextExchange = false
+        requestOrigin = .spoken(file)
         sourceFile = file
         leaseRevision = capture.actionRevision
         handled.insert(file)
@@ -1260,6 +1269,7 @@ final class VikAssistant {
         invalidate()
         isTextExchange = true
         isTaskReply = true
+        requestOrigin = .automatic
         sourceFile = nil
         request = "Поручение"
         answer = message

@@ -23,70 +23,93 @@ struct HUDReplyRow: View {
     let onOpenDocument: () -> Void
     let copyText: (String) -> Void
 
+    var previous: HUDDialogue.Turn? = nil
+    var elapsed: String? = nil
+
     var body: some View {
-        let finished = vik.phase == .idle && !vik.answer.isEmpty
-        let collapsed = finished && expandedRequest != vik.request && source != nil
+        let listening = previous == nil && vik.phase == .listening
+        let question = previous?.question ?? vik.request
+        let answer = previous?.answer ?? vik.answer
+        let finished = previous != nil || (vik.phase == .idle && !answer.isEmpty)
+        let collapsed = finished && expandedRequest != question && source != nil
             && recentNotes.notes.last?.id != source?.id
-        let title = source.map { "Алёна · \($0.absoluteDate.formatted(.dateTime.hour().minute()))" } ?? "Алёна"
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.turn.down.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .accessibilityHidden(true)
-                Text(finished && vik.answerWait == nil ? title : vik.status)
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                    .lineLimit(2)
-                    .truncationMode(vik.phase == .listening ? .head : .tail)
-                Spacer(minLength: 0)
-                if vik.phase == .listening, !vik.request.isEmpty {
-                    Button { vik.sendNow() } label: { Image(systemName: "paperplane.fill") }
-                        .help("Отправить запрос Алёне")
-                }
-                if vik.isResponding || vik.phase == .listening {
-                    Button { vik.cancel() } label: { Image(systemName: "stop.circle") }
-                        .help("Остановить Алёну")
-                } else {
-                    if finished {
-                        Button { copyText(vik.answer) } label: { Image(systemName: "doc.on.doc") }
-                            .help("Скопировать ответ")
+        let saved = previous?.saved ?? vik.savedReply
+        VStack(alignment: .leading, spacing: 5) {
+            if listening || (!question.isEmpty && (previous != nil || vik.requestOrigin != .automatic)) {
+                HUDDialogueCard(user: true) {
+                    if listening {
+                        Circle().fill(.red).frame(width: 7, height: 7)
+                        if let elapsed { Text(elapsed).monospacedDigit() }
+                        controls
+                    } else if let source {
+                        Text(source.absoluteDate.formatted(.dateTime.hour().minute()))
+                        Button { onOpenNote(source.fileURL) } label: { Image(systemName: "waveform") }
+                            .help("Открыть заметку")
+                            .contextMenu {
+                                Button("Открыть заметку") { onOpenNote(source.fileURL) }
+                                Button("Скопировать текст заметки") { copyText(source.refinedText ?? source.text) }
+                                Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([source.fileURL]) }
+                            }
                     }
-                    if let url = vik.savedReply {
-                        Button { NSWorkspace.shared.open(url) } label: { Image(systemName: "arrow.up.forward.square") }
-                            .help("Открыть сохранённый ответ")
+                    if !listening {
+                        Button { copyText(question) } label: { Image(systemName: "doc.on.doc") }
+                            .help("Скопировать вопрос")
                     }
-                    Button { vik.dismiss() } label: { Image(systemName: "xmark") }
-                        .help("Убрать ответ из ленты")
+                } content: {
+                    Text(verbatim: question.isEmpty ? "Слушаю…" : question)
+                        .lineLimit(collapsed ? 2 : nil)
                 }
             }
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(.secondary)
-            if source == nil, vik.phase != .listening, !vik.request.isEmpty {
-                Text("Ты: \(vik.request)").foregroundStyle(.secondary)
-            }
-            if !vik.answer.isEmpty {
-                Text(VikReplyText.attributed(vik.answer, noteLabel: vikNoteLabel))
-                    .lineLimit(collapsed ? 2 : nil)
-                    .textSelection(.enabled)
-                    .environment(\.openURL, OpenURLAction { url in
-                        openVikReference(url)
-                        return .handled
-                    })
-            }
-            if collapsed {
-                Button("Показать целиком") { expandedRequest = vik.request }
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-            }
-            if let error = vik.errorMessage {
-                Text(error).foregroundStyle(.secondary)
+            if !listening {
+                HUDDialogueCard(user: false) {
+                    if previous == nil && (!finished || vik.answerWait != nil) {
+                        Text(vik.status).lineLimit(2)
+                    }
+                    if previous == nil && vik.isResponding {
+                        controls
+                    } else {
+                        if finished {
+                            Button { copyText(answer) } label: { Image(systemName: "doc.on.doc") }
+                                .help("Скопировать ответ")
+                        }
+                        if let saved {
+                            Button { NSWorkspace.shared.open(saved) } label: { Image(systemName: "arrow.up.forward.square") }
+                                .help("Открыть сохранённый ответ")
+                        }
+                        if previous == nil {
+                            Button { vik.dismiss() } label: { Image(systemName: "xmark") }
+                                .help("Убрать ответ из ленты")
+                        }
+                    }
+                } content: {
+                    if !answer.isEmpty {
+                        Text(VikReplyText.attributed(answer, noteLabel: vikNoteLabel))
+                            .lineLimit(collapsed ? 2 : nil)
+                            .environment(\.openURL, OpenURLAction { url in
+                                openVikReference(url)
+                                return .handled
+                            })
+                    }
+                    if collapsed {
+                        Button("Показать целиком") { expandedRequest = question }
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    if previous == nil, let error = vik.errorMessage {
+                        Text(error).foregroundStyle(.secondary)
+                    }
+                }
             }
         }
-        .font(.system(size: 12, weight: .medium, design: .rounded))
-        .buttonStyle(.plain)
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-        .padding(.leading, source == nil ? 0 : 16)
+    }
+
+    @ViewBuilder private var controls: some View {
+        if vik.phase == .listening, !vik.request.isEmpty {
+            Button { vik.sendNow() } label: { Image(systemName: "paperplane.fill") }
+                .help("Отправить запрос Алёне")
+        }
+        Button { vik.cancel() } label: { Image(systemName: "stop.circle") }
+            .help("Остановить Алёну")
     }
 
     private func vikNote(id: String) -> Note? {
@@ -135,5 +158,53 @@ enum VikReplyText {
         }
         out += AttributedString(String(rest))
         return out
+    }
+}
+
+
+/// Only the HUD retains these pairs. Nothing is read from disk or added to model context.
+struct HUDDialogue {
+    struct Turn: Equatable {
+        let source: URL
+        let question: String
+        let answer: String
+        let saved: URL
+    }
+
+    private var turns: [Turn] = []
+
+    mutating func remember(_ turn: Turn) {
+        turns.removeAll { $0.source == turn.source }
+        turns.append(turn)
+        if turns.count > 3 { turns.removeFirst() }
+    }
+
+    func previous(for file: URL, current: URL?) -> Turn? {
+        turns.filter { $0.source != current }.suffix(2).first { $0.source == file }
+    }
+}
+
+private struct HUDDialogueCard<Actions: View, Content: View>: View {
+    let user: Bool
+    @ViewBuilder let actions: () -> Actions
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let tint = user ? Color.teal : Color.accentColor
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text(user ? "Миша" : "Алёна").foregroundStyle(tint).fixedSize()
+                Spacer(minLength: 0)
+                actions()
+            }
+            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(.secondary)
+            content().textSelection(.enabled)
+        }
+        .font(.system(size: 12, weight: .medium, design: .rounded))
+        .buttonStyle(.plain)
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
     }
 }

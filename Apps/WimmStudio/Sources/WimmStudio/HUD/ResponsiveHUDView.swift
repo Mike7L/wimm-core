@@ -50,6 +50,7 @@ struct ResponsiveHUDView: View {
     var onSaveQuickNote: (@MainActor (@escaping @MainActor () async throws -> [URL]) -> Void)?
 
     @State private var clockNow = Date()
+    @State private var dialogue = HUDDialogue()
     @State private var expandedVikRequest: String?
     /// False once the user scrolls up; new text then stays put until they
     /// scroll back to the end or start a recording.
@@ -314,7 +315,7 @@ struct ResponsiveHUDView: View {
                     }
 
                     let visible = showsVikReply
-                    let source = visible ? vikSourceNote : nil
+                    let source = visible && vik?.phase != .listening ? vikSourceNote : nil
                     let placement = visible ? replyPlacement(for: source) : .hidden
                     if recentNotes.notes.isEmpty && !capture.isRecording && capture.anchors.isEmpty && !visible {
                         Text(recentNotes.isLoading ? "Loading library…" : "No recent notes")
@@ -328,11 +329,17 @@ struct ResponsiveHUDView: View {
                     // the whole library is the timeline (list button in the bar).
                     let active = activeNote?.id
                     ForEach(recentNotes.notes) { note in
-                        noteRow(note, isActive: note.id == active)
-                            .id(note.id)
-                        if let vik, placement == .afterNote(note.id) {
-                            vikReply(vik, source: source)
+                        Group {
+                            if let vik, placement == .afterNote(note.id) {
+                                vikReply(vik, source: source)
+                            } else if visible, let vik,
+                                      let turn = dialogue.previous(for: note.fileURL, current: source?.fileURL) {
+                                vikReply(vik, source: note, previous: turn)
+                            } else {
+                                noteRow(note, isActive: note.id == active)
+                            }
                         }
+                        .id(note.id)
                     }
 
                     if let vik, placement == .afterNotes {
@@ -344,7 +351,7 @@ struct ResponsiveHUDView: View {
                             .id(anchor.id)
                     }
 
-                    if capture.isRecording {
+                    if capture.isRecording && placement != .afterLive {
                         liveTranscriptRow
                     }
 
@@ -397,6 +404,14 @@ struct ResponsiveHUDView: View {
             .onChange(of: capture.liveText) { _, _ in
                 followTail(proxy)
             }
+            .onChange(of: vik?.savedReply, initial: true) { _, saved in
+                guard let vik, let saved, let file = vik.replySource, !vik.answer.isEmpty else { return }
+                dialogue.remember(.init(source: file, question: vik.request, answer: vik.answer, saved: saved))
+            }
+            .onChange(of: vik?.request) { _, request in
+                if request?.isEmpty != false && vik?.phase != .listening { dialogue = HUDDialogue() }
+                if followsTail && vik?.phase == .listening { scrollToBottom(proxy) }
+            }
             .onChange(of: vik?.answer) { _, _ in if followsTail { scrollToVik(proxy) } }
             .onChange(of: vik?.phase) { _, _ in if followsTail { scrollToVik(proxy) } }
             .onAppear {
@@ -439,10 +454,12 @@ struct ResponsiveHUDView: View {
         )
     }
 
-    private func vikReply(_ vik: VikAssistant, source: Note?) -> some View {
-        HUDReplyRow(vik: vik, source: source, recentNotes: recentNotes, expandedRequest: $expandedVikRequest,
-                    onOpenNote: onOpenNote, onOpenDocument: onOpenDocument, copyText: copyText)
-            .id(Self.vikReplyID)
+    private func vikReply(_ vik: VikAssistant, source: Note?, previous: HUDDialogue.Turn? = nil) -> some View {
+        let elapsed = vik.phase == .listening ? capture.startedAt.map { elapsedString(since: $0, now: clockNow) } : nil
+        return HUDReplyRow(vik: vik, source: source, recentNotes: recentNotes, expandedRequest: $expandedVikRequest,
+                    onOpenNote: onOpenNote, onOpenDocument: onOpenDocument, copyText: copyText,
+                    previous: previous, elapsed: elapsed)
+            .id(previous?.saved.path ?? Self.vikReplyID)
     }
 
     private func anchorRow(_ anchor: VoiceAnchor) -> some View {

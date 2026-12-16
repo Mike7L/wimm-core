@@ -7,6 +7,19 @@ import WimmDomain
 import WimmInfrastructure
 
 final class WimmStudioTests: XCTestCase {
+    func testHUDDialogueKeepsTwoPriorVoiceTurnsAndSkipsCurrent() {
+        var dialogue = HUDDialogue()
+        let files = (0...3).map { URL(fileURLWithPath: "/tmp/example-\($0).aac") }
+        for file in files {
+            dialogue.remember(.init(source: file, question: "Ещё?", answer: "Да", saved: file))
+        }
+        XCTAssertNil(dialogue.previous(for: files[0], current: files[3]))
+        XCTAssertNil(dialogue.previous(for: files[3], current: files[3]))
+        XCTAssertEqual(dialogue.previous(for: files[1], current: files[3])?.answer, "Да")
+        XCTAssertNil(dialogue.previous(for: files[1], current: nil))
+        XCTAssertEqual(dialogue.previous(for: files[3], current: nil)?.question, "Ещё?")
+    }
+
     @MainActor
     func testDocumentUsesWimmTypographyAndSecretaryAsides() throws {
         let rendered = BlockRenderer.render("A paragraph. ^[A doubt [S205].]", baseURL: nil, style: .init())
