@@ -2,6 +2,8 @@
 #[cfg(unix)]
 mod agy;
 #[cfg(unix)]
+mod herdr;
+#[cfg(unix)]
 mod journal;
 #[cfg(unix)]
 mod server;

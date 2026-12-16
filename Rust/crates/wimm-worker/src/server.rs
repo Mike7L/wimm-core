@@ -1,13 +1,18 @@
 use crate::agy::Run;
+use crate::herdr::Herdr;
 use crate::journal::{Job, Journal, State};
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     fs,
     io::{self, BufRead, Read, Write},
     path::PathBuf,
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{self, RecvTimeoutError},
+        Arc,
+    },
     thread,
     time::Duration,
 };
@@ -24,6 +29,8 @@ pub(crate) enum Message {
 pub(crate) enum Command {
     Enqueue { job: Job },
     Execution { record: Value },
+    /// A Herdr call for Studio's assignments; `ask` is read by `Herdr::answer`.
+    Herdr { call: u64, ask: Value },
     Permit { id: String },
     Cancel { id: String },
     Remove { id: String },
@@ -56,16 +63,20 @@ pub(crate) fn run() -> Result<()> {
         path.is_absolute() && path.extension().is_some_and(|e| e == "sqlite3"),
         "invalid journal"
     );
-    let binary = match args.next() {
-        Some(flag) => {
-            ensure!(flag == "--synthetic", "unsupported option");
-            PathBuf::from(args.next().context("missing fixture")?)
+    let (mut fixture, mut hc) = (None, None);
+    while let Some(flag) = args.next() {
+        let value = PathBuf::from(args.next().context("missing option value")?);
+        match flag.to_str() {
+            Some("--synthetic") if fixture.is_none() => fixture = Some(value),
+            Some("--hc") if hc.is_none() && value.is_absolute() => hc = Some(value),
+            _ => bail!("unsupported option"),
         }
+    }
+    let test = std::env::var_os("WIMM_TEST_MODE").is_some();
+    let binary = match fixture {
+        Some(fixture) => fixture,
         None => {
-            ensure!(
-                std::env::var_os("WIMM_TEST_MODE").is_none(),
-                "fixture required"
-            );
+            ensure!(!test, "fixture required");
             let home = PathBuf::from(std::env::var_os("HOME").context("home")?);
             [
                 home.join(".local/bin/agy"),
@@ -77,7 +88,8 @@ pub(crate) fn run() -> Result<()> {
             .unwrap_or_default()
         }
     };
-    ensure!(args.next().is_none(), "unexpected arguments");
+    let herdr = Arc::new(Herdr::hc(hc, test));
+    let asking = Arc::new(AtomicUsize::new(0));
     unsafe {
         libc::umask(0o077);
     }
@@ -124,6 +136,24 @@ pub(crate) fn run() -> Result<()> {
                     } else {
                         emit(json!({"event":"execution_error"}))?;
                     }
+                }
+                // A Herdr call takes up to minutes: it never holds this loop,
+                // which supervises the local run.
+                Command::Herdr { call, ask } => {
+                    if asking.fetch_add(1, Ordering::SeqCst) >= 16 {
+                        asking.fetch_sub(1, Ordering::SeqCst);
+                        emit(json!({"event":"herdr","call":call,"error":{
+                            "kind":"failed","message":"Слишком много обращений к Herdr сразу."}}))?;
+                        continue;
+                    }
+                    let (herdr, asking) = (herdr.clone(), asking.clone());
+                    thread::spawn(move || {
+                        let mut reply = herdr.answer(&ask);
+                        reply["event"] = json!("herdr");
+                        reply["call"] = json!(call);
+                        let _ = emit(reply);
+                        asking.fetch_sub(1, Ordering::SeqCst);
+                    });
                 }
                 Command::Enqueue { job } => {
                     let empty = running.is_none() && db.next()?.is_none();

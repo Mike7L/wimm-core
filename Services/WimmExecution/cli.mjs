@@ -10,7 +10,7 @@ import { Codex } from './codex.mjs';
 
 const { values, positionals: [action, id] } = parseArgs({ allowPositionals: true, options: {
   approval: { type: 'string' }, exchange: { type: 'string' }, project: { type: 'string' }, environment: { type: 'string' },
-  codex: { type: 'string' }, tests: { type: 'boolean' },
+  codex: { type: 'string' }, tests: { type: 'boolean' }, effort: { type: 'string' },
 } });
 function outside(root, path) {
   const rel = relative(root, path);
@@ -51,7 +51,7 @@ if (action === 'status') {
     try {
       const options = host.launch(packet.route ?? {});
       requireThat(options && packet.route.executor === 'Codex', 'Route is not published on this computer');
-      const adapter = new Codex(options.codex, options.project, packet.route.environment, options.tests);
+      const adapter = new Codex(options.codex, options.project, packet.route.environment, options.tests, undefined, options.effort);
       const state = (await host.run(packet, adapter)).at(-1).state;
       console.log(state);
       done = state === 'Получен ответ';
@@ -63,12 +63,12 @@ if (action === 'status') {
   const project = realpathSync(values.project);
   requireThat(outside(project, db) && outside(project, folder.root) && outside(folder.root, project)
     && outside(project, realpathSync(tmpdir())), 'Use separate directories');
-  const adapter = new Codex(values.codex, project, values.environment, values.tests);
+  const adapter = new Codex(values.codex, project, values.environment, values.tests, undefined, values.effort);
   if (action === 'publish') {
     const route = adapter.route();
     folder.publish(route);
     const host = new Host(db, folder);
-    try { host.remember(route, { project, codex: values.codex, tests: !!values.tests }); } finally { host.close(); }
+    try { host.remember(route, { project, codex: values.codex, tests: !!values.tests, effort: values.effort }); } finally { host.close(); }
   } else {
     requireThat(action === 'run' && !process.env.WIMM_TEST_MODE &&
       (process.env.WIMM_PRIVATE_MODE ?? '0') === '0', 'Disabled');

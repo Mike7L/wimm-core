@@ -66,13 +66,26 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   agent-driven "Друг" path is `friend.md` + the `wimm-conversation` skill's
   `wait_answer.sh`.
 - Studio «Поручения» (`ExecutionDesk`) through Herdr (user's decision
-  2026-12-16; `HerdrDelivery`, `Services/WimmExecution`): «Запустить» starts
+  2026-12-16; `Rust/crates/wimm-worker/src/herdr.rs`, host side
+  `Services/WimmExecution`): «Запустить» starts
   the run on the other computer at once, so only that button starts one,
   never code alone and never Алёна. The Mac sends the packet, its run id and
   SHA-256; the project, executable and command are fixed on the host by
   `cli.mjs publish`, never taken from the Mac or a packet. The receipt file
   contract stays the only result: no reading of terminal screens as answers,
   and an attempt that left a receipt or a terminal is never started again.
+  Every `hc` call is the worker's (same day's decision: cross-platform code
+  in Rust, Swift for Apple-native things and UI); Studio starts no `hc`
+  itself and only asks over the worker pipe (`HerdrDelivery`, `HerdrLink`).
+  `HerdrLink.ask` is the one place that writes a `herdr` command and it
+  refuses a start in private mode before the packet leaves Studio; the
+  worker takes a start from no other command. The start's three checks
+  (routes, receipt, terminal) run in parallel, but all three are known before
+  the packet is written, and the packet is written before `run`. Every
+  question logs `[Herdr] <action> … wall_ms=… <step>_ms=…` (a receipt that
+  is not there yet only when slow) and a new receipt
+  `[Execution] receipt run=… since_start_ms=…`: check these after any change
+  near the start or the receipt wait (`ExecutionDesk.pause`).
 - Studio web «Закрытые глаза» (Диалог → вкладка) sends the model only the
   session itself — never the dossier or document — and keeps questions short
   and non-leading; his answers stay ordinary voice notes, no model summary

@@ -10,7 +10,7 @@ and MCP server (`notes`, `mcp`, `info`) also build natively on Windows and Linux
 |---|---|
 | `crates/wimm-core` | Library layout, sidecars, recorder (cpal → AAC/ADTS), transcription through the Swift CLI, recall, MCP server |
 | `crates/wimm-cli` | `wimm`: `record`, `transcribe`, `devices`, `notes …`, `mcp`, `hud`, `info` |
-| [`crates/wimm-worker`](crates/wimm-worker/README.md) | Studio helper for the local assignment queue and headless execution (Unix) |
+| [`crates/wimm-worker`](crates/wimm-worker/README.md) | Studio helper for the local assignment queue, headless execution and the Herdr link to other machines (Unix) |
 | `crates/wimm-hud` | `wimm-hud`: GPUI panel that rests as a pill on a screen edge — record button, timer, level meter, live text, the notes and a reader |
 
 See [ADR 001: Shared Rust core](docs/adr-001-shared-rust-core.md) for the

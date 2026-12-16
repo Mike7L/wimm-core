@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import WimmDomain
 import WimmInfrastructure
@@ -6,6 +5,7 @@ import WimmInfrastructure
 /// The adapter folder (`Services/WimmExecution` with its `exchange`) on a
 /// machine Herdr knows by name. Travels as `herdr://machine?dir=folder`, so a
 /// record keeps its place in the same `directory` field as a local folder.
+/// The worker checks the same rules again before anything reaches `hc`.
 struct HerdrPlace: Equatable, Sendable {
     static let scheme = "herdr"
     let machine, folder: String
@@ -36,164 +36,175 @@ struct HerdrPlace: Equatable, Sendable {
         parts.queryItems = [URLQueryItem(name: "dir", value: folder)]
         return parts.url!
     }
+}
 
-    var isAbsolute: Bool {
-        folder.hasPrefix("/") || folder.hasPrefix("\\\\")
-            || folder.range(of: "^[A-Za-z]:[\\\\/]", options: .regularExpression) != nil
+/// Studio's questions to Herdr, waiting for the worker's answers. Herdr itself
+/// (`hc`, the start-once rule, the packet's digest) is the worker's
+/// (`Rust/crates/wimm-worker/src/herdr.rs`); this is the only code that writes
+/// a `herdr` command into the worker's pipe.
+final class HerdrLink: @unchecked Sendable {
+    struct Ask: Encodable {
+        let action, machine, folder: String
+        var id: String?
+        var request: ExecutionRequest?
+    }
+    private struct Command: Encodable {
+        var op = "herdr"
+        let call: Int
+        let ask: Ask
+    }
+    private struct Failure: Decodable { let kind, message: String }
+    private struct Reply<Body: Decodable>: Decodable { let ok: Body? }
+    /// What every answer has, whatever it carries: the refusal and the worker's own clock.
+    private struct Cover: Decodable {
+        struct Timing: Decodable {
+            struct Step: Decodable {
+                let step: String
+                let ms: Int
+            }
+            let ms: Int
+            let steps: [Step]
+        }
+        let error: Failure?
+        let timing: Timing?
+    }
+    private final class Slot {
+        let done = DispatchSemaphore(value: 0)
+        var line: Data?
+    }
+    /// One `hc` call is stopped by the worker at 90 s; a start makes five.
+    static let patience: TimeInterval = 600
+
+    private let lock = NSLock()
+    private var write: ((Data) -> Void)?
+    private var waiting: [Int: Slot] = [:]
+    private var last = 0
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+
+    /// The worker is running: `write` puts one line into its pipe.
+    func connect(_ write: @escaping (Data) -> Void) { locked { self.write = write } }
+
+    /// The worker is gone: nobody waits for it any longer.
+    func disconnect() {
+        let left = locked { () -> [Slot] in
+            write = nil
+            defer { waiting = [:] }
+            return Array(waiting.values)
+        }
+        left.forEach { $0.done.signal() }
+    }
+
+    /// A `herdr` line from the worker, on its reader thread.
+    func answer(_ call: Int, _ line: Data) {
+        guard let slot = locked({ waiting.removeValue(forKey: call) }) else { return }
+        slot.line = line
+        slot.done.signal()
+    }
+
+    /// Blocks until the worker answers. A question that carries a packet is
+    /// refused here in private mode, before a byte of it is written.
+    func ask<Body: Decodable>(_ ask: Ask) throws -> Body {
+        if let request = ask.request { try PrivateMode.checkCloudEgress(provider: request.route.executor) }
+        let call = locked { () -> Int in
+            last += 1
+            return last
+        }
+        var data = try JSONEncoder().encode(Command(call: call, ask: ask))
+        data.append(10)
+        let slot = Slot()
+        let write = locked { () -> ((Data) -> Void)? in
+            if self.write != nil { waiting[call] = slot }
+            return self.write
+        }
+        guard let write else { throw ExecutionError("Нет связи с Wimm Worker.") }
+        let asked = Date()
+        write(data)
+        guard slot.done.wait(timeout: .now() + Self.patience) == .success else {
+            locked { _ = waiting.removeValue(forKey: call) }
+            throw ExecutionError("Wimm Worker не ответил про Herdr.")
+        }
+        guard let line = slot.line else { throw ExecutionError("Нет связи с Wimm Worker.") }
+        let cover = try JSONDecoder().decode(Cover.self, from: line)
+        Self.note(ask, cover, wall: Date().timeIntervalSince(asked))
+        if let error = cover.error {
+            switch error.kind {
+            case "pending": throw CocoaError(.fileReadNoSuchFile)
+            case "lost": throw ExecutionLost(error.message)
+            case "format": throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: error.message])
+            default: throw ExecutionError(error.message)
+            }
+        }
+        guard let body = try JSONDecoder().decode(Reply<Body>.self, from: line).ok else {
+            throw ExecutionError("Wimm Worker ответил не по протоколу.")
+        }
+        return body
+    }
+
+    /// Where the time of a question went: one line, no packet text. A receipt
+    /// that is simply not there yet is asked about every second, so that
+    /// question is written down only when it was slow.
+    private static func note(_ ask: Ask, _ cover: Cover, wall: TimeInterval) {
+        let wall = Int(wall * 1000)
+        guard ask.action != "status" || wall >= 1000 || !["pending", nil].contains(cover.error?.kind) else { return }
+        var line = "[Herdr] \(ask.action) machine=\(ask.machine) wall_ms=\(wall)"
+        if let id = ask.id ?? ask.request?.runID.uuidString { line += " run=\(id)" }
+        if let timing = cover.timing {
+            line += " worker_ms=\(timing.ms)" + timing.steps.map { " \($0.step)_ms=\($0.ms)" }.joined()
+        }
+        if let kind = cover.error?.kind { line += " result=\(kind)" }
+        log(line)
     }
 }
 
-/// Herdr (`hc`) is transport only: it copies the packet, starts the host's own
-/// `cli.mjs start` in a terminal that outlives the connection, and carries the
-/// receipt back. The Mac sends a run id and the packet's digest; which project
-/// and which executable run was fixed on the host by `cli.mjs publish`.
+/// Herdr for `ExecutionDesk`: every call is the worker's. What stays here is
+/// the place's address and the typed answers of the contract.
 struct HerdrDelivery: ExecutionDelivery {
-    /// One `hc` call: arguments and what is piped in; its exit status and output.
-    typealias Runner = @Sendable (_ arguments: [String], _ input: Data?) throws -> (status: Int32, output: Data)
-    var run: Runner = HerdrDelivery.hc
+    let link: HerdrLink
 
-    static let hc: Runner = { arguments, input in
-        guard !StoragePaths.isTestProcess else { throw ExecutionError("Herdr недоступен в тестах.") }
-        return try process(arguments, input)
-    }
+    private struct Resolved: Decodable { let folder: String }
+    private struct Routes: Decodable { let routes: [ExecutionRoute] }
+    private struct Events: Decodable { let events: [ExecutionEvent] }
+    private struct Done: Decodable {}
 
-    /// The real `hc`. A test reaches it only in the opt-in live check.
-    static let process: Runner = { arguments, input in
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        guard let tool = [home + "/.local/bin/hc", "/opt/homebrew/bin/hc", "/usr/local/bin/hc"]
-            .first(where: FileManager.default.isExecutableFile(atPath:))
-        else { throw ExecutionError("Не найден hc (herdr-core) на этом Mac.") }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
-        let output = Pipe(), piped = Pipe()
-        process.standardOutput = output
-        process.standardError = output
-        process.standardInput = input == nil ? FileHandle.nullDevice : piped
-        try process.run()
-        let limit = DispatchWorkItem { process.terminate() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 90, execute: limit)
-        if let input {
-            try? piped.fileHandleForWriting.write(contentsOf: input)
-            try? piped.fileHandleForWriting.close()
-        }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        limit.cancel()
-        return (process.terminationStatus, data)
-    }
-
-    private struct Reply: Decodable {
-        struct Failure: Decodable { let message: String }
-        struct Terminal: Decodable {
-            let address, state: String
-            let exit_code: Int?
-        }
-        let error: Failure?
-        let code: Int?
-        let stdout, stderr: String?
-        let timed_out: Bool?
-        let terminals: [Terminal]?
-    }
-
-    private func call(_ arguments: [String], input: Data? = nil) throws -> Reply {
-        let result = try run(arguments, input)
-        guard let reply = try? JSONDecoder().decode(Reply.self, from: result.output) else {
-            throw ExecutionError("Herdr не ответил (код \(result.status)).")
-        }
-        if let error = reply.error { throw ExecutionError("Herdr · " + String(error.message.prefix(300))) }
-        return reply
-    }
-
-    private func place(_ directory: URL) throws -> HerdrPlace {
+    private func ask<Body: Decodable>(_ action: String, _ directory: URL, id: UUID? = nil,
+                                      request: ExecutionRequest? = nil) throws -> Body {
         guard let place = HerdrPlace(directory) else { throw ExecutionError("Не адрес компьютера в Herdr.") }
-        return place
+        return try link.ask(.init(action: action, machine: place.machine, folder: place.folder,
+                                  id: id?.uuidString, request: request))
     }
 
-    /// Runs a program on the machine without a terminal and returns what it printed.
-    private func exec(_ place: HerdrPlace, cwd: Bool = true, _ program: [String]) throws -> Data {
-        let reply = try call(["exec", "--json", "--on", place.machine] + (cwd ? ["--cwd", place.folder] : [])
-                             + ["--"] + program)
-        func text(_ field: String?) -> Data { field.flatMap { Data(base64Encoded: $0) } ?? Data() }
-        guard reply.code == 0, reply.timed_out != true else {
-            let said = String(decoding: text(reply.stderr), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw ExecutionError("\(place.machine) · " + (said.isEmpty ? "команда не выполнена" : String(said.suffix(300))))
-        }
-        return text(reply.stdout)
-    }
-
-    private func adapter<T: Decodable>(_ place: HerdrPlace, _ arguments: [String]) throws -> T {
-        let data = try exec(place, ["node", "cli.mjs"] + arguments + ["--exchange", "exchange"])
-        guard data.count <= 65536 + 16 else { throw ExecutionError("Пакет превышает лимит.") }
-        return try JSONDecoder().decode(T.self, from: data)
-    }
-
-    private func terminal(_ id: UUID, on place: HerdrPlace) throws -> Reply.Terminal? {
-        let found = try call(["ls", "--all", "--json", "--label", "wimm.run=" + id.uuidString]).terminals ?? []
-        let here = found.filter { $0.address.hasPrefix(place.machine + "/") }
-        return here.first { $0.state != "finished" } ?? here.last
-    }
-
-    /// `hc` starts a relative folder from wherever its core runs, which on
-    /// Windows is not the home folder. Fix the folder once, when it is chosen.
     func resolve(_ directory: URL) throws -> URL {
-        let place = try place(directory)
-        guard !place.isAbsolute else { return directory }
-        let home = String(decoding: try exec(place, cwd: false, ["node", "-p", "require('os').homedir()"]), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !home.isEmpty else { throw ExecutionError("\(place.machine) не назвал домашнюю папку.") }
-        return try HerdrPlace(machine: place.machine,
-                              folder: home + (home.contains("\\") ? "\\" : "/") + place.folder).url
+        let found: Resolved = try ask("resolve", directory)
+        guard let place = HerdrPlace(directory), place.folder != found.folder else { return directory }
+        return try HerdrPlace(machine: place.machine, folder: found.folder).url
     }
 
     func startsRun(at directory: URL) -> Bool { true }
 
     func routes(at directory: URL) throws -> [ExecutionRoute] {
-        try adapter(place(directory), ["routes"])
+        let found: Routes = try ask("routes", directory)
+        return found.routes
     }
 
     func deliver(_ request: ExecutionRequest, at directory: URL) throws {
-        let place = try place(directory)
-        try request.route.check(request.requiredCapabilities)
-        guard try routes(at: directory).contains(request.route) else {
-            throw ExecutionError("Маршрут или версия проекта изменились.")
-        }
-        try PrivateMode.checkCloudEgress(provider: request.route.executor)
-        // An attempt that left a receipt or a terminal is never started again.
-        let id = request.runID.uuidString
-        let events: [ExecutionEvent] = try adapter(place, ["receipt", id])
-        guard events.isEmpty else { return }
-        guard try terminal(request.runID, on: place) == nil else { return }
-        let data = try JSONEncoder().encode(request)
-        guard data.count <= 65536 else { throw ExecutionError("Запрос слишком большой.") }
-        _ = try call(["file", "write", "--json", "--on", place.machine, "--cwd", place.folder,
-                      "exchange/\(id).request.json"], input: data)
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        _ = try call(["run", "--bg", "--json", "--on", place.machine, "--cwd", place.folder, "--no-parent",
-                      "--label", "wimm.run=" + id, "--label", "wimm.matter=" + request.matter, "--",
-                      "node", "cli.mjs", "start", id, "--approval", digest, "--exchange", "exchange"])
+        let _: Done = try ask("deliver", directory, request: request)
     }
 
     func status(_ id: UUID, at directory: URL) throws -> [ExecutionEvent] {
-        let place = try place(directory)
-        let events: [ExecutionEvent] = try adapter(place, ["receipt", id.uuidString])
-        guard events.isEmpty else { return events }
-        guard let terminal = try terminal(id, on: place), terminal.state == "finished" else {
-            throw CocoaError(.fileReadNoSuchFile)
-        }
-        // It ended before the host claimed the attempt: nothing ran, and the
-        // screen says why (a changed project, a route that is not published).
-        let screen = (try? run(["read", terminal.address], nil)).map { String(decoding: $0.output, as: UTF8.self) } ?? ""
-        let last = screen.split(whereSeparator: \.isNewline).suffix(3).joined(separator: " · ")
-        throw ExecutionLost("Запуск на \(place.machine) завершился без квитанции"
-            + (terminal.exit_code.map { " (код \($0))" } ?? "") + (last.isEmpty ? "." : ". " + String(last.suffix(300))))
+        let found: Events = try ask("status", directory, id: id)
+        return found.events
     }
 }
 
 /// Folder exchange for a local directory, Herdr for a machine address.
 struct ExecutionRouter: ExecutionDelivery {
     var folder: any ExecutionDelivery = FolderDelivery()
-    var herdr: any ExecutionDelivery = HerdrDelivery()
+    var herdr: any ExecutionDelivery
     private func pick(_ directory: URL) -> any ExecutionDelivery {
         directory.scheme == HerdrPlace.scheme ? herdr : folder
     }

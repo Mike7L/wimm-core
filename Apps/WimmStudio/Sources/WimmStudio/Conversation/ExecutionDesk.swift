@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 
@@ -29,11 +30,12 @@ final class ExecutionDesk {
     @ObservationIgnored weak var tasks: VikTasks?
     /// Attempts whose receipt is fetched without a button (a delivery that starts the run).
     @ObservationIgnored private var watched: Set<UUID> = []
+    /// The longest pause between two questions about one receipt.
     @ObservationIgnored var watchInterval: Duration = .seconds(10)
     /// Past this age an attempt is checked only by the button (the host stops a run at 30 minutes).
     static let watchLimit: TimeInterval = 40 * 60
 
-    init(delivery: any ExecutionDelivery = ExecutionRouter()) { self.delivery = delivery }
+    init(delivery: any ExecutionDelivery) { self.delivery = delivery }
 
     /// True when handing the request over also starts the run on that computer.
     var startsRuns: Bool { directory.map(delivery.startsRun(at:)) ?? false }
@@ -176,8 +178,29 @@ final class ExecutionDesk {
         }
     }
 
+    /// The pause before the next question about a receipt. A young attempt is
+    /// asked about every second, so a short run's answer is seen within about a
+    /// second of the host writing it; an older one ever more rarely (a sixtieth
+    /// of its age), never past `ceiling`.
+    nonisolated static func pause(age: TimeInterval, ceiling: Duration) -> Duration {
+        min(ceiling, .milliseconds(Int(max(1, min(age, 3600) / 60) * 1000)))
+    }
+
+    /// One line when a receipt brings something new: how long after «Запустить»
+    /// it was seen and, once final, how long the host itself worked.
+    private func note(_ record: ExecutionRecord) {
+        var line = "[Execution] receipt run=\(record.id.uuidString) matter=\(record.request.matter) events=\(record.events.count)"
+            + " since_start_ms=\(Int(-record.created.timeIntervalSinceNow * 1000))"
+        let times = record.events.compactMap { ISO8601DateFormatter().date(from: $0.time) }
+        if record.finished, let first = times.first, let last = times.last {
+            line += " final=1 host_ms=\(Int(last.timeIntervalSince(first) * 1000))"
+        }
+        log(line)
+    }
+
     private func poll(_ id: UUID) async -> Bool {
-        try? await Task.sleep(for: watchInterval)
+        let age = history.first(where: { $0.id == id }).map { -$0.created.timeIntervalSinceNow } ?? 0
+        try? await Task.sleep(for: Self.pause(age: age, ceiling: watchInterval))
         guard let record = history.first(where: { $0.id == id }), !record.finished,
               record.created.timeIntervalSinceNow > -Self.watchLimit else { return false }
         guard !busy, tasks?.canExchange == true else { return true }
@@ -194,7 +217,10 @@ final class ExecutionDesk {
             }
             var updated = record
             try updated.merge(events)
-            if updated.revision != record.revision { try save(updated) }
+            if updated.revision != record.revision {
+                try save(updated)
+                note(updated)
+            }
             return true
         } catch let error as ExecutionError {
             notice = error.localizedDescription

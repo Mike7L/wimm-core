@@ -93,13 +93,16 @@ final class VikTasks {
     @ObservationIgnored private var approvedFolder: URL?
     @ObservationIgnored private let isPrivate: () -> Bool
 
-    init(fixture: URL? = nil, file: URL? = nil, delivery: any ExecutionDelivery = ExecutionRouter(), isPrivate: @escaping () -> Bool) {
-        executions = ExecutionDesk(delivery: delivery)
+    /// `hc` is a test's stand-in for the Herdr tool; Studio lets the worker find the real one.
+    init(fixture: URL? = nil, file: URL? = nil, hc: URL? = nil, isPrivate: @escaping () -> Bool) {
+        let herdr = HerdrLink()
+        executions = ExecutionDesk(delivery: ExecutionRouter(herdr: HerdrDelivery(link: herdr)))
         self.isPrivate = isPrivate
         executions.tasks = self
         do {
             worker = try WimmWorker(file: file ?? StoragePaths.baseDirectory()
-                .appendingPathComponent("AgentState/VikTasks/history.json"), fixture: fixture) { [weak self] event in
+                .appendingPathComponent("AgentState/VikTasks/history.json"),
+                                    fixture: fixture, hc: hc, herdr: herdr) { [weak self] event in
                     self?.receive(event)
                 }
         } catch { disconnected() }

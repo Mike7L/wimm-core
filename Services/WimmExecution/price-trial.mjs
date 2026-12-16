@@ -52,8 +52,8 @@ if (action === 'publish') {
   try {
     const events = await host.run(packet, {
       route: () => adapter.route(),
-      execute(request) {
-        const answer = adapter.execute(request);
+      async execute(request) {
+        const answer = await adapter.execute(request);
         answer.evidence.push(report);
         return answer;
       },
