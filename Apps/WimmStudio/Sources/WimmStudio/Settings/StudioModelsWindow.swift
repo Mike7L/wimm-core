@@ -45,6 +45,7 @@ enum StudioModelOptions {
 enum StudioSettingsTab: Hashable {
     case alyona
     case models
+    case permissions
     case maintenance
 }
 
@@ -56,7 +57,7 @@ final class StudioSettingsState {
 
 /// Studio's Settings window (`⌘,`): Alyona (brain, voice, behavior), Models
 /// by task (secretary, «Ангел и Демон», note analysis, cloud transcription)
-/// and Maintenance (manual disk cleanup).
+/// System Permissions, and Maintenance (manual disk cleanup).
 /// Live text and on-device Parakeet are tied to their protocol and device and
 /// are not offered here on purpose.
 @MainActor
@@ -121,6 +122,9 @@ struct ModelsWindowView: View {
             modelsTab
                 .tabItem { Label("Модели", systemImage: "cpu") }
                 .tag(StudioSettingsTab.models)
+            StudioPermissionsTab()
+                .tabItem { Label("Разрешения", systemImage: "lock.shield") }
+                .tag(StudioSettingsTab.permissions)
             MaintenanceTab(secretaryRunning: secretary.isRunning)
                 .tabItem { Label("Обслуживание", systemImage: "wrench.and.screwdriver") }
                 .tag(StudioSettingsTab.maintenance)

@@ -20,7 +20,7 @@ use gpui::{
     Stateful, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use wimm_core::recall;
-use wimm_core::recorder::{self, InputDevice};
+use wimm_core::recorder::{self, InputDevice, RecordFormat};
 use wimm_core::{load_note, Index, Note, NoteHead, NoteKind, Store};
 
 use capture::{Capture, Phase, Snapshot};
@@ -35,7 +35,7 @@ static TERMINATE: AtomicBool = AtomicBool::new(false);
 const USAGE: &str = "\
 wimm-hud — floating recorder for the Wimm note library
 
-Usage: wimm-hud [--record] [--library DIR] [--edge EDGE] [--no-island]
+Usage: wimm-hud [--record] [--library DIR] [--edge EDGE] [--no-island] [--format FMT]
 
   --record        start recording at launch
   --library DIR   library directory (default: $WIMM_BASE_DIR, else
@@ -43,6 +43,7 @@ Usage: wimm-hud [--record] [--library DIR] [--edge EDGE] [--no-island]
   --edge EDGE     attach the pill to the middle of this screen edge:
                   top, bottom, left or right (default: where it was left)
   --no-island     a free floating panel instead of the pill
+  --format FMT    audio format: aac or opus (saved in preferences; default: aac)
 
 The HUD is a pill on a screen edge. Point at it and the panel opens, move away
 and it closes; a click inside keeps it open until ↕ collapses it. A click on the
@@ -61,11 +62,19 @@ struct Options {
     island: bool,
     /// Where to attach the pill, when asked for.
     edge: Option<Edge>,
+    /// Explicit audio format override; saved to NSUserDefaults when given.
+    format: Option<RecordFormat>,
 }
 
 impl Options {
     fn parse(arguments: impl Iterator<Item = String>) -> Result<Options, String> {
-        let mut options = Options { store: Store::from_env(), record_at_launch: false, island: true, edge: None };
+        let mut options = Options {
+            store: Store::from_env(),
+            record_at_launch: false,
+            island: true,
+            edge: None,
+            format: None,
+        };
         let mut arguments = arguments;
         while let Some(argument) = arguments.next() {
             match argument.as_str() {
@@ -79,6 +88,11 @@ impl Options {
                     let name = arguments.next().ok_or("--edge needs top, bottom, left or right")?;
                     options.edge =
                         Some(Edge::parse(&name).ok_or(format!("--edge takes top, bottom, left or right, not {name}"))?);
+                }
+                "--format" => {
+                    let name = arguments.next().ok_or("--format needs aac or opus")?;
+                    options.format =
+                        Some(RecordFormat::parse(&name).ok_or(format!("--format takes aac or opus, not {name}"))?);
                 }
                 "-h" | "--help" => return Err(String::new()),
                 other => return Err(format!("unknown argument: {other}")),
@@ -281,6 +295,7 @@ struct Hud {
     devices: Vec<InputDevice>,
     /// Index into `devices`; `None` is the system default input.
     selected: Option<usize>,
+    format: RecordFormat,
     store: Store,
     /// Taken while a background load holds it.
     library: Option<Index>,
@@ -316,7 +331,14 @@ fn island_at_launch(edge: Option<Edge>) -> Island {
 
 impl Hud {
     fn new(options: Options, window: &mut Window, cx: &mut Context<Self>) -> Hud {
-        let Options { store, record_at_launch, island: wants_island, edge } = options;
+        let Options { store, record_at_launch, island: wants_island, edge, format } = options;
+        let format = match format {
+            Some(format) => {
+                native::save_record_format(format);
+                format
+            }
+            None => native::saved_record_format().unwrap_or_default(),
+        };
         let native = if wants_island { NativeWindow::of(window) } else { None };
         let bounds = native::main_screen_bounds().unwrap_or(Rect { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 });
         let island = native.map(|_| island_at_launch(edge));
@@ -351,6 +373,7 @@ impl Hud {
             seen_transcribed: 0,
             devices: recorder::input_devices().unwrap_or_default(),
             selected: None,
+            format,
             library: Some(Index::new(store.clone())),
             store,
             reload_pending: false,
@@ -687,7 +710,7 @@ impl Hud {
         match self.snapshot.phase {
             Phase::Idle => {
                 let device = self.selected.and_then(|index| self.devices.get(index)).map(|d| d.name.clone());
-                self.capture.start(device);
+                self.capture.start(device, self.format);
             }
             Phase::Recording { .. } => self.capture.stop(),
             // A second press while the microphone opens or the file closes does nothing.
@@ -1214,10 +1237,12 @@ mod tests {
     fn parses_arguments() {
         let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter();
         let defaults = Options::parse(args(&[])).ok().unwrap();
-        assert!(!defaults.record_at_launch && defaults.island && defaults.edge.is_none());
-        let placed = Options::parse(args(&["--edge", "left", "--no-island"])).ok().unwrap();
-        assert!(!placed.island && placed.edge == Some(Edge::Left));
+        assert!(!defaults.record_at_launch && defaults.island && defaults.edge.is_none() && defaults.format.is_none());
+        let placed = Options::parse(args(&["--edge", "left", "--no-island", "--format", "opus"])).ok().unwrap();
+        assert!(!placed.island && placed.edge == Some(Edge::Left) && placed.format == Some(RecordFormat::Opus));
         assert!(Options::parse(args(&["--edge", "middle"])).err().unwrap().contains("middle"));
+        assert!(Options::parse(args(&["--format", "mp3"])).err().unwrap().contains("mp3"));
+        assert!(Options::parse(args(&["--format"])).err().unwrap().contains("needs aac or opus"));
         let options = Options::parse(args(&["--record", "--library", "/tmp/wimm-x"])).ok().unwrap();
         assert!(options.record_at_launch);
         assert!(options.store.base_dir().ends_with("wimm-x"));

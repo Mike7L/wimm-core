@@ -1,5 +1,5 @@
 //! Wimm core in Rust: the on-disk note library (same layout as the Swift apps),
-//! microphone capture into AAC/ADTS, literal recall and an MCP server over it.
+//! microphone capture into AAC/ADTS or Ogg Opus, literal recall and an MCP server over it.
 
 #[cfg(target_os = "macos")]
 pub mod audio;
@@ -7,6 +7,7 @@ pub mod identity;
 pub mod library;
 pub mod markdown;
 pub mod mcp;
+pub mod ogg;
 pub mod outbox;
 pub mod privacy;
 pub mod recall;
@@ -22,7 +23,7 @@ pub mod transcribe;
 pub use identity::RecordingIdentity;
 pub use library::{load_note, Index, Library, Note, NoteHead, NoteKind};
 #[cfg(target_os = "macos")]
-pub use recorder::{FinishedRecording, InputDevice, LiveMode, Recorder, Recording};
+pub use recorder::{FinishedRecording, InputDevice, LiveMode, RecordFormat, Recorder, Recording};
 pub use store::Store;
 #[cfg(target_os = "macos")]
 pub use transcribe::LiveTranscriber;

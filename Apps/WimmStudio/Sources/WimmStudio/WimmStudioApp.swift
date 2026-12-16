@@ -821,6 +821,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         }
         let app = NSMenu()
         app.addItem(item("Open Full Studio", #selector(lightOpenStudio), key: "o", target: self))
+        app.addItem(item("Разрешения…", #selector(lightShowPermissions), key: ",", target: self))
         app.addItem(.separator())
         app.addItem(item("Show / Hide HUD", #selector(lightToggleHUD), key: "h", [.option], target: self))
         app.addItem(item("Save Screenshot as Note", #selector(lightSaveScreenshot), key: "s", [.command, .option], target: self))
@@ -843,6 +844,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func lightOpenStudio() { switchMode(to: .full) }
+    @objc private func lightShowPermissions() { StudioPermissionsWindow.show() }
     @objc private func lightToggleHUD() { toggleHUD() }
     @objc private func lightSaveScreenshot() { saveQuickNote { [try await QuickNotes.screenshot()] } }
     @objc private func lightSaveClipboard() { saveQuickNote { try QuickNotes.pasteClipboard() } }

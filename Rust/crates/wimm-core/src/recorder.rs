@@ -1,8 +1,8 @@
-//! One recording: microphone → AAC/ADTS in the library, with the sidecar the
-//! Swift apps expect (`recordingId`/`createdAt` before capture, then `origin`,
-//! `audioInput` and `duration`). The result is an ordinary library note. With
-//! live text on, the same audio also goes to Parakeet (`transcribe`) and what it
-//! heard is stored when the recording stops.
+//! One recording: microphone → AAC/ADTS or Ogg Opus in the library, with the
+//! sidecar the Swift apps expect (`recordingId`/`createdAt` before capture, then
+//! `origin`, `audioInput` and `duration`). The result is an ordinary library note.
+//! With live text on, the same audio also goes to Parakeet (`transcribe`) and
+//! what it heard is stored when the recording stops.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,7 +17,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use serde_json::json;
 
-use crate::audio::{self, AacWriter, AAC_FILE_EXTENSION};
+use crate::audio::{self, AacWriter, OpusWriter, AAC_FILE_EXTENSION, OPUS_FILE_EXTENSION};
 use crate::identity::RecordingIdentity;
 use crate::library::stable_id;
 use crate::sidecar::{self, Sidecar};
@@ -77,6 +77,66 @@ struct Shared {
     stream_error: Mutex<Option<String>>,
 }
 
+/// Audio format written by the recorder. AAC/ADTS stays the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordFormat {
+    #[default]
+    Aac,
+    Opus,
+}
+
+impl RecordFormat {
+    pub fn name(self) -> &'static str {
+        match self {
+            RecordFormat::Aac => "aac",
+            RecordFormat::Opus => "opus",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            RecordFormat::Aac => AAC_FILE_EXTENSION,
+            RecordFormat::Opus => OPUS_FILE_EXTENSION,
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "aac" => Some(RecordFormat::Aac),
+            "opus" => Some(RecordFormat::Opus),
+            _ => None,
+        }
+    }
+
+    pub fn from_env() -> Self {
+        std::env::var("WIMM_RECORD_FORMAT")
+            .ok()
+            .and_then(|v| Self::parse(&v))
+            .unwrap_or_default()
+    }
+}
+
+enum Writer {
+    Aac(AacWriter),
+    Opus(OpusWriter),
+}
+
+impl Writer {
+    fn frames_written(&self) -> u64 {
+        match self {
+            Writer::Aac(w) => w.frames_written(),
+            Writer::Opus(w) => w.frames_written(),
+        }
+    }
+
+    fn finish(self) -> Result<u64> {
+        match self {
+            Writer::Aac(w) => w.finish(),
+            Writer::Opus(w) => w.finish(),
+        }
+    }
+}
+
 pub struct Recorder;
 
 impl Recorder {
@@ -85,12 +145,22 @@ impl Recorder {
     /// CLI is installed and `WIMM_LIVE` does not switch it off.
     pub fn start(store: &Store, device_name: Option<&str>) -> Result<Recording> {
         let live = if transcribe::live_wanted() { LiveMode::On } else { LiveMode::Off };
-        Recorder::start_with(store, device_name, live)
+        Recorder::start_with_format(store, device_name, live, RecordFormat::from_env())
     }
 
     /// As `start`, with the live text chosen by the caller. Live text never
     /// stops a recording: when its helper cannot start, the note is recorded without.
     pub fn start_with(store: &Store, device_name: Option<&str>, live: LiveMode) -> Result<Recording> {
+        Recorder::start_with_format(store, device_name, live, RecordFormat::from_env())
+    }
+
+    /// As `start_with`, with an explicit audio output format.
+    pub fn start_with_format(
+        store: &Store,
+        device_name: Option<&str>,
+        live: LiveMode,
+        format: RecordFormat,
+    ) -> Result<Recording> {
         store.ensure_dirs().context("creating the library directories")?;
         let host = cpal::default_host();
         let device = pick_device(&host, device_name)?;
@@ -108,7 +178,7 @@ impl Recorder {
         let channels = input_channels.min(2);
 
         let identity = RecordingIdentity::new();
-        let path = identity.new_file_path(&store.recordings_dir(), AAC_FILE_EXTENSION);
+        let path = identity.new_file_path(&store.recordings_dir(), format.extension());
         // The identity is on disk before any audio is.
         identity.persist(&path)?;
         let discard = |path: &Path| {
@@ -118,7 +188,11 @@ impl Recorder {
             }
         };
 
-        let writer = match AacWriter::create(&path, f64::from(sample_rate), channels as u32) {
+        let writer = match format {
+            RecordFormat::Aac => AacWriter::create(&path, f64::from(sample_rate), channels as u32).map(Writer::Aac),
+            RecordFormat::Opus => OpusWriter::create(&path, f64::from(sample_rate), 1).map(Writer::Opus),
+        };
+        let writer = match writer {
             Ok(writer) => writer,
             Err(error) => {
                 discard(&path);
@@ -145,7 +219,7 @@ impl Recorder {
         let (sender, receiver) = mpsc::channel::<Vec<f32>>();
         let writer_shared = shared.clone();
         let writer_thread = std::thread::Builder::new()
-            .name("wimm-aac-writer".into())
+            .name("wimm-audio-writer".into())
             .spawn(move || write_loop(writer, receiver, &writer_shared, live_audio, channels))
             .context("starting the writer thread")?;
 
@@ -307,7 +381,7 @@ type Written = (u64, Option<anyhow::Error>);
 /// empty, then closes the file. The same audio, mixed to mono, goes to the live
 /// transcriber; returning drops `live`, which is how it learns the audio ended.
 fn write_loop(
-    mut writer: AacWriter,
+    mut writer: Writer,
     receiver: mpsc::Receiver<Vec<f32>>,
     shared: &Shared,
     live: Option<mpsc::Sender<Vec<f32>>>,
@@ -316,14 +390,25 @@ fn write_loop(
     let mut failure = None;
     loop {
         match receiver.recv_timeout(Duration::from_millis(50)) {
-            Ok(samples) => {
-                if failure.is_none() {
-                    failure = writer.write(&samples).err();
+            Ok(samples) => match &mut writer {
+                Writer::Aac(w) => {
+                    if failure.is_none() {
+                        failure = w.write(&samples).err();
+                    }
+                    if let Some(live) = &live {
+                        let _ = live.send(mono(samples, channels));
+                    }
                 }
-                if let Some(live) = &live {
-                    let _ = live.send(mono(samples, channels));
+                Writer::Opus(w) => {
+                    let mono_samples = mono(samples, channels);
+                    if failure.is_none() {
+                        failure = w.write(&mono_samples).err();
+                    }
+                    if let Some(live) = &live {
+                        let _ = live.send(mono_samples);
+                    }
                 }
-            }
+            },
             Err(RecvTimeoutError::Timeout) => {
                 if shared.stopping.load(Ordering::SeqCst) {
                     break;

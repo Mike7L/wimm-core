@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use wimm_core::{transcribe, FinishedRecording, LiveMode, LiveTranscriber, Recorder, Recording, Store};
+use wimm_core::{transcribe, FinishedRecording, LiveMode, LiveTranscriber, RecordFormat, Recorder, Recording, Store};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase {
@@ -42,7 +42,7 @@ pub struct Snapshot {
 }
 
 enum Command {
-    Start { device: Option<String> },
+    Start { device: Option<String>, format: RecordFormat },
     Stop,
     Quit,
 }
@@ -78,8 +78,8 @@ impl Capture {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
-    pub fn start(&self, device: Option<String>) {
-        let _ = self.commands.send(Command::Start { device });
+    pub fn start(&self, device: Option<String>, format: RecordFormat) {
+        let _ = self.commands.send(Command::Start { device, format });
     }
 
     pub fn stop(&self) {
@@ -133,7 +133,7 @@ fn run(store: Store, commands: mpsc::Receiver<Command>, state: Arc<Mutex<Snapsho
     let mut recording: Option<Recording> = None;
     loop {
         match commands.recv_timeout(Duration::from_millis(40)) {
-            Ok(Command::Start { device }) => {
+            Ok(Command::Start { device, format }) => {
                 if recording.is_some() {
                     continue;
                 }
@@ -147,7 +147,7 @@ fn run(store: Store, commands: mpsc::Receiver<Command>, state: Arc<Mutex<Snapsho
                     None if transcribe::live_wanted() => LiveMode::On,
                     None => LiveMode::Off,
                 };
-                match Recorder::start_with(&store, device.as_deref(), live) {
+                match Recorder::start_with_format(&store, device.as_deref(), live, format) {
                     Ok(started) => {
                         let phase = Phase::Recording {
                             device: started.device_name().to_string(),

@@ -32,3 +32,12 @@ There is no network listener, automatic login service or independent scheduler.
 Run `cargo test --locked -p wimm-worker`. The process test passes an explicit
 temporary fixture via `--synthetic`. WIMM_TEST_MODE refuses an implicit CLI.
 The repository root provides `scripts/test_wimm_worker.sh` for both suites.
+
+## Execution contract v1
+
+The same exclusive journal now stores remote attempts in execution_v1.
+The execution command accepts a record and returns execution only after commit.
+An update requires the next revision of the same request. Stale writes return
+execution_error. Startup replays execution_history before ready. These rows
+are never offered to agy or restarted by opening Studio. See
+[the contract and Windows trial](../../../Services/WimmExecution/README.md).

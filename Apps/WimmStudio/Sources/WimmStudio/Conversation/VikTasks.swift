@@ -63,6 +63,11 @@ final class VikTasks {
         let request: VikExecution
         let date: Date
     }
+    let executions: ExecutionDesk
+    var canExchange: Bool { ready && !isPrivate() && !PrivateMode.isEnabled }
+    func persistExecution(_ record: ExecutionRecord) { worker?.send("execution", record: record) }
+    func announceExecution(_ message: String) { announcements.append(message) }
+
     private(set) var draft: Draft?
     private(set) var jobs: [VikJob] = []
     private(set) var warning: String?
@@ -77,8 +82,10 @@ final class VikTasks {
     @ObservationIgnored private var approvedFolder: URL?
     @ObservationIgnored private let isPrivate: () -> Bool
 
-    init(fixture: URL? = nil, file: URL? = nil, isPrivate: @escaping () -> Bool) {
+    init(fixture: URL? = nil, file: URL? = nil, delivery: any ExecutionDelivery = FolderDelivery(), isPrivate: @escaping () -> Bool) {
+        executions = ExecutionDesk(delivery: delivery)
         self.isPrivate = isPrivate
+        executions.tasks = self
         do {
             worker = try WimmWorker(file: file ?? StoragePaths.baseDirectory()
                 .appendingPathComponent("AgentState/VikTasks/history.json"), fixture: fixture) { [weak self] event in
@@ -88,6 +95,7 @@ final class VikTasks {
     }
 
     private func disconnected() {
+        executions.suspend()
         ready = false
         approvedFolder = nil
         worker = nil
@@ -102,6 +110,12 @@ final class VikTasks {
         guard let event, let worker else { disconnected(); return }
         switch event.event {
         case "ready" where event.version == 1: ready = true
+        case "execution", "execution_history":
+            guard let record = event.record else { disconnected(); return }
+            executions.receive(record, restoring: event.event == "execution_history")
+        case "execution_error":
+            executions.suspend()
+            executions.notice = "Журнал отклонил изменение. Проверь историю."
         case "history", "job", "duplicate":
             guard let job = event.job else { disconnected(); return }
             if let index = jobs.firstIndex(where: { $0.id == job.id }) { jobs[index] = job }
@@ -197,6 +211,7 @@ final class VikTasks {
     }
 
     func suspend() {
+        executions.suspend()
         draft = nil
         announcements.removeAll()
         approvedFolder = nil

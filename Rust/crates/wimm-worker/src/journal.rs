@@ -90,7 +90,9 @@ impl Journal {
             ensure!(version == 1, "unsupported journal");
         }
         tx.execute_batch(
-            "CREATE INDEX IF NOT EXISTS runs_by_state ON runs(json_extract(payload,'$.state'));",
+            "CREATE TABLE IF NOT EXISTS execution_v1(
+                id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS runs_by_state ON runs(json_extract(payload,'$.state'));",
         )?;
         tx.commit()?;
         let journal = Self(db);
@@ -107,6 +109,39 @@ impl Journal {
             journal.save(&job)?;
         }
         Ok(journal)
+    }
+    // Studio owns the contract reducer. This connection is the single durable
+    // writer for both queues. Remote attempts must never enter the agy FIFO.
+    pub fn executions(&self) -> Result<Vec<serde_json::Value>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT payload FROM execution_v1 ORDER BY rowid")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
+    pub fn put_execution(&self, record: &serde_json::Value) -> Result<()> {
+        let id = record["request"]["runID"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("runID"))?;
+        Uuid::parse_str(id)?;
+        let revision = record["revision"]
+            .as_i64()
+            .ok_or_else(|| anyhow::anyhow!("revision"))?;
+        let payload = serde_json::to_string(record)?;
+        ensure!(payload.len() <= 512 * 1024, "execution too large");
+        let changed = if revision == 1 {
+            self.0.execute(
+                "INSERT OR IGNORE INTO execution_v1 VALUES(?1,1,?2)",
+                params![id, payload],
+            )?
+        } else {
+            self.0.execute("UPDATE execution_v1 SET revision=?2,payload=?3
+                WHERE id=?1 AND revision=?2-1 AND json_extract(payload,'$.request')=json_extract(?3,'$.request')",
+                params![id,revision,payload])?
+        };
+        ensure!(changed == 1, "stale execution");
+        Ok(())
     }
     fn insert(db: &Connection, j: &Job) -> Result<()> {
         db.execute(

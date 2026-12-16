@@ -9,11 +9,13 @@ final class WimmWorker {
         let event: String
         let version: Int?
         let job: VikJob?
+        let record: ExecutionRecord?
     }
     struct Command: Encodable {
         let op: String
         var id: UUID?
         var job: VikJob?
+        var record: ExecutionRecord?
     }
 
     private let process = Process()
@@ -62,8 +64,8 @@ final class WimmWorker {
         }
     }
 
-    func send(_ op: String, id: UUID? = nil, job: VikJob? = nil) {
-        let command = Command(op: op, id: id, job: job)
+    func send(_ op: String, id: UUID? = nil, job: VikJob? = nil, record: ExecutionRecord? = nil) {
+        let command = Command(op: op, id: id, job: job, record: record)
         writes.async { [writer] in
             do {
                 var data = try JSONEncoder().encode(command)

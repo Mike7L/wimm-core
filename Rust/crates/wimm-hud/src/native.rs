@@ -17,9 +17,11 @@ use objc::{class, msg_send, sel, sel_impl};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::island::{Edge, Effect, Pointer, Rect};
+use wimm_core::RecordFormat;
 
 const EDGE_KEY: &str = "WimmHUD.islandEdge";
 const ALONG_KEY: &str = "WimmHUD.islandAlong";
+const FORMAT_KEY: &str = "recordFormat";
 /// `NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel`.
 const BORDERLESS_PANEL: u64 = 1 << 7;
 /// Seconds an animated move takes.
@@ -165,5 +167,25 @@ pub fn save_island(edge: Edge, along: f64) {
     });
     with_key(ALONG_KEY, |defaults, key| unsafe {
         let _: () = msg_send![defaults, setDouble: along forKey: key];
+    });
+}
+
+pub fn saved_record_format() -> Option<RecordFormat> {
+    let raw = with_key(FORMAT_KEY, |defaults, key| unsafe {
+        let value: id = msg_send![defaults, stringForKey: key];
+        if value.is_null() {
+            return None;
+        }
+        let text: *const std::os::raw::c_char = msg_send![value, UTF8String];
+        (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
+    })?;
+    RecordFormat::parse(&raw)
+}
+
+pub fn save_record_format(format: RecordFormat) {
+    with_key(FORMAT_KEY, |defaults, key| unsafe {
+        let value = NSString::alloc(nil).init_str(format.name());
+        let _: () = msg_send![defaults, setObject: value forKey: key];
+        let _: () = msg_send![value, release];
     });
 }

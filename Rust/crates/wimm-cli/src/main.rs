@@ -23,7 +23,7 @@ use wimm_core::recall::{self, Window};
 #[cfg(target_os = "macos")]
 use wimm_core::store::BASE_DIR_ENV;
 #[cfg(target_os = "macos")]
-use wimm_core::{recorder, transcribe, LiveMode, Recorder};
+use wimm_core::{audio, recorder, transcribe, LiveMode, RecordFormat, Recorder};
 use wimm_core::{outbox, mcp::McpServer, privacy, Library, NoteKind, Store};
 
 #[derive(Parser)]
@@ -39,8 +39,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Record from the microphone into a new note (AAC, 96 kbps), with live
-    /// text while recording and a Parakeet run over the file afterwards
+    /// Record from the microphone into a new note (AAC 96 kbps, or Opus 24 kbps
+    /// with --format opus), with live text while recording and a Parakeet run
+    /// over the file afterwards
     #[cfg(target_os = "macos")]
     Record(RecordArgs),
     /// Run Parakeet (on-device) over a recording: id, id prefix or file name
@@ -72,9 +73,43 @@ enum Command {
         /// A free floating panel instead of the pill on a screen edge
         #[arg(long)]
         no_island: bool,
+        /// Audio format: aac or opus (saved as the HUD preference)
+        #[arg(long, value_enum)]
+        format: Option<CliRecordFormat>,
     },
+    /// Hidden developer utilities
+    #[cfg(target_os = "macos")]
+    #[command(hide = true, subcommand)]
+    Dev(DevCommand),
     /// Show which library is in use and what it holds
     Info,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum CliRecordFormat {
+    Aac,
+    Opus,
+}
+
+#[cfg(target_os = "macos")]
+impl From<CliRecordFormat> for RecordFormat {
+    fn from(value: CliRecordFormat) -> Self {
+        match value {
+            CliRecordFormat::Aac => RecordFormat::Aac,
+            CliRecordFormat::Opus => RecordFormat::Opus,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Subcommand)]
+enum DevCommand {
+    /// Encode any AudioToolbox-readable audio file to 24 kbps mono Ogg Opus
+    OpusEncode {
+        input: PathBuf,
+        output: PathBuf,
+    },
 }
 
 #[cfg(target_os = "macos")]
@@ -86,6 +121,9 @@ struct RecordArgs {
     /// Stop after this many seconds (default: until Enter or Ctrl-C)
     #[arg(long, short, value_name = "N")]
     seconds: Option<f64>,
+    /// Audio format: aac (default, 96 kbps) or opus (24 kbps mono); falls back to $WIMM_RECORD_FORMAT
+    #[arg(long, value_enum)]
+    format: Option<CliRecordFormat>,
     /// No level meter
     #[arg(long, short)]
     quiet: bool,
@@ -200,7 +238,9 @@ fn run(cli: Cli) -> Result<()> {
         Command::Notes(command) => notes(&store, command),
         Command::Mcp { task_probe } => serve_mcp(store, task_probe),
         #[cfg(target_os = "macos")]
-        Command::Hud { record, edge, no_island } => open_hud(&store, record, edge, no_island),
+        Command::Hud { record, edge, no_island, format } => open_hud(&store, record, edge, no_island, format),
+        #[cfg(target_os = "macos")]
+        Command::Dev(DevCommand::OpusEncode { input, output }) => audio::encode_file_to_opus(&input, &output),
         Command::Info => info(store),
     }
 }
@@ -232,7 +272,8 @@ fn record(store: &Store, args: RecordArgs) -> Result<()> {
     }
 
     let live = if !args.no_live && transcribe::live_wanted() { LiveMode::On } else { LiveMode::Off };
-    let recording = Recorder::start_with(store, args.device.as_deref(), live)?;
+    let format = args.format.map(Into::into).unwrap_or_else(RecordFormat::from_env);
+    let recording = Recorder::start_with_format(store, args.device.as_deref(), live, format)?;
     let meter = !args.quiet && io::stderr().is_terminal();
     eprintln!("Recording from «{}» → {}", recording.device_name(), recording.path().display());
     if recording.live_text().is_some() {
@@ -432,7 +473,13 @@ fn serve_mcp(store: Store, task_probe: bool) -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn open_hud(store: &Store, record: bool, edge: Option<String>, no_island: bool) -> Result<()> {
+fn open_hud(
+    store: &Store,
+    record: bool,
+    edge: Option<String>,
+    no_island: bool,
+    format: Option<CliRecordFormat>,
+) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let executable = std::env::current_exe().context("locating this executable")?;
     let hud = executable.with_file_name("wimm-hud");
@@ -450,6 +497,10 @@ fn open_hud(store: &Store, record: bool, edge: Option<String>, no_island: bool) 
     }
     if no_island {
         command.arg("--no-island");
+    }
+    if let Some(format) = format {
+        let format: RecordFormat = format.into();
+        command.args(["--format", format.name()]);
     }
     let error = command.exec();
     Err(error).with_context(|| format!("starting {}", hud.display()))

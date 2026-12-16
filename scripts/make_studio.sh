@@ -171,7 +171,21 @@ else
     echo '⚠️  No Apple Development/Developer ID identity or no matching profile with iCloud.com.micha.wimm: Studio sync stays off.' >&2
   fi
   echo "🔏 Studio entitlements: $(basename "$ENTITLEMENTS")"
-  codesign --force --deep --options runtime --entitlements "$ENTITLEMENTS" -s "$CODESIGN_ID" "$APP_DIR"
+  # The worker and dylib were signed separately above. Deep signing gives
+  # the worker Studio's restricted CloudKit entitlements without its profile.
+  codesign --force --options runtime --entitlements "$ENTITLEMENTS" -s "$CODESIGN_ID" "$APP_DIR"
+  if [[ -n "$WIMM_STUDIO_WORKER" ]]; then
+    python3 - "$worker" <<'PY'
+import json, os, subprocess, sys, tempfile
+with tempfile.TemporaryDirectory() as folder:
+    probe = subprocess.run(
+        [sys.argv[1], os.path.join(folder, "history.sqlite3"), "--synthetic", "/usr/bin/false"],
+        input=b"", stdout=subprocess.PIPE, timeout=10, check=True,
+        env=dict(os.environ, WIMM_TEST_MODE="1"))
+    if json.loads(probe.stdout) != {"event": "ready", "version": 1}:
+        raise SystemExit("Packaged worker failed startup check")
+PY
+  fi
   # Failure to verify must never produce a successful update or cache receipt.
   update_receipt record
 fi

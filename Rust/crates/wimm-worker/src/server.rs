@@ -23,6 +23,7 @@ pub(crate) enum Message {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(crate) enum Command {
     Enqueue { job: Job },
+    Execution { record: Value },
     Permit { id: String },
     Cancel { id: String },
     Remove { id: String },
@@ -85,12 +86,15 @@ pub(crate) fn run() -> Result<()> {
     for job in db.list()? {
         emit(json!({"event":"history","job":job}))?;
     }
+    for record in db.executions()? {
+        emit(json!({"event":"execution_history","record":record}))?;
+    }
     emit(json!({"event":"ready","version":1}))?;
     let (tx, rx) = mpsc::sync_channel(8);
     let input = tx.clone();
     thread::spawn(move || {
         let mut stdin = io::stdin().lock();
-        while let Ok(Some(line)) = read_line(&mut stdin, 128 * 1024) {
+        while let Ok(Some(line)) = read_line(&mut stdin, 640 * 1024) {
             let Ok(command) = serde_json::from_slice::<Command>(&line) else {
                 break;
             };
@@ -114,6 +118,13 @@ pub(crate) fn run() -> Result<()> {
         match message {
             Ok(Message::Disconnect) | Err(RecvTimeoutError::Disconnected) => break,
             Ok(Message::Command(c)) => match c {
+                Command::Execution { record } => {
+                    if db.put_execution(&record).is_ok() {
+                        emit(json!({"event":"execution","record":record}))?;
+                    } else {
+                        emit(json!({"event":"execution_error"}))?;
+                    }
+                }
                 Command::Enqueue { job } => {
                     let empty = running.is_none() && db.next()?.is_none();
                     if db.enqueue(&job)? {

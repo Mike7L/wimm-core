@@ -1252,13 +1252,16 @@ final class VikAssistant {
         onNotice?(tasks.handle(command, folder: codeTaskFolder))
     }
 
+    var executionWorkspace: String { reviewQueue()?.standardizedFileURL.path ?? "" }
+    func executionDocument() -> String { document() }
+
     /// An executor's words must never open the answer window or own the mic.
     private func announceTask(_ message: String) {
         invalidate()
         isTextExchange = true
         isTaskReply = true
         sourceFile = nil
-        request = "Antigravity"
+        request = "Поручение"
         answer = message
         errorMessage = nil
         savedReply = nil
@@ -1266,7 +1269,7 @@ final class VikAssistant {
         phase = .speaking
         streamFinished = true
         updateWakeStandby()
-        onNotice?("Отчёт Antigravity в панели Алёны.")
+        onNotice?("Отчёт в панели Алёны.")
         let token = serial
         voice.prepare()
         voice.onIdle = { [weak self] in

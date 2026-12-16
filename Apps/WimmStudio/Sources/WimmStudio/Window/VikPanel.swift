@@ -80,7 +80,7 @@ struct VikPanel: View {
                 HeaderButton(symbol: "stop.fill", help: "Остановить Алёну") { vik.cancel() }
             }
             if vik.enabled, !panels.privateMode {
-                HeaderButton(symbol: "checklist", help: "Поручения Antigravity") { showTasks.toggle() }
+                HeaderButton(symbol: "checklist", help: "Поручения") { showTasks.toggle() }
                     .popover(isPresented: $showTasks) { taskHistory }
             }
             HeaderButton(symbol: "gearshape", help: "Настройки Алёны (⌘,)", action: openModelsWindow)
@@ -134,6 +134,10 @@ struct VikPanel: View {
     private var taskHistory: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                if vik.enabled && !panels.privateMode {
+                    ExecutionPanel(vik: vik)
+                    Divider()
+                }
                 Text("Поручения Antigravity").font(.headline)
                 Text("«Задача для Antigravity» и текст поручения. «Продолжи Antigravity» добавит запрос к последнему ответу. Для запуска скажи «Алёна, запусти Antigravity».")
                     .foregroundStyle(.secondary)
@@ -151,7 +155,7 @@ struct VikPanel: View {
                     Text(verbatim: job.report)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding().textSelection(.enabled)
-        }.frame(width: 420, height: 380)
+        }.frame(width: 490, height: 520)
     }
 
     private var phaseIcon: String {
