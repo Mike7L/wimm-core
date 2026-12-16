@@ -171,6 +171,52 @@ final class HerdrDeliveryTests: XCTestCase {
         print("HERDR_LIVE", HerdrPlace(place)?.folder ?? "", routes.map(\.label))
     }
 
+    /// Starts ONE real run on a real host through the desk, the code behind «Запустить», and waits
+    /// for its receipt. It spends that host's executor limit: run it only on the user's yes.
+    /// The matter and the journal are test ones.
+    /// WIMM_HERDR_START=1, WIMM_HERDR_LIVE="machine|adapter folder", WIMM_TEST_WORKER;
+    /// WIMM_HERDR_PROMPT replaces the task text.
+    func testLiveDeskStartsOneRealRun() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["WIMM_HERDR_START"] == "1",
+              let parts = environment["WIMM_HERDR_LIVE"]?.split(separator: "|").map(String.init), parts.count == 2
+        else { throw XCTSkip("Set WIMM_HERDR_START=1 and WIMM_HERDR_LIVE to start one real run") }
+        let fixture = try syntheticWorkerFixture(dir, body: "exit 1")
+        let store = VikTasks(fixture: fixture, file: dir.appendingPathComponent("history.json"),
+                             delivery: ExecutionRouter(herdr: HerdrDelivery(run: HerdrDelivery.process)),
+                             isPrivate: { false })
+        let desk = store.executions
+        desk.watchInterval = .seconds(5)
+        func wait(_ seconds: Int, _ done: @escaping () -> Bool, line: UInt = #line) async throws {
+            for _ in 0..<seconds * 5 {
+                if done() { return }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            XCTFail("timeout: " + desk.notice, line: line)
+        }
+        try await wait(20) { store.ready }
+        desk.discover(try HerdrPlace(machine: parts[0], folder: parts[1]).url)
+        try await wait(120) { !desk.busy }
+        let live = try XCTUnwrap(desk.routes.first, desk.notice)
+        XCTAssertTrue(desk.startsRuns)
+        let draft = ExecutionDesk.Draft(number: "D12",
+            prompt: environment["WIMM_HERDR_PROMPT"] ?? "Read the files in the current folder without changing anything. Say in one Russian sentence what the project checks.",
+            acceptance: "A direct answer that names the files it read.", owner: "QA")
+        desk.submit(draft, route: live, workspace: "synthetic", document: "Test X **[D12]**")
+        try await wait(240) { !desk.busy && !desk.notice.isEmpty }
+        let attempt = try XCTUnwrap(desk.history.first, desk.notice)
+        print("HERDR_RUN", attempt.id.uuidString, desk.notice)
+        XCTAssertTrue(desk.notice.contains("запущено"), desk.notice)
+        guard desk.notice.contains("запущено") else { return }
+        try await wait(20 * 60) { desk.history.first?.finished == true || desk.checked == attempt.id }
+        let record = try XCTUnwrap(desk.history.first)
+        print("HERDR_RESULT", record.state.rawValue, record.events.count,
+              record.events.last?.result ?? record.events.last?.question ?? desk.notice)
+        XCTAssertEqual(record.state, .answered, desk.notice)
+        XCTAssertNil(desk.checked)
+        XCTAssertEqual(store.announcement?.hasPrefix("D12"), true)
+    }
+
     func testDeskStartsAndGetsTheAnswerByItself() async throws {
         let fixture = try syntheticWorkerFixture(dir, body: "exit 1")
         let path = dir.appendingPathComponent("history.json")
