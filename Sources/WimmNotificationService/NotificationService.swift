@@ -13,6 +13,7 @@ final class NotificationService: UNNotificationServiceExtension {
         case searchNotes(VoiceNoteSearch.Request)
         case recentNotes(VoiceNoteSearch.RecentRequest)
         case getNote(VoiceNoteSearch.NoteRequest)
+        case createNote(VoiceNoteCreate.Request)
         case documentOutline(VoiceDocumentSearch.OutlineRequest)
         case documentSection(VoiceDocumentSearch.SectionRequest)
         case documentFind(VoiceDocumentSearch.FindRequest)
@@ -42,6 +43,8 @@ final class NotificationService: UNNotificationServiceExtension {
                 self = .recentNotes(try container.decode(VoiceNoteSearch.RecentRequest.self, forKey: .arguments))
             case "get_note":
                 self = .getNote(try container.decode(VoiceNoteSearch.NoteRequest.self, forKey: .arguments))
+            case "create_note":
+                self = .createNote(try container.decode(VoiceNoteCreate.Request.self, forKey: .arguments))
             case "document_outline":
                 self = .documentOutline(try container.decode(VoiceDocumentSearch.OutlineRequest.self, forKey: .arguments))
             case "document_section":
@@ -110,20 +113,39 @@ final class NotificationService: UNNotificationServiceExtension {
             else { throw URLError(.badServerResponse) }
             var data = Data()
             for try await byte in bytes {
-                guard data.count < 8192 else { throw URLError(.dataLengthExceedsMaximum) }
+                // Only a job can be long: it may carry a whole note to save.
+                guard data.count < (reply == nil ? 262_144 : 8192) else { throw URLError(.dataLengthExceedsMaximum) }
                 data.append(byte)
             }
             return data
         }
+        var creating = false
         do {
             let data = try await transfer()
             let job = try JSONDecoder().decode(RelayJob.self, from: data)
             guard PhoneRelay.current() == relay else { throw CancellationError() }
+            if case .createNote = job {
+                creating = true
+                guard PhoneRelay.canCreate else {
+                    _ = try? await transfer(["error": "create_disabled"])
+                    return "MCP · сохранение заметок выключено"
+                }
+            }
             let (text, status) = try execute(job, fixture: relay.fixture)
-            _ = try await transfer(["text": text])
+            do {
+                _ = try await transfer(["text": text])
+            } catch {
+                // The note is on disk; only the confirmation was lost.
+                if creating, !PrivateMode.isEnabled { return "MCP · заметка сохранена, подтверждение не дошло" }
+                throw error
+            }
             return status
         } catch {
             if PrivateMode.isEnabled || PrivateMode.isRefusal(error) { return "MCP · приватный режим" }
+            if creating {
+                _ = try? await transfer(["error": "save_failed"])
+                return "MCP · заметка не сохранена"
+            }
             _ = try? await transfer(["error": "search_unavailable"])
             if let error = error as? CocoaError {
                 switch error.code {
@@ -145,15 +167,39 @@ final class NotificationService: UNNotificationServiceExtension {
             let file = cache.appendingPathComponent("wimm-test-receipts.json")
             return (try VoiceTaskProbe.execute(request, in: file), "MCP · тест поручения")
         }
+        /// Without a test place the note goes to the library.
+        func create(_ request: VoiceNoteCreate.Request, test: (notes: URL, receipts: URL)? = nil) throws -> (String, String) {
+            let receipt = try test.map {
+                try VoiceNoteCreate.save(request, directory: $0.notes, receipts: $0.receipts,
+                                         isPrivate: { PrivateMode.isEnabled })
+            } ?? VoiceNoteCreate.save(request)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)
+            return (String(decoding: try encoder.encode(receipt), as: UTF8.self),
+                    receipt.repeated ? "MCP · заметка уже сохранена: \(title)" : "MCP · сохранена заметка: \(title)")
+        }
         if fixture {
+            // Invented notes stay in the extension's own cache, outside the library.
+            let cache = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: true)
+            let notes = cache.appendingPathComponent("wimm-test-notes", isDirectory: true)
+            let receipts = cache.appendingPathComponent("wimm-test-notes.json")
             switch job {
             case .probe(let request): return try probe(request)
+            case .createNote(let request):
+                return try create(request, test: (notes, receipts))
+            case .getNote(let args):
+                if let saved = VoiceNoteCreate.note(id: args.id, directory: notes, receipts: receipts) {
+                    let encoder = JSONEncoder()
+                    encoder.dateEncodingStrategy = .iso8601
+                    return (String(decoding: try encoder.encode(saved), as: UTF8.self), "MCP · тест iPhone")
+                }
+                return ("[PHONE-TEST] Полный текст выдуманной заметки: у зелёной калитки семь ступеней.", "MCP · тест iPhone")
             case .searchNotes:
                 return ("[PHONE-TEST] Выдуманная заметка. У зелёной калитки семь ступеней.", "MCP · тест iPhone")
             case .recentNotes:
                 return ("[PHONE-TEST] Недавняя выдуманная заметка: у зелёной калитки семь ступеней.", "MCP · тест iPhone")
-            case .getNote:
-                return ("[PHONE-TEST] Полный текст выдуманной заметки: у зелёной калитки семь ступеней.", "MCP · тест iPhone")
             case .documentOutline:
                 return ("{\"version\":\"test\",\"headings\":[{\"id\":\"b1\",\"title\":\"## Тестовая глава\",\"depth\":2,\"bytes\":120}],\"total\":1}", "MCP · тест iPhone")
             case .documentSection:
@@ -167,6 +213,12 @@ final class NotificationService: UNNotificationServiceExtension {
 
         switch job {
         case .probe(let request): return try probe(request)
+        case .createNote(let request):
+            // Without the shared container the note would land where the app never looks.
+            guard FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: SharedUserDefaults.defaultSuiteName) != nil
+            else { throw CocoaError(.fileWriteNoPermission) }
+            return try create(request)
         case .searchNotes(let args):
             let hits = try VoiceNoteSearch.search(args)
             let (text, count) = try encodeFragments(hits)

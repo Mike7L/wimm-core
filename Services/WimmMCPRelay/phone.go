@@ -26,6 +26,8 @@ var (
 	errDisabled          = errors.New("disabled")
 	errSearchUnavailable = errors.New("search_unavailable")
 	errInvalidReply      = errors.New("invalid phone reply")
+	errCreateDisabled    = errors.New("create_disabled")
+	errSaveFailed        = errors.New("save_failed")
 )
 
 // A personal relay. Never queue another push behind a slow device.
@@ -75,6 +77,10 @@ func (p *phoneRelay) CallTool(ctx context.Context, call ToolCall) (string, error
 			return "", errDisabled
 		case "search_unavailable":
 			return "", errSearchUnavailable
+		case "create_disabled":
+			return "", errCreateDisabled
+		case "save_failed":
+			return "", errSaveFailed
 		case "":
 			if reply.Text != "" && len(reply.Text) <= maxReplyTextSize {
 				return reply.Text, nil

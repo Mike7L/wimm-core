@@ -24,17 +24,53 @@ const readScope = "notes:read"
 const probeScope = "tasks:test"
 const bothScopes = readScope + " " + probeScope
 
+// Writing a note is its own grant: a read client never gains it by refresh.
+const createScope = "notes:create"
+
 type probeAccess struct{}
+type createAccess struct{}
+
+// Every grant includes reading; the rest is listed in this fixed order.
+var grantedScopes = []string{readScope, bothScopes, readScope + " " + createScope, bothScopes + " " + createScope}
 
 func normalizeScope(raw string) string {
-	switch strings.Join(strings.Fields(raw), " ") {
-	case "", readScope:
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
 		return readScope
-	case bothScopes, probeScope + " " + readScope:
-		return bothScopes
-	default:
+	}
+	var read, probe, create bool
+	for _, field := range fields {
+		switch field {
+		case readScope:
+			read = true
+		case probeScope:
+			probe = true
+		case createScope:
+			create = true
+		default:
+			return ""
+		}
+	}
+	if !read {
 		return ""
 	}
+	scope := readScope
+	if probe {
+		scope += " " + probeScope
+	}
+	if create {
+		scope += " " + createScope
+	}
+	return scope
+}
+
+func hasScope(granted, scope string) bool {
+	for _, field := range strings.Fields(granted) {
+		if field == scope {
+			return true
+		}
+	}
+	return false
 }
 
 type grant struct {
@@ -72,7 +108,7 @@ func (a *oauth) tokenScope(kind, token, client string) string {
 	}
 	exp, err := strconv.ParseInt(p[1], 10, 64)
 	if err == nil && exp > time.Now().Unix() {
-		for _, scope := range []string{readScope, bothScopes} {
+		for _, scope := range grantedScopes {
 			if hmac.Equal([]byte(p[3]), []byte(a.sign(kind, scope, strings.Join(p[:3], ".")))) {
 				return scope
 			}
@@ -89,7 +125,7 @@ func protectMCP(next http.Handler, issuer, key, owner string) (http.Handler, err
 	a := &oauth{issuer: issuer, key: key, owner: owner, codes: make(map[string]grant)}
 	mux := http.NewServeMux()
 	metadata := func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"resource": issuer + "/mcp", "authorization_servers": []string{issuer}, "scopes_supported": []string{readScope, probeScope}})
+		writeJSON(w, 200, map[string]any{"resource": issuer + "/mcp", "authorization_servers": []string{issuer}, "scopes_supported": []string{readScope, probeScope, createScope}})
 	}
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", metadata)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", metadata)
@@ -98,7 +134,7 @@ func protectMCP(next http.Handler, issuer, key, owner string) (http.Handler, err
 			"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "registration_endpoint": issuer + "/register",
 			"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
 			"token_endpoint_auth_methods_supported":          []string{"client_secret_basic", "client_secret_post"},
-			"authorization_response_iss_parameter_supported": true, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": []string{readScope, probeScope},
+			"authorization_response_iss_parameter_supported": true, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": []string{readScope, probeScope, createScope},
 		})
 	})
 	mux.HandleFunc("POST /register", a.register)
@@ -114,8 +150,11 @@ func protectMCP(next http.Handler, issuer, key, owner string) (http.Handler, err
 				writeJSON(w, 401, map[string]string{"error": "unauthorized"})
 				return
 			}
-			if scope == bothScopes {
+			if hasScope(scope, probeScope) {
 				r = r.WithContext(context.WithValue(r.Context(), probeAccess{}, true))
+			}
+			if hasScope(scope, createScope) {
+				r = r.WithContext(context.WithValue(r.Context(), createAccess{}, true))
 			}
 			r.Header.Set("Authorization", "Bearer "+key)
 		}
@@ -128,6 +167,9 @@ func protectMCP(next http.Handler, issuer, key, owner string) (http.Handler, err
 		maxBody := int64(16384)
 		if strings.HasPrefix(r.URL.Path, "/req/") {
 			maxBody = 49152
+		} else if strings.HasPrefix(r.URL.Path, "/mcp") {
+			// A create_note call carries the whole note; its own limit is maxCreateJobBytes.
+			maxBody = 2 * maxCreateJobBytes
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		mux.ServeHTTP(w, r)

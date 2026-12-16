@@ -122,6 +122,7 @@ struct PhoneRelaySettings: View {
     @State private var fixture = true
     @State private var error = ""
     @State private var activation: Task<Void, Never>?
+    @State private var canCreate = PhoneRelay.canCreate
 
     var body: some View {
         Form {
@@ -141,7 +142,16 @@ struct PhoneRelaySettings: View {
                         self.active = nil
                         secret = ""
                         fixture = true
+                        canCreate = false
                     }
+                }
+                Section {
+                    Toggle("Разрешить удалённое сохранение", isOn: $canCreate)
+                        .onChange(of: canCreate) { _, allowed in PhoneRelay.canCreate = allowed }
+                } footer: {
+                    Text(active.fixture
+                        ? "Тестовая заметка сохраняется вне библиотеки и не синхронизируется."
+                        : "Подключённый помощник сможет по вашей просьбе сохранять новые текстовые заметки в библиотеку. Существующие заметки он не изменяет. О каждой сохранённой заметке приходит уведомление.")
                 }
                 Section {
                     Text(PrivateMode.isEnabled ? "Поиск закрыт в приватном режиме" : state.registration)

@@ -11,6 +11,12 @@ struct PhoneRelay: Codable, Equatable {
 
     static let enabledKey = "voiceRelay.enabled"
     static var enabled: Bool { SharedUserDefaults.store.bool(forKey: enabledKey) }
+    /// Saving notes is a second switch, off until the owner turns it on.
+    static let createKey = "voiceRelay.createEnabled"
+    static var canCreate: Bool {
+        get { enabled && SharedUserDefaults.store.bool(forKey: createKey) }
+        set { SharedUserDefaults.store.set(newValue, forKey: createKey) }
+    }
 
     private static var key: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -21,6 +27,7 @@ struct PhoneRelay: Codable, Equatable {
 
     static func disable() {
         SharedUserDefaults.store.set(false, forKey: enabledKey)
+        SharedUserDefaults.store.set(false, forKey: createKey)
         SecItemDelete(key as CFDictionary)
     }
 

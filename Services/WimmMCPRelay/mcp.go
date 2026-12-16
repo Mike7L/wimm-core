@@ -258,6 +258,9 @@ func handleMCPPost(w http.ResponseWriter, r *http.Request, executor ToolExecutor
 		if canProbe(r.Context(), executor) {
 			list["tools"] = append(list["tools"].([]map[string]any), probeTools()...)
 		}
+		if canCreate(r.Context(), executor) {
+			list["tools"] = append(list["tools"].([]map[string]any), createNoteTool())
+		}
 		resp.Result = list
 	case "tools/call":
 		tool, resp.Result, resp.Error, outcome, replyBytes = executeToolCall(r.Context(), req.Params, executor)
@@ -509,6 +512,8 @@ func executeToolCall(ctx context.Context, rawParams json.RawMessage, executor To
 		if !ok {
 			validationMsg = "invalid test arguments"
 		}
+	} else if canCreate(ctx, executor) && params.Name == "create_note" {
+		call, validationMsg = createNoteCall(params.Arguments)
 	} else {
 		call, rpcErr, validationMsg = validateAndNormalizeCall(params.Name, params.Arguments)
 	}
@@ -525,6 +530,9 @@ func executeToolCall(ctx context.Context, rawParams json.RawMessage, executor To
 	text, err := executor.CallTool(ctx, call)
 	if err != nil {
 		outcome := classifyError(err)
+		if params.Name == "create_note" {
+			return params.Name, toolResult(createNoteFailure(err), true), nil, outcome, 0
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return params.Name, toolResult("search cancelled or timed out", true), nil, outcome, 0
 		}
@@ -719,6 +727,10 @@ func classifyError(err error) string {
 		return "disabled"
 	case errors.Is(err, errSearchUnavailable):
 		return "search_unavailable"
+	case errors.Is(err, errCreateDisabled):
+		return "create_disabled"
+	case errors.Is(err, errSaveFailed):
+		return "save_failed"
 	case errors.Is(err, errInvalidReply):
 		return "invalid_reply"
 	default:

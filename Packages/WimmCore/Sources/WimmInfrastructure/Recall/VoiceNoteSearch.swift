@@ -73,7 +73,10 @@ public enum VoiceNoteSearch {
     }
 
     public static func note(_ request: NoteRequest) throws -> NoteDetail? {
-        try note(request, in: directory, isPrivate: { PrivateMode.isEnabled })
+        if PrivateMode.isEnabled { throw PrivateModeError.cloudRequestRefused("voice search") }
+        // A note saved through the relay is not in the snapshot until the app is opened.
+        if let saved = VoiceNoteCreate.note(id: request.id) { return saved }
+        return try note(request, in: directory, isPrivate: { PrivateMode.isEnabled })
     }
 
     static func search(_ request: Request, in directory: URL, isPrivate: () -> Bool) throws -> [Fragment] {

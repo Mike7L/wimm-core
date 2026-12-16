@@ -467,6 +467,18 @@ file version (`SecretaryDocumentTools`); tools from another module go through
 `MCPRecallServer.ExtraTool`, so the private-mode and `WIMM_MCP_TOOLS` checks
 still apply.
 
+Phone relay (`Services/WimmMCPRelay`, `Sources/WimmNotificationService`): an
+outside voice assistant reaches the iPhone through it with the Mac off. Its
+one write is `create_note` (user's decision 2026-12-16): scope `notes:create`
+plus the phone's own switch (`PhoneRelay.canCreate`, off by default), one new
+`.md` note through `MarkdownNoteCapture` (`origin.channel: phone-relay`),
+never an edit, a delete or a command from note text. The reply says `saved`
+only after the file and sidecar are on disk; the same title and text within
+10 minutes is the same note (`VoiceNoteCreate`, receipts without note text in
+`Cache/VoiceCreate/`), so there is no operation key, queue or deferred save.
+The relay keeps the text in memory only and never logs it. No other write
+tool without a new decision.
+
 ## UI traps
 
 - Studio models are `@Observable`: new properties are plain `var`, no
@@ -568,8 +580,14 @@ still apply.
   TestFlight, not direct device installation. Studio updates are a separate,
   explicitly named request.
 
-- **Wimm builds and integration:** use Sol, Hydrogen, or Sonnet for builds,
-  branch integration, and preparing commits for push. Do not use Astra.
+- **Tests, builds, branch integration, deploys, installs, commits and pushes
+  run as one package in a separate session on the agent's own junior model**
+  (user's decision 2026-12-16): Sonnet in Claude Code, Hydrogen in
+  Antigravity, Terra or Sol in Codex. Never Astra. The session that writes
+  code makes every edit, mechanical ones included, and runs none of these.
+  The package session runs the tests first; if one fails it builds, commits
+  and deploys nothing, changes no code and reports the failure to the writing
+  session, which fixes it and starts the package again.
 
 For “update Studio”, follow this order:
 

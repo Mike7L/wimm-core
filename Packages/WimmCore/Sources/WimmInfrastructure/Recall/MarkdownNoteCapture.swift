@@ -3,7 +3,11 @@ import WimmDomain
 
 /// Agent-authored Markdown enters the ordinary library without a model call.
 enum MarkdownNoteCapture {
-    static func save(title: String, markdown: String, directory: URL, date: Date) throws -> URL {
+    /// `identity` is one reserved before the call (`VoiceNoteCreate`): saving it
+    /// again finishes a save its process did not live to finish, and never
+    /// touches a note that already has its sidecar.
+    static func save(title: String, markdown: String, directory: URL, date: Date,
+                     identity reserved: RecordingIdentity? = nil, channel: String? = nil) throws -> URL {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw Failure("title and markdown must be non-empty")
@@ -12,27 +16,38 @@ enum MarkdownNoteCapture {
             throw Failure("title exceeds 1,000 bytes or markdown exceeds 1,000,000 bytes")
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let identity = RecordingIdentity(createdAt: date)
+        let identity = reserved ?? RecordingIdentity(createdAt: date)
         var file = directory.appendingPathComponent(identity.fileName(extension: "md", idLength: 32))
-        try Data(markdown.utf8).write(to: file, options: .withoutOverwriting)
+        var wrote = true
+        if reserved == nil {
+            try Data(markdown.utf8).write(to: file, options: .withoutOverwriting)
+        } else if FileManager.default.fileExists(atPath: FileStore.metadataURL(forRecordingURL: file).path) {
+            wrote = false
+        } else {
+            // Only this reservation's name: whatever is there is its own torn write.
+            try Data(markdown.utf8).write(to: file, options: .atomic)
+        }
         do {
             // Use the same URL spelling as FileRepository's listing. Foundation
             // can spell /var differently here even after resolving symlinks;
             // recall ids are path-based, so the returned id must match the reader.
             file = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
                 .first { $0.lastPathComponent == file.lastPathComponent } ?? file
+            var origin = ["source": "agent-discussion"]
+            if let channel { origin["channel"] = channel }
             try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
+                guard metadata[RecordingIdentity.metadataKey] == nil else { return false }
                 metadata[RecordingIdentity.metadataKey] = identity.id.uuidString
-                metadata[RecordingIdentity.createdAtMetadataKey] = ISO8601.string(from: date)
+                metadata[RecordingIdentity.createdAtMetadataKey] = ISO8601.string(from: identity.createdAt)
                 metadata[RecordingIdentity.fileExtensionMetadataKey] = "md"
                 metadata["title"] = title
-                metadata["origin"] = ["source": "agent-discussion"]
+                metadata["origin"] = origin
                 // The file is the body (NoteContent); a second copy here would go stale.
                 metadata["document"] = ["title": title]
                 return true
             }
         } catch {
-            try? FileManager.default.removeItem(at: file)
+            if wrote { try? FileManager.default.removeItem(at: file) }
             throw error
         }
         return file
