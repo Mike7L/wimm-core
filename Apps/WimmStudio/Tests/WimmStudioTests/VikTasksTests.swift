@@ -27,6 +27,10 @@ final class VikTasksTests: XCTestCase {
         XCTAssertNil(VikTaskCommand.parse("Он сказал запусти Antigravity"))
         XCTAssertNil(VikTaskCommand.parse("запусти Antigravity потом"))
         XCTAssertNil(VikTaskCommand.parse("Да"))
+        XCTAssertEqual(VikTaskCommand.answer("Да."), .start)
+        XCTAssertEqual(VikTaskCommand.answer("нет, не надо"), .cancel)
+        XCTAssertNil(VikTaskCommand.answer("да а что там с погодой сегодня"))
+        XCTAssertNil(VikTaskCommand.answer("запусти секретаря"))
     }
 
     let session = UUID().uuidString

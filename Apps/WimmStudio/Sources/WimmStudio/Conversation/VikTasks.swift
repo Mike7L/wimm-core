@@ -24,6 +24,17 @@ enum VikTaskCommand: Equatable {
         }
         return nil
     }
+
+    /// A bare yes or no while a prepared task waits (user's decision 2026-12-16):
+    /// the same words that answer the secretary's question, nothing longer.
+    static func answer(_ text: String) -> Self? {
+        guard VikSecretaryCommand.parse(text, offered: false) == nil else { return nil }
+        switch VikSecretaryCommand.parse(text, offered: true) {
+        case .run: return .start
+        case .decline: return .cancel
+        case nil: return nil
+        }
+    }
 }
 
 struct VikJob: Codable, Identifiable {

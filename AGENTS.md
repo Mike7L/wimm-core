@@ -105,8 +105,15 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   `offer_secretary_pass` only shows that same banner (the pass still needs the
   button or a yes), `open_code_draft` opens the same never-submitted
   draft (one per exchange), `finish_recording` leaves the microphone off. No
-  other action tool (but the two of «работаем вместе» below), no file edits,
-  no command execution.
+  other action tool (but the two of «работаем вместе» below and
+  `delegate_task`), no file edits, no command execution.
+  `delegate_task` (user's decision 2026-12-16): the model words a task for
+  Antigravity; the tool only makes the same in-memory draft as «задача для
+  Antigravity» (`VikTasks`, five minutes, shown in her panel). It starts only
+  by the «Запустить» button, «Алёна, запусти Antigravity» or a bare yes
+  addressed by name or typed while the draft waits (`VikTaskCommand.answer`);
+  never by code alone and never by a note without the name. The model gets no
+  tool that starts, resumes or cancels a task, and none for `ExecutionDesk`.
   What can be said can be typed (user's decision 2026-12-02): a typed
   question runs the same fixed phrases and gets the same action tools as a
   spoken one. Do not re-add a spoken-only command. A work-session check-in,

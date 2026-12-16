@@ -1012,7 +1012,8 @@ final class VikAssistant {
             let reply: AsyncThrowingStream<String, Error>
             let offered = self.secretaryOffer?.isFresh() == true
             if asked != nil, let decision = VikSecretaryCommand.parse(command, offered: offered) { reply = self.secretaryReply(decision) }
-            else if asked != nil, let operation = VikTaskCommand.parse(command) {
+            else if asked != nil, let operation = VikTaskCommand.parse(command)
+                        ?? (self.tasks.draft == nil ? nil : VikTaskCommand.answer(command)) {
                 self.isTaskReply = true
                 let unaddressed = self.answerFile == source && !self.isTextExchange && VikRequest.extract(from: note ?? "") == nil
                 let message = (operation == .start || operation == .resume) && unaddressed
@@ -1189,6 +1190,13 @@ final class VikAssistant {
                     "you read it when they call you by name, and after five quiet minutes you may say one line. Tell them you are with them; " +
                     "if the task does not show when it is done and they have not said, ask that one short question instead."
             } else { result = "error: task required (what the user is going to do, in their words)" }
+        case .delegateTask:
+            if let command = VikAction.delegatedTask(arguments: arguments) {
+                let message = tasks.handle(command, folder: codeTaskFolder)
+                result = tasks.draft == nil ? "error: nothing was prepared. \(message)" :
+                    "prepared: NOT started. \(message) It starts only when the user presses «Запустить» or says «Алёна, да» " +
+                    "within five minutes; «Алёна, нет» drops it. Tell the user exactly that, with the folder name, and do not end with a question."
+            } else { result = "error: task required (a complete instruction for the agent)" }
         case .finishWorkSession:
             if workSession == nil { result = "error: no work together is running; nothing to end" }
             else {

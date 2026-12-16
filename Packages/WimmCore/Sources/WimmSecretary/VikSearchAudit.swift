@@ -52,7 +52,7 @@ public enum VikSearchAudit {
     /// `VikAction` results: the model's own words and code's replies, nothing read.
     /// Kept in step with `VikAction` by a Studio test.
     public static let actionSections: Set<String> = [
-        "offer_secretary_pass", "open_code_draft", "finish_recording", "start_work_session", "finish_work_session",
+        "offer_secretary_pass", "open_code_draft", "finish_recording", "start_work_session", "finish_work_session", "delegate_task",
     ]
     /// A `### name` line starts a section only for these names: read text (a Markdown
     /// note, an imported chat log) may carry `###` lines of its own.

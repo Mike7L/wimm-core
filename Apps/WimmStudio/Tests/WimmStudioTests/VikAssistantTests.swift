@@ -581,6 +581,44 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertNil(h.assistant.secretaryOffer)
     }
 
+    func testModelDelegateToolOnlyPreparesTheTaskAndYesStartsIt() async throws {
+        let folder = StoragePaths.baseDirectory().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let fake = try syntheticWorkerFixture(folder, body: """
+        echo '{"event":"result","result":{"status":"SUCCESS","conversation_id":"\(UUID())","response":"Тесты проходят."}}'
+        """)
+        let store = VikTasks(fixture: fake, file: folder.appendingPathComponent("history.json"), isPrivate: { false })
+        await waitUntil { store.ready }
+        let h = VikHarness(taskStore: store)
+        defer { h.assistant.shutdown() }
+        h.assistant.codeTaskFolder = folder.path
+        h.send("Эй Алёна сделай это в антигравити проверь тесты")
+        await waitUntil { h.calls.count == 1 } // Free wording: not a fixed phrase, the model decides.
+        let tool = try XCTUnwrap(h.tool("delegate_task"))
+        let missing = try await tool.call("{}")
+        XCTAssertTrue(missing.hasPrefix("error:"))
+        XCTAssertNil(store.draft)
+        let prepared = try await tool.call(#"{"task":"Проверь тесты и перечисли причины ошибок"}"#)
+        XCTAssertTrue(prepared.hasPrefix("prepared: NOT started"), prepared)
+        XCTAssertTrue(prepared.contains(folder.lastPathComponent))
+        XCTAssertEqual(store.draft?.request.prompt, "Проверь тесты и перечисли причины ошибок")
+        XCTAssertTrue(store.jobs.isEmpty)
+        h.reply?.yield("Подготовила поручение.")
+        h.reply?.finish()
+        await waitUntil { h.assistant.savedReply != nil }
+        let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
+        XCTAssertTrue(saved.contains("### delegate_task"))
+        XCTAssertTrue(store.jobs.isEmpty)
+        h.voice.onIdle?()
+        await waitUntil { h.capture.starts == 1 }
+
+        h.send("Эй Алёна да")
+        await waitUntil { !store.jobs.isEmpty }
+        XCTAssertNil(store.draft)
+        XCTAssertEqual(store.jobs.first?.prompt, "Проверь тесты и перечисли причины ошибок")
+        XCTAssertEqual(h.calls.count, 1) // The yes is answered by code, no model call.
+    }
+
     func testModelCodeDraftToolOpensOneDraftAndNeverSubmits() async throws {
         let h = VikHarness()
         defer { h.assistant.shutdown() }
