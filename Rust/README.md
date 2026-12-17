@@ -3,8 +3,9 @@
 A Rust port of the Wimm capture path: record voice notes with live text and an
 on-device Parakeet transcript, read and search the note library, serve it to an
 agent over MCP, and a floating HUD built with GPUI.
-Capture and HUD are macOS only (AudioToolbox, CoreAudio); the read-only CLI
-and MCP server (`notes`, `mcp`, `info`) also build natively on Windows and Linux.
+Capture and the HUD run on macOS (AudioToolbox, CoreAudio) and on Windows
+(WASAPI, Opus only, no transcription there: see [Windows](#windows)); the
+read-only CLI and MCP server (`notes`, `mcp`, `info`) also build on Linux.
 
 | Crate | What it is |
 |---|---|
@@ -149,8 +150,13 @@ claude mcp add wimm-rust -e WIMM_BASE_DIR="$HOME/Library/Application Support/Wim
 
 Tools: `search_notes`, `recent_notes`, `get_note`, `create_note` — the names
 and arguments of the Swift server's core tools; listings follow its format,
-`get_note` is simpler (no receipts or image evidence). `WIMM_MCP_TOOLS=a,b` limits
-them. In private mode (`WIMM_PRIVATE_MODE=1`, or Studio's switch in
+`get_note` is simpler (no receipts or image evidence) — and the five read-only
+document tools `document_outline`, `document_section`, `document_find`,
+`document_blocks` and `document_open_items`, a port of the Swift reader with
+the same block IDs and result shapes (`crates/wimm-core/src/document.rs`). They
+read one document and take no path: `WIMM_DOCUMENT`, else the single `.md`
+file a mirror keeps beside `Recordings/`. `WIMM_MCP_TOOLS=a,b` limits the
+tools. In private mode (`WIMM_PRIVATE_MODE=1`, or Studio's switch in
 `group.com.wimm.app`) every tool refuses.
 
 ### Windows mirror (Tailscale)
@@ -185,9 +191,30 @@ wimm.exe --library C:\Users\<User>\WimmData info
 wimm.exe --library C:\Users\<User>\WimmData mcp
 ```
 
+## Windows
+
+`wimm record`, `wimm devices`, `wimm hud` and `wimm-hud.exe` work on Windows.
+
+- **Audio** is Ogg Opus only (24 kbps mono, 48 kHz, as the Mac's `--format
+  opus`): the microphone is read through WASAPI, resampled and encoded by
+  libopus built from Rust sources (`unsafe-libopus`), so no C toolchain or DLL
+  is needed (`crates/wimm-core/src/audio_windows.rs`). AAC stays with the Mac.
+- **No text.** Parakeet runs in the Swift CLI; a note recorded here has no live
+  text and no transcript until the Mac has it.
+- **In a mirror** (a library with the `.wimm-outbox` marker) a recording is not
+  written into `Recordings/`: the audio and its sidecar are queued in `Outbox/`
+  and a version 2 message is written last. The Mac's mirror sync imports the
+  note (`notes import-outbox`), Studio transcribes it like any note without a
+  file run, and the next sync brings its sidecar back. Until then the note is
+  listed here as pending under the id it will keep. A recording that a crash
+  left without a message is announced when the next one starts.
+- **HUD.** The island works as on the Mac, without the window's opacity and
+  shadow and without the slide animation. Its place and the audio format are
+  kept in `%APPDATA%\wimm-hud\settings.json`. Ctrl+Q quits.
+
 ## Not ported
 
 Cloud transcription, speaker split, silence splitting, `changed_notes` / marks /
-retranscription / `document_*` MCP tools, sync, the secretary, location stamps.
+retranscription MCP tools, sync, the secretary, location stamps.
 Without the Swift `wimm-cli`, notes recorded here have no transcript until a
 Swift app transcribes them.

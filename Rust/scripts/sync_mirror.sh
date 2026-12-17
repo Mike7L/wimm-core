@@ -81,7 +81,10 @@ if [[ "$dest" == rclone:* ]]; then
         umask 077
         batch="$(mktemp -d "${TMPDIR:-/tmp}/wimm-pull.XXXXXXXX")"
         trap 'rm -rf -- "$batch"; release_lock' EXIT
-        if rclone copy "$remote_base/Outbox" "$batch" --max-depth 1 --include '*.json' --max-size 6100000; then
+        # Messages first, audio second: a message is written after its audio is
+        # whole, so every message in the batch has complete audio beside it.
+        if rclone copy "$remote_base/Outbox" "$batch" --max-depth 1 --include '*.json' --max-size 6100000 \
+            && rclone copy "$remote_base/Outbox" "$batch" --max-depth 1 --include '*.opus' --max-size 2G; then
             if ! "$pull_bin" --library "$library" notes import-outbox --dir "$batch" > "$batch/ack"; then
                 pull_failed=1
             fi
