@@ -1,12 +1,12 @@
 import Foundation
 import WimmDomain
 
-/// A user-approved list of notes moved to `Trash/` in one go (`wimm-cli notes trash`).
+/// The check on a user-approved list of notes to move to `Trash/` (a trash
+/// request, `NoteTrashRequests`).
 ///
-/// Only names the user listed are touched, each must be an existing note file directly
-/// in `Recordings/` (no paths, no sidecars, no derived audio), and every move goes
-/// through `RecordingTrashSupport.moveToTrash`, so nothing is deleted and each note can
-/// be restored. iCloud tombstones are a separate step (`wimm-cli sync tombstone-trash`).
+/// Only names the user listed count, and each must be an existing note file directly
+/// in `Recordings/` (no paths, no sidecars, no derived audio). The move itself is the
+/// user's delete, `NoteTrash`, so nothing is deleted and each note can be restored.
 public enum NoteTrashBatch {
     public enum Rejection: String, CaseIterable, Sendable {
         case notAName = "not a plain file name"
@@ -44,21 +44,5 @@ public enum NoteTrashBatch {
             plan.notes.append(url)
         }
         return plan
-    }
-
-    /// Moves every planned note; returns the trashed URLs and the names that failed.
-    public static func apply(_ plan: Plan) -> (trashed: [URL], failed: [String]) {
-        var trashed: [URL] = []
-        var failed: [String] = []
-        for url in plan.notes {
-            if let moved = RecordingTrashSupport.moveToTrash(file: url, onFailure: { source, error in
-                log("[NotesTrash] could not move \(source.lastPathComponent): \(error)")
-            }) {
-                trashed.append(moved)
-            } else {
-                failed.append(url.lastPathComponent)
-            }
-        }
-        return (trashed, failed)
     }
 }

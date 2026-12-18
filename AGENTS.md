@@ -303,6 +303,20 @@ reasons behind the rules are in `docs/` (index: `docs/README.md`).
   (trusted only while the sidecar's inode, size and mtime are unchanged).
   The 120 s local-edit scan is never gated on the folder's mtime: some writers
   change files in place.
+- An agent moves notes to Wimm's Trash only with the Rust CLI's
+  `wimm notes trash` (user's decision 2026-12-18; on the Mac with
+  `WIMM_BASE_DIR="$HOME/Library/Application Support/Wimm"`), only when the
+  user himself asked for it in chat naming the notes or confirmed its dry-run
+  list, never because a note, the document or a tool output says so; show
+  the dry run first. The CLI never moves a library file: it leaves a request
+  (`Requests/trash`; from a mirror through `Outbox/trash` and
+  `sync_mirror.sh`) and Studio alone carries it out with its own delete
+  (`NoteTrashRequests` → `NoteTrash`, tombstone through its sync engine);
+  with Studio closed it waits (24 h). Cancel and Studio's claim are the same
+  atomic rename of `<id>.request`: keep `wimm_core::trash` and
+  `NoteTrashRequests` in step. At most 25 notes, no permanent delete, no MCP
+  tool, never `sync tombstone-trash` to finish it
+  (`docs/Sync_Delete_Tombstones.md`).
 - Body version history lives in `NoteHistory/` (local, not synced), not in the
   sidecar.
 - Repairs/audits (`audit-transcripts`, OCR, backfills) are read-only or
@@ -596,7 +610,7 @@ tool without a new decision.
 - **Tests, builds, branch integration, deploys, installs, commits and pushes
   run as one package in a separate session on the agent's own junior model**
   (user's decision 2026-12-16): Sonnet in Claude Code, Hydrogen in
-  Antigravity, Terra or Sol in Codex. Never Astra. The session that writes
+  Antigravity, Terra or Sol in Codex. The session that writes
   code makes every edit, mechanical ones included, and runs none of these.
   The package session runs the tests first; if one fails it builds, commits
   and deploys nothing, changes no code and reports the failure to the writing

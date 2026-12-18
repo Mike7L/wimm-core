@@ -300,6 +300,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     @ObservationIgnored private var cueTracker = HUDCueTracker()
     @ObservationIgnored private var hotKeyTokens: [HotKeyCenter.Token] = []
     @ObservationIgnored private var captureCommandObserver: NSObjectProtocol?
+    /// Trash requests an agent left at the user's word (`wimm notes trash`).
+    @ObservationIgnored private lazy var trashRequests = StudioTrashRequests(
+        onTrashed: { [weak self] in self?.recentNotes.reload() })
     /// Reads the web panel's angel-and-demon lines aloud (the model loads here when the
     /// panel starts or first asks). Lazy: its player builds an audio engine graph that a
     /// light Studio never needs.
@@ -666,6 +669,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startCloudSync() {
+        if !DocumentProfile.enabled && !StoragePaths.isTestProcess {
+            trashRequests.start()
+        }
         let sync = StudioCloudSync(
             onRemoteChanges: { [weak self] in self?.recentNotes.reload() },
             onDownloaded: { [weak self] files in self?.catchUps.transcripts.synced(files) },
@@ -795,6 +801,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         StudioLaunchMode.store(target, openNote: openNote)
         releaseHotKeys()
         cloudSync?.stop()
+        trashRequests.stop()
         StudioLaunchMode.launchAnotherInstance { [weak self] launched in
             guard let self else { return }
             if launched {
@@ -804,6 +811,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             StudioLaunchMode.store(self.mode, openNote: nil)
             self.registerHotKeys()
             self.cloudSync?.start()
+            if !DocumentProfile.enabled && !StoragePaths.isTestProcess { self.trashRequests.start() }
             self.isSwitchingMode = false
             self.capture.errorMessage = "Не удалось перезапустить Studio в другом режиме."
             self.showHUD()
@@ -860,6 +868,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         catchUps.stop()
         capture.finishForTermination()
         cloudSync?.stop()
+        trashRequests.stop()
         if externalShoulderVoiceStarted { externalShoulderVoice.stop() }
         if let obs = captureCommandObserver {
             DistributedNotificationCenter.default().removeObserver(obs)

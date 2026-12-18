@@ -27,7 +27,7 @@ pub struct Saved {
     pub queued: bool,
 }
 
-fn directory(store: &Store) -> Result<Option<PathBuf>> {
+pub(crate) fn directory(store: &Store) -> Result<Option<PathBuf>> {
     if let Some(raw) = std::env::var_os("WIMM_OUTBOX_DIR") {
         let path = PathBuf::from(raw);
         ensure!(path.is_absolute(), "WIMM_OUTBOX_DIR must be absolute");

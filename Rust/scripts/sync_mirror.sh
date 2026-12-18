@@ -76,6 +76,7 @@ if [[ "$dest" == rclone:* ]]; then
     pull_bin="${WIMM_PULL_BIN:-}"
     batch=""
     pull_failed=0
+    trash_failed=0
     if [[ -n "$pull_bin" && "$dry_run" == 0 ]]; then
         # A fresh snapshot keeps late arrivals and incomplete transfers out of the ACK list.
         umask 077
@@ -88,6 +89,23 @@ if [[ "$dest" == rclone:* ]]; then
         else
             pull_failed=1
             echo "Outbox pull failed, retrying next cycle" >&2
+        fi
+        # Trash requests and cancels made on the mirror: queued here for Studio,
+        # which alone moves notes (wimm_core::trash). A missing folder lists
+        # nothing; a failure here never holds back the note Outbox above.
+        mkdir -p "$batch/trash"
+        trash_list="$(rclone lsf "$remote_base/Outbox/trash" --max-depth 1 \
+            --include '*.request' --include '*.cancel' 2>/dev/null || true)"
+        if [[ -n "$trash_list" ]]; then
+            if rclone copy "$remote_base/Outbox/trash" "$batch/trash" --max-depth 1 \
+                --include '*.request' --include '*.cancel' --max-size 1000000; then
+                if ! "$pull_bin" --library "$library" notes import-trash-requests --dir "$batch/trash" > "$batch/trash-ack"; then
+                    trash_failed=1
+                fi
+            else
+                trash_failed=1
+                echo "Trash request pull failed, retrying next cycle" >&2
+            fi
         fi
     fi
     rclone_args=(
@@ -108,13 +126,22 @@ if [[ "$dest" == rclone:* ]]; then
     if [[ "$pull_failed" == 0 && -n "$batch" && -s "$batch/ack" ]]; then
         rclone move "$remote_base/Outbox" "$remote_base/Sent" --files-from-raw "$batch/ack" --no-traverse --immutable
     fi
+    if [[ -n "$batch" && -s "$batch/trash-ack" ]]; then
+        rclone move "$remote_base/Outbox/trash" "$remote_base/Sent/trash" --files-from-raw "$batch/trash-ack" --no-traverse --immutable
+    fi
+    # Studio's answers go back, so `wimm notes trash --pending` on the mirror shows them.
+    if [[ -d "$library/Requests/trash" ]]; then
+        receipt_args=(copy "$library/Requests/trash" "$remote_base/Receipts/trash" --max-depth 1 --include '*.receipt.json')
+        (( dry_run )) && receipt_args+=(--dry-run)
+        rclone "${receipt_args[@]}"
+    fi
 
     if [[ -n "$document" ]]; then
         doc_args=(copyto "$document" "$remote_base/$(basename "$document")")
         (( dry_run )) && doc_args+=(--dry-run)
         rclone "${doc_args[@]}"
     fi
-    exit "$pull_failed"
+    exit $(( pull_failed || trash_failed ))
 elif [[ "$dest" == /* ]]; then
     dest="${dest%/}"
     if [[ ! -d "$dest" ]]; then

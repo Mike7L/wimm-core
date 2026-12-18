@@ -162,3 +162,58 @@ fn sidecar_only_mirror_works_with_cli_and_mcp() {
     assert!(replies[1]["result"]["content"][0]["text"].as_str().unwrap().contains(&full_id));
     assert_eq!(replies[2]["result"]["isError"], true);
 }
+
+#[test]
+fn trash_only_queues_a_request_and_can_cancel_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let recordings = dir.path().join("Recordings");
+    std::fs::create_dir_all(&recordings).unwrap();
+    let name = "Wimm_2026-01-02_03-04-05_AAAA0001.md";
+    std::fs::write(recordings.join(name), "Тестовая заметка").unwrap();
+    std::fs::write(recordings.join("Wimm_2026-01-02_03-04-05_AAAA0001.meta.json"), "{}").unwrap();
+    let queue = dir.path().join("Requests").join("trash");
+
+    let dry = wimm(dir.path()).args(["notes", "trash", name]).output().unwrap();
+    assert!(dry.status.success(), "{}", text(&dry.stderr));
+    let dry = text(&dry.stdout);
+    assert!(dry.starts_with("DRY RUN") && dry.contains(&format!("{name}  text  2026-01-02 03:04")), "{dry}");
+    assert!(!queue.exists());
+
+    let bad = wimm(dir.path()).args(["notes", "trash", "--apply", name, "missing.md"]).output().unwrap();
+    assert!(!bad.status.success());
+    assert!(text(&bad.stdout).contains("Rejected missing.md: not found in Recordings"));
+    assert!(!queue.exists());
+
+    let applied = wimm(dir.path()).args(["notes", "trash", "--apply", "--wait", "0", name]).output().unwrap();
+    assert!(applied.status.success(), "{}", text(&applied.stderr));
+    let applied = text(&applied.stdout);
+    assert!(applied.contains("No receipt yet"), "{applied}");
+    let id = applied.split("Request ").nth(1).unwrap().split(' ').next().unwrap().to_string();
+    assert!(recordings.join(name).exists(), "the CLI never moves a note");
+    assert!(queue.join(format!("{id}.request")).exists());
+
+    let pending = text(&wimm(dir.path()).args(["notes", "trash", "--pending"]).output().unwrap().stdout);
+    assert!(pending.contains("Waiting trash requests: 1") && pending.contains(name), "{pending}");
+
+    let cancelled = wimm(dir.path()).args(["notes", "trash", "--cancel", &id]).output().unwrap();
+    assert!(cancelled.status.success());
+    assert!(text(&cancelled.stdout).contains("will not run"));
+    assert!(queue.join(format!("{id}.cancelled")).exists() && !queue.join(format!("{id}.request")).exists());
+    let pending = text(&wimm(dir.path()).args(["notes", "trash", "--pending"]).output().unwrap().stdout);
+    assert!(pending.contains("No trash requests wait."), "{pending}");
+
+    // A receipt as Studio writes it.
+    let other = "6f1c3c1e-6a0e-4a8b-9a51-2f1f5a0b7c11";
+    std::fs::write(
+        queue.join(format!("{other}.receipt.json")),
+        format!(
+            r#"{{"version":1,"id":"{other}","finishedAt":"2026-01-02T03:05:00+01:00","status":"done",
+               "notes":[{{"name":"{name}","result":"trashed","cloud":"queued"}}]}}"#
+        ),
+    )
+    .unwrap();
+    let pending = text(&wimm(dir.path()).args(["notes", "trash", "--pending"]).output().unwrap().stdout);
+    assert!(pending.contains("deletion queued for iCloud"), "{pending}");
+    let late = wimm(dir.path()).args(["notes", "trash", "--cancel", other]).output().unwrap();
+    assert!(!late.status.success() && text(&late.stdout).starts_with("Too late"));
+}

@@ -997,14 +997,29 @@ public actor CloudRecordingSyncService {
     /// Returns false for a note that never had a sync id — nothing to tell.
     @discardableResult
     public func markTrashed(trashedURL: URL, originalURL: URL) async throws -> Bool {
-        guard let syncId = RecordingSyncMetadata.readSyncID(for: trashedURL) else { return false }
+        try await markTrashedReporting(trashedURL: trashedURL, originalURL: originalURL) != .noCloudRecord
+    }
+
+    /// What became of a trashed note's tombstone.
+    public enum TombstoneOutcome: String, Sendable {
+        /// iCloud has it.
+        case sent
+        /// In the ledger as `pendingDelete`; a later sync sends it.
+        case queued
+        /// The note never had a record in iCloud: nothing to tell.
+        case noCloudRecord
+    }
+
+    /// `markTrashed`, saying whether the tombstone went up now or waits.
+    public func markTrashedReporting(trashedURL: URL, originalURL: URL) async throws -> TombstoneOutcome {
+        guard let syncId = RecordingSyncMetadata.readSyncID(for: trashedURL) else { return .noCloudRecord }
         // The note-id fallback names notes that never reached the cloud too;
         // only a sync id in the sidecar or the ledger means a record exists.
         let inLedger = await stateStore.entry(for: syncId) != nil
         let known = RecordingSyncMetadata.readExplicitSyncID(for: trashedURL) != nil
-        guard known || inLedger else { return false }
-        _ = try await markDeleted([(syncId, originalURL)])
-        return true
+        guard known || inLedger else { return .noCloudRecord }
+        let result = try await markDeleted([(syncId, originalURL)])
+        return result.sent > 0 ? .sent : .queued
     }
 
     /// Queues the tombstones durably first, then tries to send them. Being

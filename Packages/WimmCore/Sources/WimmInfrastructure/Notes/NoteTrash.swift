@@ -26,6 +26,32 @@ public enum NoteTrash {
         return trashed
     }
 
+    /// The same delete, awaited: for a caller that reports what happened
+    /// (`NoteTrashRequests`). `cloud` is nil without a sync engine; a ledger
+    /// that could not record the tombstone is `.failed` (the note is in Trash).
+    public enum CloudOutcome: String, Sendable {
+        case sent, queued, local, failed
+    }
+
+    public static func moveToTrashReporting(
+        _ file: URL, cloudSync: CloudRecordingSyncService?
+    ) async -> (trashed: URL?, cloud: CloudOutcome?) {
+        guard let trashed = RecordingTrashSupport.moveToTrash(file: file, onFailure: { source, error in
+            log("Failed to move \(source.lastPathComponent) to trash: \(error)")
+        }) else { return (nil, nil) }
+        guard let cloudSync else { return (trashed, nil) }
+        do {
+            switch try await cloudSync.markTrashedReporting(trashedURL: trashed, originalURL: file) {
+            case .sent: return (trashed, .sent)
+            case .queued: return (trashed, .queued)
+            case .noCloudRecord: return (trashed, .local)
+            }
+        } catch {
+            log("[CloudSync] could not queue delete of \(file.lastPathComponent): \(error)")
+            return (trashed, .failed)
+        }
+    }
+
     /// The user's restore: the note's files go back to Recordings (under the
     /// name the trash marker kept, `RecordingTrashSupport`), the marker is
     /// dropped, and the note is queued for upload again so devices that

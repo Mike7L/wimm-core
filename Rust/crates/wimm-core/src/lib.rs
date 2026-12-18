@@ -15,6 +15,7 @@ pub mod recall;
 pub mod recorder;
 pub mod sidecar;
 pub mod store;
+pub mod trash;
 #[cfg(target_os = "macos")]
 mod studio;
 #[cfg(target_os = "macos")]

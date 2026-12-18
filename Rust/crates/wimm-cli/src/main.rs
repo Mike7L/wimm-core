@@ -24,7 +24,7 @@ use wimm_core::recall::{self, Window};
 use wimm_core::store::BASE_DIR_ENV;
 #[cfg(target_os = "macos")]
 use wimm_core::{audio, recorder, transcribe, LiveMode, RecordFormat, Recorder};
-use wimm_core::{outbox, mcp::McpServer, privacy, Library, NoteKind, Store};
+use wimm_core::{outbox, mcp::McpServer, privacy, trash, Library, NoteKind, Store};
 
 #[derive(Parser)]
 #[command(name = "wimm", version, about = "Wimm in Rust: record voice notes, read and search the library, serve it over MCP")]
@@ -145,6 +145,17 @@ enum NotesCommand {
     },
     /// List pending deliveries
     Outbox,
+    /// Move notes to Wimm's Trash through Studio, only at the user's own request
+    /// (dry run unless --apply). This command never moves a library file:
+    /// it leaves a request that Studio carries out with its own delete.
+    Trash(TrashArgs),
+    /// Mirror pull: take fetched trash requests and cancels into this library's
+    /// queue and print the acknowledged file names, one per line
+    #[cfg(target_os = "macos")]
+    ImportTrashRequests {
+        #[arg(long)]
+        dir: PathBuf,
+    },
     /// Newest notes first
     Recent {
         /// Only the last N days
@@ -185,6 +196,24 @@ enum NotesCommand {
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
     },
+}
+
+#[derive(Args)]
+struct TrashArgs {
+    /// Note file names in Recordings (e.g. Wimm_2026-11-15_03-14-11_B98F1BC3.aac)
+    names: Vec<String>,
+    /// Queue the request for Studio. Without it nothing is written.
+    #[arg(long, conflicts_with_all = ["pending", "cancel"])]
+    apply: bool,
+    /// List requests that still wait, and Studio's latest receipts
+    #[arg(long, conflicts_with_all = ["apply", "cancel", "names"])]
+    pending: bool,
+    /// Cancel a waiting request by its id
+    #[arg(long, value_name = "ID", conflicts_with_all = ["apply", "pending", "names"])]
+    cancel: Option<String>,
+    /// Seconds to wait for Studio's receipt after --apply on the Mac
+    #[arg(long, default_value_t = 15)]
+    wait: u64,
 }
 
 #[derive(Args)]
@@ -431,6 +460,17 @@ fn notes(store: &Store, command: NotesCommand) -> Result<()> {
                 println!("{}  {}  {}", note.id, note.date, note.title.unwrap_or_default());
             }
         }
+        NotesCommand::Trash(args) => return trash_notes(store, args),
+        #[cfg(target_os = "macos")]
+        NotesCommand::ImportTrashRequests { dir } => {
+            let ack = trash::import(store, &dir)?;
+            if !ack.is_empty() {
+                trash::wake_studio();
+            }
+            for name in ack {
+                println!("{name}");
+            }
+        }
         NotesCommand::Create { title, file } => {
             let body = match file {
                 Some(path) => {
@@ -445,6 +485,142 @@ fn notes(store: &Store, command: NotesCommand) -> Result<()> {
             let saved = outbox::create(store, &title, &body, "cli", Local::now())?;
             eprintln!("{} id: {}", if saved.queued { "Queued note" } else { "Note" }, saved.id);
             println!("{}", saved.path.display());
+        }
+    }
+    Ok(())
+}
+
+// MARK: - trash
+
+fn trash_notes(store: &Store, args: TrashArgs) -> Result<()> {
+    if args.pending {
+        return trash_pending(store);
+    }
+    if let Some(id) = args.cancel {
+        let outcome = trash::cancel(store, &id)?;
+        match outcome {
+            trash::CancelOutcome::Cancelled => println!("Cancelled {id}: it will not run."),
+            trash::CancelOutcome::AlreadyCancelled => println!("{id} was already cancelled."),
+            trash::CancelOutcome::CancelSent => println!(
+                "{id} has already left for the Mac; the cancel follows it with the next mirror sync. \
+                 It wins unless Studio takes the request first: check `wimm notes trash --pending`."
+            ),
+            trash::CancelOutcome::TooLate => {
+                println!("Too late: Studio has already taken or finished {id}. Restore notes from Wimm's Trash.");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+
+    let plan = trash::plan(store, &args.names);
+    let mirror = trash::is_mirror(store)?;
+    println!(
+        "{} on {}{}",
+        if args.apply { "APPLY" } else { "DRY RUN (nothing changed)" },
+        store.base_dir().display(),
+        if mirror { " (mirror: the Mac's Studio does the move)" } else { "" }
+    );
+    println!("Notes to move to Wimm's Trash: {}", plan.notes.len());
+    for note in &plan.notes {
+        let date = note.date.map(|d| d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_else(|| "-".into());
+        println!("  {}  {}  {}", note.name, note.kind.as_str(), date);
+    }
+    for (name, reason) in &plan.rejected {
+        println!("Rejected {name}: {}", reason.text());
+    }
+    if plan.notes.len() > trash::MAX_NOTES {
+        println!("At most {} notes per request; nothing was queued.", trash::MAX_NOTES);
+        std::process::exit(1);
+    }
+    if !plan.rejected.is_empty() {
+        println!("Fix the rejected names first; nothing was queued.");
+        std::process::exit(1);
+    }
+    if plan.notes.is_empty() {
+        println!("No note names given.");
+        std::process::exit(1);
+    }
+    if !args.apply {
+        println!("Re-run with --apply to ask Studio to move these {} notes.", plan.notes.len());
+        return Ok(());
+    }
+
+    let request = trash::submit(store, &plan, Local::now())?;
+    println!("Request {} queued (valid {} h).", request.id, trash::LIFETIME_HOURS);
+    if mirror {
+        println!("The mirror sync carries it to the Mac; Studio moves the notes and the receipt comes back here.");
+        println!("See `wimm notes trash --pending`; cancel with `wimm notes trash --cancel {}`.", request.id);
+        return Ok(());
+    }
+    wake_studio_and_report(store, &request.id, args.wait)
+}
+
+#[cfg(target_os = "macos")]
+fn wake_studio_and_report(store: &Store, id: &str, wait: u64) -> Result<()> {
+    trash::wake_studio();
+    let deadline = Instant::now() + Duration::from_secs(wait);
+    loop {
+        if let Some(receipt) = trash::receipt(store, id)? {
+            print_receipt(&receipt);
+            let all_done = receipt.status == "done" && receipt.notes.iter().all(|n| n.result == "trashed");
+            if !all_done {
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    println!("No receipt yet: Studio is closed or busy. Nothing was moved; the request waits for Studio.");
+    println!("See `wimm notes trash --pending`; cancel with `wimm notes trash --cancel {id}`.");
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn wake_studio_and_report(_store: &Store, id: &str, _wait: u64) -> Result<()> {
+    println!("No receipt yet: only Studio on the Mac carries this out; the request waits for it.");
+    println!("See `wimm notes trash --pending`; cancel with `wimm notes trash --cancel {id}`.");
+    Ok(())
+}
+
+fn print_receipt(receipt: &trash::Receipt) {
+    println!("Studio answered request {} ({}): {}", receipt.id, receipt.finished_at, receipt.status);
+    for note in &receipt.notes {
+        let detail = match (note.result.as_str(), note.cloud.as_deref()) {
+            ("trashed", Some("sent")) => "in Trash; deletion sent to iCloud".to_string(),
+            ("trashed", Some("queued")) => "in Trash; deletion queued for iCloud (sent at the next sync)".to_string(),
+            ("trashed", Some("local")) => "in Trash; never was in iCloud".to_string(),
+            ("trashed", Some("failed")) => {
+                "in Trash, but its iCloud deletion could not be queued (sync ledger error): tell the user".to_string()
+            }
+            ("trashed", _) => "in Trash".to_string(),
+            _ => format!("refused: {}", note.reason.as_deref().unwrap_or("no reason given")),
+        };
+        println!("  {}  {}", note.name, detail);
+    }
+}
+
+fn trash_pending(store: &Store) -> Result<()> {
+    let waiting = trash::waiting(store)?;
+    if waiting.is_empty() {
+        println!("No trash requests wait.");
+    } else {
+        println!("Waiting trash requests: {}", waiting.len());
+        for request in &waiting {
+            println!("  {}  made {}  expires {}", request.id, request.created_at, request.expires_at);
+            for name in &request.names {
+                println!("    {name}");
+            }
+        }
+    }
+    let receipts = trash::receipts(store)?;
+    if !receipts.is_empty() {
+        println!("Latest receipts:");
+        for receipt in receipts.iter().take(10) {
+            print_receipt(receipt);
         }
     }
     Ok(())
