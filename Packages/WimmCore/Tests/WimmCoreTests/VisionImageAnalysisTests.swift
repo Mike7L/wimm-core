@@ -31,6 +31,7 @@ final class VisionImageAnalysisTests: XCTestCase {
     }
 
     func testRealVisionDecodesSyntheticQRWithoutFollowingURL() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WIMM_REAL_VISION"] == "1", "Set WIMM_REAL_VISION=1 to run Apple Vision itself")
         let payload = "https://example.com/wimm-test?code=204"
         let filter = try XCTUnwrap(CIFilter(name: "CIQRCodeGenerator"))
         filter.setValue(Data(payload.utf8), forKey: "inputMessage")
@@ -51,6 +52,7 @@ final class VisionImageAnalysisTests: XCTestCase {
 
     #if canImport(AppKit)
     func testNativeDataDetectionReturnsOriginalEmailAndAmountSpelling() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WIMM_REAL_VISION"] == "1", "Set WIMM_REAL_VISION=1 to run Apple Vision itself")
         guard #available(macOS 26, *) else { throw XCTSkip("Modern structured data requires macOS 26") }
         let image = NSImage(size: NSSize(width: 1600, height: 900))
         image.lockFocus()

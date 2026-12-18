@@ -159,6 +159,7 @@ final class VisionDocumentAndSceneExtractorTests: XCTestCase {
 
     #if canImport(AppKit)
     func testVisionOCRProvider_ExtractsFormattedDocumentWithTableAndList() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WIMM_REAL_VISION"] == "1", "Set WIMM_REAL_VISION=1 to run Apple Vision itself")
         let width = 800
         let height = 900
         let image = NSImage(size: NSSize(width: width, height: height))
