@@ -112,6 +112,12 @@ func TestScopesAreExactSets(t *testing.T) {
 		"notes:create":                       "",
 		"tasks:test":                         "",
 		"notes:read notes:write":             "",
+
+		"tasks:draft notes:read":                         "notes:read tasks:draft",
+		"tasks:draft tasks:test notes:read":              "notes:read tasks:test tasks:draft",
+		"tasks:draft notes:create notes:read":            "notes:read notes:create tasks:draft",
+		"tasks:draft notes:create tasks:test notes:read": "notes:read tasks:test notes:create tasks:draft",
+		"tasks:draft": "",
 	} {
 		if got := normalizeScope(raw); got != want {
 			t.Fatalf("%q: %q", raw, got)

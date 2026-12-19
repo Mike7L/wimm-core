@@ -206,6 +206,10 @@ public struct RecallSidecar {
 
     /// Where the note came from when recorded inside a document or conversation workflow.
     public var originSource: String? { Self.text(origin?["source"]) }
+    /// `phone-relay` for a note an outside assistant saved through the relay.
+    public var originChannel: String? { Self.text(origin?["channel"]) }
+    public var originKind: String? { Self.text(origin?["kind"]) }
+    public var originClient: String? { Self.text(origin?["client"]) }
     public var originSection: String? { Self.text(origin?["section"]) }
     public var originHeading: String? { Self.text(origin?["heading"]) }
     public var originQuote: String? { Self.text(origin?["quote"]) }

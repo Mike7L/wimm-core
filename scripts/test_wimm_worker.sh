@@ -18,4 +18,4 @@ unset WIMM_BASE_DIR
 export WIMM_SIMULATE="$PWD/Services/WimmExecution/simulate.mjs"
 export WIMM_TEST_WORKER="$RUST_ROOT/target/debug/wimm-worker"
 export WIMM_FAKE_HC="$RUST_ROOT/crates/wimm-worker/tests/fake_hc.sh"
-wimm_swift test --filter 'ExecutionTests|HerdrDeliveryTests|VikTasksTests|VikAssistantTests.testAntigravity'
+wimm_swift test --filter 'ExecutionTests|HerdrDeliveryTests|VikTasksTests|VikAssistantTests.test(Antigravity|PhoneDraft|ArrivedPhoneDraft)'

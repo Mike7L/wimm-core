@@ -14,6 +14,7 @@ final class NotificationService: UNNotificationServiceExtension {
         case recentNotes(VoiceNoteSearch.RecentRequest)
         case getNote(VoiceNoteSearch.NoteRequest)
         case createNote(VoiceNoteCreate.Request)
+        case createTaskDraft(text: String, client: String?)
         case documentOutline(VoiceDocumentSearch.OutlineRequest)
         case documentSection(VoiceDocumentSearch.SectionRequest)
         case documentFind(VoiceDocumentSearch.FindRequest)
@@ -45,6 +46,12 @@ final class NotificationService: UNNotificationServiceExtension {
                 self = .getNote(try container.decode(VoiceNoteSearch.NoteRequest.self, forKey: .arguments))
             case "create_note":
                 self = .createNote(try container.decode(VoiceNoteCreate.Request.self, forKey: .arguments))
+            case "create_task_draft":
+                // `client` is the relay's word for the OAuth client, never the model's.
+                let args = try container.decode([String: String].self, forKey: .arguments)
+                guard let text = args["text"], Set(args.keys).isSubset(of: ["text", "client"])
+                else { throw CocoaError(.coderInvalidValue) }
+                self = .createTaskDraft(text: text, client: args["client"])
             case "document_outline":
                 self = .documentOutline(try container.decode(VoiceDocumentSearch.OutlineRequest.self, forKey: .arguments))
             case "document_section":
@@ -55,6 +62,29 @@ final class NotificationService: UNNotificationServiceExtension {
                 self = .documentOpenItems(try container.decode(VoiceDocumentSearch.OpenItemsRequest.self, forKey: .arguments))
             default:
                 throw DecodingError.dataCorruptedError(forKey: .tool, in: container, debugDescription: "Unknown relay tool")
+            }
+        }
+    }
+
+    /// What a write tells the owner when it fails or its reply is lost.
+    private enum Writing {
+        case nothing
+        case note
+        case draft
+
+        var failed: String? {
+            switch self {
+            case .nothing: return nil
+            case .note: return "MCP · заметка не сохранена"
+            case .draft: return "MCP · черновик поручения не сохранён"
+            }
+        }
+
+        var unconfirmed: String? {
+            switch self {
+            case .nothing: return nil
+            case .note: return "MCP · заметка сохранена, подтверждение не дошло"
+            case .draft: return "MCP · черновик сохранён, подтверждение не дошло"
             }
         }
     }
@@ -89,7 +119,7 @@ final class NotificationService: UNNotificationServiceExtension {
             worker = nil
             return callback
         }
-        deliver?(message)
+        deliver?(PrivateMode.isEnabled ? "MCP · приватный режим" : message)
     }
 
     private static func process(_ id: String) async -> String {
@@ -119,32 +149,44 @@ final class NotificationService: UNNotificationServiceExtension {
             }
             return data
         }
-        var creating = false
+        var writing = Writing.nothing
         do {
             let data = try await transfer()
             let job = try JSONDecoder().decode(RelayJob.self, from: data)
             guard PhoneRelay.current() == relay else { throw CancellationError() }
-            if case .createNote = job {
-                creating = true
+            switch job {
+            case .createNote:
+                writing = .note
                 guard PhoneRelay.canCreate else {
                     _ = try? await transfer(["error": "create_disabled"])
                     return "MCP · сохранение заметок выключено"
                 }
+            // Its switch is read under the save's lock (`DraftDisabled` below).
+            case .createTaskDraft: writing = .draft
+            default: break
             }
             let (text, status) = try execute(job, fixture: relay.fixture)
             do {
                 _ = try await transfer(["text": text])
             } catch {
                 // The note is on disk; only the confirmation was lost.
-                if creating, !PrivateMode.isEnabled { return "MCP · заметка сохранена, подтверждение не дошло" }
+                if let banner = writing.unconfirmed, !PrivateMode.isEnabled { return banner }
                 throw error
             }
+            // The preview may include note text; do not show it if access
+            // was revoked while the relay reply was in flight.
+            if PrivateMode.isEnabled { return "MCP · приватный режим" }
+            guard PhoneRelay.current() == relay else { return "MCP · поиск выключен" }
             return status
         } catch {
             if PrivateMode.isEnabled || PrivateMode.isRefusal(error) { return "MCP · приватный режим" }
-            if creating {
+            if error is VoiceNoteCreate.DraftDisabled {
+                _ = try? await transfer(["error": "create_disabled"])
+                return "MCP · черновики поручений выключены"
+            }
+            if let banner = writing.failed {
                 _ = try? await transfer(["error": "save_failed"])
-                return "MCP · заметка не сохранена"
+                return banner
             }
             _ = try? await transfer(["error": "search_unavailable"])
             if let error = error as? CocoaError {
@@ -179,6 +221,30 @@ final class NotificationService: UNNotificationServiceExtension {
             return (String(decoding: try encoder.encode(receipt), as: UTF8.self),
                     receipt.repeated ? "MCP · заметка уже сохранена: \(title)" : "MCP · сохранена заметка: \(title)")
         }
+        /// Without a test place the draft goes to the library and waits for the app's sync.
+        func draft(_ text: String, client: String?, test: (notes: URL, receipts: URL)? = nil) throws -> (String, String) {
+            let allowed = { PhoneRelay.canDraftTasks }
+            let reply = try test.map {
+                try VoiceNoteCreate.saveTaskDraft(text: text, client: client, allowed: allowed,
+                                                  directory: $0.notes, receipts: $0.receipts,
+                                                  isPrivate: { PrivateMode.isEnabled })
+            } ?? VoiceNoteCreate.saveTaskDraft(text: text, client: client, allowed: allowed)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let saved = reply.repeated ? "уже сохранён" : "сохранён"
+            return (String(decoding: try encoder.encode(reply), as: UTF8.self),
+                    VoiceRelayNotificationPreview.make(
+                        action: "Черновик поручения",
+                        outcome: saved + (test == nil ? ", не запущен · откройте Wimm" : ", не запущен · тест, вне библиотеки"),
+                        snippets: [text]
+                    ))
+        }
+        /// Without the shared container a note would land where the app never looks.
+        func requireLibrary() throws {
+            guard FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: SharedUserDefaults.defaultSuiteName) != nil
+            else { throw CocoaError(.fileWriteNoPermission) }
+        }
         if fixture {
             // Invented notes stay in the extension's own cache, outside the library.
             let cache = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
@@ -189,6 +255,8 @@ final class NotificationService: UNNotificationServiceExtension {
             case .probe(let request): return try probe(request)
             case .createNote(let request):
                 return try create(request, test: (notes, receipts))
+            case .createTaskDraft(let text, let client):
+                return try draft(text, client: client, test: (notes, receipts))
             case .getNote(let args):
                 if let saved = VoiceNoteCreate.note(id: args.id, directory: notes, receipts: receipts) {
                     let encoder = JSONEncoder()
@@ -214,40 +282,80 @@ final class NotificationService: UNNotificationServiceExtension {
         switch job {
         case .probe(let request): return try probe(request)
         case .createNote(let request):
-            // Without the shared container the note would land where the app never looks.
-            guard FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: SharedUserDefaults.defaultSuiteName) != nil
-            else { throw CocoaError(.fileWriteNoPermission) }
+            try requireLibrary()
             return try create(request)
+        case .createTaskDraft(let text, let client):
+            try requireLibrary()
+            return try draft(text, client: client)
         case .searchNotes(let args):
             let hits = try VoiceNoteSearch.search(args)
-            let (text, count) = try encodeFragments(hits)
-            return (text, "MCP · найдено \(count)")
+            return try noteList(
+                hits, action: "Поиск заметок",
+                request: [args.query, dateRange(since: args.since, until: args.until)].compactMap { $0 }.joined(separator: " · ")
+            )
         case .recentNotes(let args):
             let hits = try VoiceNoteSearch.recent(args)
-            let (text, count) = try encodeFragments(hits)
-            return (text, "MCP · недавних \(count)")
+            return try noteList(
+                hits, action: "Свежие заметки",
+                request: dateRange(since: args.since, until: args.until, days: args.days)
+            )
         case .getNote(let args):
             guard let detail = try VoiceNoteSearch.note(args) else {
-                return ("Заметка не найдена.", "MCP · заметка не найдена")
+                return ("Заметка не найдена.", VoiceRelayNotificationPreview.make(
+                    action: "Чтение заметки", request: args.id, outcome: "заметка не найдена"
+                ))
             }
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             let text = String(decoding: try encoder.encode(detail), as: UTF8.self)
-            return (text, "MCP · заметка")
+            return (text, VoiceRelayNotificationPreview.make(
+                action: "Чтение заметки", request: args.id, outcome: "текст заметки",
+                snippets: [detail.text]
+            ))
         case .documentOutline(let args):
             let outcome = try VoiceDocumentSearch.outline(args)
-            return (outcome.text, outcome.available ? "MCP · оглавление документа" : "MCP · нет копии документа")
+            return documentResult(outcome, action: "Оглавление документа", summary: "разделов")
         case .documentSection(let args):
             let outcome = try VoiceDocumentSearch.section(args)
-            return (outcome.text, outcome.available ? "MCP · раздел документа" : "MCP · нет копии документа")
+            return documentResult(outcome, action: "Чтение разделов",
+                                  request: args.sections.joined(separator: ", "), summary: "фрагментов")
         case .documentFind(let args):
             let outcome = try VoiceDocumentSearch.find(args)
-            return (outcome.text, outcome.available ? "MCP · поиск по документу: \(outcome.count)" : "MCP · нет копии документа")
+            return documentResult(outcome, action: "Поиск по документу",
+                                  request: args.queries.joined(separator: ", "), summary: "фрагментов")
         case .documentOpenItems(let args):
             let outcome = try VoiceDocumentSearch.openItems(args)
-            return (outcome.text, outcome.available ? "MCP · открытые дела: \(outcome.count)" : "MCP · нет копии документа")
+            return documentResult(outcome, action: "Открытые дела", summary: "дел в ответе")
         }
+    }
+
+    private static func dateRange(since: String?, until: String?, days: Int? = nil) -> String? {
+        var parts: [String] = []
+        if let since { parts.append("с \(since.prefix(10))") }
+        else if let days { parts.append("дней: \(min(365, max(1, days)))") }
+        if let until { parts.append("до \(until.prefix(10))") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    private static func noteList(
+        _ hits: [VoiceNoteSearch.Fragment], action: String, request: String?
+    ) throws -> (text: String, status: String) {
+        let (text, count) = try encodeFragments(hits)
+        return (text, VoiceRelayNotificationPreview.make(
+            action: action, request: request,
+            outcome: count == 0 ? "ничего не найдено" : "заметок: \(count)",
+            snippets: Array(hits.prefix(min(2, count)).map(\.text))
+        ))
+    }
+
+    private static func documentResult(
+        _ outcome: VoiceDocumentSearch.Outcome, action: String, request: String? = nil, summary: String
+    ) -> (text: String, status: String) {
+        let summaryText = outcome.available ? "\(summary): \(outcome.count)" : "нет копии документа на iPhone"
+        return (outcome.text, VoiceRelayNotificationPreview.make(
+            action: action, request: request, outcome: summaryText,
+            snippets: outcome.available ? VoiceRelayNotificationPreview.documentSnippets(outcome.text) : []
+        ))
     }
 
     private static func encodeFragments(_ hits: [VoiceNoteSearch.Fragment]) throws -> (text: String, count: Int) {

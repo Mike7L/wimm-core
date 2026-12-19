@@ -6,6 +6,10 @@
 
 mod capture;
 mod island;
+#[cfg(target_os = "macos")]
+mod native;
+#[cfg(windows)]
+#[path = "native_windows.rs"]
 mod native;
 
 use std::ops::Range;
@@ -28,6 +32,9 @@ use island::{Edge, Effect, Island, Pointer, Rect};
 use native::NativeWindow;
 
 actions!(wimm_hud, [ToggleRecording, CloseNote, Quit]);
+
+/// The quit shortcut as the hint line names it.
+const QUIT_KEY: &str = if cfg!(target_os = "macos") { "⌘Q" } else { "Ctrl+Q" };
 
 /// Set by SIGINT/SIGTERM/SIGHUP: the HUD then saves a running recording and quits.
 static TERMINATE: AtomicBool = AtomicBool::new(false);
@@ -781,7 +788,7 @@ impl Hud {
                 ),
                 Some(Err(error)) => (format!("Ошибка: {error}"), RED),
                 None if self.open.is_some() => ("Esc — к списку. Пробел — запись.".to_string(), DIM),
-                None => ("Пробел — запись. ⌘Q — выход.".to_string(), DIM),
+                None => (format!("Пробел — запись. {QUIT_KEY} — выход."), DIM),
             },
         }
     }
@@ -1180,6 +1187,10 @@ fn main() {
             KeyBinding::new("escape", CloseNote, None),
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-w", Quit, None),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-q", Quit, None),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-w", Quit, None),
         ]);
 
         let launch = options.take().expect("the application starts once");

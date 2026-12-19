@@ -306,7 +306,8 @@ fn file_run_command(store: &Store, recording: &Path) -> Result<(Command, String)
     Ok((command, name))
 }
 
-#[cfg(test)]
+// The helper is faked with a shell script.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;

@@ -13,6 +13,7 @@ use std::io::{self, BufRead, Write};
 use chrono::{DateTime, Duration, Local};
 use serde_json::{json, Map, Value};
 
+use crate::document::{self, DocumentTools};
 use crate::library::Library;
 use crate::privacy;
 use crate::recall::{self, Window};
@@ -40,6 +41,9 @@ const PRIVATE_MODE_REFUSAL: &str =
 pub struct McpServer {
     library: Library,
     probe: Option<task_probe::Probe>,
+    documents: DocumentTools,
+    /// The personal document the `document_*` tools read; never an argument.
+    document: Box<dyn Fn() -> Option<std::path::PathBuf> + Send>,
     allowed_tools: Option<HashSet<String>>,
     is_private: Box<dyn Fn() -> bool + Send>,
     now: Box<dyn Fn() -> DateTime<Local> + Send>,
@@ -52,9 +56,12 @@ impl McpServer {
         let allowed_tools = std::env::var(TOOLS_ENV).ok().map(|raw| {
             raw.split(',').map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect()
         });
+        let document_store = store.clone();
         McpServer {
             library: Library::new(store),
             probe: None,
+            documents: DocumentTools::default(),
+            document: Box::new(move || document::configured(&document_store)),
             allowed_tools,
             is_private: Box::new(privacy::is_private),
             now: Box::new(Local::now),
@@ -67,7 +74,17 @@ impl McpServer {
     }
 
     fn definitions(&self) -> Vec<Value> {
-        if self.probe.is_some() { task_probe::tools() } else { tools() }
+        if self.probe.is_some() {
+            return task_probe::tools();
+        }
+        let mut all = tools();
+        all.extend(document::tools());
+        all
+    }
+
+    pub fn with_document(mut self, document: impl Fn() -> Option<std::path::PathBuf> + Send + 'static) -> McpServer {
+        self.document = Box::new(document);
+        self
     }
 
     pub fn with_private_mode(mut self, is_private: impl Fn() -> bool + Send + 'static) -> McpServer {
@@ -118,7 +135,11 @@ impl McpServer {
                     .unwrap_or(DEFAULT_PROTOCOL_VERSION),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
-                "instructions": if self.probe.is_some() { task_probe::HELP } else { INSTRUCTIONS },
+                "instructions": if self.probe.is_some() {
+                    task_probe::HELP.to_string()
+                } else {
+                    format!("{INSTRUCTIONS}\n\n{}", document::INSTRUCTIONS)
+                },
             }),
             "ping" => json!({}),
             "tools/list" => json!({
@@ -160,6 +181,10 @@ impl McpServer {
         }
         if let Some(probe) = &mut self.probe {
             return probe.call(name, arguments);
+        }
+        if DocumentTools::handles(name) {
+            let path = (self.document)();
+            return self.documents.call(path.as_deref(), name, arguments).map_err(ToolError);
         }
         match name {
             "create_note" => {
@@ -373,7 +398,13 @@ mod tests {
                 .unwrap();
         let names: Vec<&str> =
             list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["search_notes", "recent_notes", "get_note", "create_note"]);
+        assert_eq!(
+            names,
+            [
+                "search_notes", "recent_notes", "get_note", "create_note", "document_outline", "document_section",
+                "document_find", "document_blocks", "document_open_items"
+            ]
+        );
         assert_eq!(list["id"], "a");
 
         let unknown: Value =
@@ -420,6 +451,22 @@ mod tests {
     }
 
     #[test]
+    fn document_tools_read_the_configured_document() {
+        let (dir, server) = server();
+        let path = dir.path().join("me.md");
+        fs::write(&path, "# Жизнь\n\n## Работа\n\nДоговор подписан.\n").unwrap();
+        let mut server = server.with_document(move || Some(path.clone()));
+        let (outline, error) = call(&mut server, "document_outline", json!({}));
+        assert!(!error && outline.contains("\"title\":\"## Работа\""), "{outline}");
+        let (found, error) = call(&mut server, "document_find", json!({"queries": ["договор"]}));
+        assert!(!error && found.contains("Договор подписан"), "{found}");
+
+        let mut none = server.with_document(|| None);
+        let (text, error) = call(&mut none, "document_outline", json!({}));
+        assert!(error && text.contains("No personal document"), "{text}");
+    }
+
+    #[test]
     fn private_mode_and_tool_filter_fail_closed() {
         let (_dir, server) = server();
         let mut private = server.with_private_mode(|| true);
@@ -428,6 +475,7 @@ mod tests {
             ("recent_notes", json!({})),
             ("get_note", json!({"id": "A"})),
             ("create_note", json!({"title": "t", "markdown": "m"})),
+            ("document_outline", json!({})),
         ] {
             let (text, error) = call(&mut private, tool, arguments);
             assert!(error && text.contains("private mode"), "{tool}: {text}");

@@ -5,6 +5,7 @@
 //! what it heard is stored when the recording stops.
 
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -17,9 +18,12 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use serde_json::json;
 
-use crate::audio::{self, AacWriter, OpusWriter, AAC_FILE_EXTENSION, OPUS_FILE_EXTENSION};
+#[cfg(target_os = "macos")]
+use crate::audio::AacWriter;
+use crate::audio::{self, OpusWriter, AAC_FILE_EXTENSION, OPUS_FILE_EXTENSION};
 use crate::identity::RecordingIdentity;
 use crate::library::stable_id;
+use crate::outbox;
 use crate::sidecar::{self, Sidecar};
 use crate::store::{sidecar_path, Store};
 use crate::transcribe::{self, LiveTranscriber};
@@ -77,12 +81,22 @@ struct Shared {
     stream_error: Mutex<Option<String>>,
 }
 
-/// Audio format written by the recorder. AAC/ADTS stays the default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Audio format written by the recorder. AAC/ADTS stays the default on the Mac;
+/// Windows writes Opus only (AAC is AudioToolbox's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordFormat {
-    #[default]
     Aac,
     Opus,
+}
+
+impl Default for RecordFormat {
+    fn default() -> Self {
+        if cfg!(target_os = "macos") {
+            RecordFormat::Aac
+        } else {
+            RecordFormat::Opus
+        }
+    }
 }
 
 impl RecordFormat {
@@ -117,13 +131,28 @@ impl RecordFormat {
 }
 
 enum Writer {
+    #[cfg(target_os = "macos")]
     Aac(AacWriter),
     Opus(OpusWriter),
 }
 
 impl Writer {
+    #[cfg(target_os = "macos")]
+    fn create(path: &Path, format: RecordFormat, sample_rate: u32, channels: usize) -> Result<Writer> {
+        match format {
+            RecordFormat::Aac => AacWriter::create(path, f64::from(sample_rate), channels as u32).map(Writer::Aac),
+            RecordFormat::Opus => OpusWriter::create(path, f64::from(sample_rate), 1).map(Writer::Opus),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn create(path: &Path, _format: RecordFormat, sample_rate: u32, _channels: usize) -> Result<Writer> {
+        OpusWriter::create(path, f64::from(sample_rate), 1).map(Writer::Opus)
+    }
+
     fn frames_written(&self) -> u64 {
         match self {
+            #[cfg(target_os = "macos")]
             Writer::Aac(w) => w.frames_written(),
             Writer::Opus(w) => w.frames_written(),
         }
@@ -131,6 +160,7 @@ impl Writer {
 
     fn finish(self) -> Result<u64> {
         match self {
+            #[cfg(target_os = "macos")]
             Writer::Aac(w) => w.finish(),
             Writer::Opus(w) => w.finish(),
         }
@@ -161,7 +191,27 @@ impl Recorder {
         live: LiveMode,
         format: RecordFormat,
     ) -> Result<Recording> {
-        store.ensure_dirs().context("creating the library directories")?;
+        if format == RecordFormat::Aac && !cfg!(target_os = "macos") {
+            bail!("AAC is written on the Mac only; record Opus here");
+        }
+        // In a mirror the note is queued beside the Outbox messages: only the Mac publishes.
+        let queue = outbox::audio_queue(store)?;
+        if queue.is_some() {
+            // A recording a crash left unannounced is sent with the next one.
+            if let Err(error) = outbox::recover_audio(store) {
+                eprintln!("[wimm] could not check the Outbox for unsent recordings: {error:#}");
+            }
+        }
+        let directory = match &queue {
+            Some(queue) => {
+                std::fs::create_dir_all(queue).context("creating the Outbox")?;
+                queue.clone()
+            }
+            None => {
+                store.ensure_dirs().context("creating the library directories")?;
+                store.recordings_dir()
+            }
+        };
         let host = cpal::default_host();
         let device = pick_device(&host, device_name)?;
         let name = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "input".into());
@@ -178,7 +228,7 @@ impl Recorder {
         let channels = input_channels.min(2);
 
         let identity = RecordingIdentity::new();
-        let path = identity.new_file_path(&store.recordings_dir(), format.extension());
+        let path = identity.new_file_path(&directory, format.extension());
         // The identity is on disk before any audio is.
         identity.persist(&path)?;
         let discard = |path: &Path| {
@@ -188,11 +238,7 @@ impl Recorder {
             }
         };
 
-        let writer = match format {
-            RecordFormat::Aac => AacWriter::create(&path, f64::from(sample_rate), channels as u32).map(Writer::Aac),
-            RecordFormat::Opus => OpusWriter::create(&path, f64::from(sample_rate), 1).map(Writer::Opus),
-        };
-        let writer = match writer {
+        let writer = match Writer::create(&path, format, sample_rate, channels) {
             Ok(writer) => writer,
             Err(error) => {
                 discard(&path);
@@ -238,7 +284,7 @@ impl Recorder {
         };
 
         let mut stamp = Sidecar::new();
-        stamp.insert("origin".into(), json!({ "platform": "macOS", "device": computer_name() }));
+        stamp.insert("origin".into(), json!({ "platform": PLATFORM, "device": computer_name() }));
         stamp.insert(
             "audioInput".into(),
             json!({ "name": name, "transport": audio::transport_of_device(&uid) }),
@@ -250,6 +296,8 @@ impl Recorder {
         Ok(Recording {
             store: store.clone(),
             path,
+            identity,
+            queued: queue.is_some(),
             device_name: name,
             sample_rate,
             shared,
@@ -391,6 +439,7 @@ fn write_loop(
     loop {
         match receiver.recv_timeout(Duration::from_millis(50)) {
             Ok(samples) => match &mut writer {
+                #[cfg(target_os = "macos")]
                 Writer::Aac(w) => {
                     if failure.is_none() {
                         failure = w.write(&samples).err();
@@ -435,6 +484,9 @@ fn mono(samples: Vec<f32>, channels: usize) -> Vec<f32> {
 pub struct Recording {
     store: Store,
     path: PathBuf,
+    identity: RecordingIdentity,
+    /// Recorded into a mirror's Outbox, for the Mac to import.
+    queued: bool,
     device_name: String,
     sample_rate: u32,
     shared: Arc<Shared>,
@@ -446,6 +498,8 @@ pub struct Recording {
 #[derive(Debug, Clone)]
 pub struct FinishedRecording {
     pub path: PathBuf,
+    /// The note waits in a mirror's Outbox until the Mac imports it.
+    pub queued: bool,
     pub note_id: String,
     pub duration_seconds: f64,
     pub bytes: u64,
@@ -547,6 +601,13 @@ impl Recording {
                 }
             }
         });
+        // The message goes last: its presence tells the Mac the audio is whole.
+        // Audio that stopped early is a note too.
+        let published = if self.queued {
+            outbox::announce_audio(&self.store, &self.path, &self.identity)
+        } else {
+            Ok(self.path.clone())
+        };
         if let Some(error) = failure {
             bail!(
                 "the recording stopped early ({error:#}); {duration_seconds:.1} s were kept in {}",
@@ -554,9 +615,11 @@ impl Recording {
             );
         }
         stamped?;
+        let published = published?;
         Ok(FinishedRecording {
-            note_id: stable_id(&self.store, &self.path),
+            note_id: stable_id(&self.store, &published),
             path: self.path.clone(),
+            queued: self.queued,
             duration_seconds,
             bytes,
             device_name: self.device_name.clone(),
@@ -574,7 +637,18 @@ impl Drop for Recording {
     }
 }
 
+#[cfg(target_os = "macos")]
+const PLATFORM: &str = "macOS";
+#[cfg(windows)]
+const PLATFORM: &str = "Windows";
+
+#[cfg(windows)]
+fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").ok().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "PC".to_string())
+}
+
 /// The Mac's name as Finder shows it (`Host.current().localizedName`).
+#[cfg(target_os = "macos")]
 fn computer_name() -> String {
     Command::new("/usr/sbin/scutil")
         .args(["--get", "ComputerName"])

@@ -5,6 +5,7 @@ import WimmDomain
 /// A note saved through the phone relay. The caller may lose the reply and
 /// ask again, so the same title and text within `window` is the same note.
 /// The receipts file holds hashes, ids and file names, never note text.
+/// A task draft is such a note with one more `origin` key (`PhoneTaskDraft`).
 public enum VoiceNoteCreate {
     public struct Request: Decodable, Sendable {
         public var title: String
@@ -48,16 +49,80 @@ public enum VoiceNoteCreate {
 
     public static func save(_ request: Request, directory: URL, receipts: URL, now: Date = Date(),
                             isPrivate: () -> Bool = { false }) throws -> Receipt {
+        try write(request, directory: directory, receipts: receipts, now: now, isPrivate: isPrivate).receipt
+    }
+
+    /// The phone's own switch for task drafts is off.
+    public struct DraftDisabled: Error {
+        public init() {}
+    }
+
+    /// A task draft (`PhoneTaskDraft`) in the library. It leaves a hand-off
+    /// for the app's sync pass, as the share extension does for a note it
+    /// could not send: this process never uploads and never touches the ledger.
+    public static func saveTaskDraft(text: String, client: String?, allowed: () -> Bool) throws -> PhoneTaskDraft.Reply {
+        let saved = try draft(text: text, client: client, allowed: allowed,
+                              directory: FileStore.recordingsDirectory(), receipts: receipts,
+                              now: Date(), isPrivate: { PrivateMode.isEnabled })
+        // `recordingId` is already the sync id; `ensureSyncID` would rewrite the sidecar.
+        if let id = RecordingSyncMetadata.readSyncID(for: saved.file) {
+            try? ShareUploadHandoff(syncId: id.rawValue,
+                                    relativePath: FileStore.relativePath(for: saved.file)).write()
+        }
+        return PhoneTaskDraft.Reply(saved.receipt, delivery: PhoneTaskDraft.Reply.waitsForSync)
+    }
+
+    /// The same draft in a test place: nothing carries it anywhere.
+    public static func saveTaskDraft(text: String, client: String?, allowed: () -> Bool,
+                                     directory: URL, receipts: URL, now: Date = Date(),
+                                     isPrivate: () -> Bool = { false }) throws -> PhoneTaskDraft.Reply {
+        let saved = try draft(text: text, client: client, allowed: allowed, directory: directory,
+                              receipts: receipts, now: now, isPrivate: isPrivate)
+        return PhoneTaskDraft.Reply(saved.receipt, delivery: PhoneTaskDraft.Reply.testOnly)
+    }
+
+    private static func draft(text: String, client: String?, allowed: () -> Bool, directory: URL,
+                              receipts: URL, now: Date, isPrivate: () -> Bool) throws -> (receipt: Receipt, file: URL) {
+        let clean = PhoneTaskDraft.normalized(text)
+        var origin = ["kind": PhoneTaskDraft.kind]
+        if let client, PhoneTaskDraft.clients.contains(client) { origin["client"] = client }
+        // A refused text never gets past `refusal`, so its stand-in is never written.
+        let saved = try write(Request(title: PhoneTaskDraft.title(for: clean ?? ""), markdown: clean ?? ""),
+                              salt: PhoneTaskDraft.kind, extraOrigin: origin, directory: directory,
+                              receipts: receipts, now: now, isPrivate: isPrivate) {
+            guard allowed() else { return DraftDisabled() }
+            guard clean != nil else { return CocoaError(.coderInvalidValue) }
+            return nil
+        }
+        // A sidecar another writer made first is kept as it is and carries no
+        // `kind`: Studio would never offer that note, so it is not a saved draft.
+        guard let sidecar = RecallSidecar.load(forRecordingURL: saved.file)?.sidecar,
+              sidecar.originChannel == channel, sidecar.originKind == PhoneTaskDraft.kind
+        else { throw CocoaError(.fileWriteUnknown) }
+        return saved
+    }
+
+    /// `salt` keeps a draft and a note with the same words apart; without one
+    /// the hash is what it always was. `refusal` is asked under the lock,
+    /// after private mode.
+    private static func write(_ request: Request, salt: String? = nil, extraOrigin: [String: String] = [:],
+                              directory: URL, receipts: URL, now: Date, isPrivate: () -> Bool,
+                              refusal: () -> Error? = { nil }) throws -> (receipt: Receipt, file: URL) {
         let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = Data(request.markdown.utf8)
         var hasher = SHA256()
         hasher.update(data: Data(title.utf8))
         hasher.update(data: Data([0]))
         hasher.update(data: body)
+        if let salt {
+            hasher.update(data: Data([0]))
+            hasher.update(data: Data(salt.utf8))
+        }
         let hash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
 
         return try locked(receipts) {
             if isPrivate() { throw PrivateModeError.cloudRequestRefused("a relayed note") }
+            if let refused = refusal() { throw refused }
             var entries = load(receipts)
             var entry: Entry?
             if let index = entries.firstIndex(where: {
@@ -67,7 +132,7 @@ public enum VoiceNoteCreate {
                 let file = directory.appendingPathComponent(found.file)
                 if let id = found.note {
                     if FileManager.default.fileExists(atPath: file.path) {
-                        return Receipt(id: id, created: found.created, bytes: body.count, repeated: true)
+                        return (Receipt(id: id, created: found.created, bytes: body.count, repeated: true), file)
                     }
                     // Deleted since: a new request is a new note with a new identity.
                     entries.remove(at: index)
@@ -89,7 +154,7 @@ public enum VoiceNoteCreate {
             let identity = RecordingIdentity(id: current.recording, createdAt: current.created)
             let file = try MarkdownNoteCapture.save(
                 title: title, markdown: request.markdown, directory: directory,
-                date: current.created, identity: identity, channel: channel)
+                date: current.created, identity: identity, channel: channel, extraOrigin: extraOrigin)
             guard try Data(contentsOf: file) == body,
                   FileManager.default.fileExists(atPath: FileStore.metadataURL(forRecordingURL: file).path)
             else { throw CocoaError(.fileWriteUnknown) }
@@ -98,8 +163,8 @@ public enum VoiceNoteCreate {
             current.note = file.stableUUID.uuidString
             entries[entries.count - 1] = current
             try store(entries, receipts)
-            return Receipt(id: current.note!, created: current.created, bytes: body.count,
-                           repeated: entry != nil)
+            return (Receipt(id: current.note!, created: current.created, bytes: body.count,
+                            repeated: entry != nil), file)
         }
     }
 

@@ -17,6 +17,12 @@ struct PhoneRelay: Codable, Equatable {
         get { enabled && SharedUserDefaults.store.bool(forKey: createKey) }
         set { SharedUserDefaults.store.set(newValue, forKey: createKey) }
     }
+    /// Task drafts have their own switch, off until the owner turns it on.
+    static let taskDraftKey = "voiceRelay.taskDraftEnabled"
+    static var canDraftTasks: Bool {
+        get { enabled && SharedUserDefaults.store.bool(forKey: taskDraftKey) }
+        set { SharedUserDefaults.store.set(newValue, forKey: taskDraftKey) }
+    }
 
     private static var key: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -28,6 +34,7 @@ struct PhoneRelay: Codable, Equatable {
     static func disable() {
         SharedUserDefaults.store.set(false, forKey: enabledKey)
         SharedUserDefaults.store.set(false, forKey: createKey)
+        SharedUserDefaults.store.set(false, forKey: taskDraftKey)
         SecItemDelete(key as CFDictionary)
     }
 

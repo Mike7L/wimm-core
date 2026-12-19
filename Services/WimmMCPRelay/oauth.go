@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,9 +17,25 @@ import (
 	"time"
 )
 
-// Personal relay: a single owner, read access plus optional test tasks, and only ChatGPT's
-// issuer-aware redirect. No general redirect or dynamic metadata fetching.
+// Personal relay: a single owner and two clients, ChatGPT and Claude, each with its one fixed
+// redirect. No general redirect or dynamic metadata fetching.
 const callback = "https://chatgpt.com/connector_platform_oauth_redirect"
+const claudeCallback = "https://claude.ai/api/mcp/auth_callback"
+
+// Registrations are not stored: the client id itself says which redirect it belongs to.
+// rand.Text is upper-case base32, so an id without the prefix can never start with it.
+const claudePrefix = "claude-"
+
+// A Claude client registered without a secret (PKCE only).
+const claudePublicPrefix = "claude-pub-"
+
+func callbackOf(client string) (redirect, name, host string) {
+	if strings.HasPrefix(client, claudePrefix) {
+		return claudeCallback, "Claude", "claude.ai"
+	}
+	return callback, "ChatGPT", "chatgpt.com"
+}
+
 const readScope = "notes:read"
 
 const probeScope = "tasks:test"
@@ -27,18 +44,32 @@ const bothScopes = readScope + " " + probeScope
 // Writing a note is its own grant: a read client never gains it by refresh.
 const createScope = "notes:create"
 
+// Saving a task draft is its own grant too. It never starts anything.
+const draftScope = "tasks:draft"
+
 type probeAccess struct{}
 type createAccess struct{}
+type draftAccess struct{}
 
-// Every grant includes reading; the rest is listed in this fixed order.
-var grantedScopes = []string{readScope, bothScopes, readScope + " " + createScope, bothScopes + " " + createScope}
+// "claude" or "chatgpt", read from the token's client id.
+type clientName struct{}
+
+// Every grant includes reading; the rest is listed in this fixed order. A token names its scope
+// only through its signature, so the first four strings must never change.
+var grantedScopes = func() []string {
+	scopes := []string{readScope, bothScopes, readScope + " " + createScope, bothScopes + " " + createScope}
+	for _, scope := range scopes[:4] {
+		scopes = append(scopes, scope+" "+draftScope)
+	}
+	return scopes
+}()
 
 func normalizeScope(raw string) string {
 	fields := strings.Fields(raw)
 	if len(fields) == 0 {
 		return readScope
 	}
-	var read, probe, create bool
+	var read, probe, create, draft bool
 	for _, field := range fields {
 		switch field {
 		case readScope:
@@ -47,6 +78,8 @@ func normalizeScope(raw string) string {
 			probe = true
 		case createScope:
 			create = true
+		case draftScope:
+			draft = true
 		default:
 			return ""
 		}
@@ -60,6 +93,9 @@ func normalizeScope(raw string) string {
 	}
 	if create {
 		scope += " " + createScope
+	}
+	if draft {
+		scope += " " + draftScope
 	}
 	return scope
 }
@@ -125,7 +161,7 @@ func protectMCP(next http.Handler, issuer, key, owner string) (http.Handler, err
 	a := &oauth{issuer: issuer, key: key, owner: owner, codes: make(map[string]grant)}
 	mux := http.NewServeMux()
 	metadata := func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"resource": issuer + "/mcp", "authorization_servers": []string{issuer}, "scopes_supported": []string{readScope, probeScope, createScope}})
+		writeJSON(w, 200, map[string]any{"resource": issuer + "/mcp", "authorization_servers": []string{issuer}, "scopes_supported": []string{readScope, probeScope, createScope, draftScope}})
 	}
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", metadata)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", metadata)
@@ -134,7 +170,7 @@ func protectMCP(next http.Handler, issuer, key, owner string) (http.Handler, err
 			"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "registration_endpoint": issuer + "/register",
 			"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
 			"token_endpoint_auth_methods_supported":          []string{"client_secret_basic", "client_secret_post"},
-			"authorization_response_iss_parameter_supported": true, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": []string{readScope, probeScope, createScope},
+			"authorization_response_iss_parameter_supported": true, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": []string{readScope, probeScope, createScope, draftScope},
 		})
 	})
 	mux.HandleFunc("POST /register", a.register)
@@ -144,7 +180,8 @@ func protectMCP(next http.Handler, issuer, key, owner string) (http.Handler, err
 		// Only the exact MCP path may receive an internally authenticated request.
 		if r.URL.Path == "/mcp" || r.URL.Path == "/mcp/" {
 			hdr := r.Header.Get("Authorization")
-			scope := a.tokenScope("access", strings.TrimPrefix(hdr, "Bearer "), "")
+			token := strings.TrimPrefix(hdr, "Bearer ")
+			scope := a.tokenScope("access", token, "")
 			if !strings.HasPrefix(hdr, "Bearer ") || scope == "" {
 				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+issuer+`/.well-known/oauth-protected-resource/mcp", scope="notes:read"`)
 				writeJSON(w, 401, map[string]string{"error": "unauthorized"})
@@ -156,6 +193,12 @@ func protectMCP(next http.Handler, issuer, key, owner string) (http.Handler, err
 			if hasScope(scope, createScope) {
 				r = r.WithContext(context.WithValue(r.Context(), createAccess{}, true))
 			}
+			if hasScope(scope, draftScope) {
+				r = r.WithContext(context.WithValue(r.Context(), draftAccess{}, true))
+			}
+			client, _, _ := strings.Cut(token, ".")
+			_, name, _ := callbackOf(client)
+			r = r.WithContext(context.WithValue(r.Context(), clientName{}, strings.ToLower(name)))
 			r.Header.Set("Authorization", "Bearer "+key)
 		}
 		next.ServeHTTP(w, r)
@@ -182,14 +225,18 @@ func (a *oauth) register(w http.ResponseWriter, r *http.Request) {
 		Auth      string   `json:"token_endpoint_auth_method"`
 		Scope     string   `json:"scope"`
 	}
-	if json.NewDecoder(r.Body).Decode(&request) != nil || len(request.Redirects) != 1 || request.Redirects[0] != callback {
+	if json.NewDecoder(r.Body).Decode(&request) != nil || len(request.Redirects) != 1 ||
+		(request.Redirects[0] != callback && request.Redirects[0] != claudeCallback) {
 		writeJSON(w, 400, map[string]string{"error": "invalid_redirect_uri"})
 		return
 	}
+	claude := request.Redirects[0] == claudeCallback
 	if request.Auth == "" {
 		request.Auth = "client_secret_basic"
 	}
-	if request.Auth != "client_secret_basic" && request.Auth != "client_secret_post" {
+	// Only Claude may register without a secret.
+	public := request.Auth == "none" && claude
+	if !public && request.Auth != "client_secret_basic" && request.Auth != "client_secret_post" {
 		writeJSON(w, 400, map[string]string{"error": "invalid_client_metadata"})
 		return
 	}
@@ -199,14 +246,25 @@ func (a *oauth) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client := rand.Text()
-	writeJSON(w, 201, map[string]any{"client_id": client, "client_secret": a.sign("client", client), "client_secret_expires_at": 0, "redirect_uris": request.Redirects, "token_endpoint_auth_method": request.Auth, "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}, "scope": scope})
+	if public {
+		client = claudePublicPrefix + client
+	} else if claude {
+		client = claudePrefix + client
+	}
+	reply := map[string]any{"client_id": client, "redirect_uris": request.Redirects, "token_endpoint_auth_method": request.Auth, "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}, "scope": scope}
+	if !public {
+		reply["client_secret"] = a.sign("client", client)
+		reply["client_secret_expires_at"] = 0
+	}
+	writeJSON(w, 201, reply)
 }
 
 func (a *oauth) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	client, challenge := q.Get("client_id"), q.Get("code_challenge")
+	redirect, name, host := callbackOf(client)
 	digest, err := base64.RawURLEncoding.DecodeString(challenge)
-	if err != nil || len(digest) != 32 || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != callback ||
+	if err != nil || len(digest) != 32 || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != redirect ||
 		q.Get("resource") != a.issuer+"/mcp" || q.Get("response_type") != "code" || q.Get("state") == "" ||
 		normalizeScope(q.Get("scope")) == "" || client == "" || len(client) > 100 || strings.Contains(client, ".") {
 		http.Error(w, "Invalid authorization request", 400)
@@ -214,15 +272,35 @@ func (a *oauth) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		consent := "Разрешить чтение заметок и личного документа Wimm на iPhone без подтверждения каждого запроса."
-		if normalizeScope(q.Get("scope")) == bothScopes {
-			consent += " Также разрешить создание и чтение временных тестовых поручений «Проверить связь» на iPhone. Они не запускают исполнителя и не изменяют заметки."
+		requested := normalizeScope(q.Get("scope"))
+		// The owner picks the write grants here. A box is ticked in advance only when the client
+		// asked for that scope, and the draft box never is.
+		box := func(scope, text string, offered bool) string {
+			checked := ""
+			if offered && hasScope(requested, scope) {
+				checked = " checked"
+			}
+			return `<p><label><input type="checkbox" name="grant" value="` + scope + `"` + checked + `> ` + text + `</label></p>`
 		}
-		w.Write([]byte(`<!DOCTYPE html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Wimm</title><h2>Подключить Wimm к ChatGPT?</h2><p>` + consent + `</p><form method="post"><label>Код владельца Wimm <input name="owner" type="password" required autocomplete="off"></label> <button>Разрешить</button></form></html>`))
+		w.Write([]byte(`<!DOCTYPE html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Wimm</title>` +
+			`<h2>Подключить Wimm к ` + html.EscapeString(name) + `?</h2><p>После подтверждения вы вернётесь на ` + html.EscapeString(host) + `.</p>` +
+			`<p>Разрешить чтение заметок и личного документа Wimm на iPhone без подтверждения каждого запроса.</p><form method="post">` +
+			box(createScope, "Сохранять новые текстовые заметки в библиотеку на iPhone по вашей просьбе. Существующие заметки не изменяются.", true) +
+			box(draftScope, "Сохранять черновики поручений. Черновик ничего не запускает: запуск только вашей кнопкой «Запустить» в Wimm Studio.", false) +
+			box(probeScope, "Создание и чтение временных тестовых поручений «Проверить связь». Они не запускают исполнителя и не изменяют заметки.", true) +
+			`<p>Для заметок и черновиков нужен ещё свой переключатель в Wimm на iPhone.</p>` +
+			`<label>Код владельца Wimm <input name="owner" type="password" required autocomplete="off"></label> <button>Разрешить</button></form></html>`))
 		return
 	}
 	if r.Method != "POST" || r.Header.Get("Origin") != a.issuer || !hmac.Equal([]byte(r.PostFormValue("owner")), []byte(a.owner)) {
 		http.Error(w, "Access denied", 403)
+		return
+	}
+	// The grant is what the owner ticked, read from the form body only: a link can prefill the
+	// query, never the boxes.
+	granted := normalizeScope(readScope + " " + strings.Join(r.PostForm["grant"], " "))
+	if granted == "" {
+		http.Error(w, "Invalid authorization request", 400)
 		return
 	}
 	code := rand.Text()
@@ -232,10 +310,10 @@ func (a *oauth) authorize(w http.ResponseWriter, r *http.Request) {
 			delete(a.codes, k)
 		}
 	}
-	a.codes[code] = grant{normalizeScope(q.Get("scope")), client, challenge, time.Now().Add(2 * time.Minute)}
+	a.codes[code] = grant{granted, client, challenge, time.Now().Add(2 * time.Minute)}
 	a.mu.Unlock()
 	values := url.Values{"code": {code}, "state": {q.Get("state")}, "iss": {a.issuer}}
-	http.Redirect(w, r, callback+"?"+values.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, redirect+"?"+values.Encode(), http.StatusSeeOther)
 }
 
 func (a *oauth) token(w http.ResponseWriter, r *http.Request) {
@@ -245,10 +323,13 @@ func (a *oauth) token(w http.ResponseWriter, r *http.Request) {
 		id = r.PostFormValue("client_id")
 		secret = r.PostFormValue("client_secret")
 	}
-	if id == "" || !hmac.Equal([]byte(secret), []byte(a.sign("client", id))) {
+	// A public Claude client has no secret and must send none; every other id needs its own.
+	if public := strings.HasPrefix(id, claudePublicPrefix); id == "" || (public && secret != "") ||
+		(!public && !hmac.Equal([]byte(secret), []byte(a.sign("client", id)))) {
 		fail("invalid_client")
 		return
 	}
+	redirect, _, _ := callbackOf(id)
 	resource := r.PostFormValue("resource")
 	if resource != "" && resource != a.issuer+"/mcp" {
 		fail("invalid_target")
@@ -266,7 +347,7 @@ func (a *oauth) token(w http.ResponseWriter, r *http.Request) {
 		verifier := r.PostFormValue("code_verifier")
 		digest := sha256.Sum256([]byte(verifier))
 		if !ok || resource == "" || len(verifier) < 43 || len(verifier) > 128 || g.client != id || time.Now().After(g.expires) ||
-			r.PostFormValue("redirect_uri") != callback || base64.RawURLEncoding.EncodeToString(digest[:]) != g.challenge {
+			r.PostFormValue("redirect_uri") != redirect || base64.RawURLEncoding.EncodeToString(digest[:]) != g.challenge {
 			fail("invalid_grant")
 			return
 		}
@@ -282,9 +363,18 @@ func (a *oauth) token(w http.ResponseWriter, r *http.Request) {
 		fail("unsupported_grant_type")
 		return
 	}
-	if requested := r.PostFormValue("scope"); requested != "" && normalizeScope(requested) != scope {
-		fail("invalid_scope")
-		return
+	// A client may name fewer scopes than its grant; the token still carries the whole grant.
+	if requested := r.PostFormValue("scope"); requested != "" {
+		narrowed := normalizeScope(requested)
+		for _, field := range strings.Fields(narrowed) {
+			if !hasScope(scope, field) {
+				narrowed = ""
+			}
+		}
+		if narrowed == "" {
+			fail("invalid_scope")
+			return
+		}
 	}
 	reply["scope"] = scope
 	reply["access_token"] = a.issueScoped("access", id, time.Now().Add(time.Hour), scope)

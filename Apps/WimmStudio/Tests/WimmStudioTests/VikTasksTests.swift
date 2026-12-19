@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import WimmDomain
+import WimmInfrastructure
 @testable import WimmStudio
 
 func syntheticWorkerFixture(_ folder: URL, body: String) throws -> URL {
@@ -190,5 +191,106 @@ final class VikTasksTests: XCTestCase {
         try await wait { store.jobs.filter { $0.state == .answered }.count == 11 }
         XCTAssertEqual(store.jobs.first?.state, .cancelled)
         XCTAssertEqual(launches.count, 11)
+    }
+
+    // A task draft from the phone relay (`PhoneTaskDraft`): invented texts, a temp folder.
+
+    private let draftText = "Сверь расписание парома на субботу с афишей у причала. Результат: список рейсов."
+    /// A minute ago: the note's date has whole seconds and is never ahead of the clock.
+    private let drafted = Date().addingTimeInterval(-60)
+
+    /// One draft the way the phone leaves it: a marked note with its sidecar.
+    private func phoneDraft(_ text: String? = nil, at date: Date? = nil) throws -> PhoneTaskDraft.Item {
+        let text = text ?? draftText
+        let recordings = folder.appendingPathComponent("Recordings")
+        _ = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true }, directory: recordings,
+                                              receipts: folder.appendingPathComponent("Cache/receipts.json"),
+                                              now: date ?? drafted)
+        return try XCTUnwrap(PhoneTaskDraft.waiting(in: recordings).first { $0.text == text })
+    }
+
+    func testPhoneDraftStartsOnceUnderItsNoteID() async throws {
+        let item = try phoneDraft()
+        do {
+            let store = try await open(success)
+            store.setPhoneDrafts([item])
+            XCTAssertEqual(store.shownPhoneDrafts, [item])
+            let first = await store.startPhoneDraft(item.id, shown: item.text, folder: folder.path)
+            XCTAssertEqual(first, "Передаю поручение в очередь Wimm Worker.")
+            XCTAssertTrue(store.shownPhoneDrafts.isEmpty, "the card goes before the journal answers")
+            let second = await store.startPhoneDraft(item.id, shown: item.text, folder: folder.path)
+            XCTAssertEqual(second, "Это поручение уже запускалось.")
+            try await wait { store.jobs.first?.state == .answered }
+            XCTAssertEqual(store.jobs.map(\.id), [item.id])
+            XCTAssertEqual(store.jobs.first?.prompt, draftText)
+            XCTAssertEqual(launches.count, 1)
+        }
+        // A new Studio: the journal replays the run id, so the same note is no draft any more.
+        let reopened = try await open(success)
+        reopened.setPhoneDrafts([item])
+        XCTAssertTrue(reopened.shownPhoneDrafts.isEmpty)
+        let replayed = await reopened.startPhoneDraft(item.id, shown: item.text, folder: folder.path)
+        XCTAssertEqual(replayed, "Это поручение уже запускалось.")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(reopened.jobs.map(\.id), [item.id])
+        XCTAssertEqual(launches.count, 1)
+    }
+
+    func testPhoneDraftRefusalsEnqueueNothing() async throws {
+        var blocked = false
+        let store = try await open(success, isPrivate: { blocked })
+        let item = try phoneDraft()
+        store.setPhoneDrafts([item])
+
+        blocked = true
+        XCTAssertTrue(store.shownPhoneDrafts.isEmpty)
+        let inPrivate = await store.startPhoneDraft(item.id, shown: item.text, folder: folder.path)
+        XCTAssertEqual(inPrivate, "В приватном режиме поручения недоступны.")
+        blocked = false
+        XCTAssertEqual(store.shownPhoneDrafts, [item], "private mode hides the card; the draft waits in its note")
+
+        for missing in ["", folder.appendingPathComponent("no-such-folder").path] {
+            let refused = await store.startPhoneDraft(item.id, shown: item.text, folder: missing)
+            XCTAssertEqual(refused, "Выбери папку для поручений в настройках Алёны.")
+        }
+
+        // Another owner holds the journal: this one has a warning and no worker.
+        let other = VikTasks(fixture: folder.appendingPathComponent("synthetic-agy"), file: journal, isPrivate: { false })
+        try await wait { other.warning != nil }
+        other.setPhoneDrafts([item])
+        XCTAssertTrue(other.shownPhoneDrafts.isEmpty)
+        let warned = await other.startPhoneDraft(item.id, shown: item.text, folder: folder.path)
+        XCTAssertEqual(warned, other.warning)
+
+        // The note says something else than the card showed.
+        let rewritten = "Сверь расписание автобуса у вокзала."
+        try Data(rewritten.utf8).write(to: item.file)
+        let changed = await store.startPhoneDraft(item.id, shown: item.text, folder: folder.path)
+        XCTAssertEqual(changed, "Текст черновика изменился. Прочитайте его заново.")
+        XCTAssertEqual(store.shownPhoneDrafts.map(\.text), [rewritten])
+
+        let late = await store.startPhoneDraft(item.id, shown: rewritten, folder: folder.path,
+                                               now: item.created.addingTimeInterval(PhoneTaskDraft.lifetime))
+        XCTAssertEqual(late, "Черновик уже убран или устарел.")
+        XCTAssertTrue(store.phoneDrafts.isEmpty)
+
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(store.jobs.isEmpty)
+        XCTAssertTrue(launches.isEmpty)
+    }
+
+    func testPhoneDraftListMergesByNoteAndExpires() throws {
+        // No worker: the list needs none, and nothing is shown before the journal is read.
+        let store = VikTasks(file: journal, isPrivate: { false })
+        let older = try phoneDraft("Проверь часы работы пункта выдачи.", at: drafted.addingTimeInterval(-3_600))
+        let newer = try phoneDraft()
+        store.mergePhoneDrafts([newer])
+        store.mergePhoneDrafts([older, newer])
+        XCTAssertEqual(store.phoneDrafts, [older, newer])
+        XCTAssertTrue(store.shownPhoneDrafts.isEmpty)
+        store.expirePhoneDrafts(now: older.created.addingTimeInterval(PhoneTaskDraft.lifetime - 1))
+        XCTAssertEqual(store.phoneDrafts, [older, newer])
+        store.expirePhoneDrafts(now: older.created.addingTimeInterval(PhoneTaskDraft.lifetime))
+        XCTAssertEqual(store.phoneDrafts, [newer])
     }
 }

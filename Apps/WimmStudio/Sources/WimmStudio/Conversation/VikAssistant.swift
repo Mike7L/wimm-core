@@ -462,6 +462,7 @@ final class VikAssistant {
         guard enabled else { endWorkSession(reason: "disabled"); endAnswerWait(reason: "disabled"); return }
         if let wait = answerWait, workClock() >= wait.until { endAnswerWait(reason: "expired") }
         if tasks.draft != nil { tasks.expireDraft() }
+        if !tasks.phoneDrafts.isEmpty { tasks.expirePhoneDrafts() }
         if !isPrivate(), phase == .idle { speakOfferIfQuiet() }
         if !isPrivate() { followWorkSession() }
         if isPrivate() {
@@ -1267,6 +1268,53 @@ final class VikAssistant {
     func taskButton(_ command: VikTaskCommand) {
         guard enabled, !isPrivate() else { return }
         onNotice?(tasks.handle(command, folder: codeTaskFolder))
+    }
+
+    // A task draft that came through the phone relay (`PhoneTaskDraft`). Its text
+    // is an outside assistant's: nothing here reaches a model, a phrase, a yes or
+    // an action tool, and only the card's own «Запустить» starts it.
+
+    @ObservationIgnored private var phoneDraftArrivals = 0
+
+    func phoneDraftButton(start id: UUID, shown: String) async {
+        guard enabled, !isPrivate() else { return }
+        let message = await tasks.startPhoneDraft(id, shown: shown, folder: codeTaskFolder)
+        onNotice?(message)
+    }
+
+    /// «В корзину»: Studio's own delete of the note, so the other devices drop it too.
+    @discardableResult
+    func phoneDraftButton(trash id: UUID) async -> Bool {
+        guard enabled, !isPrivate(), let file = tasks.phoneDrafts.first(where: { $0.id == id })?.file
+        else { return false }
+        let moved = await StudioNoteTrash.move(file)
+        // Also when the note was already gone: its card must not stay.
+        await rescanPhoneDrafts()
+        return moved
+    }
+
+    /// Notes iCloud just delivered. A draft among them gets a card and one line of
+    /// text: never spoken, and never the draft's own words.
+    func phoneDraftsArrived(_ files: [URL]) async {
+        guard !files.isEmpty else { return }
+        let items = await Task.detached(priority: .utility) { files.compactMap { PhoneTaskDraft.item(at: $0) } }.value
+        guard !items.isEmpty else { return }
+        let shown = Set(tasks.shownPhoneDrafts.map(\.id))
+        phoneDraftArrivals += 1
+        tasks.mergePhoneDrafts(items)
+        guard enabled, !isPrivate(), tasks.shownPhoneDrafts.contains(where: { !shown.contains($0.id) }) else { return }
+        onNotice?("С телефона пришёл черновик поручения. Он ждёт в панели Алёны.")
+    }
+
+    /// The scan replaces the list, so one that an arrival overtook is taken again.
+    func rescanPhoneDrafts() async {
+        var seen: Int
+        var items: [PhoneTaskDraft.Item]
+        repeat {
+            seen = phoneDraftArrivals
+            items = await Task.detached(priority: .utility) { PhoneTaskDraft.waiting() }.value
+        } while seen != phoneDraftArrivals
+        tasks.setPhoneDrafts(items)
     }
 
     var executionWorkspace: String { reviewQueue()?.standardizedFileURL.path ?? "" }

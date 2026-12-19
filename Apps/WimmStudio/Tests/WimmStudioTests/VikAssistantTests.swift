@@ -619,6 +619,82 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertEqual(h.calls.count, 1) // The yes is answered by code, no model call.
     }
 
+    /// A worker and one task draft the way the phone relay leaves it (`PhoneTaskDraft`).
+    private func phoneDraftStore() async throws -> (store: VikTasks, folder: URL, item: PhoneTaskDraft.Item) {
+        let folder = StoragePaths.baseDirectory().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let fake = try syntheticWorkerFixture(folder, body: """
+        echo '{"event":"result","result":{"status":"SUCCESS","conversation_id":"\(UUID())","response":"Рейсы сверены."}}'
+        """)
+        let store = VikTasks(fixture: fake, file: folder.appendingPathComponent("history.json"), isPrivate: { false })
+        await waitUntil { store.ready }
+        let recordings = folder.appendingPathComponent("Recordings")
+        // A minute ago: the note's date has whole seconds and is never ahead of the clock.
+        _ = try VoiceNoteCreate.saveTaskDraft(text: "Сверь расписание парома на субботу с афишей у причала.",
+                                              client: "claude", allowed: { true }, directory: recordings,
+                                              receipts: folder.appendingPathComponent("Cache/receipts.json"),
+                                              now: Date().addingTimeInterval(-60))
+        let item = try XCTUnwrap(PhoneTaskDraft.waiting(in: recordings).first)
+        return (store, folder, item)
+    }
+
+    /// A draft from the phone has its own card: her start phrase, a bare yes and
+    /// `delegate_task` neither see nor start it.
+    func testPhoneDraftIsStartedByNoPhraseYesOrActionTool() async throws {
+        let (store, folder, item) = try await phoneDraftStore()
+        store.setPhoneDrafts([item])
+        XCTAssertEqual(store.shownPhoneDrafts, [item])
+        let h = VikHarness(taskStore: store)
+        defer { h.assistant.shutdown() }
+        h.assistant.codeTaskFolder = folder.path
+
+        XCTAssertTrue(h.assistant.ask(text: "Алёна, запусти Antigravity"))
+        await waitUntil { h.assistant.answer.contains("Нет подготовленного поручения") }
+        await waitUntil { h.assistant.phase == .idle }
+        XCTAssertTrue(h.calls.isEmpty)
+
+        // No draft of hers waits, so a bare yes is an ordinary question for the model.
+        XCTAssertTrue(h.assistant.ask(text: "да"))
+        await waitUntil { h.calls.count == 1 }
+        XCTAssertEqual(Set(h.calls[0].tools.compactMap { VikAction(rawValue: $0) }), Set(VikAction.allCases))
+        let prepared = try await XCTUnwrap(h.tool("delegate_task")).call(#"{"task":"Проверь тесты"}"#)
+        XCTAssertTrue(prepared.hasPrefix("prepared: NOT started"), prepared)
+        XCTAssertEqual(store.draft?.request.prompt, "Проверь тесты")
+
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(store.jobs.isEmpty)
+        XCTAssertEqual(store.shownPhoneDrafts, [item])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("launches").path))
+    }
+
+    func testArrivedPhoneDraftIsOneLineOfTextAndStartsByItsButton() async throws {
+        let (store, folder, item) = try await phoneDraftStore()
+        let h = VikHarness(taskStore: store)
+        defer { h.assistant.shutdown() }
+        h.assistant.codeTaskFolder = folder.path
+        var notices: [String] = []
+        h.assistant.onNotice = { notices.append($0) }
+
+        await h.assistant.phoneDraftsArrived([item.file])
+        await h.assistant.phoneDraftsArrived([item.file])
+        XCTAssertEqual(store.shownPhoneDrafts, [item])
+        XCTAssertEqual(notices, ["С телефона пришёл черновик поручения. Он ждёт в панели Алёны."])
+        XCTAssertTrue(h.voice.lines.isEmpty, "text from outside is never spoken")
+        XCTAssertTrue(h.calls.isEmpty)
+
+        h.privateMode = true
+        await h.assistant.phoneDraftButton(start: item.id, shown: item.text)
+        h.privateMode = false
+        XCTAssertEqual(notices.count, 1)
+        XCTAssertEqual(store.shownPhoneDrafts, [item])
+
+        await h.assistant.phoneDraftButton(start: item.id, shown: item.text)
+        XCTAssertEqual(notices.last, "Передаю поручение в очередь Wimm Worker.")
+        await waitUntil { store.jobs.first?.state == .answered }
+        XCTAssertEqual(store.jobs.map(\.id), [item.id])
+        XCTAssertEqual(store.jobs.first?.prompt, item.text)
+        XCTAssertTrue(store.shownPhoneDrafts.isEmpty)
+    }
+
     func testModelCodeDraftToolOpensOneDraftAndNeverSubmits() async throws {
         let h = VikHarness()
         defer { h.assistant.shutdown() }

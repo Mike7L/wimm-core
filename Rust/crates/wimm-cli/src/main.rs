@@ -1,29 +1,31 @@
 //! `wimm` — the Rust command line for the Wimm note library: record and
 //! transcribe, read and search notes, serve them to an agent over MCP, open the HUD.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use std::io::{IsTerminal, Write};
 use std::io::{self, Read};
 use std::path::PathBuf;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use std::sync::Arc;
-#[cfg(any(target_os = "macos", unix))]
+#[cfg(any(target_os = "macos", unix, windows))]
 use std::time::Duration;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use std::time::Instant;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use anyhow::bail;
 use anyhow::{Context, Result};
 use chrono::Local;
 use clap::{Args, Parser, Subcommand};
 use wimm_core::recall::{self, Window};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use wimm_core::store::BASE_DIR_ENV;
 #[cfg(target_os = "macos")]
-use wimm_core::{audio, recorder, transcribe, LiveMode, RecordFormat, Recorder};
+use wimm_core::audio;
+#[cfg(any(target_os = "macos", windows))]
+use wimm_core::{recorder, transcribe, LiveMode, RecordFormat, Recorder};
 use wimm_core::{outbox, mcp::McpServer, privacy, trash, Library, NoteKind, Store};
 
 #[derive(Parser)]
@@ -41,8 +43,9 @@ struct Cli {
 enum Command {
     /// Record from the microphone into a new note (AAC 96 kbps, or Opus 24 kbps
     /// with --format opus), with live text while recording and a Parakeet run
-    /// over the file afterwards
-    #[cfg(target_os = "macos")]
+    /// over the file afterwards. Windows records Opus only, without text; in a
+    /// mirror the note is queued in the Outbox for the Mac
+    #[cfg(any(target_os = "macos", windows))]
     Record(RecordArgs),
     /// Run Parakeet (on-device) over a recording: id, id prefix or file name
     #[cfg(target_os = "macos")]
@@ -50,7 +53,7 @@ enum Command {
         note: String,
     },
     /// List microphones
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Devices,
     /// Read, search and create notes
     #[command(subcommand)]
@@ -62,7 +65,7 @@ enum Command {
         task_probe: bool,
     },
     /// Open the recording HUD
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Hud {
         /// Start recording at launch
         #[arg(long)]
@@ -85,14 +88,14 @@ enum Command {
     Info,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[derive(clap::ValueEnum, Clone, Copy)]
 enum CliRecordFormat {
     Aac,
     Opus,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 impl From<CliRecordFormat> for RecordFormat {
     fn from(value: CliRecordFormat) -> Self {
         match value {
@@ -112,7 +115,7 @@ enum DevCommand {
     },
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[derive(Args)]
 struct RecordArgs {
     /// Microphone name, or a part of it (default: the system input)
@@ -258,15 +261,15 @@ fn run(cli: Cli) -> Result<()> {
         None => Store::from_env(),
     };
     match cli.command {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         Command::Record(args) => record(&store, args),
         #[cfg(target_os = "macos")]
         Command::Transcribe { note } => transcribe_note(&store, &note),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         Command::Devices => devices(),
         Command::Notes(command) => notes(&store, command),
         Command::Mcp { task_probe } => serve_mcp(store, task_probe),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         Command::Hud { record, edge, no_island, format } => open_hud(&store, record, edge, no_island, format),
         #[cfg(target_os = "macos")]
         Command::Dev(DevCommand::OpusEncode { input, output }) => audio::encode_file_to_opus(&input, &output),
@@ -276,7 +279,7 @@ fn run(cli: Cli) -> Result<()> {
 
 // MARK: - record
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn record(store: &Store, args: RecordArgs) -> Result<()> {
     if args.seconds.is_some_and(|seconds| !(seconds > 0.0)) {
         bail!("--seconds must be positive");
@@ -362,10 +365,13 @@ fn record(store: &Store, args: RecordArgs) -> Result<()> {
         finished.device_name,
         finished.note_id
     );
+    if finished.queued {
+        eprintln!("Queued in the Outbox: the Mac imports it at its next mirror sync.");
+    }
     if finished.silent {
         eprintln!(
-            "wimm: warning: the microphone delivered only silence. Check System Settings → Privacy & Security → \
-             Microphone for the app this command runs in."
+            "wimm: warning: the microphone delivered only silence. Check the system's microphone privacy \
+             setting for the app this command runs in."
         );
     }
     match finished.live_text.as_deref() {
@@ -386,7 +392,7 @@ fn record(store: &Store, args: RecordArgs) -> Result<()> {
 }
 
 /// The end of `text` on one line, at most `width` characters.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn tail(text: &str, width: usize) -> String {
     let line: Vec<char> = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
     if line.len() <= width {
@@ -413,7 +419,7 @@ fn transcribe_note(store: &Store, reference: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn devices() -> Result<()> {
     let devices = recorder::input_devices()?;
     if devices.is_empty() {
@@ -648,7 +654,7 @@ fn serve_mcp(store: Store, task_probe: bool) -> Result<()> {
     server.serve_stdio().context("serving MCP on stdio")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn open_hud(
     store: &Store,
     record: bool,
@@ -656,13 +662,11 @@ fn open_hud(
     no_island: bool,
     format: Option<CliRecordFormat>,
 ) -> Result<()> {
-    use std::os::unix::process::CommandExt;
     let executable = std::env::current_exe().context("locating this executable")?;
-    let hud = executable.with_file_name("wimm-hud");
+    let hud = executable.with_file_name(if cfg!(windows) { "wimm-hud.exe" } else { "wimm-hud" });
     if !hud.exists() {
         bail!("{} is not built (cargo build -p wimm-hud)", hud.display());
     }
-    // `exec` only returns on failure.
     let mut command = std::process::Command::new(&hud);
     command.env(BASE_DIR_ENV, store.base_dir());
     if record {
@@ -678,8 +682,19 @@ fn open_hud(
         let format: RecordFormat = format.into();
         command.args(["--format", format.name()]);
     }
-    let error = command.exec();
-    Err(error).with_context(|| format!("starting {}", hud.display()))
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // `exec` only returns on failure.
+        let error = command.exec();
+        Err(error).with_context(|| format!("starting {}", hud.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        // No `exec` here: the HUD runs on its own and this command returns.
+        command.spawn().with_context(|| format!("starting {}", hud.display()))?;
+        Ok(())
+    }
 }
 
 fn info(store: Store) -> Result<()> {

@@ -123,6 +123,7 @@ struct PhoneRelaySettings: View {
     @State private var error = ""
     @State private var activation: Task<Void, Never>?
     @State private var canCreate = PhoneRelay.canCreate
+    @State private var canDraftTasks = PhoneRelay.canDraftTasks
 
     var body: some View {
         Form {
@@ -143,6 +144,7 @@ struct PhoneRelaySettings: View {
                         secret = ""
                         fixture = true
                         canCreate = false
+                        canDraftTasks = false
                     }
                 }
                 Section {
@@ -152,6 +154,14 @@ struct PhoneRelaySettings: View {
                     Text(active.fixture
                         ? "Тестовая заметка сохраняется вне библиотеки и не синхронизируется."
                         : "Подключённый помощник сможет по вашей просьбе сохранять новые текстовые заметки в библиотеку. Существующие заметки он не изменяет. О каждой сохранённой заметке приходит уведомление.")
+                }
+                Section {
+                    Toggle("Разрешить черновики поручений", isOn: $canDraftTasks)
+                        .onChange(of: canDraftTasks) { _, allowed in PhoneRelay.canDraftTasks = allowed }
+                } footer: {
+                    Text(active.fixture
+                        ? "Тестовый черновик сохраняется вне библиотеки и никуда не отправляется."
+                        : "Подключённый помощник сможет по вашей просьбе сохранить черновик поручения как заметку. Он ничего не запускает: поручение стартует только кнопкой «Запустить» в Wimm Studio на Mac, в течение 24 часов. О каждом черновике приходит уведомление; чтобы он дошёл до Mac, откройте Wimm.")
                 }
                 Section {
                     Text(PrivateMode.isEnabled ? "Поиск закрыт в приватном режиме" : state.registration)
