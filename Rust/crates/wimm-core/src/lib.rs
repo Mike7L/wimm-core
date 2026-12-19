@@ -3,6 +3,10 @@
 
 #[cfg(target_os = "macos")]
 pub mod audio;
+#[cfg(windows)]
+#[path = "audio_windows.rs"]
+pub mod audio;
+pub mod document;
 pub mod identity;
 pub mod library;
 pub mod markdown;
@@ -11,20 +15,20 @@ pub mod ogg;
 pub mod outbox;
 pub mod privacy;
 pub mod recall;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub mod recorder;
 pub mod sidecar;
 pub mod store;
 pub mod trash;
 #[cfg(target_os = "macos")]
 mod studio;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub mod transcribe;
 
 pub use identity::RecordingIdentity;
 pub use library::{load_note, Index, Library, Note, NoteHead, NoteKind};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub use recorder::{FinishedRecording, InputDevice, LiveMode, RecordFormat, Recorder, Recording};
 pub use store::Store;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub use transcribe::LiveTranscriber;

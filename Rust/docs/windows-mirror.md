@@ -22,7 +22,8 @@ launchd (every 120 s) runs scripts/sync_mirror.sh       ▼
 ```
 
 - **One-way mirror, Mac as source of truth.** Only sidecars and text notes are
-  copied (no audio, images, or PDF binaries).
+  copied (no audio, images, or PDF binaries). What Windows makes (agent notes,
+  voice recordings) waits in `Outbox/` until the Mac imports it (steps 8 and 9).
 - **Zero intermediate format.** Windows reads the exact same `.meta.json` /
   `.metadata.json` / `.md` / `.txt` files that Wimm Studio writes.
 - **Native Windows binary.** `wimm-core` and `wimm-cli` compile natively on
@@ -214,6 +215,13 @@ read-only mode:
 Restricting `WIMM_MCP_TOOLS` omits `create_note` so the mirror stays strictly
 one-way and read-only.
 
+To let the agent read the personal document by section and search instead of
+as one file, add the document tools to the list:
+`document_outline,document_section,document_find,document_blocks,document_open_items`.
+They are read-only and take no path. In a library with the `.wimm-outbox`
+marker they read the one `.md` file beside `Recordings/`; anywhere else set
+`WIMM_DOCUMENT=C:\Users\<User>\WimmData\<personal-doc>.md`.
+
 ### 8. Optional agent writes through Outbox (rclone, macOS importer)
 
 Build the current `wimm-cli` on both hosts. On Windows, enable routing for
@@ -245,6 +253,31 @@ SHA-256 digest and any files still awaiting atomic publication. Removing
 receipts allows deleted notes to be imported again. Invalid and conflicting
 messages stay in Outbox for investigation. Check stderr for `Retaining`.
 Use a fresh UUID for a new note. Never edit a delivered message to update Studio.
+
+### 9. Voice notes from Windows
+
+With the marker of step 8 in place, `wimm record` and the HUD record into the
+Outbox instead of the library:
+
+```powershell
+$env:WIMM_BASE_DIR = "$HOME\WimmData"
+wimm devices
+wimm record                 # Enter stops; Ogg Opus, 24 kbps mono
+wimm hud                    # needs wimm-hud.exe: cargo build --release -p wimm-hud
+```
+
+Each note is three files in `Outbox`: `Wimm_<date>_<id>.opus`, its
+`.meta.json` and the message `<uuid>.json` (version 2), written last. The
+sync script pulls the JSON files first and the `.opus` files second, so every
+message in a batch has whole audio beside it; `notes import-outbox` publishes
+the audio and the sidecar into `Recordings/` and acknowledges all three names,
+which then move to `Sent`. Both hosts need a build with this step: an older
+Mac binary rejects version 2 messages and leaves them in the Outbox.
+
+Nothing is transcribed on Windows. Studio's transcript catch-up
+(`StudioTranscriptCatchUp`: recordings of the last 14 days without a file run)
+runs Parakeet over the imported note; its text reaches the mirror with the
+next sync after that.
 
 #### Rebuilding the Windows agent on vic
 
