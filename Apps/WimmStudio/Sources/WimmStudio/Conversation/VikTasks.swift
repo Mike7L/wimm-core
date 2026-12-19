@@ -80,6 +80,12 @@ final class VikTasks {
     func announceExecution(_ message: String) { announcements.append(message) }
 
     private(set) var draft: Draft?
+    /// Drafts an outside assistant saved through the phone relay (`PhoneTaskDraft`),
+    /// oldest first. Not `draft`: no command, phrase or action tool reads this list;
+    /// only `startPhoneDraft`, the card's own button, starts one.
+    private(set) var phoneDrafts: [PhoneTaskDraft.Item] = []
+    /// Sent to the worker in this process: the journal's echo comes a moment later.
+    private var sentPhoneDrafts: Set<UUID> = []
     private(set) var jobs: [VikJob] = []
     private(set) var warning: String?
     private var announcements: [String] = []
@@ -217,6 +223,72 @@ final class VikTasks {
             worker.send("enqueue", job: job)
             return "Передаю поручение в очередь Wimm Worker."
         }
+    }
+
+    /// The drafts that get a card. Empty until the journal is replayed: before
+    /// that a draft that was already started is not known as one.
+    var shownPhoneDrafts: [PhoneTaskDraft.Item] {
+        guard ready, !isPrivate(), !PrivateMode.isEnabled else { return [] }
+        return phoneDrafts.filter { !phoneDraftWasStarted($0.id) }
+    }
+
+    private func phoneDraftWasStarted(_ id: UUID) -> Bool {
+        sentPhoneDrafts.contains(id) || jobs.contains { $0.id == id }
+    }
+
+    func setPhoneDrafts(_ items: [PhoneTaskDraft.Item]) {
+        if items != phoneDrafts { phoneDrafts = items }
+    }
+
+    func mergePhoneDrafts(_ items: [PhoneTaskDraft.Item]) {
+        var merged = phoneDrafts
+        for item in items {
+            if let index = merged.firstIndex(where: { $0.id == item.id }) { merged[index] = item }
+            else { merged.append(item) }
+        }
+        merged.sort { ($0.created, $0.file.lastPathComponent) < ($1.created, $1.file.lastPathComponent) }
+        setPhoneDrafts(merged)
+    }
+
+    func expirePhoneDrafts(now: Date = Date()) {
+        let waits = { (item: PhoneTaskDraft.Item) in
+            (0..<PhoneTaskDraft.lifetime).contains(now.timeIntervalSince(item.created))
+        }
+        // Asked on every tick: the list is written only when one has run out.
+        if !phoneDrafts.allSatisfy(waits) { phoneDrafts = phoneDrafts.filter(waits) }
+    }
+
+    /// The «Запустить» button of a phone draft's card: the one way such a draft
+    /// starts. The run id is the note's `recordingId`, so the worker's journal
+    /// refuses a second start even after a crash. `shown` is the text the card
+    /// displayed; the note is read again here and must still say the same.
+    func startPhoneDraft(_ id: UUID, shown: String, folder: String, now: Date = Date()) async -> String {
+        // Read off the main actor first, so every check below is one uninterrupted step.
+        let file = phoneDrafts.first { $0.id == id }?.file
+        let onDisk = await Task.detached { file.flatMap { PhoneTaskDraft.item(at: $0, now: now) } }.value
+        guard !isPrivate(), !PrivateMode.isEnabled else { suspend(); return "В приватном режиме поручения недоступны." }
+        if let warning { return warning }
+        guard ready, let worker else { return "Журнал загружается. Подтверди запуск чуть позже." }
+        guard !phoneDraftWasStarted(id) else { return "Это поручение уже запускалось." }
+        guard let item = onDisk, item.id == id else {
+            phoneDrafts.removeAll { $0.id == id }
+            return "Черновик уже убран или устарел."
+        }
+        guard item.text == shown else {
+            mergePhoneDrafts([item])
+            return "Текст черновика изменился. Прочитайте его заново."
+        }
+        // The worker ends on a prompt over its limit; the reader's limit is the same today.
+        guard item.text.utf8.count <= 8_000 else { return "Поручение слишком длинное для запуска." }
+        let path = (folder.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).expandingTildeInPath
+        guard path.hasPrefix("/"), (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        else { return "Выбери папку для поручений в настройках Алёны." }
+        let url = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
+        let job = VikJob(id: item.id, created: now, folder: url, prompt: item.text, state: .queued, resumeID: nil)
+        sentPhoneDrafts.insert(item.id)
+        approvedFolder = url
+        worker.send("enqueue", job: job)
+        return "Передаю поручение в очередь Wimm Worker."
     }
 
     func removePending(_ id: UUID) {

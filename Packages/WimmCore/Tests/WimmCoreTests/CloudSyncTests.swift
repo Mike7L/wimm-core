@@ -1006,6 +1006,37 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(entries.count, 1)
     }
 
+    /// A relay task draft does not wait for that scan: the notification
+    /// extension leaves a hand-off, and a push pass queues and sends the note.
+    func testRelayTaskDraftGoesUpInAPassWithoutFullScan() async throws {
+        let base = try makeEnvIsolatedBase()
+        setenv("WIMM_PRIVATE_MODE", "0", 1)
+        defer {
+            unsetenv("WIMM_PRIVATE_MODE")
+            tearDownBase(base)
+        }
+
+        let reply = try VoiceNoteCreate.saveTaskDraft(
+            text: "Сверь расписание парома на субботу.", client: "claude", allowed: { true })
+        XCTAssertEqual(reply.delivery, "waits_for_phone_sync")
+        let note = try XCTUnwrap(FileManager.default
+            .contentsOfDirectory(at: FileStore.recordingsDirectory(), includingPropertiesForKeys: nil)
+            .first { $0.pathExtension == "md" })
+        let noteID = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: note))
+
+        let state = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
+        let transport = FakeCloudTransport()
+        let service = CloudRecordingSyncService(stateStore: state, transport: transport)
+        try await service.syncNow(recentOnly: true)
+
+        XCTAssertEqual(transport.uploaded, [noteID])
+        let entry = await state.entry(for: noteID)
+        XCTAssertEqual(entry?.status, .uploaded)
+        XCTAssertEqual(ShareUploadHandoff.pending().count, 0)
+        // Still the same draft after the upload.
+        XCTAssertEqual(PhoneTaskDraft.item(at: note)?.id.uuidString, noteID.rawValue)
+    }
+
     func testCatchUpLeavesSplitOffNoteLocal() async throws {
         let base = try makeEnvIsolatedBase()
         defer { tearDownBase(base) }

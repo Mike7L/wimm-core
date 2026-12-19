@@ -7,7 +7,8 @@ enum MarkdownNoteCapture {
     /// again finishes a save its process did not live to finish, and never
     /// touches a note that already has its sidecar.
     static func save(title: String, markdown: String, directory: URL, date: Date,
-                     identity reserved: RecordingIdentity? = nil, channel: String? = nil) throws -> URL {
+                     identity reserved: RecordingIdentity? = nil, channel: String? = nil,
+                     extraOrigin: [String: String] = [:]) throws -> URL {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw Failure("title and markdown must be non-empty")
@@ -33,7 +34,9 @@ enum MarkdownNoteCapture {
             // recall ids are path-based, so the returned id must match the reader.
             file = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
                 .first { $0.lastPathComponent == file.lastPathComponent } ?? file
-            var origin = ["source": "agent-discussion"]
+            // The caller's extra keys never stand in for `source` or `channel`.
+            var origin = extraOrigin.filter { $0.key != "source" && $0.key != "channel" }
+            origin["source"] = "agent-discussion"
             if let channel { origin["channel"] = channel }
             try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
                 guard metadata[RecordingIdentity.metadataKey] == nil else { return false }

@@ -641,6 +641,13 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             trackVikBanner()
             vik.onNotice = { [weak self] in self?.saveConfirmation.show(message: "Алёна: \($0)", systemImage: "tray.full") }
             vik.startMonitoring()
+            // Task drafts from the phone relay that arrived while Studio was closed
+            // (`PhoneTaskDraft`); later ones come through `onDownloaded`. After the
+            // launch rush: the scan lists the library folder.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                await self?.loadedVik?.rescanPhoneDrafts()
+            }
             monitorSecretaryBacklog()
         }
         recentNotes.reload()
@@ -673,8 +680,17 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             trashRequests.start()
         }
         let sync = StudioCloudSync(
-            onRemoteChanges: { [weak self] in self?.recentNotes.reload() },
-            onDownloaded: { [weak self] files in self?.catchUps.transcripts.synced(files) },
+            onRemoteChanges: { [weak self] in
+                self?.recentNotes.reload()
+                // A draft trashed on another device loses its card.
+                if let vik = self?.loadedVik, !vik.tasks.phoneDrafts.isEmpty { Task { await vik.rescanPhoneDrafts() } }
+            },
+            onDownloaded: { [weak self] files in
+                self?.catchUps.transcripts.synced(files)
+                // A light Studio shows no card: the draft waits in its note.
+                let notes = files.filter { $0.pathExtension.lowercased() == "md" }
+                if !notes.isEmpty { Task { [weak self] in await self?.loadedVik?.phoneDraftsArrived(notes) } }
+            },
             tracksCloudStates: !isLight)
         cloudSync = sync
         if sync.isAvailable {

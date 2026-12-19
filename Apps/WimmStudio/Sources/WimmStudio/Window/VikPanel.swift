@@ -35,7 +35,15 @@ struct VikPanel: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
             }
-            if vik.enabled, !panels.privateMode { taskCard }
+            if vik.enabled, !panels.privateMode {
+                if !vik.tasks.shownPhoneDrafts.isEmpty {
+                    // One card of any length fits whole; more scroll, so the input stays on screen.
+                    ScrollView { VStack(spacing: 8) { phoneDraftCards } }
+                        .frame(maxHeight: 380)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                taskCard
+            }
             stream
             inputBar
         }
@@ -96,6 +104,57 @@ struct VikPanel: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(.bar)
+    }
+
+    /// Task drafts an outside assistant saved through the phone relay. The words are
+    /// not the user's, so the whole text is shown; only this card's button starts one.
+    @ViewBuilder private var phoneDraftCards: some View {
+        let drafts = vik.tasks.shownPhoneDrafts
+        let folder = (vik.codeTaskFolder.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).expandingTildeInPath
+        ForEach(drafts.prefix(3)) { item in
+            BannerCard(symbol: "iphone") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Черновик с телефона" + Self.phoneDraftClient(item)).bold()
+                    Text(item.created.formatted(date: .abbreviated, time: .shortened) + " · " + Self.phoneDraftLife(item))
+                        .foregroundStyle(.secondary)
+                    Text("Текст составил внешний помощник. Прочитайте его целиком.")
+                    // As tall as the text, up to the limit; longer text scrolls.
+                    ScrollView { Text(verbatim: item.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                        .frame(maxHeight: 200)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(folder.isEmpty ? "Папка для поручений не выбрана: укажи её в настройках Алёны." : folder)
+                        .foregroundStyle(.secondary).textSelection(.enabled)
+                    Text("Агент получит задание и доступ к проекту. Используется лимит agy.")
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Button("Запустить") {
+                            Task { await vik.phoneDraftButton(start: item.id, shown: item.text) }
+                        }.buttonStyle(.borderedProminent)
+                        Button("В корзину") {
+                            // The note left the library: only a full pass drops its entry.
+                            Task { if await vik.phoneDraftButton(trash: item.id) { recentNotes.reload() } }
+                        }
+                    }
+                }
+                .font(.callout)
+            }.padding(.horizontal)
+        }
+        if drafts.count > 3 {
+            Text("ещё \(drafts.count - 3)").font(.callout).foregroundStyle(.secondary).padding(.horizontal)
+        }
+    }
+
+    private static func phoneDraftClient(_ item: PhoneTaskDraft.Item) -> String {
+        switch item.client {
+        case "claude": return " · Claude"
+        case "chatgpt": return " · ChatGPT"
+        default: return ""
+        }
+    }
+
+    private static func phoneDraftLife(_ item: PhoneTaskDraft.Item, now: Date = Date()) -> String {
+        let left = item.created.addingTimeInterval(PhoneTaskDraft.lifetime).timeIntervalSince(now)
+        return left < 3600 ? "исчезнет меньше чем через час" : "исчезнет через \(Int(left / 3600)) ч"
     }
 
     @ViewBuilder private var taskCard: some View {

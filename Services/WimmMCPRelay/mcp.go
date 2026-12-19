@@ -261,6 +261,9 @@ func handleMCPPost(w http.ResponseWriter, r *http.Request, executor ToolExecutor
 		if canCreate(r.Context(), executor) {
 			list["tools"] = append(list["tools"].([]map[string]any), createNoteTool())
 		}
+		if canDraft(r.Context(), executor) {
+			list["tools"] = append(list["tools"].([]map[string]any), taskDraftTool())
+		}
 		resp.Result = list
 	case "tools/call":
 		tool, resp.Result, resp.Error, outcome, replyBytes = executeToolCall(r.Context(), req.Params, executor)
@@ -514,6 +517,8 @@ func executeToolCall(ctx context.Context, rawParams json.RawMessage, executor To
 		}
 	} else if canCreate(ctx, executor) && params.Name == "create_note" {
 		call, validationMsg = createNoteCall(params.Arguments)
+	} else if canDraft(ctx, executor) && params.Name == "create_task_draft" {
+		call, validationMsg = taskDraftCall(ctx, params.Arguments)
 	} else {
 		call, rpcErr, validationMsg = validateAndNormalizeCall(params.Name, params.Arguments)
 	}
@@ -532,6 +537,9 @@ func executeToolCall(ctx context.Context, rawParams json.RawMessage, executor To
 		outcome := classifyError(err)
 		if params.Name == "create_note" {
 			return params.Name, toolResult(createNoteFailure(err), true), nil, outcome, 0
+		}
+		if params.Name == "create_task_draft" {
+			return params.Name, toolResult(taskDraftFailure(err), true), nil, outcome, 0
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return params.Name, toolResult("search cancelled or timed out", true), nil, outcome, 0
