@@ -2,7 +2,7 @@
 
 The local app builder, release gate, App Store archive, fast package checks and
 CLI wrapper source `scripts/build_budget.sh`. By default they run at nice level
-10, allow two build jobs and limit each Swift compiler to two threads (including
+10, allow three build jobs (`WIMM_BUILD_JOBS`) and limit each Swift compiler to three threads (including
 whole-module Release compilation). This leaves more capacity for foreground work;
 it is a concurrency budget, not a hard percentage limit on CPU usage.
 
@@ -31,26 +31,103 @@ the default graph also excludes swift-transformers and Jinja. Existing Whisper
 transcripts remain readable; requesting a new Whisper run in a normal build
 returns an unavailable-backend error rather than switching to a cloud model.
 
-## Disk: one build per checkout, cleaned after merge
+## Disk: builds live in the main checkout and in build slots (2026-12-18)
 
-Measured 2026-10-25: a worktree that ran both app and package tests held ~3.5 GB of SwiftPM
-output (root `.build` ~1.9 GB + `Packages/WimmCore/.build` ~1.6 GB), and merged worktrees
-together held ~21 GB. Most of it is not tied to any one dependency: module cache ~300 MB, dSYMs
-~180 MB, test bundle ~150 MB, binaries ~140 MB, FluidAudio's compiled output ~80 MB, its git
-clone ~360 MB and the unzipped NemoTextProcessing framework ~200 MB. Making WhisperKit opt-in
-removed ~100 MB of clones, nothing more.
+Several agents (Claude Code, Codex, Antigravity) work at once, each in its own git worktree.
+A worktree that built everything held up to 9.7 GB (`.build` 4.6 + `Packages/WimmCore/.build`
+1.7 + `Rust/target` 3.4) on a 228 GB disk; on 2026-12-18 all builds were deleted to free it.
+Since then (user's decision) builds exist only in two kinds of places:
+
+- **The main checkout** (`~/Projects/wimm-core`, branch `main`): release builds, Studio/CLI
+  installs, Parakeet/Tera helpers, iOS. These scripts refuse anywhere else
+  (`slot_run.sh --require-main`; `WIMM_RELEASE_HERE=1` overrides).
+- **Build slots**: permanent worktrees at fixed paths, `<main checkout>-slots/1..N`
+  (`WIMM_SLOTS`, default 2; `WIMM_SLOTS_DIR` moves them), debug builds and tests only.
+  An agent's worktree holds only sources (~30 MB).
+
+`scripts/slot_run.sh <command…>` (logic in `scripts/slot_run.py`) does the move. In the main
+checkout, in a slot, outside git or with `WIMM_SLOT_MODE=off` it runs the command as it is.
+From any other worktree it:
+
+1. commits a snapshot of the caller's working copy through a private index (`git add -A`,
+   `write-tree`, `commit-tree -p HEAD`): uncommitted and new unignored files go along; the
+   caller's branch, index and files are untouched; ignored files (`.env`, `node_modules`, a
+   generated `Wimm.xcodeproj`) do not;
+2. takes a slot: a lease folder `<slots>/.state/slot-N.lease` with pid, process group, caller,
+   command and time; a lease whose holder and command are gone is free. It prefers the slot this
+   worktree used last, then the free warm slot used longest ago, then creates a new one
+   (`git worktree add --detach`; not when another slot is busy and less than
+   `WIMM_SLOT_MIN_FREE_GB`, 6, is free). With every slot busy it waits and says who holds them;
+3. checks the snapshot out in the slot (`checkout --detach --force`, `clean -fd` keeping
+   `.build` and `Rust/target`; ignored files earlier runs left, such as `node_modules`, stay),
+   deletes `Packages/WimmCore/.build` (WimmCore's tests run from the root build), and runs the
+   command in the same relative folder. Stale `index.lock`/`HEAD.lock` of a killed git are
+   removed first; a slot git still cannot check out is made again with its build output kept. The slot's paths in
+   stdout/stderr are printed as the caller's, so an agent opens and edits its own files;
+4. keeps the exit code, lists the tracked files the command changed and the unignored files it
+   made in the slot (they never travel back; the patch is left in the caller's git dir as
+   `wimm-slot-changes.patch`), shares the
+   slot's NemoTextProcessing copy with the other checkouts (`dedupe_build_deps.py --only`), and
+   frees the slot however the command ended, signals included. While a slot is held a signal
+   waits for the git call under way (a killed git would leave its lock in the slot) and is
+   passed on to the command.
+
+The ordinary entry points need nothing from an agent: `test_wimm_fast.sh`,
+`test_wimm_worker.sh`, `Rust/scripts/check-recall.sh` and `run_wimm_cli.sh` (debug) restart
+themselves in a slot with one line at the top; `wimm_swift` and `wimm_xcodebuild` called directly
+from a worktree run there too (from bash and zsh). `wimm_swift build` from a worktree warns that
+the product stays in the slot: a script that uses a product after building must run as a whole
+in the slot. Release builds and archives through either function refuse in worktrees and slots
+alike (`WIMM_RELEASE_HERE=1` overrides). A slot never holds work of its own:
+`git worktree remove --force --force <slot>` is safe while it is free (`--status`).
+
+Why this and not a shared build folder (research of 2026-12-18):
+
+- Cargo: one target folder for several worktrees is not recommended by the Cargo team; member
+  crates are hashed by their path inside the workspace, so worktrees overwrite each other's
+  output, and builds queue on the folder lock
+  (https://blog.rust-lang.org/2026/03/13/call-for-testing-build-dir-layout-v2,
+  https://users.rust-lang.org/t/share-build-cache-with-sccache-across-git-worktrees/143761).
+  sccache saves time, not disk, and knows no Swift.
+- SwiftPM: one scratch path for two checkouts means an exclusive lock and absolute paths in
+  `workspace-state.json`. Compilation caching for `swift build` is merged on SwiftPM main
+  (2026-10-02) but not in the installed Swift 6.4.4
+  (https://github.com/swiftlang/swift-package-manager/pull/10246).
+- An APFS clone of a warm `Rust/target` (`cp -c -R`) is known practice (worktrunk, Grove), so a
+  new slot starts from a clone of the main checkout's `Rust/target` without `release/`. Pools of
+  long-lived worktrees with leases exist too (treehouse, warmtree). The clone is made only when
+  the slot is created: its sources are then all newer than the cloned output, so cargo reuses
+  the dependencies and rebuilds the project's crates. Cloned into an older slot, unchanged
+  sources would keep older times than the clone and cargo would take the main checkout's crates
+  as fresh.
+
+Space, **estimates, not measured**: main checkout ~8 GB, a slot ~3 GB, ~14 GB in all with two
+slots, against up to 9.7 GB per worktree before.
+
+Not verified yet:
+
+- the first build in the main checkout and in each slot is cold (no `.build` is cloned);
+  the user measures it himself;
+- whether a Swift `.build` cloned into another path would be reused (no source confirms it;
+  so slots do not clone it);
+- whether cargo after the `Rust/target` clone rebuilds only the project's own crates;
+- the real size of a slot.
+
+Still true:
 
 - **Run WimmCore's tests from the root.** The root manifest declares `WimmCoreTests` over
   `Packages/WimmCore/Tests/WimmCoreTests`, so `swift test --filter WimmCoreTests` reuses the
-  WimmCore modules the app build already has (377 tests, `@testable` imports work).
-  `scripts/test_wimm_fast.sh` does this on a disposable library. `cd Packages/WimmCore && swift test` still works, but builds everything again.
-- **`scripts/clean_worktree_builds.sh [--apply]`** deletes the `.build` folders of worktrees
-  whose HEAD is merged into `origin/main` and that nothing has built in for `MIN_AGE_HOURS`
-  (12) — a fresh worktree is trivially "merged". Only build output goes.
-- **`scripts/dedupe_build_deps.py [--apply]`** makes the per-checkout NemoTextProcessing copies
-  share blocks (APFS clones, marked with an xattr so reruns are no-ops): ~200 MB per extra
-  checkout. Git packs under `.build/repositories` are already clones of SwiftPM's global cache,
-  so `du` overstates them; `df` is the honest number.
+  WimmCore modules the app build already has. `scripts/test_wimm_fast.sh` and
+  `Rust/scripts/check-recall.sh` do this; `cd Packages/WimmCore && swift test` builds
+  everything again (~1.7 GB).
+- **`scripts/clean_worktree_builds.sh [--apply]`** deletes build output (`.build`,
+  `Packages/WimmCore/.build`, `Rust/target`) that a raw build or an older session left in
+  merged worktrees nothing has built in for `MIN_AGE_HOURS` (12). It never touches the main
+  checkout or a slot.
+- **`scripts/dedupe_build_deps.py [--apply] [--only <checkout>]`** makes the per-checkout
+  NemoTextProcessing copies (~200 MB each) share blocks (APFS clones, marked with an xattr so
+  reruns are no-ops). Git packs under `.build/repositories` are already clones of SwiftPM's
+  global cache, so `du` overstates them; `df` is the honest number.
 - **Removing a dependency leaves its clone behind.** SwiftPM keeps stale entries in
   `.build/workspace-state.json` and re-clones a deleted checkout on the next `resolve`; delete
   the entry and the folders together, or run `swift package reset` (which drops all output).
@@ -105,7 +182,7 @@ module. Secretary packet and dispatch code is the target `WimmSecretary`,
 which depends on `WimmInfrastructure`; editing it does not recompile
 transcription, sync, or import. Read receipts and review paging stay in
 `WimmInfrastructure` because MCP `get_note` writes them. The former comment claiming that `-i` disabled WMO was incorrect.
-The two-job / two-thread budget above deliberately trades build speed for
+The three-job / three-thread budget above deliberately trades build speed for
 foreground responsiveness.
 
 App and embedded CLI builds must pass identical compiler flags. Previously,
@@ -176,10 +253,11 @@ folders and dependency caches were deleted by the separate disk-cleanup chat
 had to fetch dependencies and rebuild; no warm-cache comparison can include
 that run. These builders never clean compilation caches.
 
-For routine space recovery, retain the primary checkout's `.build` and shared
-SwiftPM dependency cache even when no compiler process is active. Prefer merged
-worktrees and the redundant core-package build. Cache deletion exchanges disk
-space for downloads and a full compile; it is not a free update optimization.
+For routine space recovery, retain the primary checkout's `.build`, the slots'
+builds and the shared SwiftPM dependency cache even when no compiler process is
+active. Prefer build output left in ordinary worktrees and the redundant
+core-package build. Cache deletion exchanges disk space for downloads and a
+full compile; it is not a free update optimization.
 
 Final real-tool check: the first complete update after that cleanup took
 700.47 s (11 min 40 s), including 292.89 s fetching repository dependencies and

@@ -1,5 +1,8 @@
 #!/bin/bash
 set -euo pipefail
+# From a worktree other than the main checkout this runs as a whole in a build slot (scripts/slot_run.py).
+slot_run="$(dirname "$0")/../../scripts/slot_run.sh"
+if [[ -x "$slot_run" && "${WIMM_SLOT:-}" != "$(cd "$(dirname "$0")/../.." && pwd -P)" ]]; then exec "$slot_run" "$0" "$@"; fi
 cd "$(dirname "$0")/.."
 export TZ=UTC
 if ! command -v cargo >/dev/null; then
@@ -10,8 +13,9 @@ if [[ ${1:-} != --rust-only ]]; then
     source "$swift_root/scripts/build_budget.sh"
     tmp=$(mktemp -d)
     trap 'rm -f "$tmp/live.json"; rmdir "$tmp"' EXIT
-    WIMM_TEST_MODE=1 WIMM_PARITY_OUTPUT="$tmp/live.json" wimm_swift test \
-        --package-path "$swift_root/Packages/WimmCore" \
+    # From the root build, like scripts/test_wimm_fast.sh: no second graph in Packages/WimmCore/.build.
+    WIMM_TEST_SCOPE=core WIMM_TEST_MODE=1 WIMM_PARITY_OUTPUT="$tmp/live.json" wimm_swift test \
+        --package-path "$swift_root" \
         --filter RustRecallParityTests
     python3 - crates/wimm-core/tests/swift.json "$tmp/live.json" <<'PY'
 import json, sys

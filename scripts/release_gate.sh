@@ -2,6 +2,8 @@
 # Full pre-release check: every test, the release build,
 # the iOS Release build and the web tests. Nothing is signed or installed.
 set -euo pipefail
+# Release, install and iOS builds stay in the main checkout (scripts/slot_run.py).
+"$(dirname "$0")/slot_run.sh" --require-main "$0" || exit
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"

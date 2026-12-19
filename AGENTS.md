@@ -639,8 +639,21 @@ For “update Studio”, follow this order:
 
 - **One heavy command per checkout.** Studio, CLI and root tests share
   `.build`. For direct Swift/Xcode commands, source `scripts/build_budget.sh`
-  and use `wimm_swift` / `wimm_xcodebuild` (two jobs/two threads by default).
+  and use `wimm_swift` / `wimm_xcodebuild` (`WIMM_BUILD_JOBS`, default three jobs/three threads).
   Preserve the primary `.build` and SwiftPM cache (`docs/Local_Build_Budget.md`).
+- **Build slots** (user's decision 2026-12-18, `scripts/slot_run.py`): a
+  worktree other than the main checkout holds no build output. Its tests and
+  debug builds run in a slot (`~/Projects/wimm-core-slots/N`, `WIMM_SLOTS`,
+  default 2) on a snapshot of its working copy: the test scripts, `wimm_swift`
+  and `wimm_xcodebuild` go there by themselves, anything else as
+  `scripts/slot_run.sh <command>`; `--status` shows who holds what. Never edit,
+  commit or keep work in a slot: every run resets its tracked and unignored
+  files (ignored ones such as `node_modules` stay), and files a command changes
+  there come back only as the patch it lists. Release builds, archives, installs
+  and iOS scripts refuse in worktrees and slots (`WIMM_RELEASE_HERE=1`
+  overrides); `WIMM_SLOT_MODE=off` runs a debug build or test in place. A new script that builds starts with the
+  slot line of `scripts/test_wimm_fast.sh` or the `--require-main` line of
+  `scripts/make_cli.sh`. Never `swift build`/`cargo build` raw in a worktree.
 - iOS: `xcodegen` generates `Wimm.xcodeproj` from `project.yml` (do not commit
   the generated project); `scripts/run_ios.sh` builds and launches on a
   simulator, `scripts/check_ios_build.sh` only compiles. iOS tests need simulator code signing (the

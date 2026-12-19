@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Deletes the SwiftPM build folders of worktrees whose branch is already merged.
+# Deletes the build folders (SwiftPM and Rust) of worktrees whose branch is already merged.
 #
-# Every worktree builds the whole graph from scratch (~2-3.5 GB), and nothing removes it after
-# the PR lands: on 2026-10-25 merged worktrees held ~21 GB. Only build output is deleted — the
-# worktree, its branch and any uncommitted work stay. Dry run unless --apply.
+# Since 2026-12-19 a worktree builds in a build slot (scripts/slot_run.py) and holds no build
+# output, so this only finds what a raw `swift build` / `cargo build` or an older session left:
+# up to ~9.7 GB per worktree. Slots keep their builds on purpose and are skipped; so is the
+# main checkout. Only build output is deleted — the worktree, its branch and any uncommitted
+# work stay. Dry run unless --apply.
 #
 # "Merged" alone is not enough: a worktree just cut from the base has no commits of its own and
 # is trivially merged. So a build is only deleted when nothing has built there for
@@ -22,13 +24,18 @@ APPLY=0
 
 cd "$ROOT_DIR"
 git fetch -q origin 2>/dev/null || echo "warning: fetch failed, using local $BASE" >&2
-MAIN_DIR="$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')"
+MAIN_DIR="$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -n 1)"
+SLOTS_DIR="$("$ROOT_DIR/scripts/slot_run.sh" --slots-dir)"
 
 freed=0
 while read -r dir; do
   [[ "$dir" == "$MAIN_DIR" ]] && continue
+  if [[ "$dir" == "$SLOTS_DIR"/* ]]; then
+    echo "keep  $dir  (build slot)"
+    continue
+  fi
   builds=()
-  for b in "$dir/.build" "$dir/Packages/WimmCore/.build"; do
+  for b in "$dir/.build" "$dir/Packages/WimmCore/.build" "$dir/Rust/target"; do
     [[ -d "$b" ]] && builds+=("$b")
   done
   (( ${#builds[@]} )) || continue
@@ -42,7 +49,8 @@ while read -r dir; do
   # build.db / description.json are rewritten by every build, so they date the last one.
   newest=0
   for b in "${builds[@]}"; do
-    for f in "$b" "$b"/*/debug/description.json "$b"/build.db; do
+    # Cargo writes inside deps/, .fingerprint/ and incremental/, never directly in debug/.
+    for f in "$b" "$b"/*/debug/description.json "$b"/build.db "$b"/*/deps "$b"/*/.fingerprint "$b"/*/incremental; do
       [[ -e "$f" ]] || continue
       t="$(stat -f %m "$f")"; (( t > newest )) && newest=$t
     done
@@ -63,6 +71,6 @@ while read -r dir; do
   printf "%s  %s  %s MB  (%s)\n" "$( ((APPLY)) && echo "rm  " || echo "would")" \
     "${dir#$MAIN_DIR/}" "$((kb / 1024))" "${name:-detached}"
   if ((APPLY)); then rm -rf "${builds[@]}"; fi
-done < <(git worktree list --porcelain | awk '/^worktree /{print $2}')
+done < <(git worktree list --porcelain | sed -n 's/^worktree //p')
 
 echo "$( ((APPLY)) && echo "freed" || echo "would free") $((freed / 1024)) MB"

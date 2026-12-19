@@ -12,6 +12,11 @@ them. Build output is never touched — its files differ per checkout anyway.
 
   scripts/dedupe_build_deps.py            # report what would be shared
   scripts/dedupe_build_deps.py --apply
+  scripts/dedupe_build_deps.py --apply --only <checkout>   # replace files of that checkout only
+
+Build slots are worktrees too, so they take part. `scripts/slot_run.py` runs the `--only` form
+on a slot after each command there, while it still holds the slot: no file of another checkout
+is replaced under a build that may be running in it.
 
 `du` keeps counting each clone in full; free space (`df`) is where the saving shows.
 """
@@ -61,6 +66,9 @@ def marked(path: Path, canonical: Path) -> bool:
 
 def main():
     apply = "--apply" in sys.argv
+    only = None
+    if "--only" in sys.argv:
+        only = Path(sys.argv[sys.argv.index("--only") + 1]).resolve()
     repo = Path(__file__).resolve().parent.parent
     main_dir = Path(subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
                                    capture_output=True, text=True, check=True).stdout.strip())
@@ -77,6 +85,8 @@ def main():
             continue
         canonical = paths[0]
         for dup in paths[1:]:
+            if only and only not in dup.resolve().parents:
+                continue
             if marked(dup, canonical):
                 continue
             if not filecmp.cmp(canonical, dup, shallow=False):

@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+# From a worktree other than the main checkout this runs as a whole in a build slot (scripts/slot_run.py).
+[[ "${WIMM_SLOT:-}" == "$(cd "$(dirname "$0")/.." && pwd -P)" ]] || exec "$(dirname "$0")/slot_run.sh" "$0" "$@"
 cd "$(dirname "$0")/.."
 source scripts/build_budget.sh
 RUST_ROOT="$(cd "${WIMM_RUST_ROOT:-Rust}" && pwd)"

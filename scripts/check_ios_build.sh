@@ -1,5 +1,7 @@
 #!/bin/bash
 set -e
+# Release, install and iOS builds stay in the main checkout (scripts/slot_run.py).
+"$(dirname "$0")/slot_run.sh" --require-main "$0" || exit
 
 # Simple iOS build check script for WimmiOS target
 # Usage: ./scripts/check_ios_build.sh

@@ -6,6 +6,8 @@
 # per-executable Core ML / Neural Engine compiled cache (~0.5–1 s warm reload instead
 # of ~32 s cold compiles after every build).
 set -euo pipefail
+# Release, install and iOS builds stay in the main checkout (scripts/slot_run.py).
+"$(dirname "$0")/slot_run.sh" --require-main "$0" || exit
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 source "$ROOT_DIR/scripts/build_budget.sh"

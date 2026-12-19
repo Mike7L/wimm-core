@@ -4,6 +4,9 @@
 # default WimmRust one; WIMM_APP_LIBRARY=DIR picks another.
 # Usage: scripts/make_app.sh [--no-build] [DEST_DIR]
 set -euo pipefail
+# Release and install stay in the main checkout (scripts/slot_run.py).
+slot_run="$(dirname "$0")/../../scripts/slot_run.sh"
+if [[ -x "$slot_run" ]]; then "$slot_run" --require-main "$0" || exit; fi
 cd "$(dirname "$0")/.."
 build=1
 [[ "${1:-}" == "--no-build" ]] && { build=0; shift; }

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# A release CLI is built only in the main checkout.
+[[ "${WIMM_CLI_CONFIG:-debug}" != release ]] || "$(dirname "$0")/slot_run.sh" --require-main "$0" || exit
+# From a worktree other than the main checkout this builds in a build slot and runs from there, in the caller's folder (scripts/slot_run.py).
+[[ "${WIMM_SLOT:-}" == "$(cd "$(dirname "$0")/.." && pwd -P)" ]] || exec "$(dirname "$0")/slot_run.sh" --keep-cwd "$0" "$@"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT_DIR/scripts/build_budget.sh"
@@ -21,7 +25,7 @@ if [[ "$ARCH" != "arm64" && "$ARCH" != "x86_64" ]]; then
 fi
 
 echo "Building WimmCLI ($CONFIG, $TRIPLE)..."
-wimm_swift build --product WimmCLI -c "$CONFIG" --build-path "$ROOT_DIR/.build" --triple "$TRIPLE"
+wimm_swift build --product WimmCLI -c "$CONFIG" --package-path "$ROOT_DIR" --build-path "$ROOT_DIR/.build" --triple "$TRIPLE"
 
 BIN="$ROOT_DIR/.build/$TRIPLE/$CONFIG/WimmCLI"
 if [[ ! -f "$BIN" ]]; then
