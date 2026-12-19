@@ -1,0 +1,75 @@
+# Secretary passes and the document
+
+## Running a pass
+
+- Use the workspace's `secretary/README.md`, `protocol/*.md` and `SOUL.md`
+  for policy and voice. Use Pandoc `^[…]` for asides. Refuse private mode.
+  Lock `secretary/runs/.lock` per workspace and back up the document first.
+  Limit edits to workspace `docs/` and `secretary/`.
+- Start Claude with the prompt on stdin (`--allowedTools` is variadic).
+  Allow only `Edit(path)` for edits. Never grant `Write(path)` or `Skill`.
+  Use the standalone CLI outside the app bundle.
+- Wimm owns `prepare` → `read` → `apply`. Fix bookkeeping in Wimm. The
+  secretary reads `read_order` pages (`export/packet-NNN.md`), never parses
+  `input.json`. Conversational preparation defaults to 64 KB.
+- Session JSON may be a manifest. Use `SecretarySessionStorage` or
+  `SecretaryPacketFiles.sessionSnapshot`. Keep `SecretaryFileSessions` with
+  `SecretarySessionArchive/objects.sqlite3`. Use `wimm-cli secretary snapshot`
+  for standalone audits.
+
+## Evidence and receipts
+
+- Haiku, format 2 only. No diff apply. Record every paid attempt and preserve
+  unknown usage as unknown. Keep complete versioned sources. No regex,
+  omission, summary, confidence or L0–L5 filtering. Report oversize sources
+  in `blocked_sources` without truncation. A labeled head/tail preview may
+  yield only `noise` with “partial view”.
+- The host validates and applies `packet-N/input.json`. `SecretaryPacketFormat`
+  sends JSON by default. Only the optional text representation (`input.txt`,
+  `SecretaryPacketText`) drops `[[Wimm_…]]` links and fallback copies with
+  under 20% new words. Mask key-like strings in `export/`.
+- Only complete verified receipts and `reviewed_sources` authorize marks and
+  pass boundaries. Never re-mark backlog from current files. Apply
+  `user_exclusion` per exact source. Held and punctuation-only notes cannot
+  pin the boundary. Applied/noise re-runs with only punctuation changes stay
+  settled (`NoteFingerprint.wording`). Align `needsPass` with preparation and
+  [bump affected caches](AGENTS-NOTES.MD).
+- Treat imported `SessionJournal` chats as notes. A journal rewritten within
+  an hour waits but still counts as pending (`isStillChanging`). Never import
+  scripted runs under `secretary/runs/` or logs whose first user message is
+  a single JSON object (`isScriptedPrompt`).
+
+## Document changes
+
+- Leave «Редакция» and «Последняя известная картина» untouched during passes.
+  Edit «Редакция» separately without sources or new `[S…]` markers.
+  After accepted edits Wimm requests whole status lines (`**Состояние на …**`,
+  `**Итог…**`) separately for touched topics and dates them by newest cited
+  source. The secretary never patches these lines.
+- Questions live only in `secretary/review_queue.md`. Place `**[Q58]**` beside
+  a paragraph. Include marked questions with their block or when a source
+  names the number. Always include unmarked ones subject to the queue limit.
+  `packetQuestions` cuts and counts overflow in that order without failing.
+  Keep `SecretaryReviewQueue` and web `parseQuestions` aligned on option
+  sublists. A tap creates a «По Q… — …» note without queue edits or model calls.
+- Open matters with `**[D]**` in secretary edits. Close via `closed_items`
+  with a source. `SecretaryOpenItems` assigns, lists and removes `**[D12]**`
+  markers and keeps closed numbers under «Закрытые дела» in the queue.
+  Never infer matters, deadlines or closure by text, date or age.
+- Keep `StudioInbox.comparable` and web `comparable` aligned. Neither Q nor D
+  placement counts as text change. Strip D markers in
+  `DocumentFeedLogic.readingMarkdown` too.
+
+## iPhone
+
+[Phone passes](../Secretary_On_iPhone.md) default off (`IOSSecretarySettings`).
+One tap in «Лента» authorizes one foreground packet. Refuse during recording,
+in private mode or with pending Mac comment threads. `ClaudeAPIExecutor` uses
+the owner's paid `AnthropicKey`, never a Claude Code subscription.
+
+Work on `SecretaryPhoneWorkspace` (`wimm-secretary-workspace`). Return
+`wimm-secretary-result` with only the marks the phone set, never its boundary.
+The Mac backs up before installing. `SecretaryPhoneResult` requires document,
+registry and queue to match the phone's base or its own chain. On divergence
+write nothing, refresh from Mac and never merge the two texts. See
+[feed snapshots](AGENTS-SYNC.MD).
