@@ -164,6 +164,14 @@ final class PhoneTaskDraftTests: XCTestCase {
             "строка\u{0}", "экран\u{1B}[2J", "одна\rдве", "конец\u{7F}", "шов\u{85}шов",
             "право\u{202E}лево", "вставка\u{2066}внутри",
             "шов\u{200B}шов", "шов\u{FEFF}шов", "мягкий\u{AD}перенос", "хвост\u{E0041}скрыт",
+            "хвост\u{FE0E}", "хвост\u{E0100}", "пусто\u{3164}место", "пусто\u{2800}место",
+            "строка\u{2028}строка", "шов\u{34F}шов",
+            "первое\n\n\nвторое", "первое\r\n \r\n\t\r\nвторое",
+            "первое" + String(repeating: " ", count: 41) + "второе",
+            "первое" + String(repeating: "\u{A0}", count: 41) + "второе",
+            "первое" + String(repeating: "\n\u{200D}", count: 30) + "\nвторое",
+            "первое\n\u{FE0F}\n\u{FE0F}\nвторое",
+            "первое" + String(repeating: " ", count: 20) + "\u{200D}" + String(repeating: " ", count: 20) + "второе",
         ]
         for text in refused {
             XCTAssertFalse(PhoneTaskDraft.accepts(text), text.debugDescription)
@@ -175,9 +183,31 @@ final class PhoneTaskDraftTests: XCTestCase {
         XCTAssertTrue(PhoneTaskDraft.accepts(String(repeating: "я", count: 4_000)), "8000 bytes fit")
         XCTAssertTrue(PhoneTaskDraft.accepts("шаг 1:\tсверить\nшаг 2: записать"))
         XCTAssertTrue(PhoneTaskDraft.accepts("первая\r\nвторая\r\n"))
+        XCTAssertTrue(PhoneTaskDraft.accepts("семья 👨\u{200D}👩\u{200D}👧 и ❤\u{FE0F}"), "emoji joiner and selector")
+        XCTAssertTrue(PhoneTaskDraft.accepts("шаг 1\n\nшаг 2:\n" + String(repeating: " ", count: 39) + "записать"),
+                      "one empty line and an indent")
 
         XCTAssertEqual(try notes().count, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: receipts.path), "no reservation is left")
+    }
+
+    func testNoteThatLostItsMarkIsNotAnsweredAgain() throws {
+        let first = try save()
+        let file = try XCTUnwrap(notes().first)
+        // A sidecar another writer made first carries no origin.
+        _ = try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { dict in
+            dict["origin"] = nil
+            return true
+        }
+        XCTAssertThrowsError(try save(after: 5))
+        let second = try save(after: 9)
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertFalse(second.repeated)
+        XCTAssertEqual(try notes().count, 2)
+        // The note without the mark is never offered; the new one is.
+        let waiting = PhoneTaskDraft.waiting(in: directory, now: start.addingTimeInterval(10))
+        XCTAssertEqual(waiting.map(\.file.lastPathComponent),
+                       try notes().map(\.lastPathComponent).filter { $0 != file.lastPathComponent })
     }
 
     func testClientIsKeptOnlyWhenKnown() throws {

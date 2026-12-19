@@ -10,31 +10,63 @@ public enum PhoneTaskDraft {
     /// From the note's `createdAt`; after that the draft is no longer offered.
     public static let lifetime: TimeInterval = 86_400
     public static let maxBytes = 8_000
+    /// The longest run of spaces, tabs, line breaks and bare emoji joiners or
+    /// selectors a draft may hold.
+    static let maxBlankRun = 40
     static let clients: Set<String> = ["claude", "chatgpt"]
 
     /// The relay's rule, checked again where the text is stored and read.
     public static func accepts(_ text: String) -> Bool { normalized(text) != nil }
 
     /// The text as it is stored and started: CRLF as LF, trimmed. Nil when
-    /// it is empty, too long, or holds a character the owner would not see
-    /// on the card: a control other than line break and tab, a format
-    /// character (zero-width, direction, language tag) other than the emoji
-    /// joiner, or a text variation selector. The relay's `hiddenRune` is the
-    /// same rule: keep both in step.
+    /// it is empty, too long, holds a character the owner would not see on
+    /// the card (`hidden`) or blank space that hides what follows (`padded`).
+    /// The relay's `hiddenRune` and `paddedText` are the same rules: keep
+    /// both in step.
     static func normalized(_ text: String) -> String? {
         let clean = text.replacingOccurrences(of: "\r\n", with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...maxBytes).contains(clean.utf8.count),
-              !clean.unicodeScalars.contains(where: { scalar in
-                  let value = scalar.value
-                  if value == 0x0A || value == 0x09 || value == 0x200D { return false }
-                  switch scalar.properties.generalCategory {
-                  case .control, .format: return true
-                  default: return (0xFE00...0xFE0E).contains(value) || (0xE0000...0xE0FFF).contains(value)
-                  }
-              })
+              !clean.unicodeScalars.contains(where: hidden), !padded(clean)
         else { return nil }
         return clean
+    }
+
+    /// A control other than line break and tab, a format character
+    /// (zero-width, direction, language tag) other than the emoji joiner, a
+    /// text variation selector, a line or paragraph separator, or a letter
+    /// or mark that draws nothing (fillers, the blank braille cell).
+    private static func hidden(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        if value == 0x0A || value == 0x09 || value == 0x200D { return false }
+        switch scalar.properties.generalCategory {
+        case .control, .format: return true
+        default: break
+        }
+        switch value {
+        case 0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2028, 0x2029, 0x2065, 0x2800, 0x3164, 0xFFA0,
+             0xFE00...0xFE0E, 0xE0000...0xE0FFF, 0x180B...0x180F, 0xFFF0...0xFFF8:
+            return true
+        default: return false
+        }
+    }
+
+    /// More than one empty line in a row, or a long run of spaces: the rest
+    /// of the text would sit below what the card shows at first. The emoji
+    /// joiner and selector draw nothing by themselves, so they count as blank.
+    private static func padded(_ text: String) -> Bool {
+        var run = 0, breaks = 0
+        for scalar in text.unicodeScalars {
+            guard scalar.properties.isWhitespace || scalar.value == 0x200D || scalar.value == 0xFE0F else {
+                run = 0
+                breaks = 0
+                continue
+            }
+            run += 1
+            if scalar.value == 0x0A { breaks += 1 }
+            if run > maxBlankRun || breaks > 2 { return true }
+        }
+        return false
     }
 
     public static func title(for text: String) -> String {

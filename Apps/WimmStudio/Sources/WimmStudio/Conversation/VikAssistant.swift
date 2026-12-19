@@ -1274,7 +1274,19 @@ final class VikAssistant {
     // is an outside assistant's: nothing here reaches a model, a phrase, a yes or
     // an action tool, and only the card's own «Запустить» starts it.
 
-    @ObservationIgnored private var phoneDraftArrivals = 0
+    @ObservationIgnored private var phoneDraftRead: Task<Void, Never>?
+
+    /// Reads of the library take turns in the order they were asked for, so the
+    /// list is never set from an older look at the folder than the one before.
+    private func afterEarlierDraftReads(_ step: @escaping @MainActor @Sendable () async -> Void) async {
+        let earlier = phoneDraftRead
+        let read = Task { @MainActor in
+            await earlier?.value
+            await step()
+        }
+        phoneDraftRead = read
+        await read.value
+    }
 
     func phoneDraftButton(start id: UUID, shown: String) async {
         guard enabled, !isPrivate() else { return }
@@ -1297,24 +1309,23 @@ final class VikAssistant {
     /// text: never spoken, and never the draft's own words.
     func phoneDraftsArrived(_ files: [URL]) async {
         guard !files.isEmpty else { return }
-        let items = await Task.detached(priority: .utility) { files.compactMap { PhoneTaskDraft.item(at: $0) } }.value
-        guard !items.isEmpty else { return }
-        let shown = Set(tasks.shownPhoneDrafts.map(\.id))
-        phoneDraftArrivals += 1
-        tasks.mergePhoneDrafts(items)
-        guard enabled, !isPrivate(), tasks.shownPhoneDrafts.contains(where: { !shown.contains($0.id) }) else { return }
-        onNotice?("С телефона пришёл черновик поручения. Он ждёт в панели Алёны.")
+        await afterEarlierDraftReads { [weak self] in
+            let items = await Task.detached(priority: .utility) { files.compactMap { PhoneTaskDraft.item(at: $0) } }.value
+            guard let self, !items.isEmpty else { return }
+            let shown = Set(self.tasks.shownPhoneDrafts.map(\.id))
+            self.tasks.mergePhoneDrafts(items)
+            guard self.enabled, !self.isPrivate(),
+                  self.tasks.shownPhoneDrafts.contains(where: { !shown.contains($0.id) }) else { return }
+            self.onNotice?("С телефона пришёл черновик поручения. Он ждёт в панели Алёны.")
+        }
     }
 
-    /// The scan replaces the list, so one that an arrival overtook is taken again.
+    /// The scan replaces the list with what the library holds now.
     func rescanPhoneDrafts() async {
-        var seen: Int
-        var items: [PhoneTaskDraft.Item]
-        repeat {
-            seen = phoneDraftArrivals
-            items = await Task.detached(priority: .utility) { PhoneTaskDraft.waiting() }.value
-        } while seen != phoneDraftArrivals
-        tasks.setPhoneDrafts(items)
+        await afterEarlierDraftReads { [weak self] in
+            let items = await Task.detached(priority: .utility) { PhoneTaskDraft.waiting() }.value
+            self?.tasks.setPhoneDrafts(items)
+        }
     }
 
     var executionWorkspace: String { reviewQueue()?.standardizedFileURL.path ?? "" }

@@ -98,7 +98,11 @@ public enum VoiceNoteCreate {
         // `kind`: Studio would never offer that note, so it is not a saved draft.
         guard let sidecar = RecallSidecar.load(forRecordingURL: saved.file)?.sidecar,
               sidecar.originChannel == channel, sidecar.originKind == PhoneTaskDraft.kind
-        else { throw CocoaError(.fileWriteUnknown) }
+        else {
+            // Without its receipt the same text is saved anew, not answered with this note again.
+            try? locked(receipts) { try store(load(receipts).filter { $0.note != saved.receipt.id }, receipts) }
+            throw CocoaError(.fileWriteUnknown)
+        }
         return saved
     }
 

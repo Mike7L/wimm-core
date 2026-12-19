@@ -117,7 +117,7 @@ struct VikPanel: View {
                     Text("Черновик с телефона" + Self.phoneDraftClient(item)).bold()
                     Text(item.created.formatted(date: .abbreviated, time: .shortened) + " · " + Self.phoneDraftLife(item))
                         .foregroundStyle(.secondary)
-                    Text("Текст составил внешний помощник. Прочитайте его целиком.")
+                    Text("Текст составил внешний помощник. Прочитайте его целиком (строк: \(Self.phoneDraftLines(item))).")
                     // As tall as the text, up to the limit; longer text scrolls.
                     ScrollView { Text(verbatim: item.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(maxHeight: 200)
@@ -142,6 +142,11 @@ struct VikPanel: View {
         if drafts.count > 3 {
             Text("ещё \(drafts.count - 3)").font(.callout).foregroundStyle(.secondary).padding(.horizontal)
         }
+    }
+
+    /// Said on the card, so a text longer than its window is known to go on.
+    private static func phoneDraftLines(_ item: PhoneTaskDraft.Item) -> Int {
+        item.text.unicodeScalars.reduce(1) { $1.value == 0x0A ? $0 + 1 : $0 }
     }
 
     private static func phoneDraftClient(_ item: PhoneTaskDraft.Item) -> String {

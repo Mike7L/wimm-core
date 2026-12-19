@@ -12,6 +12,9 @@ import (
 // The worker takes a prompt of at most 8000 bytes; a longer draft could never be started.
 const maxTaskDraftBytes = 8000
 
+// The longest run of spaces, tabs, line breaks and bare emoji joiners or selectors a draft may hold.
+const maxTaskDraftBlankRun = 40
+
 // What the iPhone fetches. The client is the relay's own word, taken from the token.
 type TaskDraftArgs struct {
 	Text   string `json:"text"`
@@ -36,11 +39,11 @@ func taskDraftTool() map[string]any {
 			"The draft is saved only if the result has \"status\":\"draft_saved\" and an id; any other result means the save is not confirmed: say so. " +
 			"After success say: the draft is saved on the iPhone and not started; it appears in Wimm Studio after Wimm on the iPhone syncs (opening Wimm is enough); it starts only by the «Запустить» button there. " +
 			"Calling it again with exactly the same text within 10 minutes returns the same draft, never a second one. " +
-			"A task cannot be changed, cancelled, started or checked through this relay. Up to 8000 bytes of plain text.",
+			"A task cannot be changed, cancelled, started or checked through this relay. Up to 8000 bytes of plain text, with no more than one empty line in a row and no run of more than 40 spaces, tabs and line breaks.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"text": map[string]any{"type": "string", "description": "Complete wording of the task, stored verbatim. 1 to 8000 bytes of plain text."},
+				"text": map[string]any{"type": "string", "description": "Complete wording of the task, stored verbatim. 1 to 8000 bytes of plain text, no more than one empty line in a row, no run of more than 40 spaces, tabs and line breaks."},
 			},
 			"required":             []string{"text"},
 			"additionalProperties": false,
@@ -58,8 +61,8 @@ func taskDraftCall(ctx context.Context, raw json.RawMessage) (ToolCall, string) 
 	}
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	// The decoder turns broken UTF-8 into U+FFFD, so the check is on the bytes as sent.
-	if text == "" || len(text) > maxTaskDraftBytes || !utf8.Valid(raw) || strings.ContainsFunc(text, hiddenRune) {
-		return ToolCall{}, "text must be 1 to 8000 bytes of plain text without control or invisible characters"
+	if text == "" || len(text) > maxTaskDraftBytes || !utf8.Valid(raw) || strings.ContainsFunc(text, hiddenRune) || paddedText(text) {
+		return ToolCall{}, "text must be 1 to 8000 bytes of plain text without control or invisible characters, with no more than one empty line in a row and no run of more than 40 spaces, tabs and line breaks"
 	}
 	client, _ := ctx.Value(clientName{}).(string)
 	data, _ := json.Marshal(TaskDraftArgs{Text: text, Client: client})
@@ -68,14 +71,43 @@ func taskDraftCall(ctx context.Context, raw json.RawMessage) (ToolCall, string) 
 
 // Characters the owner would not see when reading the draft before the start, so the card
 // shows all that is started: controls other than line break and tab, every format character
-// (zero-width, direction marks and overrides, language tags) but the emoji joiner, and the
-// text variation selectors. Keep in step with PhoneTaskDraft.normalized on the phone.
+// (zero-width, direction marks and overrides, language tags) but the emoji joiner, the text
+// variation selectors, the line and paragraph separators, and letters and marks that draw
+// nothing (fillers, the blank braille cell). Keep in step with PhoneTaskDraft.hidden on the phone.
 func hiddenRune(r rune) bool {
 	if r == '\n' || r == '\t' || r == 0x200D {
 		return false
 	}
-	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) ||
-		(r >= 0xFE00 && r <= 0xFE0E) || (r >= 0xE0000 && r <= 0xE0FFF)
+	if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		return true
+	}
+	switch r {
+	case 0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2028, 0x2029, 0x2065, 0x2800, 0x3164, 0xFFA0:
+		return true
+	}
+	return (r >= 0xFE00 && r <= 0xFE0E) || (r >= 0xE0000 && r <= 0xE0FFF) ||
+		(r >= 0x180B && r <= 0x180F) || (r >= 0xFFF0 && r <= 0xFFF8)
+}
+
+// Blank space that would push the rest of the text out of the card's view: more than one
+// empty line in a row, or a long run of spaces. The emoji joiner and selector draw nothing
+// by themselves, so they count as blank here. Keep in step with PhoneTaskDraft.padded.
+func paddedText(text string) bool {
+	run, breaks := 0, 0
+	for _, r := range text {
+		if !unicode.IsSpace(r) && r != 0x200D && r != 0xFE0F {
+			run, breaks = 0, 0
+			continue
+		}
+		run++
+		if r == '\n' {
+			breaks++
+		}
+		if run > maxTaskDraftBlankRun || breaks > 2 {
+			return true
+		}
+	}
+	return false
 }
 
 // A model reads this aloud: say whether a retry is safe, never imply the draft exists or runs.

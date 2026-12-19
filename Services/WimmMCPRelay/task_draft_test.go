@@ -79,6 +79,19 @@ func TestTaskDraftAccessValidationAndDelivery(t *testing.T) {
 		`{"text":"Проверь\ufeff калитку"}`,
 		`{"text":"Проверь\u00adкалитку"}`,
 		`{"text":"Проверь калитку\udb40\udc41"}`,
+		`{"text":"Проверь калитку\ufe0e"}`,
+		`{"text":"Проверь калитку\udb40\udd00"}`,
+		`{"text":"Проверь\u3164калитку"}`,
+		`{"text":"Проверь\u2800калитку"}`,
+		`{"text":"Проверь\u2028калитку"}`,
+		`{"text":"Проверь\u034fкалитку"}`,
+		`{"text":"Проверь калитку.\n\n\nИ ещё одно."}`,
+		`{"text":"Проверь калитку.\r\n \r\n\t\r\nИ ещё одно."}`,
+		`{"text":"Проверь` + strings.Repeat(" ", maxTaskDraftBlankRun+1) + `калитку"}`,
+		`{"text":"Проверь` + strings.Repeat("\u00a0", maxTaskDraftBlankRun+1) + `калитку"}`,
+		`{"text":"Проверь калитку.` + strings.Repeat(`\n\u200d`, 30) + `\nИ ещё одно."}`,
+		`{"text":"Проверь калитку.\n\ufe0f\n\ufe0f\nИ ещё одно."}`,
+		`{"text":"Проверь` + strings.Repeat(" ", 20) + `\u200d` + strings.Repeat(" ", 20) + `калитку"}`,
 	} {
 		if reply := post(claude, call(bad)); !strings.Contains(reply, `"isError":true`) {
 			t.Fatalf("accepted %.80s: %s", bad, reply)
@@ -86,6 +99,16 @@ func TestTaskDraftAccessValidationAndDelivery(t *testing.T) {
 	}
 	if len(ids) != 0 {
 		t.Fatal("invalid input woke the phone")
+	}
+	// What the rule must let through: the emoji joiner and selector, a tab, one empty line, an indent.
+	for _, good := range []string{
+		"Проверь калитку 👨‍👩‍👧 и ❤️",
+		"шаг 1:\tсверить\n\nшаг 2:\n" + strings.Repeat(" ", maxTaskDraftBlankRun-1) + "записать",
+	} {
+		raw, _ := json.Marshal(map[string]string{"text": good})
+		if _, problem := taskDraftCall(context.Background(), raw); problem != "" {
+			t.Fatalf("refused %q: %s", good, problem)
+		}
 	}
 
 	// The client's name is the relay's: it comes from the token, never from the model.
