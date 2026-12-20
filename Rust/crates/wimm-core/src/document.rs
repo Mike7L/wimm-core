@@ -13,6 +13,7 @@ use std::time::SystemTime;
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::store::Store;
 
@@ -75,16 +76,24 @@ struct Heading {
 }
 
 /// A paragraph ends with its blank line (`\n[ \t]*\n`), the last one with the text.
+///
+/// Swift cuts blocks with NSRegularExpression `(?s).+?(?:\n[ \t]*\n|\z)`, whose `.` takes
+/// CR LF as one character. The scan never stands on the LF of a CR LF pair, so a blank
+/// line cannot begin there: `a\r\n\nb` is one block, and so is a document of CR LF lines.
 fn split_blocks(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     let mut blocks = Vec::new();
     let mut start = 0;
     while start < bytes.len() {
-        // A block holds at least one character before its separator.
-        let first = text[start..].chars().next().map_or(1, char::len_utf8);
         let mut end = bytes.len();
-        let mut at = start + first;
-        while at < bytes.len() {
+        let mut at = start;
+        loop {
+            // One `.`: CR LF together, otherwise one character. A byte at a time is the
+            // same, because no byte inside a UTF-8 character is `\r` or `\n`.
+            at += if bytes[at] == b'\r' && bytes.get(at + 1) == Some(&b'\n') { 2 } else { 1 };
+            if at >= bytes.len() {
+                break;
+            }
             if bytes[at] == b'\n' {
                 let mut next = at + 1;
                 while next < bytes.len() && (bytes[next] == b' ' || bytes[next] == b'\t') {
@@ -95,7 +104,6 @@ fn split_blocks(text: &str) -> Vec<&str> {
                     break;
                 }
             }
-            at += 1;
         }
         blocks.push(&text[start..end]);
         start = end;
@@ -105,6 +113,17 @@ fn split_blocks(text: &str) -> Vec<&str> {
 
 fn skip_blank(text: &str) -> &str {
     text.trim_start_matches([' ', '\t'])
+}
+
+/// Swift's `trimmingCharacters(in: .whitespacesAndNewlines)`: Unicode White_Space and
+/// U+200B, which `str::trim` leaves.
+fn swift_trim(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || c == '\u{200B}')
+}
+
+/// Swift's `String(data:encoding: .utf8)` drops one leading U+FEFF and no more.
+fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{FEFF}').unwrap_or(text)
 }
 
 fn is_word(c: char) -> bool {
@@ -137,14 +156,17 @@ fn heading(text: &str) -> Option<Heading> {
     if blanks == 0 || (title.is_empty() && blanks < 2) {
         return None;
     }
-    let title = title.trim();
+    let title = swift_trim(title);
     Some(Heading { line: format!("{} {title}", &line[..depth]), title: title.to_lowercase(), depth })
 }
+
+/// Where Swift's `(?m)^` starts a line: after any of these.
+const LINE_ENDS: [char; 7] = ['\n', '\u{B}', '\u{C}', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
 
 /// A citation definition: a line that starts `[S12]:` (also U and W).
 fn is_definition(text: &str) -> bool {
     text.contains("]:")
-        && text.split('\n').any(|line| {
+        && text.split(LINE_ENDS).any(|line| {
             let Some(rest) = line.strip_prefix('[') else { return false };
             let Some(rest) = rest.strip_prefix(['S', 'U', 'W']) else { return false };
             let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -193,19 +215,24 @@ fn query_stem(word: &str) -> String {
     word.chars().take(count.saturating_sub(2).max(4)).collect()
 }
 
-/// `**[D12]**` numbers in order, each once.
-fn open_numbers(text: &str) -> Vec<u64> {
+/// `**[D12]**` numbers in order, each once, as Swift's `\*\*\[D(\d+)\]\*\*` finds them:
+/// a marker is taken whole, so its closing `**` never opens the next one, and the
+/// number is a Swift `Int`.
+fn open_numbers(text: &str) -> Vec<i64> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find("**[D") {
-        rest = &rest[at + 4..];
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        if digits > 0 && rest[digits..].starts_with("]**") {
-            if let Ok(number) = rest[..digits].parse() {
+        let after = &rest[at + 4..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && after[digits..].starts_with("]**") {
+            if let Ok(number) = after[..digits].parse() {
                 if !out.contains(&number) {
                     out.push(number);
                 }
             }
+            rest = &after[digits + 3..];
+        } else {
+            rest = &rest[at + 1..];
         }
     }
     out
@@ -240,8 +267,17 @@ struct Report {
     unmatched: Vec<String>,
 }
 
+/// The first 200 characters as Swift counts them (`prefix(200)`): a flag, an emoji
+/// sequence or a letter with its marks is never cut in half.
 fn clip(line: &str) -> String {
-    line.chars().take(200).collect()
+    // 200 bytes hold at most 200 characters: most headings stop here.
+    if line.len() <= 200 {
+        return line.to_string();
+    }
+    match line.grapheme_indices(true).nth(200) {
+        Some((end, _)) => line[..end].to_string(),
+        None => line.to_string(),
+    }
 }
 
 impl Snapshot {
@@ -319,7 +355,7 @@ impl Snapshot {
     /// and the bytes of block text it carries.
     fn section(&self, query: &str, offset: usize, limit: usize) -> (Value, usize) {
         let lowered = query.to_lowercase();
-        let trimmed = lowered.trim();
+        let trimmed = swift_trim(&lowered);
         let found: Vec<usize> = (0..self.all.len())
             .filter(|index| {
                 self.parsed[*index].as_ref().is_some_and(|heading| {
@@ -409,7 +445,7 @@ impl Snapshot {
                 if !self.paths[index].is_empty() {
                     item.insert("path".into(), json!(self.paths[index]));
                 }
-                item.insert("text".into(), json!(block.text.trim()));
+                item.insert("text".into(), json!(swift_trim(&block.text)));
                 items.push(Value::Object(item));
             }
         }
@@ -547,7 +583,7 @@ impl Snapshot {
                         sections.insert(j);
                     }
                 }
-                let needle = lower.trim();
+                let needle = swift_trim(&lower);
                 let query: Vec<String> = query.into_iter().collect();
                 let query_blocks: Vec<Arc<HashSet<usize>>> = query.iter().map(|stem| matching(stem)).collect();
                 let weights: Vec<f64> = query_blocks
@@ -701,13 +737,19 @@ fn strings(value: Option<&Value>) -> Vec<String> {
         Some(Value::String(one)) => vec![one.as_str()],
         _ => Vec::new(),
     };
-    list.into_iter().map(str::trim).filter(|item| !item.is_empty()).map(str::to_string).collect()
+    list.into_iter().map(swift_trim).filter(|item| !item.is_empty()).map(str::to_string).collect()
 }
 
 fn integer(value: Option<&Value>) -> Option<i64> {
     match value? {
-        Value::Number(number) => number.as_i64(),
-        Value::String(text) => text.trim().parse().ok(),
+        // Swift reads the argument with `as? Int`, which takes a whole float (700.0) too.
+        Value::Number(number) => number.as_i64().or_else(|| {
+            let float = number.as_f64()?;
+            let whole = float.fract() == 0.0 && (-9.0e18..=9.0e18).contains(&float);
+            whole.then_some(float as i64)
+        }),
+        // Swift's `Int(String)` does not trim: " 3" is no number.
+        Value::String(text) => text.parse().ok(),
         _ => None,
     }
 }
@@ -746,9 +788,10 @@ impl DocumentTools {
             .ok()
             .and_then(|data| String::from_utf8(data).ok())
             .ok_or_else(|| format!("The personal document is not readable UTF-8 text: {name}"))?;
+        // The version covers the file's bytes, a BOM included; the reader never sees that BOM.
         let digest = Sha256::digest(text.as_bytes());
         let version: String = digest[..6].iter().map(|byte| format!("{byte:02x}")).collect();
-        let snapshot = Arc::new(Snapshot::new(&text));
+        let snapshot = Arc::new(Snapshot::new(without_bom(&text)));
         self.loaded = Some((stamp, snapshot.clone(), version.clone()));
         Ok((snapshot, version))
     }
@@ -969,5 +1012,26 @@ mod tests {
         let stale = tools.call(Some(&path), "document_outline", json!({"version": version}).as_object().unwrap());
         assert!(stale.unwrap_err().contains("The document changed"));
         assert!(tools.call(None, "document_outline", &Map::new()).unwrap_err().contains("No personal document"));
+    }
+
+    /// The edge rules that Rust/crates/wimm-core/tests/document_parity.rs holds against Swift.
+    #[test]
+    fn edges_follow_foundation() {
+        assert_eq!(split_blocks("a\r\n\nb"), ["a\r\n\nb"], "CR LF is one character for the blank line");
+        assert_eq!(split_blocks("a\r\n\n\nb"), ["a\r\n\n\n", "b"]);
+        assert!(is_definition("дело\u{2028}[S1]: a") && is_definition("дело\r[U2]: a") && !is_definition("дело [S1]: a"));
+        assert_eq!(open_numbers("**[D5]**[D6]** **[D007]** **[D9223372036854775808]** **[D7]**"), [5, 7]);
+        assert_eq!(swift_trim("\u{200B}\u{3000} a\u{A0}\u{2028}\u{200B}\r\n"), "a");
+        assert_eq!(swift_trim("\u{FEFF}a\u{2060}"), "\u{FEFF}a\u{2060}");
+        assert_eq!(heading("# Дела\u{200B}\n\n").unwrap().line, "# Дела");
+        assert_eq!(without_bom("\u{FEFF}\u{FEFF}# a"), "\u{FEFF}# a");
+        let flags = "🇩🇪".repeat(250);
+        assert_eq!(clip(&flags), "🇩🇪".repeat(200));
+        assert_eq!(clip(&"я".repeat(250)), "я".repeat(200));
+        assert_eq!(integer(Some(&json!(" 3"))), None);
+        assert_eq!(integer(Some(&json!("3"))), Some(3));
+        assert_eq!(integer(Some(&json!(700.0))), Some(700));
+        assert_eq!(integer(Some(&json!(2.5))), None);
+        assert_eq!(integer(Some(&json!(u64::MAX))), None);
     }
 }

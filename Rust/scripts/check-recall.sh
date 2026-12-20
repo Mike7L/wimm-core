@@ -9,11 +9,14 @@ if [[ ${1:-} != --rust-only ]]; then
     swift_root="${WIMM_SWIFT_ROOT:-..}"
     source "$swift_root/scripts/build_budget.sh"
     tmp=$(mktemp -d)
-    trap 'rm -f "$tmp/live.json"; rmdir "$tmp"' EXIT
-    WIMM_TEST_MODE=1 WIMM_PARITY_OUTPUT="$tmp/live.json" wimm_swift test \
-        --package-path "$swift_root/Packages/WimmCore" \
-        --filter RustRecallParityTests
-    python3 - crates/wimm-core/tests/swift.json "$tmp/live.json" <<'PY'
+    trap 'rm -f "$tmp/live.json" "$tmp/document.json"; rmdir "$tmp"' EXIT
+    # From the root build, like scripts/test_wimm_fast.sh: no second graph in Packages/WimmCore/.build.
+    WIMM_TEST_SCOPE=core WIMM_TEST_MODE=1 WIMM_PARITY_OUTPUT="$tmp/live.json" \
+        WIMM_DOCUMENT_PARITY_OUTPUT="$tmp/document.json" wimm_swift test \
+        --package-path "$swift_root" \
+        --filter 'WimmCoreTests\.Rust(Recall|Document)ParityTests'
+    python3 - crates/wimm-core/tests/swift.json "$tmp/live.json" \
+        crates/wimm-core/tests/swift_document.json "$tmp/document.json" <<'PY'
 import json, sys
 def compare(path, a, b):
     if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():
@@ -24,10 +27,13 @@ def compare(path, a, b):
 def load(path):
     with open(path) as f:
         data = json.load(f)
-    data["search"] = {item["case"]["name"]: item for item in data["search"]}
+    if "search" in data:
+        data["search"] = {item["case"]["name"]: item for item in data["search"]}
     return data
-compare("reference", *map(load, sys.argv[1:]))
+compare("reference", *map(load, sys.argv[1:3]))
+compare("document", *map(load, sys.argv[3:5]))
 PY
 fi
 cargo test -j 2 --locked -p wimm-core --test recall_parity
+cargo test -j 2 --locked -p wimm-core --test document_parity
 cargo test -j 2 --locked -p wimm-core --lib
