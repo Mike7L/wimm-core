@@ -28,6 +28,9 @@ def hook_line(script, marker):
 
 
 SLOT_LINE = hook_line('test_wimm_fast.sh', 'slot_run.sh" "$0"')
+RUST_SLOT_LINES = '\n'.join(
+    line for line in (SCRIPTS.parent / 'Rust/scripts/check-recall.sh').read_text().splitlines()
+    if 'slot_run' in line and not line.startswith('#'))
 MAIN_LINE = hook_line('make_cli.sh', '--require-main')
 HOLD = 'pwd -P > "$1"; echo $$ > "$1.pid"; while [ ! -e "$2" ]; do sleep 0.05; done'
 
@@ -428,6 +431,26 @@ class SlotRunTests(unittest.TestCase):
         # A marker inherited from another checkout does not keep the script here.
         done = self.run_in(self.wt, 'scripts/probe.sh', PROBE_OUT=str(out), WIMM_SLOT=str(self.main))
         self.assertEqual(out.read_text().strip(), str(self.slots / '1'), done.stderr)
+
+    def test_rust_script_with_the_slot_line_moves_itself_and_runs_alone_in_a_mirror(self):
+        self.assertEqual(RUST_SLOT_LINES.count('\n'), 1, RUST_SLOT_LINES)
+        body = f'#!/usr/bin/env bash\nset -euo pipefail\n{RUST_SLOT_LINES}\n' \
+            'pwd -P > "$PROBE_OUT"\necho "args:$*"\n'
+        out = self.tmp / 'probe'
+        mirror = self.tmp / 'mirror'
+        for checkout, root, expected in (
+            (self.main, self.main, self.main / 'Rust'),
+            (self.wt, self.wt, self.slots / '1/Rust'),
+            # A Rust tree without the repository's scripts/ (a mirror) runs in place.
+            (None, mirror, mirror / 'Rust'),
+        ):
+            probe = root / 'Rust/scripts/probe.sh'
+            probe.parent.mkdir(parents=True, exist_ok=True)
+            probe.write_text(body)
+            probe.chmod(0o755)
+            done = self.run_in(root / 'Rust', 'scripts/probe.sh', '--rust-only', PROBE_OUT=str(out))
+            self.assertEqual((done.returncode, done.stdout), (0, 'args:--rust-only\n'), (root, done.stderr))
+            self.assertEqual(out.read_text().strip(), str(expected), root)
 
     def test_keep_cwd_moves_only_the_program(self):
         where = self.tmp / 'where'

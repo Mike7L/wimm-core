@@ -1,5 +1,8 @@
 #!/bin/bash
 set -euo pipefail
+# From a worktree other than the main checkout this runs as a whole in a build slot (scripts/slot_run.py).
+slot_run="$(dirname "$0")/../../scripts/slot_run.sh"
+if [[ -x "$slot_run" && "${WIMM_SLOT:-}" != "$(cd "$(dirname "$0")/../.." && pwd -P)" ]]; then exec "$slot_run" "$0" "$@"; fi
 cd "$(dirname "$0")/.."
 export TZ=UTC
 if ! command -v cargo >/dev/null; then

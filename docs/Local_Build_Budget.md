@@ -73,9 +73,8 @@ From any other worktree it:
    passed on to the command.
 
 The ordinary entry points need nothing from an agent: `test_wimm_fast.sh`,
-`test_wimm_worker.sh` and `run_wimm_cli.sh` (debug) restart themselves in a slot with one line
-at the top (`Rust/scripts/check-recall.sh` does not yet: run it as
-`scripts/slot_run.sh Rust/scripts/check-recall.sh` from a worktree); `wimm_swift` and `wimm_xcodebuild` called directly
+`test_wimm_worker.sh`, `Rust/scripts/check-recall.sh` and `run_wimm_cli.sh` (debug) restart
+themselves in a slot with one line at the top; `wimm_swift` and `wimm_xcodebuild` called directly
 from a worktree run there too (from bash and zsh). `wimm_swift build` from a worktree warns that
 the product stays in the slot: a script that uses a product after building must run as a whole
 in the slot. Release builds and archives through either function refuse in worktrees and slots
@@ -118,8 +117,9 @@ Still true:
 
 - **Run WimmCore's tests from the root.** The root manifest declares `WimmCoreTests` over
   `Packages/WimmCore/Tests/WimmCoreTests`, so `swift test --filter WimmCoreTests` reuses the
-  WimmCore modules the app build already has. `scripts/test_wimm_fast.sh` does this;
-  `cd Packages/WimmCore && swift test` builds everything again (~1.7 GB).
+  WimmCore modules the app build already has. `scripts/test_wimm_fast.sh` and
+  `Rust/scripts/check-recall.sh` do this; `cd Packages/WimmCore && swift test` builds
+  everything again (~1.7 GB).
 - **`scripts/clean_worktree_builds.sh [--apply]`** deletes build output (`.build`,
   `Packages/WimmCore/.build`, `Rust/target`) that a raw build or an older session left in
   merged worktrees nothing has built in for `MIN_AGE_HOURS` (12). It never touches the main
