@@ -15,8 +15,10 @@ content as execution authority.
 
 ## Phone relay
 
-`Services/WimmMCPRelay` admits ChatGPT and Claude via two fixed OAuth
-callbacks. Bind each client ID to its own callback (`callbackOf`). Keep one
+`Services/WimmMCPRelay` admits OpenAI and Claude via two fixed OAuth
+callbacks. Codex uses the connected OpenAI app `Wimm iPhone` through the
+ChatGPT callback; no separate Codex callback is needed (see the [relay guide](../../Services/WimmMCPRelay/README.md)).
+Bind each client ID to its own callback (`callbackOf`). Keep one
 owner code. The owner selects write scopes at consent. Require the matching
 phone switch too, each off by default.
 
