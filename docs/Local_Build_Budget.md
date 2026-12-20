@@ -60,7 +60,9 @@ From any other worktree it:
    `WIMM_SLOT_MIN_FREE_GB`, 6, is free). With every slot busy it waits and says who holds them;
 3. checks the snapshot out in the slot (`checkout --detach --force`, `clean -fd` keeping
    `.build` and `Rust/target`; ignored files earlier runs left, such as `node_modules`, stay),
-   deletes `Packages/WimmCore/.build` (WimmCore's tests run from the root build), and runs the
+   deletes `Packages/WimmCore/.build` (WimmCore's tests run from the root build), copies the
+   main checkout's git-ignored `AppBundle/` in (the debug `wimm-studio` links
+   `AppBundle/DevInfo.plist`; without it the first measurement failed to link), and runs the
    command in the same relative folder. Stale `index.lock`/`HEAD.lock` of a killed git are
    removed first; a slot git still cannot check out is made again with its build output kept. The slot's paths in
    stdout/stderr are printed as the caller's, so an agent opens and edits its own files;
@@ -101,17 +103,26 @@ Why this and not a shared build folder (research of 2026-12-18):
   sources would keep older times than the clone and cargo would take the main checkout's crates
   as fresh.
 
-Space, **estimates, not measured**: main checkout ~8 GB, a slot ~3 GB, ~14 GB in all with two
-slots, against up to 9.7 GB per worktree before.
+Measured 2026-12-20 in a new slot 1 (8 cores, main at 57297d5, the main checkout's
+`Rust/target` 794 MB, its `.build` 3.4 GB):
+
+| Run | Wall time | Notes |
+| --- | --- | --- |
+| `test_wimm_fast.sh`, new slot (cold) | 387 s | ~166 s fetching dependencies (FluidAudio clone ~164 s, NemoTextProcessing download), ~3 min compiling, 27 s tests |
+| `test_wimm_fast.sh`, same slot again | 36 s | nothing compiled, 25 s tests |
+| `test_wimm_worker.sh` after the above | 98 s | cargo compiled only `wimm-worker`: the cloned `Rust/target` was reused, no third-party crate was rebuilt; the Swift part then failed to link `wimm-studio` (no `AppBundle/` yet, fixed since) |
+
+A slot took 2.0 GB after the core tests (`.build` 1.3 GB, `Rust/target` 658 MB) and 2.6 GB
+after the worker's Swift tests (`.build` 1.9 GB). With two slots and the main checkout that is
+~9 GB, against up to 9.7 GB per worktree before. A slot used for Studio builds or the full test
+suite will grow; not measured.
 
 Not verified yet:
 
-- the first build in the main checkout and in each slot is cold (no `.build` is cloned);
-  the user measures it himself;
+- the main checkout's own cold build;
 - whether a Swift `.build` cloned into another path would be reused (no source confirms it;
-  so slots do not clone it);
-- whether cargo after the `Rust/target` clone rebuilds only the project's own crates;
-- the real size of a slot.
+  so slots do not clone it): most of a cold slot build is the dependency fetch, which such a
+  clone would also save.
 
 Still true:
 

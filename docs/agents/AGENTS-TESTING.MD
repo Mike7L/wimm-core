@@ -49,6 +49,10 @@ build or test in place.
 - Never edit, commit or keep work in a slot. Each run resets its tracked and
   unignored files; ignored ones such as `node_modules` stay. Files a command
   changes there come back only as the patch it lists.
+- Each run copies the main checkout's git-ignored `AppBundle/` into the slot
+  (the debug `wimm-studio` links its `DevInfo.plist`). A new ignored file a
+  build needs goes into `LOCAL_DIRS` in `scripts/slot_run.py`, never one with
+  keys.
 - Never run `swift build` or `cargo build` raw in a worktree.
 - Start a new script that builds with the slot line of
   `scripts/test_wimm_fast.sh`, or the `--require-main` line of

@@ -51,6 +51,10 @@ GIT_ENV = {k: v for k, v in os.environ.items()
 # Build output must survive `git clean` and stay out of snapshots even in a tree whose
 # .gitignore does not list it.
 BUILD_DIRS = (".build", "Rust/target", "Packages/WimmCore/.build")
+# Git-ignored folders kept by hand in the main checkout that a build needs: the debug
+# `wimm-studio` links AppBundle/DevInfo.plist (Package.swift). Copied into the slot on every
+# run, so an edit in the main checkout reaches it. Never a folder that holds keys.
+LOCAL_DIRS = ("AppBundle",)
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 KILL_AFTER = 10  # seconds a signalled command gets before SIGKILL
 
@@ -383,6 +387,20 @@ def seed_rust(place, slot):
         shutil.rmtree(temp, ignore_errors=True)
 
 
+def copy_local_dirs(place, slot):
+    for name in LOCAL_DIRS:
+        source, target = Path(place.main) / name, slot / name
+        if not source.is_dir():
+            say(f"warning: {name}/ is missing in the main checkout ({place.main}); "
+                f"a build that needs it fails in the slot")
+            continue
+        temp = slot / f"{name}.copying"
+        shutil.rmtree(temp, ignore_errors=True)
+        shutil.copytree(source, temp, symlinks=True)
+        shutil.rmtree(target, ignore_errors=True)
+        os.rename(temp, target)
+
+
 def clear_git_locks(place, slot):
     """Locks a killed git left in the slot. Under the lease no other git works there."""
     git("worktree", "unlock", str(slot), cwd=place.main, check=False)
@@ -439,6 +457,7 @@ def prepare(place, lease, commit):
         log.unlink()
     # WimmCore's tests run from the root build; a second graph here is 1.7 GB.
     shutil.rmtree(slot / "Packages/WimmCore/.build", ignore_errors=True)
+    copy_local_dirs(place, slot)
     # Only now: every source file of a new slot is newer than the clone, so cargo reuses
     # the dependencies and rebuilds the project's own crates. In an older slot unchanged
     # sources keep old times and cargo would take the main checkout's crates as fresh.

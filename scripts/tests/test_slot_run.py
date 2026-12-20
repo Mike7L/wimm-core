@@ -59,7 +59,7 @@ class SlotRunTests(unittest.TestCase):
         self.script('probe.sh', f'{SLOT_LINE}\npwd -P > "$PROBE_OUT"\necho "args:$*"\n')
         self.script('release.sh', f'{MAIN_LINE}\necho ran\n')
         self.script('where.sh', 'cd "$(dirname "$0")" && pwd -P > "$WHERE_OUT"\n')
-        (self.main / '.gitignore').write_text('.build/\nignored.txt\n')
+        (self.main / '.gitignore').write_text('.build/\nignored.txt\nAppBundle/\n')
         (self.main / 'tracked.txt').write_text('committed\n')
         (self.main / 'sub').mkdir()
         (self.main / 'sub/keep.txt').write_text('keep\n')
@@ -216,6 +216,24 @@ class SlotRunTests(unittest.TestCase):
         self.assertTrue((slot / '.build/output').exists())
         self.assertTrue((slot / 'Rust/target/debug/output').exists())
         self.assertFalse((slot / 'Packages/WimmCore/.build').exists())
+
+    def test_the_main_checkouts_app_bundle_is_copied_into_the_slot_on_every_run(self):
+        read = ['sh', '-c', 'cat AppBundle/DevInfo.plist']
+        done = self.slot_run(self.wt, *read)
+        self.assertEqual((done.returncode, done.stdout), (1, ''))
+        self.assertIn('AppBundle/ is missing in the main checkout', done.stderr)
+        (self.main / 'AppBundle').mkdir()
+        (self.main / 'AppBundle/DevInfo.plist').write_text('first\n')
+        done = self.slot_run(self.wt, *read)
+        self.assertEqual((done.returncode, done.stdout), (0, 'first\n'), done.stderr)
+        self.assertNotIn('missing', done.stderr)
+        self.assertNotIn('NOT copied back', done.stderr)  # ignored: no change to report
+        (self.main / 'AppBundle/DevInfo.plist').write_text('edited\n')
+        (self.slots / '1/AppBundle/stale.plist').write_text('left in the slot\n')
+        done = self.slot_run(self.wt, *read)
+        self.assertEqual(done.stdout, 'edited\n', done.stderr)
+        self.assertFalse((self.slots / '1/AppBundle/stale.plist').exists())
+        self.assertFalse((self.wt / 'AppBundle').exists())
 
     def test_changes_made_in_the_slot_are_listed_and_kept_as_a_patch(self):
         done = self.slot_run(self.wt, 'sh', '-c', 'echo resolved >> tracked.txt; echo made > made.txt')
