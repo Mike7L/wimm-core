@@ -110,12 +110,13 @@ Measured 2026-12-20 in a new slot 1 (8 cores, main at 57297d5, the main checkout
 | --- | --- | --- |
 | `test_wimm_fast.sh`, new slot (cold) | 387 s | ~166 s fetching dependencies (FluidAudio clone ~164 s, NemoTextProcessing download), ~3 min compiling, 27 s tests |
 | `test_wimm_fast.sh`, same slot again | 36 s | nothing compiled, 25 s tests |
-| `test_wimm_worker.sh` after the above | 98 s | cargo compiled only `wimm-worker`: the cloned `Rust/target` was reused, no third-party crate was rebuilt; the Swift part then failed to link `wimm-studio` (no `AppBundle/` yet, fixed since) |
+| `test_wimm_worker.sh` after the above | 98 s | cargo compiled only `wimm-worker`: the cloned `Rust/target` was reused, no third-party crate was rebuilt; the Swift part then failed to link `wimm-studio` (no `AppBundle/` in the slot yet) |
+| `test_wimm_worker.sh` again, after the `AppBundle/` fix | 92 s | exit 0; Swift built and linked `wimm-studio` in 60 s, 23 tests |
 
-A slot took 2.0 GB after the core tests (`.build` 1.3 GB, `Rust/target` 658 MB) and 2.6 GB
-after the worker's Swift tests (`.build` 1.9 GB). With two slots and the main checkout that is
-~9 GB, against up to 9.7 GB per worktree before. A slot used for Studio builds or the full test
-suite will grow; not measured.
+A slot took 2.0 GB after the core tests alone (`.build` 1.3 GB, `Rust/target` 658 MB) and
+3.0 GB once the worker's Swift tests had linked Studio (`.build` 2.3 GB). With two such slots
+and the main checkout (`.build` 3.4 GB, `Rust/target` 0.8 GB) that is ~10 GB, against up to
+9.7 GB per worktree before. A slot used for the full test suite will grow; not measured.
 
 Not verified yet:
 
