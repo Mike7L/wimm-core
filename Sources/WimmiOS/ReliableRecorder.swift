@@ -14,6 +14,7 @@ class ReliableRecorder: ObservableObject {
     
     /// Whether recording is currently active
     @Published var isRecording = false
+    var beforeStart: (() -> Void)?
     
     /// Whether recording is currently paused
     @Published var isPaused = false
@@ -146,6 +147,7 @@ class ReliableRecorder: ObservableObject {
     
     /// Starts recording and begins auto-saving metadata every 5 seconds
     func startRecording() async {
+        beforeStart?()
         // The capture screen's onAppear and the shortcut/record button both
         // ask for a start; the second ask while the first is under way (it
         // may retry for 3 s) is not a failure and must not show one.
