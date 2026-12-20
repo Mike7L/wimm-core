@@ -304,7 +304,7 @@ final class PhoneTaskDraftTests: XCTestCase {
         XCTAssertEqual(ShareUploadHandoff.pending().count, 0, "a refused draft leaves no hand-off")
 
         let reply = try VoiceNoteCreate.saveTaskDraft(text: text, client: "chatgpt", allowed: { true })
-        XCTAssertEqual(reply.delivery, "waits_for_phone_sync")
+        XCTAssertEqual(reply.delivery, "phone_uploads_now")
         XCTAssertFalse(reply.repeated)
         let file = try XCTUnwrap(notes(in: FileStore.recordingsDirectory()).first)
         let item = try XCTUnwrap(PhoneTaskDraft.item(at: file))
@@ -321,12 +321,13 @@ final class PhoneTaskDraftTests: XCTestCase {
         XCTAssertNil(RecordingSyncMetadata.readExplicitSyncID(for: file))
         XCTAssertNil(try sidecar(of: file)[RecordingSyncMetadata.syncUpdatedAtKey])
 
-        // The app took the hand-off; a repeat leaves it again and makes no second note.
+        // The app took the hand-off, so the note is the ledger's: a repeat
+        // leaves none and makes no second note.
         try FileManager.default.removeItem(at: try XCTUnwrap(ShareUploadHandoff.pending().first?.file))
         let again = try VoiceNoteCreate.saveTaskDraft(text: text, client: "chatgpt", allowed: { true })
         XCTAssertTrue(again.repeated)
         XCTAssertEqual(again.id, reply.id)
-        XCTAssertEqual(ShareUploadHandoff.pending().map { $0.handoff.syncId }, [item.id.uuidString])
+        XCTAssertEqual(ShareUploadHandoff.pending().count, 0)
         XCTAssertEqual(PhoneTaskDraft.waiting().map(\.id), [item.id])
     }
 }

@@ -139,11 +139,12 @@ public enum PhoneTaskDraft {
         /// True when this call found the draft an earlier call saved.
         public let repeated: Bool
         public let started = false
-        /// `waits_for_phone_sync`, or `test_only` for a draft outside the library.
+        /// `phone_uploads_now`, or `test_only` for a draft outside the library.
+        /// The reply leaves before the upload: it names an attempt, not a result.
         public let delivery: String
         public let next: String
 
-        static let waitsForSync = "waits_for_phone_sync"
+        static let uploadsNow = "phone_uploads_now"
         static let testOnly = "test_only"
 
         init(_ receipt: VoiceNoteCreate.Receipt, delivery: String) {
@@ -155,7 +156,7 @@ public enum PhoneTaskDraft {
             self.delivery = delivery
             next = delivery == Self.testOnly
                 ? "Test mode: the draft is saved on the iPhone outside the library and is sent nowhere. Nothing was started."
-                : "The draft is saved on the iPhone and has not been started. It appears in Wimm Studio on the Mac after a sync: open Wimm on the iPhone. It starts only by the «Запустить» button there, within 24 hours."
+                : "The draft is saved on the iPhone and has not been started. The iPhone sends it to iCloud now; it normally appears in Wimm Studio on the Mac within a minute. If it does not, opening Wimm on the iPhone sends it. It starts only by the «Запустить» button there, within 24 hours."
         }
     }
 }

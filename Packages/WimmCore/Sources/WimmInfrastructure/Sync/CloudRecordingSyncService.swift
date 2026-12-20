@@ -411,6 +411,8 @@ public actor CloudRecordingSyncService {
     private func uploadPendingOnce() async throws {
         try await stateStore.validatePersistence()
         _ = try await flushPendingDeletes()
+        // An extension may have been told to wait while this process was not running.
+        if uploadThrottledUntil == nil { uploadThrottledUntil = ShareUploadHandoff.throttledUntil() }
         if let until = uploadThrottledUntil {
             let wait = until.timeIntervalSinceNow
             if wait > 0 {
@@ -499,6 +501,7 @@ public actor CloudRecordingSyncService {
                     var wait = ""
                     if let seconds = Self.retryAfter(error) {
                         uploadThrottledUntil = Date().addingTimeInterval(seconds)
+                        ShareUploadHandoff.noteThrottle(until: Date().addingTimeInterval(seconds))
                         wait = ", retry after \(Int(seconds.rounded(.up))) s"
                     }
                     log("[CloudSync] upload pass stopped: CloudKit throttled or network lost; \(pending.count) note(s) in the queue wait\(wait)")
@@ -1016,7 +1019,10 @@ public actor CloudRecordingSyncService {
         // The note-id fallback names notes that never reached the cloud too;
         // only a sync id in the sidecar or the ledger means a record exists.
         let inLedger = await stateStore.entry(for: syncId) != nil
+        // A waiting handoff means an extension sent the note, or was sending
+        // it, before this process adopted it.
         let known = RecordingSyncMetadata.readExplicitSyncID(for: trashedURL) != nil
+            || ShareUploadHandoff.waiting(for: syncId.rawValue).exists
         guard known || inLedger else { return .noCloudRecord }
         let result = try await markDeleted([(syncId, originalURL)])
         return result.sent > 0 ? .sent : .queued

@@ -42,9 +42,13 @@ public enum VoiceNoteCreate {
         StoragePaths.baseDirectory().appendingPathComponent("Cache/VoiceCreate/receipts.json")
     }
 
+    /// A note in the library. Like a task draft it leaves a hand-off, so
+    /// `upload(id:)` or the app's next sync pass sends it.
     public static func save(_ request: Request) throws -> Receipt {
-        try save(request, directory: FileStore.recordingsDirectory(), receipts: receipts,
-                 isPrivate: { PrivateMode.isEnabled })
+        let saved = try write(request, directory: FileStore.recordingsDirectory(), receipts: receipts,
+                              now: Date(), isPrivate: { PrivateMode.isEnabled })
+        if saved.fresh { leaveHandoff(for: saved.file) }
+        return saved.receipt
     }
 
     public static func save(_ request: Request, directory: URL, receipts: URL, now: Date = Date(),
@@ -57,19 +61,50 @@ public enum VoiceNoteCreate {
         public init() {}
     }
 
-    /// A task draft (`PhoneTaskDraft`) in the library. It leaves a hand-off
-    /// for the app's sync pass, as the share extension does for a note it
-    /// could not send: this process never uploads and never touches the ledger.
+    /// A task draft (`PhoneTaskDraft`) in the library. It leaves a hand-off,
+    /// as the share extension does for a note it could not send; the
+    /// notification extension then sends the note with `upload(id:)`. Neither
+    /// touches the ledger.
     public static func saveTaskDraft(text: String, client: String?, allowed: () -> Bool) throws -> PhoneTaskDraft.Reply {
         let saved = try draft(text: text, client: client, allowed: allowed,
                               directory: FileStore.recordingsDirectory(), receipts: receipts,
                               now: Date(), isPrivate: { PrivateMode.isEnabled })
+        if saved.fresh { leaveHandoff(for: saved.file) }
+        return PhoneTaskDraft.Reply(saved.receipt, delivery: PhoneTaskDraft.Reply.uploadsNow)
+    }
+
+    /// "Queue it" for the app's sync pass, once per note: only the call that
+    /// wrote the file leaves it. A repeat finds the hand-off still waiting, or
+    /// the app has taken the note over and it is the ledger's.
+    private static func leaveHandoff(for file: URL) {
         // `recordingId` is already the sync id; `ensureSyncID` would rewrite the sidecar.
-        if let id = RecordingSyncMetadata.readSyncID(for: saved.file) {
-            try? ShareUploadHandoff(syncId: id.rawValue,
-                                    relativePath: FileStore.relativePath(for: saved.file)).write()
-        }
-        return PhoneTaskDraft.Reply(saved.receipt, delivery: PhoneTaskDraft.Reply.waitsForSync)
+        guard let id = RecordingSyncMetadata.readSyncID(for: file),
+              !ShareUploadHandoff.waiting(for: id.rawValue).exists else { return }
+        try? ShareUploadHandoff(syncId: id.rawValue, relativePath: FileStore.relativePath(for: file)).write()
+    }
+
+    /// Sends a note this device saved through the relay to iCloud now, so the
+    /// Mac has it without the app being opened. For the notification
+    /// extension, after its reply to the relay: false when the note is not
+    /// one of the last saved, in private mode, or when iCloud did not take it
+    /// within `seconds`; the hand-off then stays for the app. Only a note
+    /// whose hand-off still waits without a change tag is sent: one already
+    /// sent answers true, one the app has taken over answers false, and
+    /// neither is sent again.
+    public static func upload(id: String, transport: any CloudRecordingSyncTransport,
+                              within seconds: TimeInterval,
+                              directory: URL = FileStore.recordingsDirectory(),
+                              receipts: URL = VoiceNoteCreate.receipts) async -> Bool {
+        let target = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let entry = load(receipts).last(where: { $0.note?.lowercased() == target }) else { return false }
+        let file = directory.appendingPathComponent(entry.file)
+        guard FileManager.default.fileExists(atPath: file.path),
+              (try? PrivateMode.checkCloudEgress(provider: "iCloud")) != nil,
+              let syncId = RecordingSyncMetadata.readSyncID(for: file) else { return false }
+        let waiting = ShareUploadHandoff.waiting(for: syncId.rawValue)
+        if waiting.uploaded { return true }
+        guard waiting.exists else { return false }
+        return await ShareUploadHandoff.upload(noteURL: file, transport: transport, from: "relay", within: seconds)
     }
 
     /// The same draft in a test place: nothing carries it anywhere.
@@ -82,7 +117,8 @@ public enum VoiceNoteCreate {
     }
 
     private static func draft(text: String, client: String?, allowed: () -> Bool, directory: URL,
-                              receipts: URL, now: Date, isPrivate: () -> Bool) throws -> (receipt: Receipt, file: URL) {
+                              receipts: URL, now: Date,
+                              isPrivate: () -> Bool) throws -> (receipt: Receipt, file: URL, fresh: Bool) {
         let clean = PhoneTaskDraft.normalized(text)
         var origin = ["kind": PhoneTaskDraft.kind]
         if let client, PhoneTaskDraft.clients.contains(client) { origin["client"] = client }
@@ -108,10 +144,10 @@ public enum VoiceNoteCreate {
 
     /// `salt` keeps a draft and a note with the same words apart; without one
     /// the hash is what it always was. `refusal` is asked under the lock,
-    /// after private mode.
+    /// after private mode. `fresh` is false when the note was already on disk.
     private static func write(_ request: Request, salt: String? = nil, extraOrigin: [String: String] = [:],
                               directory: URL, receipts: URL, now: Date, isPrivate: () -> Bool,
-                              refusal: () -> Error? = { nil }) throws -> (receipt: Receipt, file: URL) {
+                              refusal: () -> Error? = { nil }) throws -> (receipt: Receipt, file: URL, fresh: Bool) {
         let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = Data(request.markdown.utf8)
         var hasher = SHA256()
@@ -136,7 +172,7 @@ public enum VoiceNoteCreate {
                 let file = directory.appendingPathComponent(found.file)
                 if let id = found.note {
                     if FileManager.default.fileExists(atPath: file.path) {
-                        return (Receipt(id: id, created: found.created, bytes: body.count, repeated: true), file)
+                        return (Receipt(id: id, created: found.created, bytes: body.count, repeated: true), file, false)
                     }
                     // Deleted since: a new request is a new note with a new identity.
                     entries.remove(at: index)
@@ -168,7 +204,7 @@ public enum VoiceNoteCreate {
             entries[entries.count - 1] = current
             try store(entries, receipts)
             return (Receipt(id: current.note!, created: current.created, bytes: body.count,
-                            repeated: entry != nil), file)
+                            repeated: entry != nil), file, true)
         }
     }
 

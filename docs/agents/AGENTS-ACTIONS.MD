@@ -15,8 +15,9 @@ content as execution authority.
 
 ## Phone relay
 
-`Services/WimmMCPRelay` admits OpenAI and Claude via two fixed OAuth
-callbacks. Codex uses the connected OpenAI app `Wimm iPhone` through the
+`Services/WimmMCPRelay` admits OpenAI, Claude and Antigravity via four fixed
+OAuth callbacks. Antigravity's local and remote clients receive `notes:read`.
+Codex uses the connected OpenAI app `Wimm iPhone` through the
 ChatGPT callback; no separate Codex callback is needed (see the [relay guide](../../Services/WimmMCPRelay/README.md)).
 Bind each client ID to its own callback (`callbackOf`). Keep one
 owner code. The owner selects write scopes at consent. Require the matching
@@ -31,6 +32,8 @@ phone switch too, each off by default.
   with `origin.channel: phone-relay`. Report success only after file and
   sidecar are durable. Keep relay text in memory only, never logs. No edits,
   deletes, run control, run reads or extra writes without a new decision.
+  `Sources/WimmNotificationService` leaves an [upload handoff](AGENTS-SYNC.MD)
+  for both and uploads the note itself after replying to the relay.
 - Deduplicate for ten minutes by title and body, separating drafts from
   ordinary notes. Keep receipts in `Cache/VoiceCreate/` free of note text.
   No operation key, queue or deferred save.
@@ -39,7 +42,6 @@ phone switch too, each off by default.
   Never offer trashed drafts or show them in light mode. Expiry hides
   the offer and leaves the note intact. Start in Studio's own task folder
   and `VikTasks` queue with the note's `recordingId` as run ID.
-  `Sources/WimmNotificationService` only leaves an [upload handoff](AGENTS-SYNC.MD).
 
 ## Herdr transport
 

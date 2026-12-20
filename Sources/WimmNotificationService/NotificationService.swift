@@ -7,6 +7,8 @@ final class NotificationService: UNNotificationServiceExtension {
     private let lock = NSLock()
     private var completion: ((String) -> Void)?
     private var worker: Task<Void, Never>?
+    /// What to show if time runs out during the upload: the save is already done.
+    private var staged: String?
 
     private enum RelayJob: Decodable {
         case probe(VoiceTaskProbe.Request)
@@ -97,19 +99,25 @@ final class NotificationService: UNNotificationServiceExtension {
             handler(request.content)
             return
         }
+        let started = Date()
         lock.withLock {
+            staged = nil
             completion = { message in
                 banner.body = message
                 handler(banner)
             }
             worker = Task {
-                let message = await Self.process(id)
+                let message = await Self.process(id, started: started) { saved in
+                    self.lock.withLock { self.staged = saved }
+                }
                 self.finish(message)
             }
         }
     }
 
-    override func serviceExtensionTimeWillExpire() { finish("MCP · время истекло") }
+    override func serviceExtensionTimeWillExpire() {
+        finish(lock.withLock { staged } ?? "MCP · время истекло")
+    }
 
     private func finish(_ message: String) {
         let deliver = lock.withLock {
@@ -122,7 +130,14 @@ final class NotificationService: UNNotificationServiceExtension {
         deliver?(PrivateMode.isEnabled ? "MCP · приватный режим" : message)
     }
 
-    private static func process(_ id: String) async -> String {
+    /// The longest the upload of a saved note may hold the banner back, and
+    /// the latest second of the extension's life it may still run in.
+    private static let uploadWait: TimeInterval = 8
+    private static let uploadEnd: TimeInterval = 24
+
+    /// `stage` is told the banner of a finished save before its upload starts.
+    private static func process(_ id: String, started: Date,
+                                stage: @escaping @Sendable (String) -> Void) async -> String {
         guard let relay = PhoneRelay.current() else { return "MCP · поиск выключен" }
         let url = relay.endpoint.appendingPathComponent("req").appendingPathComponent(id)
         let session = URLSession(configuration: .ephemeral, delegate: RelayNoRedirect(), delegateQueue: nil)
@@ -165,19 +180,36 @@ final class NotificationService: UNNotificationServiceExtension {
             case .createTaskDraft: writing = .draft
             default: break
             }
-            let (text, status) = try execute(job, fixture: relay.fixture)
+            var upload: (id: String, sent: String)?
+            let (text, status) = try execute(job, fixture: relay.fixture) { upload = ($0, $1) }
+            var banner = status
+            var confirmed = true
             do {
                 _ = try await transfer(["text": text])
             } catch {
                 // The note is on disk; only the confirmation was lost.
-                if let banner = writing.unconfirmed, !PrivateMode.isEnabled { return banner }
-                throw error
+                guard let lost = writing.unconfirmed, !PrivateMode.isEnabled else { throw error }
+                banner = lost
+                confirmed = false
+            }
+            // A note saved to the library goes to iCloud now, after the reply:
+            // the assistant never waits for it. Read tools and test notes
+            // start no CloudKit. On a failure the hand-off stays for the app.
+            if let upload, !PrivateMode.isEnabled {
+                stage(banner)
+                let left = min(uploadWait, uploadEnd - Date().timeIntervalSince(started))
+                if left >= 2 {
+                    let sent = await VoiceNoteCreate.upload(id: upload.id, transport: CloudKitRecordingSyncTransport(),
+                                                            within: left)
+                    if sent, confirmed { banner = upload.sent }
+                }
             }
             // The preview may include note text; do not show it if access
             // was revoked while the relay reply was in flight.
             if PrivateMode.isEnabled { return "MCP · приватный режим" }
+            guard confirmed else { return banner }
             guard PhoneRelay.current() == relay else { return "MCP · поиск выключен" }
-            return status
+            return banner
         } catch {
             if PrivateMode.isEnabled || PrivateMode.isRefusal(error) { return "MCP · приватный режим" }
             if error is VoiceNoteCreate.DraftDisabled {
@@ -202,7 +234,10 @@ final class NotificationService: UNNotificationServiceExtension {
         }
     }
 
-    private static func execute(_ job: RelayJob, fixture: Bool) throws -> (text: String, status: String) {
+    /// `saved` is told the id of a note written to the library and the banner
+    /// to show once it has reached iCloud.
+    private static func execute(_ job: RelayJob, fixture: Bool,
+                                saved: (_ id: String, _ sent: String) -> Void) throws -> (text: String, status: String) {
         func probe(_ request: VoiceTaskProbe.Request) throws -> (String, String) {
             let cache = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
                                                      appropriateFor: nil, create: true)
@@ -218,10 +253,16 @@ final class NotificationService: UNNotificationServiceExtension {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)
-            return (String(decoding: try encoder.encode(receipt), as: UTF8.self),
-                    receipt.repeated ? "MCP · заметка уже сохранена: \(title)" : "MCP · сохранена заметка: \(title)")
+            if test == nil {
+                saved(receipt.id, (receipt.repeated ? "MCP · заметка уже сохранена, отправлена в iCloud: "
+                                                    : "MCP · заметка сохранена и отправлена в iCloud: ") + title)
+            }
+            // In the library this banner stays only when the note did not reach iCloud.
+            let kept = (receipt.repeated ? "MCP · заметка уже сохранена" : "MCP · сохранена заметка")
+                + (test == nil ? " · откройте Wimm: " : ": ")
+            return (String(decoding: try encoder.encode(receipt), as: UTF8.self), kept + title)
         }
-        /// Without a test place the draft goes to the library and waits for the app's sync.
+        /// Without a test place the draft goes to the library; `process` then sends it to iCloud.
         func draft(_ text: String, client: String?, test: (notes: URL, receipts: URL)? = nil) throws -> (String, String) {
             let allowed = { PhoneRelay.canDraftTasks }
             let reply = try test.map {
@@ -231,13 +272,14 @@ final class NotificationService: UNNotificationServiceExtension {
             } ?? VoiceNoteCreate.saveTaskDraft(text: text, client: client, allowed: allowed)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
-            let saved = reply.repeated ? "уже сохранён" : "сохранён"
+            let kept = reply.repeated ? "уже сохранён" : "сохранён"
+            func preview(_ delivery: String) -> String {
+                VoiceRelayNotificationPreview.make(action: "Черновик поручения",
+                                                   outcome: kept + ", не запущен · " + delivery, snippets: [text])
+            }
+            if test == nil { saved(reply.id, preview("отправлен в iCloud")) }
             return (String(decoding: try encoder.encode(reply), as: UTF8.self),
-                    VoiceRelayNotificationPreview.make(
-                        action: "Черновик поручения",
-                        outcome: saved + (test == nil ? ", не запущен · откройте Wimm" : ", не запущен · тест, вне библиотеки"),
-                        snippets: [text]
-                    ))
+                    preview(test == nil ? "откройте Wimm" : "тест, вне библиотеки"))
         }
         /// Without the shared container a note would land where the app never looks.
         func requireLibrary() throws {

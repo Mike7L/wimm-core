@@ -1018,7 +1018,7 @@ final class CloudSyncTests: XCTestCase {
 
         let reply = try VoiceNoteCreate.saveTaskDraft(
             text: "Сверь расписание парома на субботу.", client: "claude", allowed: { true })
-        XCTAssertEqual(reply.delivery, "waits_for_phone_sync")
+        XCTAssertEqual(reply.delivery, "phone_uploads_now")
         let note = try XCTUnwrap(FileManager.default
             .contentsOfDirectory(at: FileStore.recordingsDirectory(), includingPropertiesForKeys: nil)
             .first { $0.pathExtension == "md" })

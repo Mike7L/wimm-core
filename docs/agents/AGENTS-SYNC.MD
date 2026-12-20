@@ -44,12 +44,14 @@
 
 Neither extension writes the sync ledger. The app adopts
 `sync/share_handoff/<id>.json` in `adoptShareHandoffs`, marking successful
-uploads or queuing the rest.
+uploads or queuing the rest. The app's upload pass and the extensions share
+CloudKit's retry-after time in `sync/upload_retry_after` and send no upload
+before it.
 
 | Producer | Action |
 | --- | --- |
 | Share extension | Claim by moving out of `ShareInbox/`, create via `ShareInboxImport` and upload immediately with `ShareUploadHandoff.upload`. The app drains leftovers on foreground with the same importer. Keep extensions in sync with `FileStore`. Use shooting time or `sharedAt`, never drain time. |
-| Notification extension, [relay task draft](AGENTS-ACTIONS.MD) | Leave a `ShareUploadHandoff` without a change tag. The extension never uploads the draft. |
+| Notification extension, [relay note or task draft](AGENTS-ACTIONS.MD) | Leave a `ShareUploadHandoff` without a change tag when the note file is written, never on a repeat. After the reply to the relay call `VoiceNoteCreate.upload` under its deadline, before the content handler: it sends only a note whose hand-off still waits without a tag. Never before the reply, never for test notes or read tools. |
 
 ## Document feed
 

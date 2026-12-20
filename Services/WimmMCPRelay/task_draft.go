@@ -37,7 +37,7 @@ func taskDraftTool() map[string]any {
 			"The folder, project, executor and commands cannot be chosen: Wimm sets them. " +
 			"Before calling, briefly repeat the wording to the user and wait for their agreement. " +
 			"The draft is saved only if the result has \"status\":\"draft_saved\" and an id; any other result means the save is not confirmed: say so. " +
-			"After success say: the draft is saved on the iPhone and not started; it appears in Wimm Studio after Wimm on the iPhone syncs (opening Wimm is enough); it starts only by the «Запустить» button there. " +
+			"After success say: the draft is saved on the iPhone and not started; the iPhone sends it to iCloud at once and it normally appears in Wimm Studio on the Mac within a minute (if it does not, opening Wimm on the iPhone sends it); it starts only by the «Запустить» button there. " +
 			"Calling it again with exactly the same text within 10 minutes returns the same draft, never a second one. " +
 			"A task cannot be changed, cancelled, started or checked through this relay. Up to 8000 bytes of plain text, with no more than one empty line in a row and no run of more than 40 spaces, tabs and line breaks.",
 		"inputSchema": map[string]any{

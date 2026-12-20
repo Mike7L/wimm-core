@@ -1,6 +1,6 @@
 # Wimm MCP Relay
 
-Минимальный Streamable HTTP MCP-сервер на Go без внешних зависимостей: через него **ChatGPT** (голос, «Вика»), **Codex** (через коннектор OpenAI) и **Claude** обращаются к Wimm на iPhone при выключенном Mac.
+Минимальный Streamable HTTP MCP-сервер на Go без внешних зависимостей: через него **ChatGPT** (голос, «Вика»), **Codex** (через коннектор OpenAI), **Claude** и **Antigravity** обращаются к Wimm на iPhone при выключенном Mac.
 
 В режиме Шага 1 сервер ждёт `STUB_DELAY_MS` (по умолчанию `3000` мс — имитация пробуждения iPhone NSE) и возвращает выдуманную тестовую заметку `[STUB-0001]`. В логах фиксируются только `method`, `tool`, `status` и `duration_ms`, для вызова инструмента ещё `outcome` и `reply_bytes` — без текста запросов и ответов.
 
@@ -12,26 +12,28 @@
 | `STUB_DELAY_MS` | `3000` | Искусственная задержка ответа `search_notes` в мс |
 | `MCP_AUTH_TOKEN` | пусто | Необязательный Bearer-токен для `Authorization: Bearer ...` |
 
-## Защищённый сервис для OpenAI и Claude
+## Защищённый сервис для OpenAI, Claude и Antigravity
 
 Отдельный сервис `wimm-phone-relay` развёрнут с `RELAY_MODE=phone`, OAuth
 и ключом APNs Sandbox для одного топика `com.micha.wimm`. Для проверки нужна
 сборка Debug с development-профилем. TestFlight требует отдельного ключа Production.
 Его адрес для клиента — https://wimm-phone-relay-232893217951.europe-west3.run.app/mcp.
 
-Допущены два OAuth-клиента (решение владельца 2026-12-18), у каждого один
-фиксированный callback:
+Допущены только следующие фиксированные OAuth callback. Каждый клиент
+регистрируется для одного адреса:
 
 | Клиент | Callback | `client_id` |
 |---|---|---|
 | OpenAI (ChatGPT и Codex через коннектор) | `https://chatgpt.com/connector_platform_oauth_redirect` | без префикса |
 | Claude | `https://claude.ai/api/mcp/auth_callback` | `claude-…`; без секрета `claude-pub-…` |
+| Antigravity App, CLI, IDE | `https://antigravity.google/oauth-callback` | `antigravity-…`; без секрета `antigravity-pub-…` |
+| Antigravity Remote Agents | `https://antigravity.google.com/oauth/callback` | `antigravity-remote-…`; без секрета `antigravity-remote-pub-…` |
 
 Клиент регистрируется сам (DCR) ровно с одним из этих callback. Регистрации
 не хранятся: префикс `client_id` привязывает клиента к его callback на
 `/authorize` и `/token`, с чужим callback запрос отклоняется. При регистрации
 клиент получает секрет и использует `client_secret_basic` или
-`client_secret_post`. Только Claude может зарегистрироваться без секрета
+`client_secret_post`. Claude и оба клиента Antigravity могут зарегистрироваться без секрета
 (`none`, один PKCE); в метаданных этот способ не объявлен. Клиент с секретом
 без секрета не принимается, клиент без секрета с секретом — тоже.
 Сервер требует PKCE S256 и ресурс с путём `/mcp`.
@@ -90,7 +92,7 @@ Access token действует 1 час, refresh token привязан к кл
 
 Оба Bearer-секрета должны быть независимыми, минимум 32 символа. Использовать
 Secret Manager для секретов и токена, не класть их в исходники, URL и логи.
-Для OpenAI и Claude оставить OAuth включённым. Не отключать проверку.
+Для OpenAI, Claude и Antigravity оставить OAuth включённым. Не отключать проверку.
 
 В режиме без статического токена приложение отправляет `POST /device/token`
 с `{"token":"…","environment":"sandbox"}` и секретом устройства при включении,
@@ -184,9 +186,13 @@ Studio не прячет того, что будет запущено; карт�
 `origin: {source: agent-discussion, channel: phone-relay, kind: task-draft, client: …}`
 и отвечает `{"status":"draft_saved","id":…,"started":false,…}` только после
 записи файла и sidecar. Повтор с тем же текстом в течение 10 минут возвращает
-тот же черновик (`"repeated":true`), а не второй. До Mac черновик доходит при
-синхронизации Wimm на iPhone (достаточно открыть Wimm); запускает его только
-владелец кнопкой «Запустить» в Wimm Studio, в течение 24 часов.
+тот же черновик (`"repeated":true`), а не второй. Ответив шлюзу, расширение
+уведомлений само отправляет заметку в iCloud (не дольше 8 секунд), так же и
+для `create_note`; если не удалось, её отправит приложение при следующей
+синхронизации (достаточно открыть Wimm), и уведомление тогда говорит
+«откройте Wimm» вместо «отправлен в iCloud». Ответ модели уходит до отправки и называет попытку, а не
+результат. Запускает черновик только владелец кнопкой «Запустить» в Wimm
+Studio, в течение 24 часов.
 
 Любой другой ответ значит «сохранение не подтверждено»: текст ошибки говорит
 модели об этом, о том, что ничего не запущено, и о том, безопасен ли повтор.
@@ -273,6 +279,18 @@ gcloud run deploy wimm-mcp-relay \
 После деплоя шлюза проверить, каким способом Claude зарегистрировался
 (`claude-…` или `claude-pub-…`), и что ChatGPT по-прежнему видит свои
 инструменты.
+
+## Подключение в Antigravity
+
+Добавить защищённый URL `<issuer>/mcp` как удалённый MCP-сервер Streamable HTTP
+в Antigravity App, CLI, IDE или Remote Agents. Использовать OAuth с DCR и PKCE
+S256. В CLI: `agy mcp add wimm-iphone <issuer>/mcp`, затем выполнить вход
+через `/mcp`. Подробности — в [документации Google](https://antigravity.google/docs/build-mcp-servers/#redirect-uris-and-dynamic-client-registration).
+
+При авторизации понадобится код владельца Wimm. Для Antigravity выдаётся
+`notes:read`, включая чтение личного документа. Привязка клиента к локальному
+или облачному callback фиксируется при регистрации и проверяется при обмене
+кода. Флажки записи в согласии Antigravity отсутствуют.
 
 ## Локальная проба поручений Wimm iPhone
 
