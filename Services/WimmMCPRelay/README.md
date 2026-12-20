@@ -1,6 +1,6 @@
 # Wimm MCP Relay
 
-Минимальный Streamable HTTP MCP-сервер на Go без внешних зависимостей: через него внешний помощник — **ChatGPT** (голос, «Вика») или **Claude** — обращается к Wimm на iPhone при выключенном Mac.
+Минимальный Streamable HTTP MCP-сервер на Go без внешних зависимостей: через него **ChatGPT** (голос, «Вика»), **Codex** (через коннектор OpenAI) и **Claude** обращаются к Wimm на iPhone при выключенном Mac.
 
 В режиме Шага 1 сервер ждёт `STUB_DELAY_MS` (по умолчанию `3000` мс — имитация пробуждения iPhone NSE) и возвращает выдуманную тестовую заметку `[STUB-0001]`. В логах фиксируются только `method`, `tool`, `status` и `duration_ms`, для вызова инструмента ещё `outcome` и `reply_bytes` — без текста запросов и ответов.
 
@@ -12,19 +12,19 @@
 | `STUB_DELAY_MS` | `3000` | Искусственная задержка ответа `search_notes` в мс |
 | `MCP_AUTH_TOKEN` | пусто | Необязательный Bearer-токен для `Authorization: Bearer ...` |
 
-## Защищённый сервис для ChatGPT и Claude
+## Защищённый сервис для OpenAI и Claude
 
 Отдельный сервис `wimm-phone-relay` развёрнут с `RELAY_MODE=phone`, OAuth
 и ключом APNs Sandbox для одного топика `com.micha.wimm`. Для проверки нужна
 сборка Debug с development-профилем. TestFlight требует отдельного ключа Production.
 Его адрес для клиента — https://wimm-phone-relay-232893217951.europe-west3.run.app/mcp.
 
-Допущены два клиента (решение владельца 2026-12-18), у каждого один
+Допущены два OAuth-клиента (решение владельца 2026-12-18), у каждого один
 фиксированный callback:
 
 | Клиент | Callback | `client_id` |
 |---|---|---|
-| ChatGPT | `https://chatgpt.com/connector_platform_oauth_redirect` | без префикса |
+| OpenAI (ChatGPT и Codex через коннектор) | `https://chatgpt.com/connector_platform_oauth_redirect` | без префикса |
 | Claude | `https://claude.ai/api/mcp/auth_callback` | `claude-…`; без секрета `claude-pub-…` |
 
 Клиент регистрируется сам (DCR) ровно с одним из этих callback. Регистрации
@@ -38,7 +38,13 @@
 
 В веб-версии ChatGPT открыть Plugins → Add → Add custom MCP server.
 Создать «Wimm iPhone» с OAuth, динамической регистрацией клиента
-(DCR) и областью `notes:read`, без заранее заданного ID. Подключение Claude
+(DCR) и областью `notes:read`, без заранее заданного ID. В Codex можно
+использовать этот уже подключённый коннектор OpenAI «Wimm iPhone».
+Отдельный OAuth callback для Codex не требуется. Сквозной вызов
+`search_notes` из Codex через iPhone подтверждён 2026-12-20
+[по журналам Cloud Run](../../docs/iPhone_MCP_Relay_Design_2026-12-11.md#проверка-codex-20-декабря-2026-года).
+При необходимости прямого доступа к библиотеке Mac используется локальный
+[`wimm-cli mcp`](../../docs/Agent_Connection_MCP.md). Подключение Claude
 описано ниже.
 
 Области: `notes:read` (обязательна; только её называет ответ 401),
@@ -84,7 +90,7 @@ Access token действует 1 час, refresh token привязан к кл
 
 Оба Bearer-секрета должны быть независимыми, минимум 32 символа. Использовать
 Secret Manager для секретов и токена, не класть их в исходники, URL и логи.
-Для ChatGPT и Claude оставить OAuth включённым. Не отключать проверку.
+Для OpenAI и Claude оставить OAuth включённым. Не отключать проверку.
 
 В режиме без статического токена приложение отправляет `POST /device/token`
 с `{"token":"…","environment":"sandbox"}` и секретом устройства при включении,
@@ -169,7 +175,8 @@ Secret Manager для секретов и токена, не класть их �
 Studio не прячет того, что будет запущено; карточка называет и число строк.
 Задание для телефона шлюз собирает сам:
 `{"tool":"create_task_draft","arguments":{"text":"…","client":"claude"}}`.
-`client` (`claude` или `chatgpt`) берётся из токена, не от модели. Текст
+`client` (`claude` или `chatgpt`, в том числе для Codex через OpenAI)
+берётся из токена, не от модели. Текст
 живёт в RAM до ответа телефона или таймаута 15 секунд; в APNs уходит только
 `req_id`, в лог — только `tool`, `status`, `outcome`.
 

@@ -14,6 +14,12 @@ with citations* — inside Wimm, and the "strong replaceable model" outside it,
 as decided in `Knowledge_Base_Architecture_From_First_Principles.md`. It also
 costs Wimm nothing in tokens.
 
+For remote access to the iPhone library, use the [Wimm iPhone connector
+and phone relay](../Services/WimmMCPRelay/README.md). Codex can use the
+connected OpenAI app `Wimm iPhone`, verified on 2026-12-20. The OpenAI app
+uses the existing ChatGPT OAuth callback. It needs no separate Codex callback.
+The tools described below belong to the local `wimm-cli mcp` server.
+
 ## Tools
 
 | Tool | Arguments | Returns |

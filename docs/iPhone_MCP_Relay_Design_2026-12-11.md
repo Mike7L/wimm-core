@@ -1,5 +1,26 @@
 # MCP-доступ к заметкам с iPhone без Mac (проект, 2026-12-11)
 
+## Проверка Codex 20 декабря 2026 года
+
+Коннектор OpenAI «Wimm iPhone» в Codex успешно вернул заметку из библиотеки
+iPhone через защищённый `wimm-phone-relay`, ревизия `00009-mub`. По журналам
+Cloud Run (UTC) восстановлена последовательность одного запроса:
+
+| Время | Запрос | Результат |
+| --- | --- | --- |
+| 09:16:58.073 | `POST /token`, `openai-connectors-oauth/1.0` | HTTP 200 |
+| 09:16:58.764 | `POST /mcp`, `openai-mcp/1.0.0 (Codex)` | HTTP 200 |
+| 09:17:00.531 | `GET /req/{id}`, WIMM на iPhone | HTTP 200 |
+| 09:17:00.954 | `POST /req/{id}/reply`, WIMM, тот же ID задания | HTTP 204 |
+| 09:17:00.959 | `tools/call search_notes` | `outcome=ok`, 297 байт, 2190 мс |
+
+Первоначальная авторизация коннектора OpenAI 12 декабря использовала
+`https://chatgpt.com/connector_platform_oauth_redirect`. Codex обращается к
+шлюзу через уже подключённый коннектор OpenAI. Отдельный callback для
+Codex не нужен. Проверен сценарий чтения через приложения OpenAI;
+прямое OAuth-подключение самостоятельного MCP-клиента Codex не проверялось.
+Актуальные инструкции — в [README релея](../Services/WimmMCPRelay/README.md).
+
 ## Состояние на 12 декабря 2026 года
 
 **Голосовой вызов через «Wimm iPhone» проверен на выдуманной заметке.**
