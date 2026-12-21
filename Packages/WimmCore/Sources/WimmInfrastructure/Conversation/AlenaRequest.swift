@@ -69,6 +69,49 @@ public enum AlenaRequest {
             : "[Пользователь остановил твой прошлый ответ. Он услышал только: «\(heard)». Остальное до него не дошло.]"
     }
 
+    /// Word starts that cut her off even as a single word: stop words and her name.
+    static let interruptStarts = ["стоп", "хват", "подожд", "погод", "замолч", "перестан", "алён", "ален"]
+
+    /// While she speaks the microphone hears her too, even through echo cancellation.
+    /// The user is cutting in only with a stop word or at least two words that are not
+    /// in her reply (compared by their first four letters, as in the tablet Алёна).
+    public static func isBargeIn(heard: String, reply: String) -> Bool {
+        let hers = Set(words(in: reply).map { String($0.prefix(4)) })
+        let foreign = words(in: heard).filter { !hers.contains(String($0.prefix(4))) }
+        if foreign.contains(where: { word in interruptStarts.contains { word.hasPrefix($0) } }) { return true }
+        return foreign.count >= 2
+    }
+
+    /// Lowercased words, letters and digits only.
+    public static func words(in text: String) -> [String] {
+        text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
+    /// The transcript after its first `count` words: those were her own echo.
+    public static func dropping(words count: Int, from text: String) -> String {
+        guard count > 0 else { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var seen = 0
+        var index = text.startIndex
+        var inWord = false
+        while index < text.endIndex {
+            let isWordCharacter = text[index].isLetter || text[index].isNumber
+            if isWordCharacter && !inWord {
+                if seen == count { break }
+                seen += 1
+            }
+            inWord = isWordCharacter
+            index = text.index(after: index)
+        }
+        return String(text[index...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A reply spoken aloud: source references like [N:ab12] or [b12] are for the screen.
+    public static func spoken(_ reply: String) -> String {
+        reply.replacingOccurrences(of: #"\s*\[[^\]\n]{1,48}\]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"[*_#`]+"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private static func address(in text: String) -> Range<String.Index>? {
         text.range(of: #"(?iu)(?<![\p{L}\p{N}])(?:эй[\s,!.:—–-]*)?ал[её]на(?![\p{L}\p{N}])"#, options: .regularExpression)
     }
