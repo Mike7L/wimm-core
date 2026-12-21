@@ -53,6 +53,22 @@ public enum AlenaRequest {
         return rest
     }
 
+    /// What the listener actually heard of a spoken reply stopped mid-way.
+    /// `utf16Offset` is where the synthesizer had got to, the word under way counted as heard.
+    public static func heardPart(of reply: String, utf16Offset: Int) -> String {
+        let text = reply as NSString
+        return text.substring(to: max(0, min(utf16Offset, text.length)))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Put before the next question so the model neither repeats what was heard
+    /// nor takes the unheard rest as said.
+    public static func interruptionNote(heard: String) -> String {
+        heard.isEmpty
+            ? "[Пользователь остановил твой прошлый ответ до первых слов и его не слышал.]"
+            : "[Пользователь остановил твой прошлый ответ. Он услышал только: «\(heard)». Остальное до него не дошло.]"
+    }
+
     private static func address(in text: String) -> Range<String.Index>? {
         text.range(of: #"(?iu)(?<![\p{L}\p{N}])(?:эй[\s,!.:—–-]*)?ал[её]на(?![\p{L}\p{N}])"#, options: .regularExpression)
     }
