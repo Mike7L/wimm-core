@@ -7,21 +7,22 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var appState: AppState
     @State private var showNewTextNote = false
+    @State private var showAlena = false
 
     var body: some View {
         TabView(selection: $appState.rootTab) {
             NotesTab()
-                .rootBar(tab: $appState.rootTab, showNewTextNote: $showNewTextNote)
+                .rootBar(tab: $appState.rootTab, showNewTextNote: $showNewTextNote, showAlena: $showAlena)
                 .tag(RootTab.notes)
             NavigationStack {
                 IOSPersonalDocumentView()
             }
-            .rootBar(tab: $appState.rootTab, showNewTextNote: $showNewTextNote)
+            .rootBar(tab: $appState.rootTab, showNewTextNote: $showNewTextNote, showAlena: $showAlena)
             .tag(RootTab.document)
             NavigationStack {
                 FeedView(feed: appState.documentFeed)
             }
-            .rootBar(tab: $appState.rootTab, showNewTextNote: $showNewTextNote)
+            .rootBar(tab: $appState.rootTab, showNewTextNote: $showNewTextNote, showAlena: $showAlena)
             .tag(RootTab.feed)
         }
         .tint(WimmTheme.graphite)
@@ -39,6 +40,9 @@ struct ContentView: View {
             }
         }
         .task { await appState.documentFeed.reload(refresh: false) }
+        .sheet(isPresented: $showAlena) {
+            IOSAlenaView().environmentObject(appState)
+        }
         .sheet(isPresented: $showNewTextNote) {
             NewTextNoteView()
                 .environmentObject(appState)
@@ -70,10 +74,10 @@ enum RootTab: Hashable, CaseIterable {
 
 private extension View {
     /// Hides the system tab bar and keeps the root bar below the tab's content.
-    func rootBar(tab: Binding<RootTab>, showNewTextNote: Binding<Bool>) -> some View {
+    func rootBar(tab: Binding<RootTab>, showNewTextNote: Binding<Bool>, showAlena: Binding<Bool>) -> some View {
         toolbar(.hidden, for: .tabBar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                RootBar(tab: tab, showNewTextNote: showNewTextNote)
+                RootBar(tab: tab, showNewTextNote: showNewTextNote, showAlena: showAlena)
             }
     }
 }
@@ -83,6 +87,7 @@ struct RootBar: View {
     @EnvironmentObject var appState: AppState
     @Binding var tab: RootTab
     @Binding var showNewTextNote: Bool
+    @Binding var showAlena: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -118,7 +123,7 @@ struct RootBar: View {
 
             Spacer(minLength: 0)
 
-            AddToWimmMenu(includesTextAndPaste: true, onNewTextNote: { showNewTextNote = true }) {
+            AddToWimmMenu(includesTextAndPaste: true, onNewTextNote: { showNewTextNote = true }, onAlena: { showAlena = true }) {
                 Image(systemName: "plus")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(WimmTheme.graphite)

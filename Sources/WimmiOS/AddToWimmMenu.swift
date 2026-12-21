@@ -15,6 +15,7 @@ struct AddToWimmMenu<Label: View>: View {
     /// The list's menu also writes a text note and pastes the clipboard.
     var includesTextAndPaste = false
     var onNewTextNote: () -> Void = {}
+    var onAlena: (() -> Void)? = nil
     var onAdded: ([URL]) -> Void = { _ in }
     @ViewBuilder var label: () -> Label
 
@@ -62,6 +63,10 @@ struct AddToWimmMenu<Label: View>: View {
                 showFileImporter = true
             } label: {
                 SwiftUI.Label(L10n.iOS.Capture.file, systemImage: "folder")
+            }
+            if let onAlena {
+                Button(action: onAlena) { SwiftUI.Label("Алёна", systemImage: "waveform") }
+                    .disabled(appState.audioRecorder.isRecording)
             }
             if includesTextAndPaste {
                 Divider()

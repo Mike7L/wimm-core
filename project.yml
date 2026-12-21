@@ -43,6 +43,8 @@ targets:
         product: WimmDomain
       - package: WimmCore
         product: WimmInfrastructure
+      - package: WimmCore
+        product: WimmSecretary
       - target: WimmNotificationService
         embed: true
       - target: WimmShareExtension
