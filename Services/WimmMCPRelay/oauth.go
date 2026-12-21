@@ -17,23 +17,44 @@ import (
 	"time"
 )
 
-// Personal relay: a single owner and two clients, ChatGPT and Claude, each with its one fixed
-// redirect. No general redirect or dynamic metadata fetching.
+// Personal relay: a single owner and fixed redirects for ChatGPT, Claude and
+// the two Antigravity surfaces. No general redirect or dynamic metadata fetching.
 const callback = "https://chatgpt.com/connector_platform_oauth_redirect"
 const claudeCallback = "https://claude.ai/api/mcp/auth_callback"
+const antigravityCallback = "https://antigravity.google/oauth-callback"
+const antigravityRemoteCallback = "https://antigravity.google.com/oauth/callback"
 
 // Registrations are not stored: the client id itself says which redirect it belongs to.
 // rand.Text is upper-case base32, so an id without the prefix can never start with it.
 const claudePrefix = "claude-"
+const antigravityPrefix = "antigravity-"
+const antigravityRemotePrefix = "antigravity-remote-"
 
-// A Claude client registered without a secret (PKCE only).
+// Clients registered without a secret (PKCE only).
 const claudePublicPrefix = "claude-pub-"
+const antigravityPublicPrefix = "antigravity-pub-"
+const antigravityRemotePublicPrefix = "antigravity-remote-pub-"
+
+func publicClient(client string) bool {
+	return strings.HasPrefix(client, claudePublicPrefix) ||
+		strings.HasPrefix(client, antigravityPublicPrefix) || strings.HasPrefix(client, antigravityRemotePublicPrefix)
+}
+
+func antigravityClient(client string) bool {
+	return strings.HasPrefix(client, antigravityPrefix)
+}
 
 func callbackOf(client string) (redirect, name, host string) {
-	if strings.HasPrefix(client, claudePrefix) {
+	switch {
+	case strings.HasPrefix(client, claudePrefix):
 		return claudeCallback, "Claude", "claude.ai"
+	case strings.HasPrefix(client, antigravityRemotePrefix):
+		return antigravityRemoteCallback, "Antigravity", "antigravity.google.com"
+	case antigravityClient(client):
+		return antigravityCallback, "Antigravity", "antigravity.google"
+	default:
+		return callback, "ChatGPT", "chatgpt.com"
 	}
-	return callback, "ChatGPT", "chatgpt.com"
 }
 
 const readScope = "notes:read"
@@ -51,7 +72,7 @@ type probeAccess struct{}
 type createAccess struct{}
 type draftAccess struct{}
 
-// "claude" or "chatgpt", read from the token's client id.
+// Client name, read from the token's client id.
 type clientName struct{}
 
 // Every grant includes reading; the rest is listed in this fixed order. A token names its scope
@@ -225,17 +246,27 @@ func (a *oauth) register(w http.ResponseWriter, r *http.Request) {
 		Auth      string   `json:"token_endpoint_auth_method"`
 		Scope     string   `json:"scope"`
 	}
-	if json.NewDecoder(r.Body).Decode(&request) != nil || len(request.Redirects) != 1 ||
-		(request.Redirects[0] != callback && request.Redirects[0] != claudeCallback) {
+	if json.NewDecoder(r.Body).Decode(&request) != nil || len(request.Redirects) != 1 {
 		writeJSON(w, 400, map[string]string{"error": "invalid_redirect_uri"})
 		return
 	}
-	claude := request.Redirects[0] == claudeCallback
+	var prefix, publicPrefix string
+	switch request.Redirects[0] {
+	case callback:
+	case claudeCallback:
+		prefix, publicPrefix = claudePrefix, claudePublicPrefix
+	case antigravityCallback:
+		prefix, publicPrefix = antigravityPrefix, antigravityPublicPrefix
+	case antigravityRemoteCallback:
+		prefix, publicPrefix = antigravityRemotePrefix, antigravityRemotePublicPrefix
+	default:
+		writeJSON(w, 400, map[string]string{"error": "invalid_redirect_uri"})
+		return
+	}
 	if request.Auth == "" {
 		request.Auth = "client_secret_basic"
 	}
-	// Only Claude may register without a secret.
-	public := request.Auth == "none" && claude
+	public := request.Auth == "none" && publicPrefix != ""
 	if !public && request.Auth != "client_secret_basic" && request.Auth != "client_secret_post" {
 		writeJSON(w, 400, map[string]string{"error": "invalid_client_metadata"})
 		return
@@ -245,11 +276,12 @@ func (a *oauth) register(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "invalid_scope"})
 		return
 	}
-	client := rand.Text()
 	if public {
-		client = claudePublicPrefix + client
-	} else if claude {
-		client = claudePrefix + client
+		prefix = publicPrefix
+	}
+	client := prefix + rand.Text()
+	if antigravityClient(client) {
+		scope = readScope
 	}
 	reply := map[string]any{"client_id": client, "redirect_uris": request.Redirects, "token_endpoint_auth_method": request.Auth, "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}, "scope": scope}
 	if !public {
@@ -273,9 +305,16 @@ func (a *oauth) authorize(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		requested := normalizeScope(q.Get("scope"))
+		writeNotice := `<p>Для заметок и черновиков нужен ещё свой переключатель в Wimm на iPhone.</p>`
+		if antigravityClient(client) {
+			writeNotice = ""
+		}
 		// The owner picks the write grants here. A box is ticked in advance only when the client
 		// asked for that scope, and the draft box never is.
 		box := func(scope, text string, offered bool) string {
+			if antigravityClient(client) {
+				return ""
+			}
 			checked := ""
 			if offered && hasScope(requested, scope) {
 				checked = " checked"
@@ -288,7 +327,7 @@ func (a *oauth) authorize(w http.ResponseWriter, r *http.Request) {
 			box(createScope, "Сохранять новые текстовые заметки в библиотеку на iPhone по вашей просьбе. Существующие заметки не изменяются.", true) +
 			box(draftScope, "Сохранять черновики поручений. Черновик ничего не запускает: запуск только вашей кнопкой «Запустить» в Wimm Studio.", false) +
 			box(probeScope, "Создание и чтение временных тестовых поручений «Проверить связь». Они не запускают исполнителя и не изменяют заметки.", true) +
-			`<p>Для заметок и черновиков нужен ещё свой переключатель в Wimm на iPhone.</p>` +
+			writeNotice +
 			`<label>Код владельца Wimm <input name="owner" type="password" required autocomplete="off"></label> <button>Разрешить</button></form></html>`))
 		return
 	}
@@ -299,7 +338,7 @@ func (a *oauth) authorize(w http.ResponseWriter, r *http.Request) {
 	// The grant is what the owner ticked, read from the form body only: a link can prefill the
 	// query, never the boxes.
 	granted := normalizeScope(readScope + " " + strings.Join(r.PostForm["grant"], " "))
-	if granted == "" {
+	if granted == "" || (antigravityClient(client) && granted != readScope) {
 		http.Error(w, "Invalid authorization request", 400)
 		return
 	}
@@ -323,8 +362,8 @@ func (a *oauth) token(w http.ResponseWriter, r *http.Request) {
 		id = r.PostFormValue("client_id")
 		secret = r.PostFormValue("client_secret")
 	}
-	// A public Claude client has no secret and must send none; every other id needs its own.
-	if public := strings.HasPrefix(id, claudePublicPrefix); id == "" || (public && secret != "") ||
+	// Public clients have no secret and must send none; every other id needs its own.
+	if public := publicClient(id); id == "" || (public && secret != "") ||
 		(!public && !hmac.Equal([]byte(secret), []byte(a.sign("client", id)))) {
 		fail("invalid_client")
 		return

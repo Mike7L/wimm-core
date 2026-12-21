@@ -234,6 +234,10 @@ func TestRegistrationPerClient(t *testing.T) {
 		`{"redirect_uris":["https://claude.com/api/mcp/auth_callback"]}`,
 		`{"redirect_uris":["` + callback + `","` + claudeCallback + `"]}`,
 		`{"redirect_uris":["` + claudeCallback + `?next=1"]}`,
+		`{"redirect_uris":["` + antigravityCallback + `?next=1"]}`,
+		`{"redirect_uris":["` + antigravityCallback + `","` + antigravityRemoteCallback + `"]}`,
+		`{"redirect_uris":["https://antigravity.google.com/oauth-callback"]}`,
+		`{"redirect_uris":["https://antigravity.google/oauth/callback"]}`,
 		`{"redirect_uris":[]}`,
 	} {
 		if code, reply := registerClient(t, h, body); code != 400 || reply["error"] != "invalid_redirect_uri" {
@@ -246,6 +250,75 @@ func TestRegistrationPerClient(t *testing.T) {
 	} {
 		if code, reply := registerClient(t, h, body); code != 400 || reply["error"] != "invalid_client_metadata" {
 			t.Fatalf("%s: %d %v", body, code, reply)
+		}
+	}
+}
+
+func TestAntigravityOAuth(t *testing.T) {
+	h := oauthRelay(t)
+	for _, settings := range []struct{ redirect, prefix, publicPrefix, host string }{
+		{antigravityCallback, antigravityPrefix, antigravityPublicPrefix, "antigravity.google"},
+		{antigravityRemoteCallback, antigravityRemotePrefix, antigravityRemotePublicPrefix, "antigravity.google.com"},
+	} {
+		for _, auth := range []string{"client_secret_basic", "client_secret_post", "none"} {
+			t.Run(settings.host+"/"+auth, func(t *testing.T) {
+				client := mustRegister(t, h, settings.redirect, auth)
+				redirect, name, host := callbackOf(client.id)
+				if redirect != settings.redirect || name != "Antigravity" || host != settings.host || !strings.HasPrefix(client.id, settings.prefix) ||
+					(publicClient(client.id) != (auth == "none")) || (auth == "none" && !strings.HasPrefix(client.id, settings.publicPrefix)) {
+					t.Fatalf("incorrect client binding: %s %s %s", redirect, name, host)
+				}
+				q := authorizeQuery(client.id, redirect, bothScopes+" "+createScope+" "+draftScope)
+				page := doMCPRequest(t, h, "GET", "/authorize?"+q.Encode(), "", "")
+				if page.Code != 200 || !strings.Contains(page.Body.String(), "Подключить Wimm к Antigravity?") ||
+					!strings.Contains(page.Body.String(), "вернётесь на "+host+".") || strings.Contains(page.Body.String(), `name="grant"`) {
+					t.Fatal("incorrect Antigravity consent page")
+				}
+				for _, scope := range []string{createScope, draftScope, probeScope} {
+					if w := postForm(h, "/authorize?"+q.Encode(), url.Values{"owner": {testOwner}, "grant": {scope}}); w.Code != 400 {
+						t.Fatalf("unexpected Antigravity grant: %s", scope)
+					}
+				}
+				for _, other := range []string{callback, claudeCallback, antigravityCallback, antigravityRemoteCallback} {
+					if other == redirect {
+						continue
+					}
+					wrong := authorizeQuery(client.id, other, readScope)
+					if w := doMCPRequest(t, h, "GET", "/authorize?"+wrong.Encode(), "", ""); w.Code != 400 {
+						t.Fatalf("accepted other callback %s", other)
+					}
+					if status, reply := client.token(h, codeForm(consent(t, h, q), other)); status != 400 || reply.Error != "invalid_grant" {
+						t.Fatalf("redeemed code at %s: %d %s", other, status, reply.Error)
+					}
+				}
+				bad := codeForm(consent(t, h, q), redirect)
+				bad.Set("code_verifier", strings.Repeat("b", 43))
+				if status, reply := client.token(h, bad); status != 400 || reply.Error != "invalid_grant" {
+					t.Fatal("incorrect PKCE accepted")
+				}
+				status, tokens := client.token(h, codeForm(consent(t, h, q), redirect))
+				if status != 200 || tokens.Scope != readScope || tokens.Access == "" {
+					t.Fatal("Antigravity token exchange failed")
+				}
+				list := doMCPRequest(t, h, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Bearer "+tokens.Access)
+				if list.Code != 200 || !strings.Contains(list.Body.String(), "search_notes") || strings.Contains(list.Body.String(), "create_note") || strings.Contains(list.Body.String(), "create_task_draft") {
+					t.Fatal("incorrect read-only tools")
+				}
+				if status, renewed := client.token(h, refreshForm(tokens.Refresh)); status != 200 || renewed.Scope != readScope {
+					t.Fatal("Antigravity refresh failed")
+				}
+				foreign := mustRegister(t, h, redirect, auth)
+				if status, reply := foreign.token(h, refreshForm(tokens.Refresh)); status != 400 || reply.Error != "invalid_grant" {
+					t.Fatal("foreign refresh accepted")
+				}
+				incorrect := testClient{id: client.id}
+				if auth == "none" {
+					incorrect.secret = "wrong"
+				}
+				if status, reply := incorrect.token(h, refreshForm(tokens.Refresh)); status != 400 || reply.Error != "invalid_client" {
+					t.Fatal("incorrect client authentication accepted")
+				}
+			})
 		}
 	}
 }
