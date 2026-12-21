@@ -150,6 +150,15 @@ final class SecretaryBookkeepingTests: XCTestCase {
         XCTAssertTrue(report.findings.contains { $0.contains("S2") && $0.contains("missing") })
     }
 
+    func testUnindexedSourceWithoutFilesIsNotAFinding() async throws {
+        try registry(extra: [["source_id": "S2", "path": "../recordings/gone.meta.json", "status": "pending",
+                              "wimm_unindexed": "2026-10-25: no media"]])
+        try await read()
+        let report = await finish(["S1"])
+        XCTAssertEqual(report.stored, 1)
+        XCTAssertEqual(report.findings, [], "a flagged source's missing files are what the flag records")
+    }
+
     func testPrivateReadNeverProducesReceipt() async throws {
         _ = try await read(isPrivate: true)
         XCTAssertFalse(FileManager.default.fileExists(atPath: SecretaryReadReceipt.logURL(runID: task.id, store: store).path))

@@ -287,8 +287,10 @@ enum SecretaryBookkeeping {
             guard let id = source["source_id"] as? String else { throw Failure("Registry source without a source_id.") }
             if flag(source["removed_from_wimm"]) { continue }
             let sidecar = try sidecarURL(source, task: task, directory: documentDirectory)
-            if !FileManager.default.fileExists(atPath: sidecar.path) { findings.append("\(id): registry source file is missing.") }
+            // The flag records a source Wimm no longer shows as a note, usually because its
+            // files are gone: a missing sidecar is the flag's subject, not a new finding.
             if flag(source["wimm_unindexed"]) { continue }
+            if !FileManager.default.fileExists(atPath: sidecar.path) { findings.append("\(id): registry source file is missing.") }
             guard let want = source["status"] as? String else { findings.append("\(id): registry status is missing."); continue }
             let matches = marksBySource[id] ?? []
             let awaitingTask = want == "pending" && matches.isEmpty && deferred.contains(id)
