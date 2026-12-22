@@ -27,7 +27,11 @@ public struct RecallSidecar {
     private var document: [String: Any]? { dict["document"] as? [String: Any] }
     /// A canceled recording: the library builds no note for it.
     public var isCanceled: Bool { dict["isCanceled"] as? Bool == true }
-    var isAgentDiscussion: Bool { origin?["source"] as? String == "agent-discussion" }
+    /// Also `vic/agent-discussion`: a note an agent on a mirror sent through the Outbox.
+    var isAgentDiscussion: Bool {
+        let source = origin?["source"] as? String
+        return source == "agent-discussion" || source?.hasSuffix("/agent-discussion") == true
+    }
 
     /// The recorder's `duration`, else what transcription or the silence gate measured.
     var duration: Double? {

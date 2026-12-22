@@ -27,6 +27,13 @@ fixtures cover all five with block IDs and error texts
 (`tests/swift_document.json`). Calls where Rust answers differently are listed
 with its exact answer in `tests/document_differences.json`.
 
+## Where stage 4 stands
+
+- Done: Swift treats an unreadable `marks.json` as an error, and Rust reads one
+  note as Swift does (`src/evidence.rs`), over MCP and in the CLI.
+- Left, before stage 6: note fingerprints (`swift_evidence.json` already holds
+  Swift's), then reading marks, `changed_notes` and `marked_notes`.
+
 ## Constraints found while planning
 
 - The notification and share extensions read and write notes in Swift and do

@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::letters::compose;
+use crate::letters::{compose, swift_trim, without_bom};
 use crate::store::Store;
 
 /// The document the tools read; without it, a mirror's single Markdown file.
@@ -114,17 +114,6 @@ fn split_blocks(text: &str) -> Vec<&str> {
 
 fn skip_blank(text: &str) -> &str {
     text.trim_start_matches([' ', '\t'])
-}
-
-/// Swift's `trimmingCharacters(in: .whitespacesAndNewlines)`: Unicode White_Space and
-/// U+200B, which `str::trim` leaves.
-fn swift_trim(text: &str) -> &str {
-    text.trim_matches(|c: char| c.is_whitespace() || c == '\u{200B}')
-}
-
-/// Swift's `String(data:encoding: .utf8)` drops one leading U+FEFF and no more.
-fn without_bom(text: &str) -> &str {
-    text.strip_prefix('\u{FEFF}').unwrap_or(text)
 }
 
 fn is_word(c: char) -> bool {

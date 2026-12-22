@@ -6,9 +6,9 @@ use std::sync::Arc;
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 
 use crate::letters::compose;
-use crate::library::{awaits_transcript, Note, NoteKind};
+use crate::library::Note;
 
-/// Default cap on a note's text in `render_note` without `full`.
+/// Default cap on a note's texts in `evidence::read_note` without `full`.
 pub const MAX_NOTE_CHARS: usize = 20_000;
 
 #[derive(Debug, Clone, Default)]
@@ -348,7 +348,7 @@ pub fn format_date(date: DateTime<Local>, seconds: bool) -> String {
     date.format(if seconds { "%Y-%m-%d %H:%M:%S" } else { "%Y-%m-%d %H:%M" }).to_string()
 }
 
-fn format_seconds(value: f64) -> String {
+pub(crate) fn format_seconds(value: f64) -> String {
     if value < 1.0 {
         format!("{value:.3} s")
     } else if value < 60.0 {
@@ -449,64 +449,12 @@ pub fn render_recent(page: &Page<Arc<Note>>, offset: usize) -> String {
     )
 }
 
-/// A note in full: provenance, then every text variant under its own label.
-/// Without `full` each variant is cut at `MAX_NOTE_CHARS` and says so.
-pub fn render_note(note: &Note, full: bool) -> String {
-    let mut out = format!("id: {}\nfile: {}\n", note.id, note.path.display());
-    out.push_str(&format!("date: {}\n", format_date(note.date, true)));
-    out.push_str(&format!("kind: {}\n", note.kind.as_str()));
-    if let Some(title) = &note.title {
-        out.push_str(&format!("title: {title}\n"));
-    }
-    out.push_str(&facts(note));
-    out.push('\n');
-    if let Some(input) = &note.audio_input {
-        out.push_str(&format!("audio input: {input}\n"));
-    }
-    if let Some((latitude, longitude)) = note.location {
-        out.push_str(&format!("location: {latitude:.5}, {longitude:.5}\n"));
-    }
-    if let Some(summary) = &note.summary {
-        out.push_str(&format!("summary (model-written): {summary}\n"));
-    }
-
-    let body_label = match note.kind {
-        NoteKind::Text => "text",
-        NoteKind::Audio => "transcript",
-        _ => "document text",
-    };
-    let variants = [
-        (body_label, Some(note.text.as_str()).filter(|text| !text.is_empty())),
-        ("live text (heard while recording)", note.live_text.as_deref()),
-        ("ocr text", note.ocr_text.as_deref()),
-    ];
-    let mut any = false;
-    for (label, text) in variants {
-        let Some(text) = text else { continue };
-        any = true;
-        let total = text.chars().count();
-        out.push_str(&format!("\n## {label}\n"));
-        if !full && total > MAX_NOTE_CHARS {
-            out.extend(text.chars().take(MAX_NOTE_CHARS));
-            out.push_str(&format!(
-                "\n[truncated: {MAX_NOTE_CHARS} of {total} characters shown; read with full: true for all of it]\n"
-            ));
-        } else {
-            out.push_str(text);
-            out.push('\n');
-        }
-    }
-    if !any {
-        out.push_str(match (note.kind, note.speech.as_deref()) {
-            (kind, speech) if awaits_transcript(kind, speech) => "\n(no transcript yet)\n",
-            (NoteKind::Audio, _) => "\n(no speech text)\n",
-            _ => "\n(no text)\n",
-        });
-    }
-    out
-}
-
 // MARK: - Dates
+
+/// `None` when that is before any date there is: no limit, not a crash.
+pub fn days_before(now: DateTime<Local>, days: i64) -> Option<DateTime<Local>> {
+    now.checked_sub_signed(chrono::Duration::try_days(days)?)
+}
 
 /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS]` in local time, or ISO 8601 with a zone.
 pub fn parse_date(raw: &str) -> Result<DateTime<Local>, String> {
@@ -535,6 +483,7 @@ pub fn parse_date(raw: &str) -> Result<DateTime<Local>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::NoteKind;
     use std::path::PathBuf;
 
     /// Both spellings of `й`, `ё` and `ü` find each other, and the preview starts at the word.
@@ -688,30 +637,6 @@ mod tests {
         let mut two = sample();
         two.push(note("AAAA0009", 4, None, "x"));
         assert!(resolve(&two, "AAAA").unwrap_err().contains("matches 2 notes"));
-    }
-
-    #[test]
-    fn render_note_tells_an_unfinished_transcript_from_silence() {
-        let audio = |speech: Option<&str>| {
-            let mut note = (*note("a", 1, None, "")).clone();
-            note.kind = NoteKind::Audio;
-            note.speech = speech.map(str::to_string);
-            render_note(&note, true)
-        };
-        assert!(audio(None).ends_with("(no transcript yet)\n"));
-        assert!(audio(Some("failed")).ends_with("(no transcript yet)\n"));
-        assert!(audio(Some("no_speech")).ends_with("(no speech text)\n"));
-        assert!(audio(Some("skipped:silence")).ends_with("(no speech text)\n"));
-    }
-
-    #[test]
-    fn render_note_truncates_only_without_full() {
-        let long = "я".repeat(MAX_NOTE_CHARS + 10);
-        let big = note("DDDD0004", 4, Some("Длинная"), &long);
-        let short = render_note(&big, false);
-        assert!(short.contains("[truncated: 20000 of 20010 characters shown"));
-        let full = render_note(&big, true);
-        assert!(!full.contains("[truncated") && full.contains(&long));
     }
 
     #[test]

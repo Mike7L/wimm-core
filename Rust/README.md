@@ -149,8 +149,8 @@ claude mcp add wimm-rust -e WIMM_BASE_DIR="$HOME/Library/Application Support/Wim
 ```
 
 Tools: `search_notes`, `recent_notes`, `get_note`, `create_note` — the names
-and arguments of the Swift server's core tools; listings follow its format,
-`get_note` is simpler (no receipts or image evidence) — and the five read-only
+and arguments of the Swift server's core tools, with its listings and its
+`get_note` (`crates/wimm-core/src/evidence.rs`) — and the five read-only
 document tools `document_outline`, `document_section`, `document_find`,
 `document_blocks` and `document_open_items`, a port of the Swift reader with
 the same block IDs and result shapes (`crates/wimm-core/src/document.rs`). They

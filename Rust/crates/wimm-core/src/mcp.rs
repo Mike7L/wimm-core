@@ -10,7 +10,7 @@ mod task_probe;
 use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 
-use chrono::{DateTime, Duration, Local};
+use chrono::{DateTime, Local};
 use serde_json::{json, Map, Value};
 
 use crate::document::{self, DocumentTools};
@@ -217,7 +217,7 @@ impl McpServer {
             "recent_notes" => {
                 let cutoff = integer(arguments.get("days"))
                     .filter(|days| *days > 0)
-                    .map(|days| (self.now)() - Duration::days(days));
+                    .and_then(|days| recall::days_before((self.now)(), days));
                 let window = window(arguments, cutoff)?;
                 let include_empty = boolean(arguments.get("include_empty")).unwrap_or(true);
                 let limit = page_size(arguments.get("limit"), 20, 100);
@@ -231,7 +231,7 @@ impl McpServer {
                 let full = boolean(arguments.get("full")).unwrap_or(false);
                 let notes = self.notes()?;
                 let note = recall::resolve(notes, reference).map_err(ToolError)?;
-                Ok(recall::render_note(note, full))
+                Ok(crate::evidence::read_note(note, full))
             }
             _ => Err(ToolError(format!("Unknown tool: {name}"))),
         }
@@ -279,7 +279,7 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "get_note",
-            "description": "Read one note: provenance, facts and every labeled text variant (the body, text heard while recording, text read off an image). Long text is cut at 20,000 characters unless full is true. A summary is model-written, not a user statement.",
+            "description": "Read one note: provenance, every labeled text variant (typed or transcribed, heard while recording, earlier transcripts, text read off an image, refined), speakers, transcription diagnostics and image evidence. The variants disagree and none is chosen for you. Image descriptions and refined text are model-written, not user statements. By default the texts share 20,000 characters and near-identical ones collapse; full: true returns every distinct text whole.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -337,6 +337,11 @@ fn integer(value: Option<&Value>) -> Option<i64> {
 fn boolean(value: Option<&Value>) -> Option<bool> {
     match value? {
         Value::Bool(flag) => Some(*flag),
+        Value::Number(number) => match number.as_f64()? {
+            1.0 => Some(true),
+            0.0 => Some(false),
+            _ => None,
+        },
         Value::String(text) => match text.trim().to_lowercase().as_str() {
             "true" | "1" | "yes" => Some(true),
             "false" | "0" | "no" => Some(false),
@@ -430,12 +435,27 @@ mod tests {
 
         let id = recent.split(['[', ']']).nth(1).unwrap().to_string();
         let (note, error) = call(&mut server, "get_note", json!({"id": &id[..8]}));
-        assert!(!error && note.contains("## text\nКупить молоко и хлеб"), "{note}");
+        assert!(!error && note.ends_with("--- primary document ---\nКупить молоко и хлеб"), "{note}");
+
+        let (every, error) = call(&mut server, "recent_notes", json!({"days": 1_000_000_000i64}));
+        assert!(!error && every.starts_with("2 note(s)"), "{every}");
 
         let (bad_date, error) = call(&mut server, "recent_notes", json!({"since": "вчера"}));
         assert!(error && bad_date.starts_with("since:"), "{bad_date}");
         let (missing, error) = call(&mut server, "get_note", json!({"id": "FFFFFFFF"}));
         assert!(error && missing.contains("No note matches"));
+    }
+
+    #[test]
+    fn get_note_cuts_long_text_unless_full() {
+        let (dir, mut server) = server();
+        let path = Store::at(dir.path()).recordings_dir().join("Wimm_2026-11-03_10-00-00_CCCCCCCC.txt");
+        fs::write(path, "я".repeat(recall::MAX_NOTE_CHARS + 10)).unwrap();
+        for (full, is_cut) in [(json!(null), true), (json!(false), true), (json!(true), false), (json!(1), false)] {
+            let arguments = json!({"id": "Wimm_2026-11-03_10-00-00_CCCCCCCC.txt", "full": full});
+            let (text, error) = call(&mut server, "get_note", arguments);
+            assert!(!error && text.contains("[truncated, 20010 characters total]") == is_cut, "{full}");
+        }
     }
 
     #[test]

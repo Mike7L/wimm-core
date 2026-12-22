@@ -121,6 +121,24 @@ final class RecallImageEvidenceTests: XCTestCase {
         XCTAssertTrue(distinct.packet.text.contains("--- refined (fallback copy) ---\nНужно разобраться в причинах."))
     }
 
+    /// The packet's plain-text form reads a bare "= refined" line as part of the copy above it.
+    func testPacketReadPrintsRecognizedTextEqualToTheFallbackCopy() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let note = dir.appendingPathComponent("photo.jpg")
+        try Data().write(to:note)
+        try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:note)) {
+            $0["ocr"] = ["text":"Счёт 4711","provider":"vision"]
+            $0["noteCard"] = ["refined_text":"Счёт 4711"]
+            return true
+        }
+        let recall = RecallNote(id:UUID().uuidString,date:Date(),kind:"image",title:nil,summary:nil,text:"",filePath:note.path)
+        let packet = MCPRecallServer(library:{ RecallLibrary([]) }).readNote(recall,full:true,format:.secretaryPacket)
+        XCTAssertTrue(packet.text.contains("--- OCR (vision) ---\nСчёт 4711"),packet.text)
+        XCTAssertFalse(packet.text.contains("--- refined (fallback copy) ---"),packet.text)
+    }
+
     func testStructuredVisualChangeCountsAsSourceTextChange() throws {
         var first: [String:Any] = [:], second: [String:Any] = [:]
         let source = URL(fileURLWithPath:"/tmp/example.png")

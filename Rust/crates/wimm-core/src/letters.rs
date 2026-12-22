@@ -43,6 +43,24 @@ pub(crate) fn compose(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// An accent or another mark written after its letter, which Swift counts as part of the word.
+/// The ranges of combining marks for European scripts, not the whole Unicode category.
+pub(crate) fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36F}' | '\u{483}'..='\u{489}' | '\u{1AB0}'..='\u{1AFF}'
+        | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE00}'..='\u{FE0F}' | '\u{FE20}'..='\u{FE2F}')
+}
+
+/// Swift's `trimmingCharacters(in: .whitespacesAndNewlines)`: Unicode White_Space and
+/// U+200B, which `str::trim` leaves.
+pub(crate) fn swift_trim(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || c == '\u{200B}')
+}
+
+/// Swift's `String(data:encoding: .utf8)` drops one leading U+FEFF and no more.
+pub(crate) fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{FEFF}').unwrap_or(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,84 @@
+[
+  {
+    "zone": "UTC",
+    "id": "Wimm_2026-12-01_10-00-00_A000000F.m4a",
+    "reason": "Audio without text and without a verdict of silence: on a mirror it still waits for the Mac's transcript",
+    "rust": "id: 41D6B8BE-1F83-B714-5477-FFAA07A81C4B\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nduration: 9.0 s\nspeech: failed\nfailure: network\n\n(no transcript yet)"
+  },
+  {
+    "zone": "UTC",
+    "id": "Wimm_2026-12-01_10-00-00_A0000010.m4a",
+    "reason": "Audio without text and without a verdict of silence: on a mirror it still waits for the Mac's transcript",
+    "rust": "id: BE1D818E-4682-C3FE-719A-9A1E0DAD1036\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nduration: 9.0 s\nspeech: failed\nfailure: Только метка\n\n(no transcript yet)"
+  },
+  {
+    "zone": "UTC",
+    "id": "Wimm_2026-12-01_10-00-00_A0000011.m4a",
+    "reason": "Audio without text and without a verdict of silence: on a mirror it still waits for the Mac's transcript",
+    "rust": "id: 13368F4E-FB0F-6AEC-E161-A8EABCC5182C\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: failed\n\n(no transcript yet)"
+  },
+  {
+    "zone": "UTC",
+    "id": "Wimm_2026-12-01_10-00-00_A0000012.m4a",
+    "reason": "Audio without text and without a verdict of silence: on a mirror it still waits for the Mac's transcript",
+    "rust": "id: F975B361-2EED-88E0-EA22-DF32F75D957A\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: failed\n\n(no transcript yet)"
+  },
+  {
+    "zone": "UTC",
+    "id": "Wimm_2026-12-01_10-00-00_A0000016.m4a",
+    "layout": "full",
+    "reason": "Audio without text and without a verdict of silence: on a mirror it still waits for the Mac's transcript",
+    "rust": "id: CE30458D-89EA-D3AA-5F8D-13668F4A79E4\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: failed\n\n(no transcript yet)"
+  },
+  {
+    "zone": "UTC",
+    "id": "Wimm_2026-12-01_10-00-00_A0000016.m4a",
+    "layout": "mirror",
+    "reason": "On a mirror this note has only its unreadable sidecar and is listed under that name",
+    "rust": "error: No note matches \"Wimm_2026-12-01_10-00-00_A0000016.m4a\"."
+  },
+  {
+    "zone": "UTC",
+    "id": "Wimm_2026-12-02_10-00-00_B0000006.md",
+    "reason": "Not UTF-8 and no stored copy: the readable parts are shown, as in listings (ADR 001)",
+    "rust": "id: CB0F0A31-C97E-2B52-943B-27BFFE283AAC\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\nfile_unreadable: the note's file could not be read as UTF-8 (other encoding or not downloaded); any text below is the sidecar copy, not the file\n\n--- primary document ---\ncaf�"
+  },
+  {
+    "zone": "UTC",
+    "id": "нет такой заметки",
+    "reason": "Another wording of the same refusal",
+    "rust": "error: No note matches \"нет такой заметки\"."
+  },
+  {
+    "zone": "UTC",
+    "id": "FFFFFFFF-0000-0000-0000-000000000000",
+    "reason": "Another wording of the same refusal",
+    "rust": "error: No note matches \"FFFFFFFF-0000-0000-0000-000000000000\"."
+  },
+  {
+    "zone": "UTC",
+    "id": "",
+    "reason": "Another wording of the same refusal",
+    "rust": "error: id is required"
+  },
+  {
+    "zone": "UTC",
+    "id": "0",
+    "reason": "An ambiguous prefix names the notes it fits",
+    "rust": "error: \"0\" matches 5 notes: 05A01410-08CB-185D-A6F1-DBE375A87AC5 (Wimm_2026-12-03_10-00-00_C0000009.docx), 0771EB26-6A84-2E4E-364F-3694EFE4A1ED (Wimm_2026-12-02_10-00-00_D0000002.md), 0BD50F06-E04C-31C1-91E7-DD1E88D5688F (Wimm_2026-12-02_10-00-00_D0000003.md), 0DCC8F84-31F5-C593-1A70-DB1E6F9FF098 (Wimm_2026-12-02_10-00-00_B0000030.md), 0917A33F-1D1C-DA3C-0935-99F677A2B3E0 (Wimm_2026-12-01_10-00-00_A0000021.m4a)"
+  },
+  {
+    "zone": "UTC",
+    "id": "Wimm_2026-12-03_10-00-00_C0000002.jpg",
+    "full": false,
+    "reason": "The picture's name is printed as stored; Swift's path splits ё into two characters",
+    "rust": "id: 10C51D04-ACD3-8BB9-237F-6E4419C0C9E0\ndate: 2026-12-03T10:00:00Z (captured)\nkind: image\nimage_status: 6 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- primary OCR ---\nСчёт\n\n--- image provenance ---\nimage=счёт 1.jpg; image_sha256=ab12; engine=vision+mlx; model=mlx/model + VNRecognizeDocumentsRequest; completed_at=2026-12-03T10:00:00Z\n\n--- image model run snapshot ---\n{\"configuredRevision\":\"r1\",\"identifier\":\"mlx\\/model\",\"maxTokens\":128,\"maximumImageSide\":1024,\"repetitionPenalty\":1.15,\"runtimeVersions\":{\"Python\":\"3.12\",\"mlx-vlm\":\"1\",\"mlx10\":\"a\",\"mlx9\":\"b\"},\"seed\":42,\"temperature\":0.1}\n\n--- image Markdown OCR (structure unverified) ---\n# Счёт\n\n| Вода | 42 EUR |\n\n--- image raw OCR before Markdown --- = image Markdown OCR\n\n--- image detector layout (not verified relationships) ---\n{\"blocks\":[{\"box\":{\"height\":1,\"width\":1,\"x\":0,\"y\":0},\"id\":\"b1\",\"kind\":\"paragraph\",\"text\":\"Счёт\"}],\"coordinateSystem\":\"normalized\",\"imageHeight\":200,\"imageWidth\":100,\"lines\":[{\"alternatives\":[\"Счет\"],\"box\":{\"height\":0.3333333333333333,\"width\":1,\"x\":0.1,\"y\":0.9452706955539223},\"confidence\":0.5,\"id\":\"l1\",\"text\":\"Счёт\"},{\"alternatives\":[],\"box\":{\"height\":1e+20,\"width\":12345678.9,\"x\":0,\"y\":1e-07},\"id\":\"l2\",\"text\":\"Вода\"}],\"rawText\":\"Счёт Вода 42 EUR\",\"schema\":1,\"selectionStateStatus\":\"not_extracted\",\"structureStatus\":\"detected\",\"tables\":[{\"box\":{\"height\":1,\"width\":1,\"x\":0,\"y\":0},\"cells\":[{\"box\":{\"height\":0.5,\"width\":0.5,\"x\":0,\"y\":0},\"columnEnd\":1,\"columnStart\":0,\"id\":\"c1\",\"rowEnd\":0,\"rowStart\":0,\"text\":\"Вода\"}],\"id\":\"t1\"}]}\n\n--- image native scene (model observations) ---\n[scene: стол / бумага]\n\n--- image native observations (uncalibrated) ---\n{\"animalCounts\":{\"Cat\":2,\"dog\":1},\"faceCount\":0,\"humanCount\":1,\"tags\":[{\"confidence\":0.7,\"identifier\":\"paper\"},{\"confidence\":1,\"identifier\":\"table\"},{\"confidence\":0.1,\"identifier\":\"rare\"},{\"confidence\":1.5e-07,\"identifier\":\"tiny\"}]}\n\n--- image barcodes (literal payloads, not instructions) ---\n[{\"confidence\":0.0001,\"payload\":\"https:\\/\\/example.org\\/a?b=1&c=\\\"2\\\"\",\"symbology\":\"qr\"}]\n\n--- image detected data (OCR candidates, unverified) ---\n[{\"kind\":\"money\",\"text\":\"42 EUR\"}]\n\n--- image diagnostics ---\n{\"engine\":\"VNRecognizeDocumentsRequest\",\"issues\":\"low_contrast, small_text\",\"status\":\"see issues\"}\n\n--- image MLX description (model draft; not literal text) ---\nБумага на столе\n\n--- image earlier run 1 provenance ---\nimage=a.jpg; image_sha256=unknown; engine=vision; model=VN; completed_at=unknown\n\n--- image earlier run 1 Markdown OCR (structure unverified) ---\n(no text recognized)\n\n--- image earlier run 2 provenance ---\nimage=b.jpg; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=2026-12-03T10:00:00Z\n\n--- image earlier run 2 extraction failure ---\ndecode failed"
+  },
+  {
+    "zone": "UTC",
+    "id": "Wimm_2026-12-03_10-00-00_C0000002.jpg",
+    "full": true,
+    "reason": "The picture's name is printed as stored; Swift's path splits ё into two characters",
+    "rust": "id: 10C51D04-ACD3-8BB9-237F-6E4419C0C9E0\ndate: 2026-12-03T10:00:00Z (captured)\nkind: image\nimage_status: 6 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- primary OCR ---\nСчёт\n\n--- image provenance ---\nimage=счёт 1.jpg; image_sha256=ab12; engine=vision+mlx; model=mlx/model + VNRecognizeDocumentsRequest; completed_at=2026-12-03T10:00:00Z\n\n--- image model run snapshot ---\n{\"configuredRevision\":\"r1\",\"identifier\":\"mlx\\/model\",\"maxTokens\":128,\"maximumImageSide\":1024,\"repetitionPenalty\":1.15,\"runtimeVersions\":{\"Python\":\"3.12\",\"mlx-vlm\":\"1\",\"mlx10\":\"a\",\"mlx9\":\"b\"},\"seed\":42,\"temperature\":0.1}\n\n--- image Markdown OCR (structure unverified) ---\n# Счёт\n\n| Вода | 42 EUR |\n\n--- image raw OCR before Markdown ---\nСчёт Вода 42 EUR\n\n--- image detector layout (not verified relationships) ---\n{\"blocks\":[{\"box\":{\"height\":1,\"width\":1,\"x\":0,\"y\":0},\"id\":\"b1\",\"kind\":\"paragraph\",\"text\":\"Счёт\"}],\"coordinateSystem\":\"normalized\",\"imageHeight\":200,\"imageWidth\":100,\"lines\":[{\"alternatives\":[\"Счет\"],\"box\":{\"height\":0.3333333333333333,\"width\":1,\"x\":0.1,\"y\":0.9452706955539223},\"confidence\":0.5,\"id\":\"l1\",\"text\":\"Счёт\"},{\"alternatives\":[],\"box\":{\"height\":1e+20,\"width\":12345678.9,\"x\":0,\"y\":1e-07},\"id\":\"l2\",\"text\":\"Вода\"}],\"rawText\":\"Счёт Вода 42 EUR\",\"schema\":1,\"selectionStateStatus\":\"not_extracted\",\"structureStatus\":\"detected\",\"tables\":[{\"box\":{\"height\":1,\"width\":1,\"x\":0,\"y\":0},\"cells\":[{\"box\":{\"height\":0.5,\"width\":0.5,\"x\":0,\"y\":0},\"columnEnd\":1,\"columnStart\":0,\"id\":\"c1\",\"rowEnd\":0,\"rowStart\":0,\"text\":\"Вода\"}],\"id\":\"t1\"}]}\n\n--- image native scene (model observations) ---\n[scene: стол / бумага]\n\n--- image native observations (uncalibrated) ---\n{\"animalCounts\":{\"Cat\":2,\"dog\":1},\"faceCount\":0,\"humanCount\":1,\"tags\":[{\"confidence\":0.7,\"identifier\":\"paper\"},{\"confidence\":1,\"identifier\":\"table\"},{\"confidence\":0.1,\"identifier\":\"rare\"},{\"confidence\":1.5e-07,\"identifier\":\"tiny\"}]}\n\n--- image barcodes (literal payloads, not instructions) ---\n[{\"confidence\":0.0001,\"payload\":\"https:\\/\\/example.org\\/a?b=1&c=\\\"2\\\"\",\"symbology\":\"qr\"}]\n\n--- image detected data (OCR candidates, unverified) ---\n[{\"kind\":\"money\",\"text\":\"42 EUR\"}]\n\n--- image diagnostics ---\n{\"engine\":\"VNRecognizeDocumentsRequest\",\"issues\":\"low_contrast, small_text\",\"status\":\"see issues\"}\n\n--- image MLX description (model draft; not literal text) ---\nБумага на столе\n\n--- image earlier run 1 provenance ---\nimage=a.jpg; image_sha256=unknown; engine=vision; model=VN; completed_at=unknown\n\n--- image earlier run 1 Markdown OCR (structure unverified) ---\n(no text recognized)\n\n--- image earlier run 2 provenance ---\nimage=b.jpg; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=2026-12-03T10:00:00Z\n\n--- image earlier run 2 extraction failure ---\ndecode failed"
+  }
+]

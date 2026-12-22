@@ -7,6 +7,7 @@ pub mod audio;
 #[path = "audio_windows.rs"]
 pub mod audio;
 pub mod document;
+pub mod evidence;
 pub mod identity;
 mod letters;
 pub mod library;

@@ -95,6 +95,28 @@ differences are deliberate:
 | `speechStatus: noSpeech` (old spelling) | Judged by the transcript | `no_speech` | `silent_audio_is_empty` |
 | Recorded duration of zero | Zero | The next known duration | `speech_and_duration_follow_the_swift_order` |
 
+### How one note is read
+
+`get_note` answers as the Swift server does, byte for byte. The frozen answers
+are in `tests/swift_evidence.json`. The calls where Rust answers differently
+are listed with its exact answer in `tests/evidence_differences.json`:
+
+| Case | Swift | Rust |
+|---|---|---|
+| Audio without text and without a verdict of silence | `(no text)` | `(no transcript yet)`: on a mirror it still waits for the Mac |
+| Text file that is not UTF-8, without a stored copy | `(no text)` | Its readable parts, as in listings |
+| A reference that fits no note or several | One sentence for both | Names the notes it fits |
+| Name of a picture with letters such as `ё` | Split into letter and mark | As stored |
+| Audio with an unreadable sidecar, on the mirror | Not applicable | Listed only under its sidecar's name, without text |
+
+Two more differences have no fixture. A repeat spelled with split letters
+outside Russian, Ukrainian and German is printed again. The time of a file
+without a date in its name is cut to the second, where Swift rounds up the
+last half millisecond.
+
+Secretary marks and the retranscription queue are not in the Rust answer yet
+(stages 4 and 7 of the migration plan).
+
 A file and its sidecar must spell their name in the same Unicode form. Swift
 also pairs a composed name with a decomposed one. The Mac library had no such
 pair on 2026-12-22. Rust does not read the old `~/Applications/Wimm/Recordings`
@@ -106,7 +128,8 @@ folder. The order of the remaining work is in the
 Run `scripts/check-recall.sh` from `Rust/` on macOS with the
 Swift packages in the parent directory (or set `WIMM_SWIFT_ROOT`). The Swift test
 builds disposable notes in UTC and exports the inputs and results.
-The script checks them against `crates/wimm-core/tests/swift.json`.
+The script checks them against `crates/wimm-core/tests/swift.json`, and the
+answers of the document tools and `get_note` against the files beside it.
 Rust reconstructs the same fixtures in full and mirror layouts and checks
 both against that snapshot, including the reviewed exceptions above.
 CI uses `scripts/check-recall.sh --rust-only` with the frozen Swift reference.

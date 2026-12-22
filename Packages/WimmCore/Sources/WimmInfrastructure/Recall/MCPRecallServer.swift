@@ -724,8 +724,9 @@ public struct MCPRecallServer: Sendable {
                 out.append("image_status: \(packed.omitted) default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified")
             }
             // A fallback copy can hold words of a text that was replaced since; omit it only
-            // when every word already appears in another block of this note.
-            for i in blocks.indices where blocks[i].label == "refined (fallback copy)" {
+            // when every word already appears in another block of this note, and none is printed
+            // as a repeat of this one. A full read finds its repeats below, without omitted blocks.
+            for i in blocks.indices where blocks[i].label == "refined (fallback copy)" && (full || !blocks.contains { $0.sameAs == "refined" }) {
                 let elsewhere = Set(blocks.indices.filter { $0 != i }.flatMap { Self.words(blocks[$0].text) })
                 guard Self.words(blocks[i].text).allSatisfy(elsewhere.contains) else { continue }
                 blocks[i].packetOmission = "fallback_copy"
@@ -1190,11 +1191,15 @@ public struct MCPRecallServer: Sendable {
             if blocks[i].isTranscript {
                 blocks[i].wordCount = TranscriptHealth.words(blocks[i].text).count
             }
-            let key = Self.comparable(blocks[i].text)
+            // Without letters and digits (👍, [], →) only the same characters are a repeat.
+            let letters = Self.comparable(blocks[i].text)
+            let key = letters.isEmpty ? blocks[i].text : letters
             if let first = seen[key] {
                 blocks[i].sameAs = first
             } else {
-                seen[key] = blocks[i].label.components(separatedBy: " (").first ?? blocks[i].label
+                // The short name, unless another text has it: `document` and its stale copy.
+                let name = blocks[i].label.components(separatedBy: " (").first ?? blocks[i].label
+                seen[key] = seen.values.contains(name) ? blocks[i].label : name
             }
         }
         return blocks

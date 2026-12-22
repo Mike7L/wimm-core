@@ -39,7 +39,7 @@ fn create_search_get_and_recent() {
     let id = found.split(['[', ']']).nth(1).unwrap().to_string();
     let note = wimm(dir.path()).args(["notes", "get", &id[..6]]).output().unwrap();
     let note = text(&note.stdout);
-    assert!(note.contains("title: Поездка") && note.contains("## text\nРешили ехать"), "{note}");
+    assert!(note.contains("--- primary document ---\n") && note.contains("Решили ехать в Гамбург на поезде."), "{note}");
 
     let recent = wimm(dir.path()).args(["notes", "recent", "--days", "1"]).output().unwrap();
     assert!(text(&recent.stdout).starts_with("1 note(s) in that window:"));
@@ -141,6 +141,8 @@ fn sidecar_only_mirror_works_with_cli_and_mcp() {
     let note = wimm(mirror.path()).args(["notes", "get", &mirror_id[..8]]).output().unwrap();
     assert!(note.status.success(), "{}", text(&note.stderr));
     assert!(text(&note.stdout).contains("Решили ехать в Гамбург"), "{}", text(&note.stdout));
+    let full_note = wimm(full.path()).args(["notes", "get", &mirror_id[..8]]).output().unwrap();
+    assert_eq!(text(&note.stdout), text(&full_note.stdout), "a mirror reads the note as the Mac does");
 
     let mut mcp = wimm(mirror.path());
     mcp.arg("mcp").env("WIMM_MCP_TOOLS", "search_notes,recent_notes,get_note");

@@ -10,7 +10,8 @@ license = "Apache-2.0"
 [workspace.dependencies]
 wimm-core = { path = "crates/wimm-core" }
 anyhow = "1"
-serde_json = "1"
+# Without float_roundtrip a coordinate of 16–17 digits changes in the last one.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 # Dependencies carry no debug info: the GPUI graph is large and the disk is small.
 [profile.dev]

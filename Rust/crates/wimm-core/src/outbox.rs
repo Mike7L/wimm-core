@@ -317,6 +317,18 @@ pub fn pending(store: &Store) -> Result<Vec<Note>> {
     Ok(notes)
 }
 
+/// Who a text note waiting in the Outbox came from; `None` for any other note. Its `path` is the
+/// message, not a text file, so an unreadable message gives an empty source.
+pub(crate) fn queued_text_source(note: &Note) -> Option<String> {
+    if note.kind != NoteKind::Text || note.path.extension().is_none_or(|ext| ext != "json") {
+        return None;
+    }
+    match read(&note.path) {
+        Ok(Read { parsed: Parsed::Text(message), .. }) => Some(message.source),
+        _ => Some(String::new()),
+    }
+}
+
 #[cfg(any(target_os = "macos", test))]
 mod pull {
     use super::*;
