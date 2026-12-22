@@ -30,6 +30,8 @@ public struct SecretaryPhoneWorkspace: Sendable {
         var steps: [Step] = []
         /// Passes thrown away because the Mac's files had changed; shown once.
         var droppedPasses: Int = 0
+        /// This file could not be read, so passes made here may have gone with it; shown once.
+        var stateLost: Bool?
     }
 
     public struct Status: Equatable, Sendable {
@@ -39,6 +41,8 @@ public struct SecretaryPhoneWorkspace: Sendable {
         public var unsentPasses: Int
         public var lastPass: Step?
         public var droppedPasses: Int
+        /// The state could not be read and the Mac's archive replaced the copy, unsent passes included.
+        public var stateLost: Bool
         public var openThreads: Int
     }
 
@@ -67,7 +71,8 @@ public struct SecretaryPhoneWorkspace: Sendable {
         /// The Mac has not caught up with this copy's passes: keep the copy.
         case ahead
         case adopt
-        /// The Mac's files changed on their own: its archive replaces this copy and its passes.
+        /// The Mac's files changed on their own, or this copy's state cannot be read and passes
+        /// may wait in it: the Mac's archive replaces this copy and its passes, after a backup.
         case conflict
     }
 
@@ -108,10 +113,12 @@ public struct SecretaryPhoneWorkspace: Sendable {
     private var stateURL: URL { root.appendingPathComponent("state.json") }
     private var baseMarksURL: URL { root.appendingPathComponent("base-marks.json") }
 
-    func loadState() -> LocalState? {
-        guard let data = try? Data(contentsOf: stateURL) else { return nil }
+    func loadState() -> LocalState? { try? readState() }
+
+    /// Nil only while there is no state file.
+    private func readState() throws -> LocalState? {
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(LocalState.self, from: data)
+        return try ExistingFile.decode(LocalState.self, at: stateURL, decoder: decoder)
     }
 
     private func save(_ state: LocalState) throws {
@@ -127,7 +134,8 @@ public struct SecretaryPhoneWorkspace: Sendable {
     public func status() -> Status? {
         guard let state = loadState() else { return nil }
         return Status(documentName: state.documentName, adoptedAt: state.adoptedAt, unsentPasses: state.steps.count,
-                      lastPass: state.steps.last, droppedPasses: state.droppedPasses, openThreads: state.openThreads)
+                      lastPass: state.steps.last, droppedPasses: state.droppedPasses,
+                      stateLost: state.stateLost == true, openThreads: state.openThreads)
     }
 
     /// The document and the question queue as this copy holds them: newer than the
@@ -139,8 +147,9 @@ public struct SecretaryPhoneWorkspace: Sendable {
     }
 
     public func acknowledgeDroppedPasses() {
-        guard var state = loadState(), state.droppedPasses > 0 else { return }
+        guard var state = loadState(), state.droppedPasses > 0 || state.stateLost == true else { return }
         state.droppedPasses = 0
+        state.stateLost = nil
         try? save(state)
     }
 
@@ -156,7 +165,11 @@ public struct SecretaryPhoneWorkspace: Sendable {
     // MARK: - From the Mac
 
     public func decision(remoteArchive sha: String, remoteVersion: String?) -> Refresh {
-        guard let state = loadState() else { return .adopt }
+        let state: LocalState
+        do {
+            guard let read = try readState() else { return .adopt }
+            state = read
+        } catch { return .conflict } // Unsent passes may wait here, and nothing says which.
         guard let last = state.steps.last else {
             guard sha == state.baseArchive else { return .adopt }
             // With no pass of its own to lose, a copy whose marks cannot be read is taken from the Mac again.
@@ -186,7 +199,8 @@ public struct SecretaryPhoneWorkspace: Sendable {
         guard files[SecretaryWorkspaceFiles.policy] != nil || files[SecretaryWorkspaceFiles.editsPolicy] != nil else {
             throw Failure.damaged("there is no packet policy")
         }
-        let previous = loadState()
+        var previous: LocalState?, stateLost = false
+        do { previous = try readState() } catch { stateLost = true }
         let verdict = decision(remoteArchive: sha, remoteVersion: SecretaryWorkspaceVersion.of(
             document: document, registry: registry, queue: files[SecretaryWorkspaceFiles.queue] ?? Data()).id)
         // Passes made here that the Mac can still install are never overwritten.
@@ -199,12 +213,15 @@ public struct SecretaryPhoneWorkspace: Sendable {
         for directory in [docs, protocolDirectory, root.appendingPathComponent("secretary/runs", isDirectory: true)] {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        // A copy of what is replaced, when passes made here are about to be dropped.
-        if conflict, let previous, let old = workspace(previous), fm.fileExists(atPath: old.document.path) {
-            _ = try? SecretaryDispatcher.backUp(old.document, at: now)
+        // A copy of what is replaced, when passes made here are about to be dropped. Without it
+        // nothing is replaced. By extension: an unreadable state does not name the document.
+        if conflict {
+            for old in try fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil) where old.pathExtension == "md" {
+                _ = try SecretaryDispatcher.backUp(old, at: now)
+            }
         }
         // The state goes first: a copy half written is "no workspace" until it is whole again.
-        try? fm.removeItem(at: stateURL)
+        if stateLost { try ExistingFile.setAside(stateURL) } else { try? fm.removeItem(at: stateURL) }
         for stale in (try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil)) ?? []
         where stale.lastPathComponent != ".backups" { try fm.removeItem(at: stale) }
         let target = docs.appendingPathComponent(name)
@@ -231,6 +248,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
                                adoptedAt: now, openThreads: meta.openThreads)
         if conflict { state.droppedPasses = (previous?.droppedPasses ?? 0) + (previous?.steps.count ?? 0) }
         else { state.droppedPasses = previous?.droppedPasses ?? 0 }
+        state.stateLost = stateLost ? true : previous?.stateLost
         try save(state)
     }
 

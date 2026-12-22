@@ -505,6 +505,22 @@ final class SecretaryDispatcherTests: XCTestCase {
                        sibling.appendingPathComponent("WimmCLI").standardizedFileURL.path)
     }
 
+    func testTwoBackupsInOneSecondAreBothKept() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("backups-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("me.md"), date = Date(timeIntervalSince1970: 1_780_000_000)
+        let texts = ["Маяк белый.", "Маяк красный.", "Маяк синий."]
+        let backups = try texts.map { text -> URL in
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            return try SecretaryDispatcher.backUp(file, at: date)
+        }
+        XCTAssertEqual(try backups.map { try String(contentsOf: $0, encoding: .utf8) }, texts)
+        let names = backups.map(\.lastPathComponent)
+        XCTAssertEqual(names.sorted(), names, "the phone keeps the newest few by name")
+        XCTAssertTrue(names.allSatisfy { $0.hasPrefix("me.") && $0.contains("-before-secretary") && $0.hasSuffix(".md") }, "\(names)")
+    }
+
     func testAnAppTakesTheInstalledCLIBeforeACopyLeftBesideItAndACLITakesItself() throws {
         func executable(_ path: String) throws -> URL {
             let url = root.appendingPathComponent(path)

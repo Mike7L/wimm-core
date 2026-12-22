@@ -155,6 +155,7 @@ final class IOSSecretaryModel: ObservableObject {
     func acknowledgeDroppedPasses() {
         Self.workspace.acknowledgeDroppedPasses()
         status?.droppedPasses = 0
+        status?.stateLost = false
     }
 
     private static func describe(_ error: Error) -> String {
@@ -201,9 +202,9 @@ struct SecretaryCard: View {
             if let status = model.status, status.unsentPasses > 0 {
                 note(L10n.iOS.Secretary.unsent(status.unsentPasses))
             }
-            if let status = model.status, status.droppedPasses > 0 {
+            if let status = model.status, status.droppedPasses > 0 || status.stateLost {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.iOS.Secretary.dropped(status.droppedPasses))
+                    Text(status.stateLost ? L10n.iOS.Secretary.stateLost : L10n.iOS.Secretary.dropped(status.droppedPasses))
                         .font(.system(size: 13))
                         .foregroundStyle(WimmTheme.changeEdited)
                         .fixedSize(horizontal: false, vertical: true)

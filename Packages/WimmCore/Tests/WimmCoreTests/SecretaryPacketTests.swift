@@ -467,6 +467,27 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertThrowsError(try next.apply(plan(next), prompt: next.prompt(), marks: store))
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), "new document")
     }
+    /// A folder in the file's place: it exists and cannot be read.
+    func testUnreadableQueueOrChangeLogStopsPrepareAndApplyBeforeAnyWrite() throws {
+        let fm = FileManager.default, text = try Data(contentsOf: document), rows = try Data(contentsOf: registry)
+        let queue = root.appendingPathComponent("secretary/review_queue.md")
+        try fm.removeItem(at: queue) // Prepared with no queue: an unreadable one must not pass for it.
+        for name in ["review_queue.md", "change_log.md"] {
+            let file = root.appendingPathComponent("secretary/\(name)")
+            let packet = try prepare(), prompt = try packet.prompt()
+            let block = try XCTUnwrap(packet.blocks.first { $0.text.contains("Старый факт") })
+            let edit = SecretaryPacket.Edit(block: block.id, text: block.text + "Экспорт пока план [S1].\n\n")
+            try fm.createDirectory(at: file, withIntermediateDirectories: false)
+            XCTAssertThrowsError(try packet.apply(plan(packet, edit: edit, status: "applied"), prompt: prompt, marks: store), name) {
+                XCTAssertTrue($0 is CocoaError, "\(name): \($0)")
+            }
+            XCTAssertThrowsError(try prepare(), name) { XCTAssertTrue($0 is CocoaError, "\(name): \($0)") }
+            XCTAssertEqual(try Data(contentsOf: document), text, name)
+            XCTAssertEqual(try Data(contentsOf: registry), rows, name)
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: task.workspace.runDirectory(task.id).path), [], name)
+            try fm.removeItem(at: file)
+        }
+    }
     func testUnknownBlocksCitationsAndMissingDecisionsFailBeforeWrites() throws {
         let packet = try prepare(), prompt = try packet.prompt(), before = try Data(contentsOf: document)
         XCTAssertThrowsError(try packet.apply(plan(packet, edit: .init(block: "b999", text: "oops")), prompt: prompt, marks: store))

@@ -417,7 +417,7 @@ public enum SecretaryPacketFiles {
         let packet = try known ?? state.packet(), workspace = packet.task.workspace
         guard try Data(contentsOf: workspace.document) == state.documentData,
               try Data(contentsOf: workspace.document.deletingPathExtension().appendingPathExtension("sources.json")) == state.registryData,
-              ((try? Data(contentsOf: workspace.root.appendingPathComponent("secretary/review_queue.md"))) ?? Data()) == state.queueData,
+              try (ExistingFile.data(at: workspace.root.appendingPathComponent("secretary/review_queue.md")) ?? Data()) == state.queueData,
               state.packetOnly == true || ((try? Data(contentsOf: workspace.threadsFile)) ?? Data()) == state.threadsData,
               try policyData(workspace, format: packet.responseFormat) == state.workspacePolicy else {
             throw SecretaryPacket.Failure("Prepared workspace/policy changed; prepare a new packet. No edits applied.")

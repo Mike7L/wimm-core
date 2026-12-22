@@ -170,4 +170,24 @@ final class SecretaryOpenItemsTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, stamp)
         XCTAssertThrowsError(try SecretaryOpenItems.settleLocked(document: root.appendingPathComponent("elsewhere.md")))
     }
+
+    func testQueueWithABrokenByteStopsSettlingBeforeAnyWrite() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("open-items-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["docs", "secretary/runs"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let file = root.appendingPathComponent("docs/me.md"), queueFile = root.appendingPathComponent("secretary/review_queue.md")
+        let text = document.replacingOccurrences(of: " **[D1]**", with: "") + "\nНовое [S60] **[D]**\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let broken = Data(queue.utf8) + Data([0xFF, 0x0A])
+        try broken.write(to: queueFile)
+
+        XCTAssertThrowsError(try SecretaryOpenItems.settleLocked(document: file))
+        XCTAssertEqual(try Data(contentsOf: queueFile), broken)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), text)
+
+        try FileManager.default.removeItem(at: queueFile)
+        XCTAssertEqual(try SecretaryOpenItems.settleLocked(document: file).vanished, [1], "a missing queue is an empty one")
+    }
 }

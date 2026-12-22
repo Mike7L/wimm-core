@@ -198,7 +198,7 @@ function defaultBaseline(docPath: string): { file: string; kind: 'seen' | 'backu
   const backups = (fs.existsSync(folder) ? fs.readdirSync(folder) : [])
     .filter((n) => n.startsWith(`${stem}.`) && n.includes('before-secretary') && !n.includes('.sources.'))
     .map((n) => ({ file: path.join(folder, n), kind: 'backup' as const, date: backupDate(n) ?? fs.statSync(path.join(folder, n)).mtime }))
-    .sort((a, b) => b.date.getTime() - a.date.getTime());
+    .sort((a, b) => b.date.getTime() - a.date.getTime() || (b.file > a.file ? 1 : -1));
   const dayAgo = Date.now() - 24 * 3600 * 1000;
   return backups.find((b) => b.date.getTime() <= dayAgo) ?? backups.at(-1) ?? null;
 }

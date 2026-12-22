@@ -240,8 +240,11 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     func testMacThatChangedTheDocumentRefusesThePhonesPassAndThePhoneStartsOver() async throws {
         await macSync.syncNow()
         await phoneSync.syncNow()
+        let received = try Data(contentsOf: phoneDocument)
         answerWithAnEdit()
         _ = try await pass()
+        let made = try Data(contentsOf: phoneDocument)
+        XCTAssertNotEqual(made, received)
 
         let own = try String(contentsOf: document, encoding: .utf8).replacingOccurrences(of: "Старый факт", with: "Проверенный факт")
         try own.write(to: document, atomically: true, encoding: .utf8)
@@ -257,7 +260,8 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: phoneDocument, encoding: .utf8), own)
         XCTAssertNil(try phoneMarks.mark(forFile: "n1.txt"), "the notes of the dropped pass wait again")
         let kept = try FileManager.default.contentsOfDirectory(at: copy.root.appendingPathComponent("docs/.backups"), includingPropertiesForKeys: nil)
-        XCTAssertEqual(kept.count, 1, "the dropped version stays on the phone as a backup")
+        XCTAssertEqual(Set(try kept.map { try Data(contentsOf: $0) }), [received, made],
+                       "the document from before the pass and the dropped version stay on the phone as backups")
         let resent = await resultCloud.publishes
         XCTAssertEqual(resent, 1)
         copy.acknowledgeDroppedPasses()
@@ -390,6 +394,29 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
             XCTAssertEqual(verdict, .adopt)
             XCTAssertEqual(try Data(contentsOf: file), good, file.lastPathComponent)
         }
+        let settled = try await phoneSync.exchangeNow()
+        XCTAssertEqual(settled, .current)
+    }
+
+    func testUnreadableStateIsAConflictThatKeepsTheDocumentAndIsTold() async throws {
+        await macSync.syncNow()
+        await phoneSync.syncNow()
+        answerWithAnEdit()
+        _ = try await pass()
+        let made = try Data(contentsOf: phoneDocument), bad = Data("{\"documentName\":".utf8)
+        try bad.write(to: copy.root.appendingPathComponent("state.json"), options: .atomic)
+
+        let verdict = try await phoneSync.exchangeNow()
+        XCTAssertEqual(verdict, .conflict)
+        XCTAssertEqual(try Data(contentsOf: phoneDocument), try Data(contentsOf: document))
+        let backups = try FileManager.default.contentsOfDirectory(at: copy.root.appendingPathComponent("docs/.backups"), includingPropertiesForKeys: nil)
+        XCTAssertTrue(try backups.contains { try Data(contentsOf: $0) == made }, "the unsent pass stays in a backup")
+        let kept = try FileManager.default.contentsOfDirectory(at: copy.root, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("state.json.unreadable-") }
+        XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [bad])
+        XCTAssertEqual(copy.status()?.stateLost, true)
+        copy.acknowledgeDroppedPasses()
+        XCTAssertEqual(copy.status()?.stateLost, false)
         let settled = try await phoneSync.exchangeNow()
         XCTAssertEqual(settled, .current)
     }

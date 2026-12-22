@@ -45,17 +45,21 @@ public actor NoteVersionStore {
         self.directory = directory
     }
 
-    /// Versions oldest first.
+    /// Versions oldest first, for showing: an unreadable history looks like none.
     public func versions(for noteFile: URL) -> [NoteVersion] {
-        guard let data = try? Data(contentsOf: historyURL(for: noteFile)) else { return [] }
-        return (try? Self.decoder.decode([NoteVersion].self, from: data)) ?? []
+        (try? load(for: noteFile)) ?? []
+    }
+
+    private func load(for noteFile: URL) throws -> [NoteVersion] {
+        try ExistingFile.decode([NoteVersion].self, at: historyURL(for: noteFile), decoder: Self.decoder) ?? []
     }
 
     /// Records that the body changed from `previous` to `new`.
     ///
     /// The first edit also keeps `previous` as a baseline, so the text an edit
     /// replaced is always recoverable — including text that changed outside
-    /// the editor (a re-analysis) since the last recorded version.
+    /// the editor (a re-analysis) since the last recorded version. A history that
+    /// cannot be read is set aside and a new one started; nothing is written over it.
     @discardableResult
     public func record(
         previous: String,
@@ -65,7 +69,13 @@ public actor NoteVersionStore {
         now: Date = Date()
     ) -> [NoteVersion] {
         guard previous != new else { return versions(for: noteFile) }
-        var history = versions(for: noteFile)
+        var history: [NoteVersion] = []
+        do { history = try load(for: noteFile) } catch {
+            do { try ExistingFile.setAside(historyURL(for: noteFile)) } catch {
+                log("NoteVersionStore: unreadable history of \(noteFile.lastPathComponent) left as it is, version not recorded: \(error)")
+                return []
+            }
+        }
 
         if !previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            history.last?.text != previous {

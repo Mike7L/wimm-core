@@ -33,7 +33,7 @@ struct StudioInboxSeen: Codable, Equatable {
     }
 
     func save(for document: URL) {
-        try? FileManager.default.createDirectory(at: Self.directory(for: document), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(self) { try? data.write(to: Self.stateURL(for: document), options: .atomic) }
+        do { try ExistingFile.replace(at: Self.stateURL(for: document), with: self) }
+        catch { log("[StudioInbox] seen.json was not saved: \(error)") }
     }
 }

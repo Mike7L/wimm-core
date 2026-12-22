@@ -81,6 +81,9 @@ started from (`base`) and the version after each of its own passes (`chain`).
   sends no workspace and installs no result until its `marks.json` is back.
   A phone without unsent passes takes the Mac's copy again. One with unsent
   passes keeps them until the Mac's files move on.
+- A `state.json` on the phone that cannot be read may hide unsent passes. The
+  phone backs its document up, sets the file aside, takes the Mac's copy and
+  says so on the card.
 - The price of a pass comes from the Mac's price table. A model without a row
   has an unknown cost, and an unknown estimate never refuses a request.
 - The workspace is unpacked only while the app is in front.

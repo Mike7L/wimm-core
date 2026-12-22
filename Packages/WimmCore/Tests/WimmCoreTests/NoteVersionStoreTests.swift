@@ -52,6 +52,22 @@ final class NoteVersionStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.map(\.text), history.map(\.text))
     }
 
+    func testUnreadableHistoryIsSetAsideNotOverwritten() async throws {
+        let directory = tempDir.appendingPathComponent("NoteHistory")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let damaged = Data(#"[{"text":"маяк, первая версия""#.utf8)
+        try damaged.write(to: directory.appendingPathComponent(noteFile.lastPathComponent + ".json"))
+
+        let store = NoteVersionStore(directory: directory)
+        let history = await store.record(previous: "было", new: "стало", source: .manual, for: noteFile)
+        XCTAssertEqual(history.map(\.text), ["было", "стало"])
+        let reloaded = await store.versions(for: noteFile)
+        XCTAssertEqual(reloaded.map(\.text), ["было", "стало"])
+        let kept = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.contains(".unreadable-") }
+        XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged])
+    }
+
     func testReTranscriptionArchivesThePreviousRun() throws {
         try Data().write(to: noteFile)
         recordRunSuccess(file: noteFile, provider: "gemini", model: "flash-lite", audioDuration: 4,

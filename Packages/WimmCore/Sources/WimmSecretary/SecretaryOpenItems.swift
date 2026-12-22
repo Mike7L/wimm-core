@@ -150,13 +150,16 @@ public enum SecretaryOpenItems {
     }
 
     /// Settles the workspace's document and queue file in place. The caller holds
-    /// the run lock (`secretary/runs/.lock`); only changed files are written.
+    /// the run lock (`secretary/runs/.lock`); only changed files are written. Throws before
+    /// any write when the queue file is there but is not readable text.
     @discardableResult
     static func settle(workspace: SecretaryWorkspace, closing: [Closing] = [], previous: String? = nil,
                        date: Date = Date(), backUp: Bool = false) throws -> Settled {
         let queueURL = workspace.root.appendingPathComponent("secretary/review_queue.md")
         let document = try String(contentsOf: workspace.document, encoding: .utf8)
-        let queue = (try? String(contentsOf: queueURL, encoding: .utf8)) ?? ""
+        let queue: String
+        do { queue = try String(contentsOf: queueURL, encoding: .utf8) }
+        catch CocoaError.fileReadNoSuchFile { queue = "" }
         let settled = settle(document: document, queue: queue, closing: closing, date: day(date), previous: previous)
         if settled.document != document {
             if backUp { _ = try SecretaryDispatcher.backUp(workspace.document, at: date) }

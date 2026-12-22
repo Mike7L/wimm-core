@@ -146,6 +146,25 @@ final class StudioInboxTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(StudioInboxSeen.self, from: JSONEncoder().encode(state)), state)
     }
 
+    func testUnreadableSeenFileIsSetAsideBeforeTheFirstSave() throws {
+        let document = URL(fileURLWithPath: "/invented/\(UUID().uuidString)/me.md")
+        let directory = StudioInboxSeen.directory(for: document)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let damaged = Data(#"{"seenBlocks":["маяк""#.utf8)
+        try damaged.write(to: StudioInboxSeen.stateURL(for: document))
+
+        var state = StudioInboxSeen.load(for: document)
+        XCTAssertEqual(state, StudioInboxSeen())
+        state.seenBlocks = ["новый"]
+        state.save(for: document)
+        state.save(for: document)
+        XCTAssertEqual(StudioInboxSeen.load(for: document), state)
+        let kept = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("seen.json.unreadable-") }
+        XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged])
+    }
+
     func testPassesAreNewestFirstWithProseSummary() {
         let log = """
         # Журнал
@@ -161,6 +180,19 @@ final class StudioInboxTests: XCTestCase {
         XCTAssertNil(passes[0].runID)
         XCTAssertEqual(passes[1].runID, "20261031-184217-1f66")
         XCTAssertEqual(passes[1].date, "2026-10-31 18:42")
+    }
+
+    func testBackupsOfOneSecondAreAllListedNewestFirst() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-backups-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent(".backups")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let newestFirst = ["me.2026-11-01-221706-before-secretary.md", "me.2026-11-01-221705-before-secretary_3.md",
+                           "me.2026-11-01-221705-before-secretary_2.md", "me.2026-11-01-221705-before-secretary.md"]
+        for name in newestFirst { try Data("Маяк".utf8).write(to: folder.appendingPathComponent(name)) }
+        let listed = StudioInbox.backups(for: root.appendingPathComponent("me.md"))
+        XCTAssertEqual(listed.map(\.url.lastPathComponent), newestFirst)
+        XCTAssertEqual(Set(listed.map(\.date)).count, 2, "the number after the name does not change the date")
     }
 
     func testBackupNamesCarryTheRunStart() {

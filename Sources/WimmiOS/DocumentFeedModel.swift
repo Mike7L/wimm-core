@@ -198,8 +198,8 @@ struct DocumentFeedStore: Sendable {
     }
 
     func saveState(_ state: DocumentFeedState) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(state) { try? data.write(to: stateURL, options: .atomic) }
+        do { try ExistingFile.replace(at: stateURL, with: state) }
+        catch { log("[DocumentFeed] feed-state.json was not saved: \(error)") }
     }
 }
 #endif

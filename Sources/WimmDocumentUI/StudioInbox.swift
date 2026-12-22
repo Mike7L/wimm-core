@@ -163,7 +163,7 @@ public enum StudioInbox {
             guard let date = backupDate(url.lastPathComponent)
                 ?? (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return nil }
             return Baseline(kind: .backup, url: url, date: date)
-        }.sorted { $0.date > $1.date }
+        }.sorted { ($0.date, $0.url.lastPathComponent) > ($1.date, $1.url.lastPathComponent) } // `…_2` is the later one of a second.
     }
 
     public static func backupDate(_ name: String) -> Date? {

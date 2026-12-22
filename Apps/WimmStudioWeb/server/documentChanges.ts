@@ -18,7 +18,7 @@ export async function documentChanges(docPath: string, selected: string | null):
       const date = stamp ? new Date(`${stamp[1]}-${stamp[2]}-${stamp[3]}T${stamp[4]}:${stamp[5]}:${stamp[6] || '00'}`) : stat.mtime;
       return [{ id: name, date: Number.isNaN(date.getTime()) ? stat.mtime.toISOString() : date.toISOString() }];
     })
-    .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.id > a.id ? 1 : -1));
   const baseline = selected === null ? backups[0]?.id ?? null : selected;
   if (baseline !== null && !backups.some(b => b.id === baseline)) throw new Error('Копия для сравнения не найдена');
   if (!baseline) return { backups, baseline, hunks: [], added: 0, removed: 0 };

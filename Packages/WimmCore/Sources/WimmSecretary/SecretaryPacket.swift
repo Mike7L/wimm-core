@@ -50,6 +50,8 @@ struct SecretaryPacket {
         var errorDescription: String? { issues.map(\.message).joined(separator: "\n") }
     }
 
+    static let changeLogPath = "secretary/change_log.md"
+
     let task: SecretaryTask
     let documentData: Data
     let registryData: Data
@@ -344,7 +346,8 @@ struct SecretaryPacket {
         let supplied = select(blocks: blocks, sourceIDs: selected, terms: terms(text), limit: documentByteLimit,
                               excluding: [], sourceTerms: ownTerms).sorted { $0.start < $1.start }
         let queueURL = root.appendingPathComponent("secretary/review_queue.md")
-        let queue = (try? Data(contentsOf: queueURL)) ?? Data()
+        let queue = try ExistingFile.data(at: queueURL) ?? Data()
+        _ = try ExistingFile.data(at: root.appendingPathComponent(Self.changeLogPath)) // `apply` adds to it: known before a model is paid.
         let outlineEntries: [[String: String]] = blocks.compactMap { b in heading(b.text).map { ["id": b.id, "title": String($0.line.prefix(160))] } }
         var payload: [String: Any] = ["run": task.id, "as_of": SecretaryClock.stamp(task.createdAt), "document": task.workspace.doc,
             "sources": noteObjects, "selected_count": selected.count, "remaining": SecretaryPassPlanner.remaining(of: waitingNotes, afterPortion: selectedFiles),
@@ -1142,7 +1145,7 @@ struct SecretaryPacket {
         let queueURL = task.workspace.root.appendingPathComponent("secretary/review_queue.md")
         let registryURL = task.workspace.document.deletingPathExtension().appendingPathExtension("sources.json")
         guard try Data(contentsOf: task.workspace.document) == documentData, try Data(contentsOf: registryURL) == registryData,
-              ((try? Data(contentsOf: queueURL)) ?? Data()) == queueData else { throw Failure("Packet workspace changed while model was working; nothing applied.") }
+              try (ExistingFile.data(at: queueURL) ?? Data()) == queueData else { throw Failure("Packet workspace changed while model was working; nothing applied.") }
         // Validate statuses/duplicate targets before any workspace mutation.
         let rowByID: [String: [String: Any]]
         if let validationRows { rowByID = validationRows }
@@ -1167,6 +1170,8 @@ struct SecretaryPacket {
         if validateOnly {
             return SecretaryResult(summary: plan.summary, reviewedSources: [], sourceDecisions: plan.sourceDecisions, changedFiles: [], questions: plan.questions)
         }
+        let logURL = task.workspace.root.appendingPathComponent(Self.changeLogPath)
+        let log = try ExistingFile.data(at: logURL) ?? Data()
         let directory = task.workspace.runDirectory(task.id)
         for receipt in receipts { try receipt.append(to: SecretaryReadReceipt.logURL(runID: task.id, store: marks)) }
         if !FileManager.default.fileExists(atPath: directory.appendingPathComponent(SecretaryRegistryRevision.snapshotName).path) {
@@ -1203,12 +1208,10 @@ struct SecretaryPacket {
             try Data(items.document.utf8).write(to: task.workspace.document, options: .atomic)
         }
         if items.queue != queueBefore { try Data(items.queue.utf8).write(to: queueURL, options: .atomic) }
-        let logURL = task.workspace.root.appendingPathComponent("secretary/change_log.md")
-        let log = (try? Data(contentsOf: logURL)) ?? Data()
         let line = "\n\(SecretaryClock.stamp(task.createdAt)) · \(task.id) · packet · \(selected.joined(separator: ", ")) · \(plan.summary.replacingOccurrences(of: "\n", with: " "))\n"
         try (log + Data(line.utf8)).write(to: logURL, options: .atomic)
         return SecretaryResult(summary: plan.summary, reviewedSources: [], sourceDecisions: plan.sourceDecisions,
-            changedFiles: [task.workspace.doc, "secretary/change_log.md"] + (items.queue == queueBefore ? [] : ["secretary/review_queue.md"]), questions: plan.questions)
+            changedFiles: [task.workspace.doc, Self.changeLogPath] + (items.queue == queueBefore ? [] : ["secretary/review_queue.md"]), questions: plan.questions)
     }
 
     /// Ids of the document blocks in a model input (prompt JSON).

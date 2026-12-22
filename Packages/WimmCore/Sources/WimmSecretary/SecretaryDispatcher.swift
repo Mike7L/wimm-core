@@ -619,15 +619,20 @@ public struct SecretaryDispatcher: Sendable {
     }
 
     /// `docs/.backups/<name>.<stamp>-before-secretary.md`, the `_ME` habit.
+    /// Never replaces a backup: a second one in the same second ends in `-before-secretary_2.md`,
+    /// which sorts after the first by name.
     static func backUp(_ document: URL, at date: Date) throws -> URL {
         let directory = document.deletingLastPathComponent().appendingPathComponent(".backups", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-        let name = "\(document.deletingPathExtension().lastPathComponent).\(formatter.string(from: date))-before-secretary.\(document.pathExtension)"
-        let target = directory.appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+        let name = "\(document.deletingPathExtension().lastPathComponent).\(formatter.string(from: date))-before-secretary"
+        var target = directory.appendingPathComponent("\(name).\(document.pathExtension)"), number = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = directory.appendingPathComponent("\(name)_\(number).\(document.pathExtension)")
+            number += 1
+        }
         try FileManager.default.copyItem(at: document, to: target)
         return target
     }
