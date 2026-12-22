@@ -13,8 +13,12 @@ use std::io::{self, BufRead, Write};
 use chrono::{DateTime, Local};
 use serde_json::{json, Map, Value};
 
+use crate::changes::{self, Cursor};
 use crate::document::{self, DocumentTools};
+use crate::fingerprint::ChangeKind;
 use crate::library::Library;
+use crate::marking;
+use crate::marks::{self, Marks};
 use crate::privacy;
 use crate::recall::{self, Window};
 use crate::store::Store;
@@ -25,12 +29,23 @@ pub const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const TOOLS_ENV: &str = "WIMM_MCP_TOOLS";
 
 const INSTRUCTIONS: &str = "Wimm is the user's personal voice/file note library. Use search_notes to find \
-what the user said or wrote about something, recent_notes for \"what did I record today/this week\", and \
-get_note to read one note in full. A note's date is when it was captured (recording start, or the file's \
+what the user said or wrote about something, recent_notes for \"what did I record today/this week\", \
+changed_notes to catch up on everything edited, transcribed or analyzed since a moment, and get_note to \
+read one note in full. A note's date is when it was captured (recording start, or the file's \
 own date for an import); \"updated\" is when its file or metadata last changed. Times are the Mac's local \
 time unless they carry an offset. Answer only from note text, quote it, and cite the note id and date. \
 Say so when nothing matches.\n\nWhen the user asks to save the discussion in Wimm, create_note stores a \
-new Markdown note without a model call. It never updates an existing note.";
+new Markdown note without a model call. It never updates an existing note.\n\nThe secretary marks notes \
+it has processed (applied, pending, noise, failed). marked_notes lists them; a mark also says whether the \
+note's text or analysis changed since.";
+/// They change `AgentState/marks.json`, so they must be named in `WIMM_MCP_TOOLS`: a server
+/// registered for reading does not start to write with an update.
+const WRITING_TOOLS: [&str; 2] = ["mark_notes", "set_pass_boundary"];
+const READS_ONLY: &str = "This server reads marks and never sets them.";
+const MARKS: &str = "mark_notes sets marks with your own source reference. Marks live outside the notes, so \
+marking never counts as a change.";
+const BOUNDARY: &str = "set_pass_boundary remembers where a pass ended (changed_notes since: \"last_pass\" starts \
+there). Saving a note does not mark sources or move the pass boundary.";
 
 const DATE_HELP: &str = "YYYY-MM-DD, YYYY-MM-DDTHH:MM[:SS] in local time, or ISO 8601 with a zone";
 const NOTE_REF_HELP: &str = "note id, an unambiguous prefix of it, or the note's file name \
@@ -92,6 +107,11 @@ impl McpServer {
         self
     }
 
+    pub fn with_clock(mut self, now: impl Fn() -> DateTime<Local> + Send + 'static) -> McpServer {
+        self.now = Box::new(now);
+        self
+    }
+
     pub fn with_allowed_tools(mut self, tools: Option<HashSet<String>>) -> McpServer {
         self.allowed_tools = tools;
         self
@@ -138,7 +158,13 @@ impl McpServer {
                 "instructions": if self.probe.is_some() {
                     task_probe::HELP.to_string()
                 } else {
-                    format!("{INSTRUCTIONS}\n\n{}", document::INSTRUCTIONS)
+                    let marks = match WRITING_TOOLS.map(|tool| self.allows(tool)) {
+                        [false, false] => READS_ONLY.to_string(),
+                        [true, false] => MARKS.to_string(),
+                        [false, true] => BOUNDARY.to_string(),
+                        [true, true] => format!("{MARKS} {BOUNDARY}"),
+                    };
+                    format!("{INSTRUCTIONS} {marks}\n\n{}", document::INSTRUCTIONS)
                 },
             }),
             "ping" => json!({}),
@@ -168,7 +194,10 @@ impl McpServer {
     }
 
     fn allows(&self, tool: &str) -> bool {
-        self.allowed_tools.as_ref().is_none_or(|allowed| allowed.contains(tool))
+        match &self.allowed_tools {
+            Some(allowed) => allowed.contains(tool),
+            None => !WRITING_TOOLS.contains(&tool),
+        }
     }
 
     fn call_tool(&mut self, name: &str, arguments: &Map<String, Value>) -> Result<String, ToolError> {
@@ -229,12 +258,83 @@ impl McpServer {
             "get_note" => {
                 let reference = arguments.get("id").and_then(Value::as_str).unwrap_or("");
                 let full = boolean(arguments.get("full")).unwrap_or(false);
+                let store = self.library.store().clone();
                 let notes = self.notes()?;
                 let note = recall::resolve(notes, reference).map_err(ToolError)?;
-                Ok(crate::evidence::read_note(note, full))
+                Ok(crate::evidence::read_note(note, full, marks::note_line(&store, note)))
+            }
+            "changed_notes" => {
+                let word = |name: &str| arguments.get(name).and_then(Value::as_str).unwrap_or("").trim();
+                let after = match word("cursor") {
+                    "" => None,
+                    raw => Some(Cursor::parse(raw).ok_or_else(|| {
+                        ToolError(format!("cursor is not one this server returned: \"{raw}\"."))
+                    })?),
+                };
+                let last_pass = word("since").to_lowercase() == "last_pass";
+                let skip_unchanged_marked = boolean(arguments.get("skip_unchanged_marked")).unwrap_or(false);
+                let needs_marks = last_pass || skip_unchanged_marked || !word("marked_changes").is_empty();
+                let marks = if self.has_no_marks() && !needs_marks { Marks::default() } else { self.marks()? };
+                let since = if last_pass {
+                    let none = if self.allows("set_pass_boundary") {
+                        "No pass boundary is stored yet; set one with set_pass_boundary."
+                    } else {
+                        "No pass boundary is stored yet; the secretary has not finished a pass."
+                    };
+                    Some(marks.pass.as_ref().ok_or_else(|| ToolError(none.into()))?.as_of)
+                } else {
+                    date(arguments, "since")?
+                };
+                let query = changes::Query {
+                    since: since.or(after.as_ref().and_then(Cursor::since)),
+                    after,
+                    newest_first: word("order") == "newest_first",
+                    limit: page_size(arguments.get("limit"), 50, 200),
+                    skip_unchanged_marked,
+                    marked_changes: word("marked_changes")
+                        .split(',')
+                        .filter_map(|kind| ChangeKind::parse(&kind.trim().to_lowercase()))
+                        .collect(),
+                };
+                let as_of = (self.now)();
+                Ok(changes::render(self.notes()?, &query, &marks, as_of))
+            }
+            "marked_notes" => {
+                let store = self.library.store().clone();
+                let marks = self.marks()?;
+                let filter = marks::Filter {
+                    status: arguments.get("status").and_then(Value::as_str).and_then(marks::Status::parse),
+                    source: arguments.get("source").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()),
+                    changed: boolean(arguments.get("changed_since_mark")).unwrap_or(false),
+                };
+                let limit = page_size(arguments.get("limit"), 50, 500);
+                let offset = integer(arguments.get("offset")).unwrap_or(0).max(0) as usize;
+                Ok(marks::render(&marks, &store, self.notes()?, &filter, offset, limit))
+            }
+            "mark_notes" => {
+                let (store, now) = (self.library.store().clone(), (self.now)());
+                marking::mark_notes(&store, self.notes()?, arguments, now).map_err(ToolError)
+            }
+            "set_pass_boundary" => {
+                let as_of = date(arguments, "as_of")?;
+                marking::set_pass_boundary(self.library.store(), as_of, arguments, (self.now)()).map_err(ToolError)
             }
             _ => Err(ToolError(format!("Unknown tool: {name}"))),
         }
+    }
+
+    /// A mirror. One that only reads has no outbox to tell it by, but no `AgentState` either.
+    fn has_no_marks(&self) -> bool {
+        let store = self.library.store();
+        crate::outbox::directory(store).is_ok_and(|outbox| outbox.is_some())
+            || store.base_dir().join("AgentState").try_exists().is_ok_and(|exists| !exists)
+    }
+
+    fn marks(&self) -> Result<Marks, ToolError> {
+        if self.has_no_marks() {
+            return Err(ToolError("This library has no secretary's marks: they stay on the Mac.".into()));
+        }
+        Marks::read(self.library.store()).map_err(ToolError)
     }
 
     /// The library as it is on disk now; only changed notes are rebuilt.
@@ -290,6 +390,71 @@ fn tools() -> Vec<Value> {
             },
         }),
         json!({
+            "name": "changed_notes",
+            "description": "Notes whose text, transcript, analysis or metadata changed at or after a moment — old notes included — oldest change first. Page with the returned next_cursor until remaining is 0; keep the last cursor (or as_of) as the start of your next pass. Change times come from file and sidecar modification times, so a sync or status write also counts as a change; each note says what changed (changes: transcript / analysis / edited / sync / metadata — read from the timestamps Wimm stores, a hint rather than a diff) and, when the secretary marked it, whether its text or analysis changed since the mark.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "since": {"type": "string", "description": format!("Changed on/after this moment ({DATE_HELP}), or \"last_pass\" for the end of the secretary's last pass. A cursor remembers it, so later pages need only the cursor. Omit on the first page to list the whole library")},
+                    "cursor": {"type": "string", "description": "next_cursor of the previous page"},
+                    "skip_unchanged_marked": {"type": "boolean", "description": "true hides marked notes whose text and analysis are unchanged since the mark — a sync or metadata write alone does not bring them back (default false)"},
+                    "marked_changes": {"type": "string", "description": "Comma list of change kinds (transcript, analysis, edited, sync, metadata). A marked note is listed only if one of these changed since `since`; unmarked notes are always listed. E.g. \"transcript,edited\" skips marked notes that were only re-analyzed or synced"},
+                    "order": {"type": "string", "enum": ["oldest_first", "newest_first"], "description": "oldest_first (default) or newest_first. Pass the same order with every cursor"},
+                    "limit": {"type": "integer", "description": "Max results (default 50, max 200)"},
+                },
+            },
+        }),
+        json!({
+            "name": "marked_notes",
+            "description": "Notes the secretary marked, newest mark first, with status, source, and whether the text or analysis changed since the mark.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "enum": ["applied", "pending", "noise", "failed"], "description": "Only this status"},
+                    "source": {"type": "string", "description": "Only this source reference"},
+                    "changed_since_mark": {"type": "boolean", "description": "true: only notes whose text or analysis changed after the mark"},
+                    "limit": {"type": "integer", "description": "Max results (default 50, max 500)"},
+                    "offset": {"type": "integer", "description": "Skip this many (for the next page)"},
+                },
+            },
+        }),
+        json!({
+            "name": "mark_notes",
+            "description": "Record your processing status on notes: applied (built into your knowledge base), pending, noise, failed — or clear to remove the mark. Stored in Wimm outside the notes, so a mark never changes a note or brings it into changed_notes. Each mark keeps a fingerprint of the note's text and analysis as they are now, so later listings can tell you whether the note changed since.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "marks": {
+                        "type": "array",
+                        "description": format!("Up to {} marks", marking::MAX_MARKS),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string", "description": NOTE_REF_HELP},
+                                "status": {"type": "string", "enum": ["applied", "pending", "noise", "failed", "clear"]},
+                                "source": {"type": "string", "description": "Your reference, e.g. S1157 (max 64 chars)"},
+                                "comment": {"type": "string", "description": "Short note (max 500 chars)"},
+                            },
+                            "required": ["id", "status"],
+                        },
+                    },
+                },
+                "required": ["marks"],
+            },
+        }),
+        json!({
+            "name": "set_pass_boundary",
+            "description": "Remember where your pass ended: the as_of (or the last next_cursor) of the changed_notes walk you finished. changed_notes since: \"last_pass\" then starts there; changed_notes and marked_notes show it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "as_of": {"type": "string", "description": format!("The moment the pass covers up to ({DATE_HELP}); usually as_of from changed_notes")},
+                    "cursor": {"type": "string", "description": "Alternatively the last next_cursor: its change time becomes the boundary"},
+                    "comment": {"type": "string", "description": "Short note (max 500 chars)"},
+                },
+            },
+        }),
+        json!({
             "name": "create_note",
             "description": "Save a new Markdown note from the discussion when the user asks to save it in Wimm. Creates a .md file in the ordinary note library; preserves the Markdown verbatim. Does not edit existing notes or call a model. Returns the note id and file path. Each call creates a new note; do not retry blindly after an uncertain result. Unavailable in private mode.",
             "inputSchema": {
@@ -307,22 +472,23 @@ fn tools() -> Vec<Value> {
 
 // MARK: - Arguments
 
-fn window(arguments: &Map<String, Value>, cutoff: Option<DateTime<Local>>) -> Result<Window, ToolError> {
-    let date = |name: &str| -> Result<Option<DateTime<Local>>, ToolError> {
-        match arguments.get(name) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(raw)) if raw.trim().is_empty() => Ok(None),
-            Some(Value::String(raw)) => {
-                recall::parse_date(raw).map(Some).map_err(|error| ToolError(format!("{name}: {error}")))
-            }
-            Some(_) => Err(ToolError(format!("{name} must be a string ({DATE_HELP})"))),
+fn date(arguments: &Map<String, Value>, name: &str) -> Result<Option<DateTime<Local>>, ToolError> {
+    match arguments.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) if raw.trim().is_empty() => Ok(None),
+        Some(Value::String(raw)) => {
+            recall::parse_date(raw).map(Some).map_err(|error| ToolError(format!("{name}: {error}")))
         }
-    };
-    let since = match (date("since")?, cutoff) {
+        Some(_) => Err(ToolError(format!("{name} must be a string ({DATE_HELP})"))),
+    }
+}
+
+fn window(arguments: &Map<String, Value>, cutoff: Option<DateTime<Local>>) -> Result<Window, ToolError> {
+    let since = match (date(arguments, "since")?, cutoff) {
         (Some(since), Some(cutoff)) => Some(since.max(cutoff)),
         (since, cutoff) => since.or(cutoff),
     };
-    Ok(Window { since, until: date("until")?, updated_since: date("updated_since")? })
+    Ok(Window { since, until: date(arguments, "until")?, updated_since: date(arguments, "updated_since")? })
 }
 
 /// Clients send numbers as numbers or as strings.
@@ -406,8 +572,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "search_notes", "recent_notes", "get_note", "create_note", "document_outline", "document_section",
-                "document_find", "document_blocks", "document_open_items"
+                "search_notes", "recent_notes", "get_note", "changed_notes", "marked_notes", "create_note",
+                "document_outline", "document_section", "document_find", "document_blocks", "document_open_items"
             ]
         );
         assert_eq!(list["id"], "a");
@@ -459,6 +625,149 @@ mod tests {
     }
 
     #[test]
+    fn a_mirror_names_the_place_of_the_marks() {
+        let (dir, mut server) = server();
+        fs::write(dir.path().join(".wimm-outbox"), "").unwrap();
+        for (tool, arguments) in [
+            ("marked_notes", json!({})),
+            ("changed_notes", json!({"since": "last_pass"})),
+            ("changed_notes", json!({"skip_unchanged_marked": true})),
+            ("changed_notes", json!({"marked_changes": "edited", "since": "2026-01-01"})),
+        ] {
+            let (text, error) = call(&mut server, tool, arguments);
+            assert!(error && text.contains("stay on the Mac"), "{tool}: {text}");
+        }
+        let (text, error) = call(&mut server, "changed_notes", json!({}));
+        assert!(!error && text.starts_with("total: 2\n"), "{text}");
+    }
+
+    /// Only a server started for it writes marks; it then finds what it wrote.
+    #[test]
+    fn writing_tools_must_be_named() {
+        let (dir, mut server) = server();
+        fs::create_dir(dir.path().join("AgentState")).unwrap();
+        let ask = |server: &mut McpServer, method: &str| {
+            server.handle_line(&json!({"jsonrpc": "2.0", "id": 1, "method": method}).to_string()).unwrap()
+        };
+        let mark = json!({"marks": [{"id": "Wimm_2026-11-02_10-00-00_BBBBBBBB", "status": "applied", "source": "S1"}]});
+        for (tool, arguments) in [("mark_notes", mark.clone()), ("set_pass_boundary", json!({"as_of": "2026-11-02"}))] {
+            assert!(!ask(&mut server, "tools/list").contains(tool));
+            assert_eq!(call(&mut server, tool, arguments), (format!("Unknown tool: {tool}"), true));
+        }
+        assert!(ask(&mut server, "initialize").contains(READS_ONLY));
+        assert_eq!(fs::read_dir(dir.path().join("AgentState")).unwrap().count(), 0);
+
+        let named = ["mark_notes", "set_pass_boundary", "marked_notes", "changed_notes"].map(String::from);
+        let mut server = server.with_allowed_tools(Some(HashSet::from(named)));
+        assert!(ask(&mut server, "tools/list").contains("mark_notes"));
+        assert!(!ask(&mut server, "initialize").contains(READS_ONLY));
+        let (text, _) = call(&mut server, "changed_notes", json!({"since": "last_pass"}));
+        assert!(text.contains("set one with set_pass_boundary"), "{text}");
+        call(&mut server, "mark_notes", mark.clone());
+        call(&mut server, "set_pass_boundary", json!({"as_of": "2026-11-02"}));
+        let (text, error) = call(&mut server, "marked_notes", json!({}));
+        assert!(!error && text.contains("mark: applied · source S1") && text.contains("last_pass: 2026-11-02"), "{text}");
+
+        let before = fs::read(dir.path().join("AgentState").join("marks.json")).unwrap();
+        let mut private = server.with_private_mode(|| true);
+        for tool in ["mark_notes", "set_pass_boundary"] {
+            assert!(call(&mut private, tool, mark.clone()).0.contains("private mode"));
+        }
+        assert_eq!(fs::read(dir.path().join("AgentState").join("marks.json")).unwrap(), before);
+    }
+
+    /// A folder in place of the file: there, but not readable as one.
+    #[test]
+    fn marks_that_cannot_be_opened_are_never_no_marks() {
+        let (dir, mut server) = server();
+        fs::create_dir_all(dir.path().join("AgentState").join("marks.json")).unwrap();
+        for tool in ["changed_notes", "marked_notes"] {
+            let (text, error) = call(&mut server, tool, json!({}));
+            assert!(error && text.starts_with("AgentState/marks.json cannot be read ("), "{tool}: {text}");
+        }
+        let (text, error) = call(&mut server, "get_note", json!({"id": "Wimm_2026-11-02_10-00-00_BBBBBBBB"}));
+        assert!(!error && text.contains("\nmark: unknown (") && text.ends_with("Купить молоко и хлеб"), "{text}");
+    }
+
+    /// A note saved while the library is read must not fall between two passes, nor one saved in
+    /// the rest of that second: it is cut, not rounded.
+    #[test]
+    fn as_of_is_taken_before_the_library_is_read() {
+        let (dir, mut server) = server();
+        let late = Store::at(dir.path()).recordings_dir().join("Wimm_2026-11-03_10-00-00_CCCCCCCC.txt");
+        let asked = recall::parse_date("2026-11-03T10:00:00Z").unwrap();
+        let clock = asked + chrono::TimeDelta::microseconds(999_900);
+        server.now = Box::new(move || {
+            fs::write(&late, "Записано в этот миг").unwrap();
+            clock
+        });
+        let (text, _) = call(&mut server, "changed_notes", json!({}));
+        let as_of = text.lines().find_map(|line| line.strip_prefix("as_of: ")).unwrap();
+        assert_eq!(recall::parse_date(as_of).unwrap(), asked);
+        assert!(text.starts_with("total: 3\n"), "{text}");
+    }
+
+    #[test]
+    fn a_library_without_agent_state_says_where_the_marks_are() {
+        let (_dir, mut server) = server();
+        for (tool, arguments) in
+            [("marked_notes", json!({})), ("changed_notes", json!({"skip_unchanged_marked": true}))]
+        {
+            let (text, error) = call(&mut server, tool, arguments);
+            assert!(error && text.contains("stay on the Mac"), "{tool}: {text}");
+        }
+        let (text, error) = call(&mut server, "changed_notes", json!({}));
+        assert!(!error && text.starts_with("total: 2\n"), "{text}");
+    }
+
+    /// As in Swift: 50 changed notes on a page, 200 at most; 50 marked ones, 500 at most.
+    #[test]
+    fn pages_have_their_sizes() {
+        let (dir, mut server) = server();
+        for number in 0..200 {
+            let name = format!("Wimm_2026-11-03_10-00-00_{number:08}.txt");
+            fs::write(Store::at(dir.path()).recordings_dir().join(name), "текст").unwrap();
+        }
+        let mark = json!({"status": "noise", "markedAt": "2026-11-03T10:00:00Z", "noteId": "N", "text": "", "analysis": ""});
+        let marks: serde_json::Map<_, _> = (0..501).map(|number| (format!("gone{number}.m4a"), mark.clone())).collect();
+        fs::create_dir_all(dir.path().join("AgentState")).unwrap();
+        let file = json!({"schema": "AgentState@v1", "marks": marks}).to_string();
+        fs::write(dir.path().join("AgentState").join("marks.json"), file).unwrap();
+        for (tool, limit, size) in [
+            ("changed_notes", json!(null), 50),
+            ("changed_notes", json!(0), 50),
+            ("changed_notes", json!("2"), 2),
+            ("changed_notes", json!(1000), 200),
+            ("marked_notes", json!(null), 50),
+            ("marked_notes", json!(-1), 50),
+            ("marked_notes", json!(1000), 500),
+        ] {
+            let (text, _) = call(&mut server, tool, json!({"limit": limit}));
+            assert_eq!(text.matches("\n\n[").count(), size, "{tool} {limit}");
+        }
+    }
+
+    /// Notes that changed at the same moment go by id, or a page would skip some of them.
+    #[test]
+    fn notes_changed_at_one_moment_are_all_paged() {
+        let (dir, mut server) = server();
+        let moment = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_793_000_000);
+        for day in 1..=9 {
+            let path = Store::at(dir.path()).recordings_dir().join(format!("Wimm_2026-10-0{day}_10-00-00_CCCCCCCC.txt"));
+            fs::write(&path, "текст").unwrap();
+            fs::File::options().write(true).open(&path).unwrap().set_modified(moment).unwrap();
+        }
+        let (mut ids, mut arguments) = (std::collections::BTreeSet::new(), json!({"limit": 2}));
+        for _ in 0..6 {
+            let (text, _) = call(&mut server, "changed_notes", arguments);
+            ids.extend(text.lines().filter_map(|line| line.strip_prefix('[')?.split(']').next()).map(String::from));
+            let cursor = text.lines().find_map(|line| line.strip_prefix("next_cursor: ")).unwrap();
+            arguments = json!({"limit": 2, "cursor": cursor});
+        }
+        assert_eq!(ids.len(), 11);
+    }
+
+    #[test]
     fn create_note_is_found_afterwards() {
         let (_dir, mut server) = server();
         let (created, error) =
@@ -494,6 +803,8 @@ mod tests {
             ("search_notes", json!({"query": "молоко"})),
             ("recent_notes", json!({})),
             ("get_note", json!({"id": "A"})),
+            ("changed_notes", json!({})),
+            ("marked_notes", json!({})),
             ("create_note", json!({"title": "t", "markdown": "m"})),
             ("document_outline", json!({})),
         ] {

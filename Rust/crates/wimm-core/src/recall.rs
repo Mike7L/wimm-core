@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 
-use crate::letters::compose;
+use crate::evidence::iso;
+use crate::letters::{compose, nfc};
 use crate::library::Note;
 
 /// Default cap on a note's texts in `evidence::read_note` without `full`.
@@ -304,35 +305,38 @@ pub fn resolve<'a>(notes: &'a [Arc<Note>], reference: &str) -> Result<&'a Arc<No
     if reference.is_empty() {
         return Err("id is required".to_string());
     }
-    let name = reference.rsplit(['/', '\\']).next().unwrap_or(reference);
+    let upper = reference.to_uppercase();
+    if let Some(note) = notes.iter().find(|note| note.id == upper) {
+        return Ok(note);
+    }
+    // Before the names, as in Swift: a file can be called `4a5.txt`.
+    let by_prefix: Vec<&Arc<Note>> = notes.iter().filter(|note| note.id.starts_with(&upper)).collect();
+    if let [note] = by_prefix[..] {
+        return Ok(note);
+    }
+
+    // A name on disk can hold `й` as two characters where the caller writes one, or a backslash.
+    let whole = &*nfc(reference);
+    let name = whole.rsplit(['/', '\\']).next().unwrap_or(whole);
     let base = name
         .strip_suffix(".meta.json")
         .or_else(|| name.strip_suffix(".metadata.json"))
         .unwrap_or(name);
-    let upper = reference.to_uppercase();
-
-    if let Some(note) = notes.iter().find(|note| note.id == upper) {
-        return Ok(note);
-    }
-    if let Some(note) = notes.iter().find(|note| {
-        note.file_name == name || note.path.file_name().and_then(|n| n.to_str()) == Some(name)
-    }) {
-        return Ok(note);
+    for name in [whole, name, base] {
+        if let Some(note) = notes.iter().find(|note| {
+            nfc(&note.file_name) == name || note.path.file_name().and_then(|n| n.to_str()).is_some_and(|n| nfc(n) == name)
+        }) {
+            return Ok(note);
+        }
     }
     let by_base: Vec<&Arc<Note>> = notes
         .iter()
-        .filter(|note| note.file_name.rsplit_once('.').map(|(stem, _)| stem) == Some(base))
+        .filter(|note| note.file_name.rsplit_once('.').is_some_and(|(stem, _)| nfc(stem) == base))
         .collect();
-    match by_base.len() {
-        1 => return Ok(by_base[0]),
-        0 => {}
-        _ => return Err(ambiguous(reference, &by_base)),
-    }
-    let by_prefix: Vec<&Arc<Note>> = notes.iter().filter(|note| note.id.starts_with(&upper)).collect();
-    match by_prefix.len() {
-        1 => Ok(by_prefix[0]),
-        0 => Err(format!("No note matches \"{reference}\".")),
-        _ => Err(ambiguous(reference, &by_prefix)),
+    match (&by_base[..], &by_prefix[..]) {
+        ([note], _) => Ok(note),
+        ([], []) => Err(format!("No note matches \"{reference}\".")),
+        ([], several) | (several, _) => Err(ambiguous(reference, several)),
     }
 }
 
@@ -391,13 +395,25 @@ pub fn preview(note: &Note) -> String {
 
 /// One listing entry: header, facts, then `detail` (a snippet or preview).
 pub fn line(note: &Note, detail: &str) -> String {
+    entry(note, false, &[], detail)
+}
+
+/// `line` with the exact change time in the header and lines of its own between facts and detail.
+pub(crate) fn entry(note: &Note, show_updated: bool, extra: &[String], detail: &str) -> String {
     let mut out = format!("[{}] {} · {}", note.id, format_date(note.date, false), note.kind.as_str());
+    if show_updated {
+        out.push_str(&format!(" · updated {}", iso(note.updated)));
+    }
     if let Some(title) = &note.title {
         out.push_str(" · ");
         out.push_str(title);
     }
     out.push_str("\n  ");
     out.push_str(&facts(note));
+    for line in extra {
+        out.push_str("\n  ");
+        out.push_str(line);
+    }
     if !detail.is_empty() {
         out.push_str("\n  ");
         out.push_str(detail);
@@ -459,25 +475,28 @@ pub fn days_before(now: DateTime<Local>, days: i64) -> Option<DateTime<Local>> {
 /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS]` in local time, or ISO 8601 with a zone.
 pub fn parse_date(raw: &str) -> Result<DateTime<Local>, String> {
     let raw = raw.trim();
+    // chrono takes second 60 in any minute. Swift takes it nowhere.
+    let date = any_date(raw).filter(|date| date.timestamp_subsec_nanos() < 1_000_000_000);
+    date.ok_or_else(|| {
+        format!("\"{raw}\" is not a date (YYYY-MM-DD, YYYY-MM-DDTHH:MM[:SS] in local time, or ISO 8601 with a zone)")
+    })
+}
+
+fn any_date(raw: &str) -> Option<DateTime<Local>> {
     let local = |naive: NaiveDateTime| Local.from_local_datetime(&naive).earliest();
     if let Ok(date) = DateTime::parse_from_rfc3339(raw) {
-        return Ok(date.with_timezone(&Local));
+        return Some(date.with_timezone(&Local));
+    }
+    // `+0100`, as `date +%z` prints it.
+    if let Ok(date) = DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f%#z") {
+        return Some(date.with_timezone(&Local));
     }
     for format in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"] {
         if let Some(date) = NaiveDateTime::parse_from_str(raw, format).ok().and_then(local) {
-            return Ok(date);
+            return Some(date);
         }
     }
-    if let Some(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d")
-        .ok()
-        .and_then(|day| day.and_hms_opt(0, 0, 0))
-        .and_then(local)
-    {
-        return Ok(date);
-    }
-    Err(format!(
-        "\"{raw}\" is not a date (YYYY-MM-DD, YYYY-MM-DDTHH:MM[:SS] in local time, or ISO 8601 with a zone)"
-    ))
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0).and_then(local)
 }
 
 #[cfg(test)]
@@ -485,6 +504,38 @@ mod tests {
     use super::*;
     use crate::library::NoteKind;
     use std::path::PathBuf;
+
+    /// As in Swift: the start of an id goes before a name, a whole name before its last part.
+    #[test]
+    fn a_reference_means_the_same_note_as_in_swift() {
+        let named = |id: &str, name: &str| {
+            let mut note = (*note(id, 1, None, "текст")).clone();
+            (note.path, note.file_name) = (PathBuf::from("/lib/Recordings").join(name), name.to_string());
+            Arc::new(note)
+        };
+        let notes = [
+            named("5CD91A49", "a.txt"), named("77000001", "5cd.txt"), named("77000002", "77.txt"),
+            named("88000001", "b.txt"), named("99000001", "a\\b.txt"),
+        ];
+        for (reference, id) in [
+            ("5cd", "5CD91A49"), ("5cd.txt", "77000001"), ("77", "77000002"), ("a\\b.txt", "99000001"),
+            ("C:\\x\\b.txt", "88000001"),
+        ] {
+            assert_eq!(resolve(&notes, reference).unwrap().id, id, "{reference}");
+        }
+        assert!(resolve(&notes, "770").unwrap_err().contains("matches 2 notes"));
+    }
+
+    #[test]
+    fn a_zone_needs_no_colon_and_no_second_is_60() {
+        let date = parse_date("2026-12-05T08:00:05Z").unwrap();
+        for raw in ["2026-12-05T09:00:05+0100", "2026-12-05T09:00:05+01", "2026-12-05T09:00:05+01:00"] {
+            assert_eq!(parse_date(raw).unwrap(), date, "{raw}");
+        }
+        for raw in ["2026-12-05T08:00:60Z", "2026-12-05T08:00:60", "2026-12-05T08:00:60+0100"] {
+            assert!(parse_date(raw).is_err(), "{raw}");
+        }
+    }
 
     /// Both spellings of `й`, `ё` and `ü` find each other, and the preview starts at the word.
     #[test]
@@ -633,6 +684,7 @@ mod tests {
         assert_eq!(resolve(&notes, "Wimm_2026-11-03_10-00-00_CCCC0003.txt").unwrap().id, "CCCC0003");
         assert_eq!(resolve(&notes, "Wimm_2026-11-03_10-00-00_CCCC0003").unwrap().id, "CCCC0003");
         assert_eq!(resolve(&notes, "Wimm_2026-11-03_10-00-00_CCCC0003.meta.json").unwrap().id, "CCCC0003");
+        assert_eq!(resolve(&notes, "Wimm_2026-11-03_10-00-00_CCCC0003.txt.meta.json").unwrap().id, "CCCC0003");
         assert!(resolve(&notes, "ZZZZ").unwrap_err().contains("No note"));
         let mut two = sample();
         two.push(note("AAAA0009", 4, None, "x"));

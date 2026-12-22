@@ -75,7 +75,7 @@ fn mcp_speaks_json_rpc_on_stdio() {
         text(&output.stdout).lines().map(|line| serde_json::from_str(line).expect("stdout is only protocol")).collect();
     assert_eq!(replies.len(), 4, "the notification gets no reply");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "wimm-rust");
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 9, "four note tools and five document tools");
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 11, "six note tools and five document tools");
     assert!(replies[2]["result"]["content"][0]["text"].as_str().unwrap().starts_with("Created Markdown note."));
     let found = replies[3]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(found.contains("Купить билеты до пятницы"), "{found}");

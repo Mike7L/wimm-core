@@ -12,8 +12,8 @@ Keychain, HealthKit, location and the app extension shells.
 | 3 | **Personal document reading** for Studio, the iPhone app and CLI | All five document tools have fixtures, including error texts and block IDs |
 | 4 | **Evidence reading.** `get_note` as the secretary sees it, fingerprints, changed notes, marks | Golden bytes match |
 | 5 | **Other read-only pieces**, and deletion of unused Swift instead of porting it | Each command has fixtures and its Swift version is gone |
-| 6 | **ADR for writes**, then one Rust writer equal to `FileStore.mutateSidecar`. First users: agent marks, pass boundaries, queue files | Accepted by the user. Swift and Rust writing one file at the same time lose no field |
-| 7 | **MCP server is the Rust program** | `SecretaryCLICheck` reports nothing missing |
+| 6 | **[ADR 002](adr-002-writes.md) for writes**, then a Rust writer for the secretary's marks and the pass boundary | Swift and Rust writing the file at the same time lose no field |
+| 7 | **MCP server is the Rust program**, with the retranscription queue | `SecretaryCLICheck` reports nothing missing |
 | 8 | **iPhone extensions** with the phone relay's reading tools, then **note writes**, one operation at a time | Fixtures both ways, crash and concurrency tests on disposable libraries |
 | 9 | **Model requests** through one transport | Recorded streams replay identically. Private mode refuses before a connection opens |
 | 10 | **Secretary** | The same plan, packet and patch as Swift on invented workspaces |
@@ -30,9 +30,20 @@ with its exact answer in `tests/document_differences.json`.
 ## Where stage 4 stands
 
 - Done: Swift treats an unreadable `marks.json` as an error, and Rust reads one
-  note as Swift does (`src/evidence.rs`), over MCP and in the CLI.
-- Left, before stage 6: note fingerprints (`swift_evidence.json` already holds
-  Swift's), then reading marks, `changed_notes` and `marked_notes`.
+  note as Swift does (`src/evidence.rs`), over MCP and in the CLI. Rust makes
+  the same note fingerprints and change kinds (`src/fingerprint.rs`).
+- Rust reads the secretary's marks (`src/marks.rs`) and serves `changed_notes`
+  and `marked_notes`. The stage is complete. Setting marks and pass boundaries
+  belongs to stage 6, the retranscription queue to stage 7.
+
+## Where stage 6 stands
+
+- Rust sets marks and the pass boundary (`src/marking.rs`) through its MCP
+  server, only when `WIMM_MCP_TOOLS` names the two tools. Swift's frozen answers
+  and marks files are in `tests/swift_marks.json`. `scripts/check-recall.sh` runs
+  Swift and Rust on one invented library at the same time and kills either.
+- Not done: the first write to the real library. ADR 002 lists what comes before
+  it.
 
 ## Constraints found while planning
 
@@ -60,8 +71,10 @@ with its exact answer in `tests/document_differences.json`.
 
 ## Decisions left to the user
 
-- Before stage 6: the ADR for writes, including the date of a note whose file
-  was copied and got a new creation date.
+- Before the first Rust write to the real library: consent to that write, see
+  [ADR 002](adr-002-writes.md).
+- At any time: the date of a note whose file was replaced or copied and got a
+  new creation time.
 - Before stage 5 deletes anything: may the finished Voice Memos import go
   instead of being ported?
 - Before stage 12: should Alyona behave the same on the iPhone and in Studio?

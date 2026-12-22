@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 
+use icu_normalizer::ComposingNormalizerBorrowed;
+
 fn joined(letter: char, mark: char) -> Option<char> {
     Some(match (letter, mark) {
         ('и', '\u{306}') => 'й',
@@ -41,6 +43,11 @@ pub(crate) fn compose(text: &str) -> Cow<'_, str> {
         }
     }
     Cow::Owned(out)
+}
+
+/// One spelling for names that mean the same file, and for Swift's idea of equal texts.
+pub(crate) fn nfc(text: &str) -> Cow<'_, str> {
+    ComposingNormalizerBorrowed::new_nfc().normalize(text)
 }
 
 /// An accent or another mark written after its letter, which Swift counts as part of the word.

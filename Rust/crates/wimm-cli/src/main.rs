@@ -26,7 +26,7 @@ use wimm_core::store::BASE_DIR_ENV;
 use wimm_core::audio;
 #[cfg(any(target_os = "macos", windows))]
 use wimm_core::{recorder, transcribe, LiveMode, RecordFormat, Recorder};
-use wimm_core::{evidence, outbox, mcp::McpServer, privacy, trash, Library, NoteKind, Store};
+use wimm_core::{evidence, marks, outbox, mcp::McpServer, privacy, trash, Library, NoteKind, Store};
 
 #[derive(Parser)]
 #[command(name = "wimm", version, about = "Wimm in Rust: record voice notes, read and search the library, serve it over MCP")]
@@ -415,7 +415,7 @@ fn transcribe_note(store: &Store, reference: &str) -> Result<()> {
     eprintln!("{}", transcribe::parakeet_file_run(store, &path)?);
     let notes = library.refresh()?;
     let note = recall::resolve(notes, &id).map_err(anyhow::Error::msg)?;
-    println!("{}", evidence::read_note(note, true));
+    println!("{}", evidence::read_note(note, true, marks::note_line(store, note)));
     Ok(())
 }
 
@@ -453,7 +453,7 @@ fn notes(store: &Store, command: NotesCommand) -> Result<()> {
         NotesCommand::Get { note, full } => {
             let notes = library.refresh()?;
             let note = recall::resolve(notes, &note).map_err(anyhow::Error::msg)?;
-            println!("{}", evidence::read_note(note, full));
+            println!("{}", evidence::read_note(note, full, marks::note_line(store, note)));
         }
         #[cfg(target_os = "macos")]
         NotesCommand::ImportOutbox { dir } => {

@@ -64,7 +64,7 @@ pub fn mutate(path: &Path, mutation: impl FnOnce(&mut Sidecar) -> bool) -> Resul
     document.sort_all_objects();
     let mut data = serde_json::to_vec_pretty(&document)?;
     data.push(b'\n');
-    write_atomically(path, &data).with_context(|| format!("writing {}", path.display()))?;
+    write_atomically(path, &data, None).with_context(|| format!("writing {}", path.display()))?;
     Ok(true)
 }
 
@@ -88,7 +88,8 @@ pub fn read(path: &Path) -> Option<Sidecar> {
     }
 }
 
-fn write_atomically(path: &Path, data: &[u8]) -> io::Result<()> {
+/// Replaces the file by a rename. `permissions` are those of the new file, else the usual ones.
+pub(crate) fn write_atomically(path: &Path, data: &[u8], permissions: Option<fs::Permissions>) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // Hidden, so a listing that runs between the write and the rename skips it.
@@ -99,6 +100,9 @@ fn write_atomically(path: &Path, data: &[u8]) -> io::Result<()> {
     ));
     let result = (|| {
         let mut file = fs::File::create(&temp)?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
         file.write_all(data)?;
         file.sync_all()?;
         fs::rename(&temp, path)

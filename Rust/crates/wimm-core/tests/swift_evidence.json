@@ -520,6 +520,56 @@
         },
         {
           "full" : false,
+          "id" : "Wimm_2026-12-01_10-00-00_A000001C.m4a",
+          "text" : "id: D2CE658B-8974-18F5-8C2E-222EEEF9F801\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: failed\n\n--- refined (edited 2026-12-02T12:00:00Z) ---\nПравка человека"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-01_10-00-00_A000001C.m4a",
+          "text" : "id: D2CE658B-8974-18F5-8C2E-222EEEF9F801\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: failed\n\n--- refined (edited 2026-12-02T12:00:00Z) ---\nПравка человека"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-01_10-00-00_A000001D.m4a",
+          "text" : "id: B49498B3-99D8-A460-684D-CAA02048AA8F\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: failed\n\n--- refined (edited 2026-12-02T12:00:00Z) ---\nПравка человека"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-01_10-00-00_A000001D.m4a",
+          "text" : "id: B49498B3-99D8-A460-684D-CAA02048AA8F\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: failed\n\n--- refined (edited 2026-12-02T12:00:00Z) ---\nПравка человека"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-01_10-00-00_A000001E.m4a",
+          "text" : "id: 76B7356A-CC34-D1D2-A461-194E08113EE5\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: speech\n\nasr_quality: not recorded for 1 transcript(s); unknown, not healthy\n--- primary transcript (gemini, 2026-12-01T09:00:00Z, 2 words) ---\nДоли секунды"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-01_10-00-00_A000001E.m4a",
+          "text" : "id: 76B7356A-CC34-D1D2-A461-194E08113EE5\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: speech\n\nasr_quality: not recorded for 1 transcript(s); unknown, not healthy\n--- primary transcript (gemini, 2026-12-01T09:00:00Z, 2 words) ---\nДоли секунды"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-01_10-00-00_A000001F.m4a",
+          "text" : "id: 9A66E7DA-C712-9AEF-38B7-A94AF82D1A89\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: speech\n\nasr_quality: not recorded for 1 transcript(s); unknown, not healthy\n--- primary transcript (gemini, 2026-12-02T12:00:00Z, 3 words) ---\nСтарое поле даты"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-01_10-00-00_A000001F.m4a",
+          "text" : "id: 9A66E7DA-C712-9AEF-38B7-A94AF82D1A89\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: speech\n\nasr_quality: not recorded for 1 transcript(s); unknown, not healthy\n--- primary transcript (gemini, 2026-12-02T12:00:00Z, 3 words) ---\nСтарое поле даты"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-01_10-00-00_A0000030.m4a",
+          "text" : "id: 6DFE8FE5-9CE2-3CC3-6D8F-B18C4A2D104C\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: speech\n\nasr_quality: not recorded for 1 transcript(s); unknown, not healthy\n--- primary transcript (gemini, 2026-12-01T10:00:00Z, 3 words) ---\nТекст с меткой"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-01_10-00-00_A0000030.m4a",
+          "text" : "id: 6DFE8FE5-9CE2-3CC3-6D8F-B18C4A2D104C\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nspeech: speech\n\nasr_quality: not recorded for 1 transcript(s); unknown, not healthy\n--- primary transcript (gemini, 2026-12-01T10:00:00Z, 3 words) ---\nТекст с меткой"
+        },
+        {
+          "full" : false,
           "id" : "Wimm_2026-12-01_10-00-00_A0000020.m4a",
           "text" : "id: 5CB450A5-9A0F-9E6C-A665-3A0A4F48014A\ndate: 2026-12-01T10:00:00Z (captured)\nkind: audio\nduration: 20.0 s\nspeech: speech\nvoices: 2, not compared with voice profiles\n\nasr_quality: not recorded for 1 transcript(s); unknown, not healthy\n--- primary transcript (parakeet, 2026-12-01T10:00:00Z, 5 words), by voice ---\nГолос 1: Привет, это маяк.\n\nГолос 2: Слышу вас."
         },
@@ -857,6 +907,26 @@
           "full" : true,
           "id" : "Wimm_2026-12-02_10-00-00_B0000016.md",
           "text" : "id: 6BD9F287-B51B-2480-6000-8641B9D80396\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nНовый текст файла\n\n--- document (stale sidecar copy, not the note's text) ---\nСтарая копия\n\n--- refined (model) --- = document (stale sidecar copy, not the note's text)"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-02_10-00-00_B0000040.md",
+          "text" : "id: 13B8E9E6-9238-F8AE-127C-3810165E2B98\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nⒶ план, ΟΔΟΣ ΣΑΣ. क्या, क्‍ष x² 10½ за́мок ①②"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-02_10-00-00_B0000040.md",
+          "text" : "id: 13B8E9E6-9238-F8AE-127C-3810165E2B98\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nⒶ план, ΟΔΟΣ ΣΑΣ. क्या, क्‍ष x² 10½ за́мок ①②"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-02_10-00-00_B0000041.md",
+          "text" : "id: 08B0609A-3EFA-534A-E9F8-308155A7EF0D\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nmanz\n\n--- document (stale sidecar copy, not the note's text) ---\nmañana"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-02_10-00-00_B0000041.md",
+          "text" : "id: 08B0609A-3EFA-534A-E9F8-308155A7EF0D\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nmanz\n\n--- document (stale sidecar copy, not the note's text) ---\nmañana"
         },
         {
           "full" : false,
@@ -1127,6 +1197,56 @@
           "full" : true,
           "id" : "Wimm_2026-12-03_10-00-00_C000000C.jpg",
           "text" : "id: C677CB43-F762-7117-FFDF-0043B9673689\ndate: 2026-12-03T10:00:00Z (captured)\nkind: image\nimage_status: 10 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- screenshot 1 provenance ---\nimage=a.jpg; image_sha256=unknown; engine=vision; model=VN; completed_at=unknown\n\n--- screenshot 1 Markdown OCR (structure unverified) ---\n(no text recognized)\n\n--- screenshot 2 provenance --- = screenshot 1 provenance\n\n--- screenshot 2 Markdown OCR (structure unverified) ---\n→ ★ ←"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-03_10-00-00_C0000011.jpg",
+          "text" : "id: 81D2895A-6EAA-A037-1026-1863EE519C26\ndate: 2026-12-03T10:00:00Z (captured)\nkind: image\nimage_status: 1 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- primary OCR ---\nСчёт\n\n--- image provenance ---\nimage=b.jpg; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=2026-12-20T00:00:00Z\n\n--- image extraction failure ---\ndecode failed"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-03_10-00-00_C0000011.jpg",
+          "text" : "id: 81D2895A-6EAA-A037-1026-1863EE519C26\ndate: 2026-12-03T10:00:00Z (captured)\nkind: image\nimage_status: 1 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- primary OCR ---\nСчёт\n\n--- image provenance ---\nimage=b.jpg; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=2026-12-20T00:00:00Z\n\n--- image extraction failure ---\ndecode failed"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-03_10-00-00_C000000D.pdf",
+          "text" : "id: 803F5E9B-EE90-524C-FFE2-49C6D8F7A4BD\ndate: 2026-12-03T10:00:00Z (captured)\nkind: pdf\n\n--- primary text ---\nАкт\n\n--- document --- = text"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-03_10-00-00_C000000D.pdf",
+          "text" : "id: 803F5E9B-EE90-524C-FFE2-49C6D8F7A4BD\ndate: 2026-12-03T10:00:00Z (captured)\nkind: pdf\n\n--- primary text ---\nАкт\n\n--- document --- = text"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-03_10-00-00_C000000E.pdf",
+          "text" : "id: A6BAA23F-5EA8-65E2-09E9-5774A8060365\ndate: 2026-12-03T10:00:00Z (captured)\nkind: pdf\nimage_status: 2 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- primary text ---\nАкт\n\n--- document --- = text\n\n--- document page 1 extraction status ---\nprovider=pdfkit; text/geometry are unverified; original page not supplied by this text read\n\n--- document page 1 provenance ---\nimage=b.jpg; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=2026-12-03T10:00:00Z\n\n--- document page 1 extraction failure ---\ndecode failed\n\n--- document earlier run 1 page 1 extraction status ---\nprovider=unknown; text/geometry are unverified; original page not supplied by this text read\n\n--- document earlier run 1 page 1 provenance ---\nimage=b.jpg; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=2026-12-20T00:00:00Z\n\n--- document earlier run 1 page 1 extraction failure --- = document page 1 extraction failure"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-03_10-00-00_C000000E.pdf",
+          "text" : "id: A6BAA23F-5EA8-65E2-09E9-5774A8060365\ndate: 2026-12-03T10:00:00Z (captured)\nkind: pdf\nimage_status: 2 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- primary text ---\nАкт\n\n--- document --- = text\n\n--- document page 1 extraction status ---\nprovider=pdfkit; text/geometry are unverified; original page not supplied by this text read\n\n--- document page 1 provenance ---\nimage=b.jpg; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=2026-12-03T10:00:00Z\n\n--- document page 1 extraction failure ---\ndecode failed\n\n--- document earlier run 1 page 1 extraction status ---\nprovider=unknown; text/geometry are unverified; original page not supplied by this text read\n\n--- document earlier run 1 page 1 provenance ---\nimage=b.jpg; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=2026-12-20T00:00:00Z\n\n--- document earlier run 1 page 1 extraction failure --- = document page 1 extraction failure"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-03_10-00-00_C0000010.jpg",
+          "text" : "id: 9DE9E904-D9B5-FBF7-5B93-47B7FFF35508\ndate: 2026-12-03T10:00:00Z (captured)\nkind: image\nimage_status: 4 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- primary OCR ---\nСтол\n\n--- image provenance ---\nimage=a.jpg; image_sha256=unknown; engine=vision; model=VN; completed_at=unknown\n\n--- image Markdown OCR (structure unverified) ---\n(no text recognized)\n\n--- image raw OCR before Markdown --- = OCR\n\n--- image detector layout (not verified relationships) ---\n{\"blocks\":[],\"coordinateSystem\":\"normalized\",\"imageHeight\":1,\"imageWidth\":1,\"lines\":[],\"rawText\":\"Стол\",\"schema\":1,\"selectionStateStatus\":\"not_extracted\",\"structureStatus\":\"detected\",\"tables\":[{\"box\":{\"height\":892538756837610.8,\"width\":0,\"x\":1577144643188399.2,\"y\":-0.158203125},\"cells\":[],\"id\":\"t1\"}]}\n\n--- image native observations (uncalibrated) ---\n{\"animalCounts\":{},\"faceCount\":0,\"humanCount\":0,\"tags\":[{\"confidence\":0.15820312,\"identifier\":\"a\"},{\"confidence\":0.15820338,\"identifier\":\"b\"},{\"confidence\":0.49414062,\"identifier\":\"c\"}]}"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-03_10-00-00_C0000010.jpg",
+          "text" : "id: 9DE9E904-D9B5-FBF7-5B93-47B7FFF35508\ndate: 2026-12-03T10:00:00Z (captured)\nkind: image\nimage_status: 4 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- primary OCR ---\nСтол\n\n--- image provenance ---\nimage=a.jpg; image_sha256=unknown; engine=vision; model=VN; completed_at=unknown\n\n--- image Markdown OCR (structure unverified) ---\n(no text recognized)\n\n--- image raw OCR before Markdown --- = OCR\n\n--- image detector layout (not verified relationships) ---\n{\"blocks\":[],\"coordinateSystem\":\"normalized\",\"imageHeight\":1,\"imageWidth\":1,\"lines\":[],\"rawText\":\"Стол\",\"schema\":1,\"selectionStateStatus\":\"not_extracted\",\"structureStatus\":\"detected\",\"tables\":[{\"box\":{\"height\":892538756837610.8,\"width\":0,\"x\":1577144643188399.2,\"y\":-0.158203125},\"cells\":[],\"id\":\"t1\"}]}\n\n--- image native observations (uncalibrated) ---\n{\"animalCounts\":{},\"faceCount\":0,\"humanCount\":0,\"tags\":[{\"confidence\":0.15820312,\"identifier\":\"a\"},{\"confidence\":0.15820338,\"identifier\":\"b\"},{\"confidence\":0.49414062,\"identifier\":\"c\"}]}"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-03_10-00-00_C000000F.png",
+          "text" : "id: 90E61668-0AA8-9A41-2EB1-B7DEFBE5FC9D\ndate: 2026-12-03T10:00:00Z (captured)\nkind: image\nimage_status: 2 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- primary OCR ---\nСчёт\n\n--- screenshot 1 provenance ---\nimage=s1.png; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=unknown\n\n--- screenshot 1 earlier run 1 provenance ---\nimage=b.jpg; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=2026-12-20T00:00:00Z\n\n--- screenshot 1 earlier run 1 extraction failure ---\ndecode failed"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-03_10-00-00_C000000F.png",
+          "text" : "id: 90E61668-0AA8-9A41-2EB1-B7DEFBE5FC9D\ndate: 2026-12-03T10:00:00Z (captured)\nkind: image\nimage_status: 2 default status blocks omitted (empty barcodes/detected data, no layout record, no MLX description, no diagnostic issues); visual accuracy unverified\n\n--- primary OCR ---\nСчёт\n\n--- screenshot 1 provenance ---\nimage=s1.png; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=unknown\n\n--- screenshot 1 earlier run 1 provenance ---\nimage=b.jpg; image_sha256=unknown; engine=vision; model=Apple Vision; completed_at=2026-12-20T00:00:00Z\n\n--- screenshot 1 earlier run 1 extraction failure ---\ndecode failed"
         },
         {
           "full" : false,
@@ -1613,6 +1733,156 @@
           ],
           "mtime_ms" : 1796457600500,
           "sidecar" : "{\"fileExtension\":\"m4a\",\"transcription\":{\"transcript\":\"длина только из прогона\",\"provider\":\"gemini\",\"audioDurationSec\":59.96}}"
+        },
+        "Wimm_2026-12-01_10-00-00_A000001C.m4a" : {
+          "body" : "",
+          "fingerprint" : {
+            "analysis" : "8a7d46136cd7da22d3f34447",
+            "text" : "afbde8649d365b4f784f554e",
+            "wording" : "f3cf8c5c9919d22dbdf8a123"
+          },
+          "kinds" : [
+            [
+              "analysis",
+              "edited",
+              "sync"
+            ],
+            [
+              "analysis",
+              "edited",
+              "sync"
+            ],
+            [
+              "edited",
+              "sync"
+            ],
+            [
+              "edited",
+              "sync"
+            ],
+            [
+              "sync"
+            ],
+            [
+              "sync"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"m4a\",\"noteCard\":{\"title\":\"Маяк\",\"summary\":\"Про маяк\",\"refined_text\":\"Правка человека\",\"refined_edited_at\":\"2026-12-02T12:00:00Z\",\"processed_at\":\"2026-12-01T09:00:00.500Z\"},\"syncUpdatedAt\":\"2026-12-03T10:00:00.250Z\"}"
+        },
+        "Wimm_2026-12-01_10-00-00_A000001D.m4a" : {
+          "body" : "",
+          "fingerprint" : {
+            "analysis" : "dc1e6b82541dbdddd240fb91",
+            "text" : "de2d1aa0509a80c5446acd90",
+            "wording" : "e3b0c44298fc1c149afbf4c8"
+          },
+          "kinds" : [
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"m4a\",\"noteCard\":{\"title\":\"Маяк\",\"refined_text\":\"Правка человека\",\"refined_edited_at\":817905600.75,\"processed_at\":817902000.5}}"
+        },
+        "Wimm_2026-12-01_10-00-00_A000001E.m4a" : {
+          "body" : "",
+          "fingerprint" : {
+            "analysis" : "c60b1f6ce4ac96cdb68fdab9",
+            "text" : "ccbdfd8854212a3ffc00b540",
+            "wording" : "1654fcb20d2a9a39c95662fe"
+          },
+          "kinds" : [
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"m4a\",\"transcription\":{\"transcript\":\"Доли секунды\",\"provider\":\"gemini\",\"startedAt\":\"2026-12-01T09:00:00.500999Z\"}}"
+        },
+        "Wimm_2026-12-01_10-00-00_A000001F.m4a" : {
+          "body" : "",
+          "fingerprint" : {
+            "analysis" : "c60b1f6ce4ac96cdb68fdab9",
+            "text" : "541e2c56de74cd504fbfa3cc",
+            "wording" : "8f521286fe03e481b5fd8ff9"
+          },
+          "kinds" : [
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"m4a\",\"transcription\":{\"transcript\":\"Старое поле даты\",\"provider\":\"gemini\",\"transcribedAt\":\"2026-12-02T12:00:00Z\",\"previousRuns\":[{\"provider\":\"parakeet\",\"replacedAt\":\"2026-12-20T00:00:00Z\"}]}}"
         },
         "Wimm_2026-12-01_10-00-00_A0000002.m4a" : {
           "body" : "",
@@ -2512,6 +2782,42 @@
           ],
           "mtime_ms" : 1796457600500,
           "sidecar" : "{\"fileExtension\":\"m4a\",\"duration\":20,\"transcription\":{\"transcript\":\"Привет, это маяк. Слышу вас.\",\"provider\":\"parakeet\",\"speakerTurns\":{\"schema\":1,\"speakers\":2,\"engine\":\"e\",\"turns\":[null,{\"speaker\":1,\"start\":0,\"end\":1,\"text\":\"Привет, это маяк.\"},{\"speaker\":2,\"start\":1,\"end\":2,\"text\":\"Слышу вас.\"}]}}}"
+        },
+        "Wimm_2026-12-01_10-00-00_A0000030.m4a" : {
+          "body" : "",
+          "fingerprint" : {
+            "analysis" : "f67c746698a92c383e622789",
+            "text" : "60b4f1bdaaeb282760dbfbd9",
+            "wording" : "d20526228804319afb7993a7"
+          },
+          "kinds" : [
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"m4a\",\"transcription\":{\"transcript\":\"\\ufeffТекст с меткой\",\"provider\":\"gemini\"},\"noteCard\":{\"title\":\"\\ufeffМаяк\"}}"
         },
         "Wimm_2026-12-01_10-00-00_B000002A.m4a" : {
           "body" : "",
@@ -4041,6 +4347,77 @@
           ],
           "mtime_ms" : 1796457600500
         },
+        "Wimm_2026-12-02_10-00-00_B0000040.md" : {
+          "body" : "Ⓐ план, ΟΔΟΣ ΣΑΣ. क्या, क्‍ष x² 10½ за́мок ①②",
+          "fingerprint" : {
+            "analysis" : "c60b1f6ce4ac96cdb68fdab9",
+            "text" : "b46a7b3127e8b16c1ff72d20",
+            "wording" : "bfd2e083a5b890c1ee376209"
+          },
+          "kinds" : [
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500
+        },
+        "Wimm_2026-12-02_10-00-00_B0000041.md" : {
+          "body" : "manz",
+          "fingerprint" : {
+            "analysis" : "c60b1f6ce4ac96cdb68fdab9",
+            "text" : "1e3f07436787d4f2d2c7a607",
+            "wording" : "6c369114a457d6ff3241e75c"
+          },
+          "kinds" : [
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"md\",\"document\":{\"text\":\"man\\u0303ana\"}}"
+        },
         "Wimm_2026-12-02_10-00-00_D0000001.md" : {
           "body" : "Место D0000001",
           "fingerprint" : {
@@ -4552,6 +4929,114 @@
           "mtime_ms" : 1796457600500,
           "sidecar" : "{\"fileExtension\":\"jpg\",\"ocr\":{\"images\":[{\"source\":\"a.jpg\",\"engine\":\"vision\",\"pipeline\":\"p\",\"seconds\":1.5,\"vision\":{\"ocrText\":\"\",\"codes\":[],\"detectedData\":[],\"isDenseDocument\":false,\"documentEngine\":\"VN\",\"issues\":[]}},{\"source\":\"a.jpg\",\"engine\":\"vision\",\"pipeline\":\"p\",\"seconds\":1.5,\"vision\":{\"ocrText\":\"→ ★ ←\",\"codes\":[],\"detectedData\":[],\"isDenseDocument\":false,\"documentEngine\":\"VN\",\"issues\":[]}}]}}"
         },
+        "Wimm_2026-12-03_10-00-00_C000000D.pdf" : {
+          "body" : "",
+          "fingerprint" : {
+            "analysis" : "c60b1f6ce4ac96cdb68fdab9",
+            "text" : "c836f5c83d39c8ab3818c91f",
+            "wording" : "cd4e4d3c8871d689ed6f6e1d"
+          },
+          "kinds" : [
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"pdf\",\"document\":{\"text\":\"Акт\",\"pagesExtractedAt\":\"2026-12-02T12:00:00Z\"}}"
+        },
+        "Wimm_2026-12-03_10-00-00_C000000E.pdf" : {
+          "body" : "",
+          "fingerprint" : {
+            "analysis" : "c60b1f6ce4ac96cdb68fdab9",
+            "text" : "0adc59b74a255c8c07747612",
+            "wording" : "6faf001a8829d6ba0cce1078"
+          },
+          "kinds" : [
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"pdf\",\"document\":{\"text\":\"Акт\",\"pages\":[{\"page\":1,\"provider\":\"pdfkit\",\"analysis\":{\"source\":\"b.jpg\",\"engine\":\"vision\",\"pipeline\":\"p\",\"seconds\":1.5,\"error\":\"decode failed\",\"completedAt\":\"2026-12-03T10:00:00.250Z\"}}],\"previousPageRuns\":[{\"pages\":[{\"page\":1,\"analysis\":{\"source\":\"b.jpg\",\"engine\":\"vision\",\"pipeline\":\"p\",\"seconds\":1.5,\"error\":\"decode failed\",\"completedAt\":\"2026-12-20T00:00:00Z\"}}]}]}}"
+        },
+        "Wimm_2026-12-03_10-00-00_C000000F.png" : {
+          "body" : "",
+          "fingerprint" : {
+            "analysis" : "c60b1f6ce4ac96cdb68fdab9",
+            "text" : "d67bf699c5759186e461aa1a",
+            "wording" : "837afb675da50eee2ed0f7a6"
+          },
+          "kinds" : [
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"png\",\"ocr\":{\"text\":\"Счёт\",\"images\":[{\"source\":\"s1.png\",\"engine\":\"vision\",\"pipeline\":\"p\",\"seconds\":1.5,\"previousImageAnalyses\":[{\"source\":\"b.jpg\",\"engine\":\"vision\",\"pipeline\":\"p\",\"seconds\":1.5,\"error\":\"decode failed\",\"completedAt\":\"2026-12-20T00:00:00Z\"}]}]}}"
+        },
         "Wimm_2026-12-03_10-00-00_C0000001.jpg" : {
           "body" : "",
           "fingerprint" : {
@@ -4875,6 +5360,78 @@
           ],
           "mtime_ms" : 1796457600500,
           "sidecar" : "{\"fileExtension\":\"docx\",\"document\":{\"text\":\"Таблица импорта\"}}"
+        },
+        "Wimm_2026-12-03_10-00-00_C0000010.jpg" : {
+          "body" : "",
+          "fingerprint" : {
+            "analysis" : "c60b1f6ce4ac96cdb68fdab9",
+            "text" : "3a0b2a81e3f175bf09ca47d4",
+            "wording" : "16391585d0e895331c78480f"
+          },
+          "kinds" : [
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"jpg\",\"ocr\":{\"text\":\"Стол\",\"imageAnalysis\":{\"source\":\"a.jpg\",\"engine\":\"vision\",\"pipeline\":\"p\",\"seconds\":1.5,\"vision\":{\"ocrText\":\"\",\"codes\":[],\"detectedData\":[],\"isDenseDocument\":false,\"documentEngine\":\"VN\",\"issues\":[],\"sceneObservation\":{\"tags\":[{\"identifier\":\"a\",\"confidence\":0.158203125},{\"identifier\":\"b\",\"confidence\":0.158203375},{\"identifier\":\"c\",\"confidence\":0.494140625}],\"faceCount\":0,\"humanCount\":0,\"animalCounts\":{}},\"layout\":{\"schema\":1,\"coordinateSystem\":\"normalized\",\"imageWidth\":1,\"imageHeight\":1,\"rawText\":\"Стол\",\"lines\":[],\"blocks\":[],\"tables\":[{\"id\":\"t1\",\"box\":{\"x\":1577144643188399.25,\"y\":-0.158203125,\"width\":0,\"height\":892538756837610.75},\"cells\":[]}],\"structureStatus\":\"detected\",\"selectionStateStatus\":\"not_extracted\"}}}}}"
+        },
+        "Wimm_2026-12-03_10-00-00_C0000011.jpg" : {
+          "body" : "",
+          "fingerprint" : {
+            "analysis" : "c60b1f6ce4ac96cdb68fdab9",
+            "text" : "06a05dca72bb7fc5db36e105",
+            "wording" : "69b646597eca40b5fc922e6c"
+          },
+          "kinds" : [
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ],
+            [
+              "transcript"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"jpg\",\"ocr\":{\"text\":\"Счёт\",\"imageAnalysis\":{\"source\":\"b.jpg\",\"engine\":\"vision\",\"pipeline\":\"p\",\"seconds\":1.5,\"error\":\"decode failed\",\"completedAt\":\"2026-12-20T00:00:00Z\"}}}"
         }
       }
     }

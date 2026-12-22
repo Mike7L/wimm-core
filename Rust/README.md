@@ -148,15 +148,18 @@ claude mcp add wimm-rust -- "$PWD/target/release/wimm" mcp
 claude mcp add wimm-rust -e WIMM_BASE_DIR="$HOME/Library/Application Support/Wimm" -- …/wimm mcp
 ```
 
-Tools: `search_notes`, `recent_notes`, `get_note`, `create_note` — the names
-and arguments of the Swift server's core tools, with its listings and its
-`get_note` (`crates/wimm-core/src/evidence.rs`) — and the five read-only
+Tools: `search_notes`, `recent_notes`, `get_note`, `changed_notes`,
+`marked_notes`, `create_note` — the names and arguments of the Swift server's
+core tools, with its listings and its `get_note`
+(`crates/wimm-core/src/evidence.rs`) — and the five read-only
 document tools `document_outline`, `document_section`, `document_find`,
 `document_blocks` and `document_open_items`, a port of the Swift reader with
 the same block IDs and result shapes (`crates/wimm-core/src/document.rs`). They
 read one document and take no path: `WIMM_DOCUMENT`, else the single `.md`
 file a mirror keeps beside `Recordings/`. `WIMM_MCP_TOOLS=a,b` limits the
-tools. In private mode (`WIMM_PRIVATE_MODE=1`, or Studio's switch in
+tools. Two more exist only when named there, because they write: `mark_notes`
+and `set_pass_boundary` ([ADR 002](docs/adr-002-writes.md)). Do not name them
+for the real library before the user has agreed to that. In private mode (`WIMM_PRIVATE_MODE=1`, or Studio's switch in
 `group.com.wimm.app`) every tool refuses.
 
 ### Windows mirror (Tailscale)
@@ -214,7 +217,7 @@ wimm.exe --library C:\Users\<User>\WimmData mcp
 
 ## Not ported
 
-Cloud transcription, speaker split, silence splitting, `changed_notes` / marks /
-retranscription MCP tools, sync, the secretary, location stamps.
+Cloud transcription, speaker split, silence splitting, the MCP tools for
+retranscription, sync, the secretary, location stamps.
 Without the Swift `wimm-cli`, notes recorded here have no transcript until a
 Swift app transcribes them.

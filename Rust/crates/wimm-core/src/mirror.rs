@@ -252,17 +252,27 @@ fn count_messages(dir: &Path) -> usize {
         .unwrap_or(0)
 }
 
+/// Released by name: closing the file is not enough while a program that another thread is just
+/// starting still holds a copy of it.
+struct Lock(fs::File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// One pass per mirror at a time, across processes: a second Studio, a test
 /// or an old launchd job that runs the script holds no lock of this kind, so
 /// `Import/receipts/.lock` still guards the import itself.
-fn lock(store: &Store, remote: &str) -> Result<Option<fs::File>> {
+fn lock(store: &Store, remote: &str) -> Result<Option<Lock>> {
     let dir = store.base_dir().join("sync").join("mirror");
     fs::create_dir_all(&dir)?;
     let hash = Sha256::digest(remote.as_bytes());
     let name: String = hash.iter().take(6).map(|b| format!("{b:02x}")).collect();
     let file = fs::File::create(dir.join(format!("{name}.lock")))?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(Lock(file))),
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(e)) => Err(e.into()),
     }

@@ -93,6 +93,7 @@ differences are deliberate:
 | Top-level `title` in the sidecar | Ignored | Comes first | `folds_derived_files_and_reads_bodies` |
 | Text file that is not UTF-8, without a stored copy | A placeholder | Its readable parts | `an_unreadable_text_note_shows_its_stored_copy` |
 | `speechStatus: noSpeech` (old spelling) | Judged by the transcript | `no_speech` | `silent_audio_is_empty` |
+| `chars` in a listing | Characters as a reader sees them: a letter with its mark, a joined emoji or a Windows line end is one | Unicode code points | `chars_counts_code_points` |
 | Recorded duration of zero | Zero | The next known duration | `speech_and_duration_follow_the_swift_order` |
 
 ### How one note is read
@@ -109,13 +110,28 @@ are listed with its exact answer in `tests/evidence_differences.json`:
 | Name of a picture with letters such as `ё` | Split into letter and mark | As stored |
 | Audio with an unreadable sidecar, on the mirror | Not applicable | Listed only under its sidecar's name, without text |
 
-Two more differences have no fixture. A repeat spelled with split letters
-outside Russian, Ukrainian and German is printed again. The time of a file
-without a date in its name is cut to the second, where Swift rounds up the
-last half millisecond.
+One more difference has no fixture: a repeat spelled with split letters
+outside Russian, Ukrainian and German is printed again.
 
-Secretary marks and the retranscription queue are not in the Rust answer yet
-(stages 4 and 7 of the migration plan).
+Note fingerprints have no listed differences: they are stored in the
+secretary's marks. The two know different sets of letters only among Tangut
+ideographs, Todhri and the newest Unicode versions. Both ignore card dates stored as
+numbers, which is how Wimm writes them, because reading them would make
+processed notes look changed.
+
+`changed_notes` and `marked_notes` answer as the Swift server does, and
+`get_note` has the same line about the mark (`tests/swift_marks.json`).
+[ADR 002](adr-002-writes.md) covers setting marks. A marks file that is there but cannot be read is an
+error, as in Swift. Deliberate differences: a note without text has an empty
+preview instead of a placeholder, as in the table above, two refusals are
+worded differently, a page size below one means the default, and on a mirror
+whatever needs the marks is refused, because they stay on the Mac. A library
+without an `AgentState` folder counts as a mirror here. `as_of` is cut to the
+second, where Swift rounds up the last half millisecond. A cursor belongs to
+the server that gave it: Swift's can be a microsecond off.
+
+The retranscription queue is not in the Rust answers yet (stage 7 of the
+migration plan).
 
 A file and its sidecar must spell their name in the same Unicode form. Swift
 also pairs a composed name with a decomposed one. The Mac library had no such
@@ -127,11 +143,13 @@ folder. The order of the remaining work is in the
 
 Run `scripts/check-recall.sh` from `Rust/` on macOS with the
 Swift packages in the parent directory (or set `WIMM_SWIFT_ROOT`). The Swift test
-builds disposable notes in UTC and exports the inputs and results.
+builds disposable notes and exports the inputs and results.
 The script checks them against `crates/wimm-core/tests/swift.json`, and the
-answers of the document tools and `get_note` against the files beside it.
+answers of the document tools, `get_note` and the tools for marks and changes
+against the files beside it.
 Rust reconstructs the same fixtures in full and mirror layouts and checks
-both against that snapshot, including the reviewed exceptions above.
+both against that snapshot, including the reviewed exceptions above. Marks
+exist only in the full layout.
 CI uses `scripts/check-recall.sh --rust-only` with the frozen Swift reference.
 Review snapshot changes against a live Swift run before accepting them.
 
@@ -160,4 +178,5 @@ continue to operate. Before moving a Swift write path, a separate ADR
 must cover bidirectional read/write compatibility, shared lock stripes,
 unknown-field preservation, concurrent updates, transcript history,
 sync tombstones and crash recovery. Test these on disposable libraries
-before switching writers.
+before switching writers. [ADR 002](adr-002-writes.md) decides this for the
+secretary's marks and lists what later writes need first.

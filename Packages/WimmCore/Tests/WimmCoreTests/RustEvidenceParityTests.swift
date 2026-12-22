@@ -97,6 +97,13 @@ final class RustEvidenceParityTests: XCTestCase {
             audio("A0000019", #""duration":"300","transcription":{"transcript":"файл оборвался раньше","provider":"parakeet","audioDurationSec":61.5}"#),
             audio("A000001A", #""duration":100,"transcription":{"transcript":"облако читает подрезанную копию, это не обрыв","provider":"gemini","audioDurationSec":40}"#),
             audio("A000001B", #""transcription":{"transcript":"длина только из прогона","provider":"gemini","audioDurationSec":59.96}"#),
+            // What dates a change: a person's edit, dates stored as numbers, digits after the milliseconds.
+            audio("A000001C", #""noteCard":{"title":"Маяк","summary":"Про маяк","refined_text":"Правка человека","refined_edited_at":"2026-12-02T12:00:00Z","processed_at":"2026-12-01T09:00:00.500Z"},"syncUpdatedAt":"2026-12-03T10:00:00.250Z""#),
+            audio("A000001D", #""noteCard":{"title":"Маяк","refined_text":"Правка человека","refined_edited_at":817905600.75,"processed_at":817902000.5}"#),
+            audio("A000001E", #""transcription":{"transcript":"Доли секунды","provider":"gemini","startedAt":"2026-12-01T09:00:00.500999Z"}"#),
+            audio("A000001F", #""transcription":{"transcript":"Старое поле даты","provider":"gemini","transcribedAt":"2026-12-02T12:00:00Z","previousRuns":[{"provider":"parakeet","replacedAt":"2026-12-20T00:00:00Z"}]}"#),
+            // A byte order mark inside the sidecar's own strings.
+            audio("A0000030", #""transcription":{"transcript":"\ufeffТекст с меткой","provider":"gemini"},"noteCard":{"title":"\ufeffМаяк"}"#),
         ] + voices
     }
 
@@ -156,6 +163,10 @@ final class RustEvidenceParityTests: XCTestCase {
             typed("B0000015", .text("Текст человека с зеркала"), #""origin":{"source":"vic/cli"}"#),
             // The model's text repeats the stale copy, not the file.
             typed("B0000016", .text("Новый текст файла"), #""document":{"text":"Старая копия"},"noteCard":{"refined_text":"Старая копия","processed_at":"2026-12-02T11:00:00Z"}"#),
+            // Letters, marks and signs as the fingerprint's wording tells them apart, and texts whose
+            // order depends on ñ being one letter.
+            typed("B0000040", .text("Ⓐ план, ΟΔΟΣ ΣΑΣ. क्या, क्\u{200D}ष x² 10½ за\u{301}мок ①②")),
+            typed("B0000041", .text("manz"), #""document":{"text":"man\u0303ana"}"#),
         ] + letters + limits
     }
 
@@ -209,7 +220,9 @@ final class RustEvidenceParityTests: XCTestCase {
         """#
         let plain = #"{"source":"a.jpg","engine":"vision",\#(run),"vision":{"ocrText":"","codes":[],"detectedData":[],"isDenseDocument":false,"documentEngine":"VN","issues":[]}}"#
         let signs = plain.replacingOccurrences(of: #""ocrText":"""#, with: #""ocrText":"→ ★ ←""#)
+        let halfway = plain.replacingOccurrences(of: #""issues":[]"#, with: #""issues":[],"sceneObservation":{"tags":[{"identifier":"a","confidence":0.158203125},{"identifier":"b","confidence":0.158203375},{"identifier":"c","confidence":0.494140625}],"faceCount":0,"humanCount":0,"animalCounts":{}},"layout":{"schema":1,"coordinateSystem":"normalized","imageWidth":1,"imageHeight":1,"rawText":"Стол","lines":[],"blocks":[],"tables":[{"id":"t1","box":{"x":1577144643188399.25,"y":-0.158203125,"width":0,"height":892538756837610.75},"cells":[]}],"structureStatus":"detected","selectionStateStatus":"not_extracted"}"#)
         let failed = #"{"source":"b.jpg","engine":"vision",\#(run),"error":"decode failed","completedAt":"2026-12-03T10:00:00.250Z"}"#
+        let late = failed.replacingOccurrences(of: "2026-12-03T10:00:00.250Z", with: "2026-12-20T00:00:00Z")
         let broken = #"{"source":"c.jpg","engine":"vision","pipeline":"p"}"#
         return [
             picture("C0000001", #""ocr":{"text":"Счёт 42 EUR","provider":"vision","model":"VN","previousRuns":[{"text":"[[NO_SPEECH]]"},{"transcript":"Старый счёт","provider":"gemini","replacedAt":"2026-12-03T09:00:00Z"},{"text":"No text recognized"}]}"#),
@@ -226,6 +239,13 @@ final class RustEvidenceParityTests: XCTestCase {
             picture("C000000B", #""document":{"text":"Договор","pages":[{"page":1e20,"text":"Страница без номера"},{"page":2.0,"text":"Вторая страница"}]}"#, ext: "pdf"),
             // Signs without a letter are not a repeat of the empty barcode list.
             picture("C000000C", #""ocr":{"images":[\#(plain),\#(signs)]}"#),
+            // Places that date a reading, each alone.
+            picture("C0000011", #""ocr":{"text":"Счёт","imageAnalysis":\#(late)}"#),
+            picture("C000000D", #""document":{"text":"Акт","pagesExtractedAt":"2026-12-02T12:00:00Z"}"#, ext: "pdf"),
+            picture("C000000E", #""document":{"text":"Акт","pages":[{"page":1,"provider":"pdfkit","analysis":\#(failed)}],"previousPageRuns":[{"pages":[{"page":1,"analysis":\#(late)}]}]}"#, ext: "pdf"),
+            // Numbers halfway between two shortest spellings.
+            picture("C0000010", #""ocr":{"text":"Стол","imageAnalysis":\#(halfway)}"#),
+            picture("C000000F", #""ocr":{"text":"Счёт","images":[{"source":"s1.png","engine":"vision",\#(run),"previousImageAnalyses":[\#(late)]}]}"#, ext: "png"),
         ]
     }
 

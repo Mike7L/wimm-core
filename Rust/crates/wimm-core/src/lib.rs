@@ -6,12 +6,16 @@ pub mod audio;
 #[cfg(windows)]
 #[path = "audio_windows.rs"]
 pub mod audio;
+pub mod changes;
 pub mod document;
 pub mod evidence;
+pub mod fingerprint;
 pub mod identity;
 mod letters;
 pub mod library;
 pub mod markdown;
+pub mod marking;
+pub mod marks;
 pub mod mcp;
 #[cfg(target_os = "macos")]
 pub mod mirror;

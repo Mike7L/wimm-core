@@ -1,10 +1,12 @@
-//! Frozen Swift answers of `get_note`. scripts/check-recall.sh also compares the live Swift server.
+//! Frozen Swift answers of `get_note`, fingerprints and change kinds. scripts/check-recall.sh also compares the live Swift server.
 //! `evidence_differences.json` lists every note where Rust answers otherwise, with its exact answer and why.
 #![cfg(unix)]
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 use std::{env, fs};
+use wimm_core::fingerprint::{ChangeKind, Fingerprint};
 use wimm_core::{evidence, recall, store, Library, Store};
 
 /// Set for the copy of this test that runs in one time zone: answers carry local time.
@@ -17,8 +19,8 @@ fn reference() -> Value {
     serde_json::from_str(include_str!("swift_evidence.json")).unwrap()
 }
 
-/// Every call as `(note reference, full, Swift's answer, Rust's answer)`.
-fn answers(zone: &Value, layout: &str) -> Vec<(String, bool, String, String)> {
+/// The zone's notes on disk, and the names of those a mirror does not have.
+fn library(zone: &Value, layout: &str) -> (tempfile::TempDir, Library, Vec<String>) {
     let root = tempfile::tempdir().unwrap();
     let store = Store::at(root.path());
     store.ensure_dirs().unwrap();
@@ -44,7 +46,12 @@ fn answers(zone: &Value, layout: &str) -> Vec<(String, bool, String, String)> {
             write(&store::sidecar_path(&path), sidecar.as_bytes());
         }
     }
-    let mut library = Library::new(store);
+    (root, Library::new(store), absent)
+}
+
+/// Every call as `(note reference, full, Swift's answer, Rust's answer)`.
+fn answers(zone: &Value, layout: &str) -> Vec<(String, bool, String, String)> {
+    let (_root, mut library, absent) = library(zone, layout);
     let notes = library.refresh().unwrap();
     let calls = zone["calls"].as_array().unwrap().iter().map(|call| {
         let (id, full) = (call["id"].as_str().unwrap(), call["full"].as_bool().unwrap());
@@ -53,12 +60,45 @@ fn answers(zone: &Value, layout: &str) -> Vec<(String, bool, String, String)> {
             None => call["text"].as_str().unwrap().to_string(),
         };
         let rust = match recall::resolve(notes, id) {
-            Ok(note) => evidence::read_note(note, full),
+            Ok(note) => evidence::read_note(note, full, None),
             Err(error) => format!("error: {error}"),
         };
         (id.to_string(), full, swift, rust)
     });
     calls.filter(|(id, ..)| !absent.contains(id)).collect()
+}
+
+/// The hashes are stored in the secretary's marks, so no difference is allowed here.
+#[test]
+fn fingerprints_and_change_kinds_match_swift() {
+    let reference = reference();
+    let boundaries: Vec<DateTime<Utc>> =
+        reference["boundaries"].as_array().unwrap().iter().map(|date| date.as_str().unwrap().parse().unwrap()).collect();
+    let is_json = |sidecar: &Value| serde_json::from_str::<Value>(sidecar.as_str().unwrap()).is_ok();
+    let mut problems = Vec::new();
+    for (zone, layout) in reference["zones"].as_object().unwrap().values().flat_map(|zone| LAYOUTS.map(|l| (zone, l))) {
+        let (_root, mut library, absent) = library(zone, layout);
+        let notes = library.refresh().unwrap();
+        for (name, file) in zone["files"].as_object().unwrap() {
+            let note = match recall::resolve(notes, name) {
+                Ok(note) => note,
+                // Without its file and a readable sidecar a note has no such name on a mirror.
+                Err(_) if absent.contains(name) => continue,
+                Err(_) if layout == "mirror" && !is_json(&file["sidecar"]) => continue,
+                Err(error) => panic!("{name}: {error}"),
+            };
+            let print = Fingerprint::of(note);
+            let print = json!({"text": print.text, "analysis": print.analysis, "wording": print.wording()});
+            let kinds = |since: &DateTime<Utc>| ChangeKind::since(note, *since).into_iter().map(ChangeKind::as_str);
+            let kinds: Vec<Vec<&str>> = boundaries.iter().map(|since| kinds(since).collect()).collect();
+            for (what, rust) in [("fingerprint", print), ("kinds", json!(kinds))] {
+                if file[what] != rust {
+                    problems.push(format!("{layout} {name} {what}\n  Swift: {}\n  Rust:  {rust}", file[what]));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{} differences\n{}", problems.len(), problems.join("\n\n"));
 }
 
 fn compare(name: &str) {
@@ -108,7 +148,8 @@ fn get_note_matches_swift() {
             .env(ZONE, zone)
             .output()
             .unwrap();
-        if !run.status.success() {
+        let is_run = String::from_utf8_lossy(&run.stdout).contains("1 passed");
+        if !run.status.success() || !is_run {
             failures += &format!("{zone}: {}\n{}\n", run.status, String::from_utf8_lossy(&run.stderr));
         }
     }

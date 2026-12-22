@@ -14,6 +14,9 @@ md-5 = "0.10"
 sha2 = "0.10"
 # Heading lines are cut by characters as Swift counts them.
 unicode-segmentation = "1"
+# Fingerprints split and sort words by the same Unicode rules as Swift.
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

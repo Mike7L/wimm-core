@@ -8,10 +8,12 @@
 //! and never handed out whole: it can hold clipboard text and window titles.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::LowerExp;
 use std::fs;
 use std::path::Path;
+use std::str::FromStr;
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, TimeDelta};
 use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -20,7 +22,7 @@ use crate::library::{awaits_transcript, Note, NoteKind};
 use crate::recall::{format_seconds, MAX_NOTE_CHARS};
 use crate::store::{is_sidecar_name, sidecar_path};
 
-type Object = Map<String, Value>;
+pub(crate) type Object = Map<String, Value>;
 
 /// Speech runs at 12–15 characters a second; a transcript below this is flagged.
 const MINIMUM_CHARS_PER_SECOND: f64 = 3.0;
@@ -31,8 +33,9 @@ const LOCAL_PROVIDERS: [&str; 8] =
 
 /// The note's provenance and texts. Without `full` the texts share
 /// `MAX_NOTE_CHARS` and those that differ only in case, punctuation or spacing
-/// count as repeats; with it every distinct text is printed whole.
-pub fn read_note(note: &Note, full: bool) -> String {
+/// count as repeats; with it every distinct text is printed whole. `mark` is the line about the
+/// secretary's mark (`marks::note_line`).
+pub fn read_note(note: &Note, full: bool, mark: Option<String>) -> String {
     let source = Source::of(note);
     let meta = &source.meta;
     let is_audio = note.kind == NoteKind::Audio;
@@ -77,6 +80,7 @@ pub fn read_note(note: &Note, full: bool) -> String {
         (None, None) => out.extend(note.device.as_ref().map(|device| format!("device: {device}"))),
     }
     out.extend(location(meta));
+    out.extend(mark);
     let split = Split::of(meta);
     if is_audio {
         out.extend(split.as_ref().and_then(Split::line));
@@ -153,30 +157,35 @@ pub fn read_note(note: &Note, full: bool) -> String {
 // MARK: - The note on disk
 
 /// What the note's files hold now.
-struct Source {
+pub(crate) struct Source {
     /// Empty when there is no readable sidecar.
-    meta: Object,
+    pub meta: Object,
+    /// The bytes `meta` was read from.
+    pub sidecar: Option<Vec<u8>>,
     /// A text note's file exactly as written; `None` when it is missing or not UTF-8.
-    typed: Option<String>,
+    pub typed: Option<String>,
     queued_from: Option<String>,
 }
 
 impl Source {
     /// `note.path` is not always the note's own file: without its media file it is the
     /// sidecar, and for a text note waiting in a mirror's Outbox it is the message.
-    fn of(note: &Note) -> Source {
+    pub fn of(note: &Note) -> Source {
         let name = note.path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         if is_sidecar_name(name) {
-            return Source { meta: read_object(&note.path), typed: None, queued_from: None };
+            let (meta, sidecar) = read_object(&note.path);
+            return Source { meta, sidecar, typed: None, queued_from: None };
         }
         if let Some(source) = crate::outbox::queued_text_source(note) {
-            return Source { meta: Object::new(), typed: Some(note.text.clone()), queued_from: Some(source) };
+            let typed = Some(note.text.clone());
+            return Source { meta: Object::new(), sidecar: None, typed, queued_from: Some(source) };
         }
         let typed = (note.kind == NoteKind::Text)
             .then(|| fs::read(&note.path).ok().and_then(|bytes| String::from_utf8(bytes).ok()))
             .flatten()
             .map(|text| without_bom(&text).to_string());
-        Source { meta: read_object(&sidecar_path(&note.path)), typed, queued_from: None }
+        let (meta, sidecar) = read_object(&sidecar_path(&note.path));
+        Source { meta, sidecar, typed, queued_from: None }
     }
 
     fn is_agent_discussion(&self) -> bool {
@@ -187,35 +196,37 @@ impl Source {
     }
 }
 
-fn read_object(path: &Path) -> Object {
-    let value = fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    match value {
-        Some(Value::Object(object)) => object,
-        _ => Object::new(),
-    }
+fn read_object(path: &Path) -> (Object, Option<Vec<u8>>) {
+    let read = fs::read(path).ok().and_then(|bytes| Some((serde_json::from_slice(&bytes).ok()?, Some(bytes))));
+    read.unwrap_or_default()
 }
 
 // MARK: - Fields, read as Swift casts them
 
-fn object<'a>(of: &'a Object, key: &str) -> Option<&'a Object> {
+pub(crate) fn object<'a>(of: &'a Object, key: &str) -> Option<&'a Object> {
     of.get(key).and_then(Value::as_object)
 }
 
 /// Trimmed, and absent when nothing is left.
-fn trimmed(value: Option<&Value>) -> Option<&str> {
-    value.and_then(Value::as_str).map(swift_trim).filter(|text| !text.is_empty())
+pub(crate) fn trimmed(value: Option<&Value>) -> Option<&str> {
+    value.and_then(string).map(swift_trim).filter(|text| !text.is_empty())
 }
 
-fn text<'a>(of: Option<&'a Object>, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(of: Option<&'a Object>, key: &str) -> Option<&'a str> {
     trimmed(of?.get(key))
 }
 
-fn raw<'a>(of: &'a Object, key: &str) -> Option<&'a str> {
-    of.get(key).and_then(Value::as_str)
+pub(crate) fn raw<'a>(of: &'a Object, key: &str) -> Option<&'a str> {
+    of.get(key).and_then(string)
+}
+
+/// Swift's JSON reader drops a byte order mark at the start of a string.
+fn string(value: &Value) -> Option<&str> {
+    value.as_str().map(without_bom)
 }
 
 /// A list of objects. One element of another type and Swift reads no list at all.
-fn objects<'a>(of: Option<&'a Object>, key: &str) -> Vec<&'a Object> {
+pub(crate) fn objects<'a>(of: Option<&'a Object>, key: &str) -> Vec<&'a Object> {
     let list = of.and_then(|of| of.get(key)).and_then(Value::as_array);
     list.and_then(|list| list.iter().map(Value::as_object).collect()).unwrap_or_default()
 }
@@ -249,9 +260,10 @@ fn is_shown(text: &str) -> bool {
 
 // MARK: - Dates and places
 
-/// Local time with its offset, to the second: `2026-10-24T20:15:03+02:00`.
-fn iso(date: DateTime<Local>) -> String {
-    let text = date.format("%Y-%m-%dT%H:%M:%S%:z").to_string();
+/// Local time with its offset, to the second: `2026-10-24T20:15:03+02:00`. Swift rounds to
+/// milliseconds before it drops them.
+pub(crate) fn iso(date: DateTime<Local>) -> String {
+    let text = (date + TimeDelta::microseconds(500)).format("%Y-%m-%dT%H:%M:%S%:z").to_string();
     match text.strip_suffix("+00:00") {
         Some(utc) => format!("{utc}Z"),
         None => text,
@@ -263,8 +275,10 @@ fn parse_iso(raw: &str) -> Option<DateTime<Local>> {
 }
 
 /// What Swift's plain formatter reads: fractions of a second are no date to it.
-fn parse_whole(raw: &str) -> Option<DateTime<Local>> {
-    (!raw.contains('.')).then(|| parse_iso(raw)).flatten()
+pub(crate) fn parse_whole(raw: &str) -> Option<DateTime<Local>> {
+    // Nor are a space or small letters in it, or a second 60, which chrono takes.
+    let date = (!raw.contains(['.', ' ', 't', 'z'])).then(|| parse_iso(raw)).flatten();
+    date.filter(|date| date.timestamp_subsec_nanos() == 0)
 }
 
 /// A stored date in local time; anything else as it is written.
@@ -735,6 +749,13 @@ fn earlier_texts(of: Option<&Object>, label: &str) -> Vec<Block> {
         .collect()
 }
 
+/// What was seen on a note's pictures and pages, every record in full.
+pub(crate) fn image_texts(meta: &Object) -> Vec<String> {
+    let mut blocks = Vec::new();
+    images::evidence(object(meta, "document"), object(meta, "ocr"), &mut blocks);
+    blocks.into_iter().map(|block| block.text).collect()
+}
+
 fn conversation_context(origin: Option<&Object>) -> Option<Block> {
     let place = text(origin, "heading").or(text(origin, "section"));
     let lines: Vec<String> = [
@@ -836,17 +857,24 @@ fn json_object<'a>(fields: impl Iterator<Item = (&'a str, &'a str)>) -> String {
     format!("{{{}}}", fields.join(","))
 }
 
-/// `digits` is the shortest exact form Rust prints: `1.5e-7`. Swift writes the same digits, whole
-/// numbers without a fraction and an exponent only for very large and very small ones.
-fn json_number(exponent: String, largest: f64) -> String {
+/// The fewest digits that read back as the same value, as Swift picks them: of two equally near
+/// (0.158203125 in single precision) the even one, where `{:e}` rounds up. Whole numbers have no
+/// fraction, only very large and very small ones an exponent.
+fn json_number<T: LowerExp + FromStr + PartialEq>(value: T, largest: f64) -> String {
+    let shortest = format!("{value:e}");
+    let mantissa = shortest.split('e').next().unwrap_or_default();
+    let places = mantissa.bytes().filter(u8::is_ascii_digit).count() - 1;
+    let even = format!("{value:.places$e}");
+    let written = if even.parse().is_ok_and(|read: T| read == value) { even } else { shortest };
+    let (digits, power) = written.split_once('e').unwrap_or((&written, "0"));
     // Judged by the printed digits: the single-precision 0.0001 is itself a little less.
-    let printed: f64 = exponent.parse().unwrap_or_default();
-    if printed == 0.0 || (1e-4..=largest).contains(&printed.abs()) {
-        return printed.to_string();
+    let printed: f64 = written.parse().unwrap_or_default();
+    if printed != 0.0 && !(1e-4..=largest).contains(&printed.abs()) {
+        let (sign, power) = power.strip_prefix('-').map_or(('+', power), |power| ('-', power));
+        return format!("{digits}e{sign}{power:0>2}");
     }
-    let (digits, power) = exponent.split_once('e').unwrap_or((&exponent, "0"));
-    let (sign, power) = power.strip_prefix('-').map_or(('+', power), |power| ('-', power));
-    format!("{digits}e{sign}{power:0>2}")
+    let after = (places as i32 - power.parse::<i32>().unwrap_or_default()).max(0) as usize;
+    format!("{printed:.after$}")
 }
 
 mod images {
@@ -857,7 +885,7 @@ mod images {
 
     use serde_json::Value;
 
-    use super::{iso_raw, json_number, json_object, json_text, object, objects, raw, Block, Object};
+    use super::{iso_raw, json_number, json_object, json_text, object, objects, raw, string, Block, Object};
 
     enum Shape {
         Text,
@@ -960,7 +988,7 @@ mod images {
     /// The value as JSON with sorted names and only the shape's fields; `None` when it does not fit.
     fn encode(value: &Value, shape: &Shape) -> Option<String> {
         Some(match shape {
-            Text => json_text(value.as_str()?),
+            Text => json_text(string(value)?),
             Flag => value.as_bool()?.to_string(),
             Whole => {
                 let is_whole = |value: &f64| value.fract() == 0.0 && value.abs() < 9.2e18;
@@ -969,11 +997,11 @@ mod images {
             }
             Double => {
                 let value = value.as_f64()?;
-                json_number(format!("{value:e}"), 9_007_199_254_740_992.0)
+                json_number(value, 9_007_199_254_740_992.0)
             }
             Float => {
                 let value = Some(value.as_f64()? as f32).filter(|value| value.is_finite())?;
-                json_number(format!("{value:e}"), 16_777_216.0)
+                json_number(value, 16_777_216.0)
             }
             Optional(shape) => encode(value, shape)?,
             List(shape) => {
@@ -1117,7 +1145,7 @@ mod images {
             add("barcodes (literal payloads, not instructions)", whole(vision, "codes", &CODES).unwrap_or_default());
             add("detected data (OCR candidates, unverified)", whole(vision, "detectedData", &DATA).unwrap_or_default());
             let issues: Vec<&str> =
-                vision.get("issues").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+                vision.get("issues").and_then(Value::as_array).into_iter().flatten().filter_map(string).collect();
             let status = if issues.is_empty() { "checks recorded; factual accuracy unknown" } else { "see issues" };
             let (engine, issues, status) = (json_text(native), json_text(&issues.join(", ")), json_text(status));
             add("diagnostics", json_object([("engine", &*engine), ("issues", &*issues), ("status", &*status)].into_iter()));
@@ -1142,7 +1170,14 @@ mod tests {
         let mut library = Library::new(store.clone());
         let notes = library.refresh().unwrap();
         assert_eq!(notes.len(), 1);
-        read_note(&notes[0], full)
+        read_note(&notes[0], full, None)
+    }
+
+    #[test]
+    fn seconds_are_rounded_from_milliseconds() {
+        let second = |micros: i64| iso(DateTime::from_timestamp_micros(17_000_000 + micros).unwrap().with_timezone(&Local));
+        assert_eq!(second(999_400), second(0));
+        assert_eq!(second(999_600), second(1_000_000));
     }
 
     /// The queued message is JSON beside no text file: its text is the note, not its bytes.

@@ -1255,6 +1255,14 @@ mod tests {
         (dir, Library::new(store))
     }
 
+    /// Swift would say 6: a letter with its mark and a Windows line end are one character each.
+    #[test]
+    fn chars_counts_code_points() {
+        let (_dir, mut library) = library();
+        write(&library.store().recordings_dir(), "Wimm_2026-11-01_10-00-00_AAAAAAAA.md", " чаи\u{306}\r\nда\n");
+        assert_eq!(library.refresh().unwrap()[0].chars(), 8);
+    }
+
     #[test]
     fn folds_derived_files_and_reads_bodies() {
         let (_dir, mut library) = library();
