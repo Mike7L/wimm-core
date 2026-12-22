@@ -272,6 +272,24 @@ fn iso_raw(raw: &str) -> String {
     parse_iso(raw).map_or_else(|| raw.to_string(), iso)
 }
 
+/// A card's date in local time: text, or seconds since 2001 as Wimm stores it. Zero and less is
+/// no date.
+fn stamp(card: Option<&Object>, key: &str) -> Option<String> {
+    if let Some(text) = text(card, key) {
+        return Some(iso_raw(text));
+    }
+    let seconds = number(card?.get(key)).filter(|seconds| *seconds > 0.0 && *seconds < 1e10)?;
+    Some(iso(DateTime::from_timestamp(seconds as i64 + 978_307_200, 0)?.with_timezone(&Local)))
+}
+
+/// Whether the model wrote the refined text. Cards from before `processed_at` (February 2026)
+/// lack it or carry 1970. In the Mac app of that time, which stamped `embedding_model`, only the
+/// model wrote a refined text; the iPhone app put a copy of the transcript there.
+fn is_refined_by_model(meta: &Object, card: Option<&Object>) -> bool {
+    let unprocessed = card.and_then(|card| card.get("processed_at")).is_some_and(Value::is_null);
+    stamp(card, "processed_at").is_some() || (!unprocessed && text(Some(meta), "embedding_model").is_some())
+}
+
 fn added_at(meta: &Object) -> Option<DateTime<Local>> {
     [
         raw(meta, "addedAt"),
@@ -619,10 +637,10 @@ fn blocks(note: &Note, source: &Source, split: Option<&Split>) -> Vec<Block> {
     }
     blocks.extend(earlier_texts(document, "earlier document"));
     if let Some(refined) = refined {
-        let how = match (text(card, "refined_edited_at"), text(card, "processed_at")) {
-            (Some(edited), _) => format!("edited {}", iso_raw(edited)),
-            (None, Some(_)) => "model".into(),
-            (None, None) => "fallback copy".into(),
+        let how = match stamp(card, "refined_edited_at") {
+            Some(edited) => format!("edited {edited}"),
+            None if is_refined_by_model(meta, card) => "model".into(),
+            None => "fallback copy".into(),
         };
         blocks.push(Block::new(format!("refined ({how})"), refined));
     }

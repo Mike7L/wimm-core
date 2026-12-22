@@ -51,6 +51,16 @@
           "full" : true,
           "id" : "Wimm_2026-10-25_02-30-00_E0000004.m4a",
           "text" : "id: E1C348E8-912E-BC07-D4A1-365A78B17952\ndate: 2026-10-25T02:30:00+01:00 (captured)\nkind: audio\nadded: 2026-07-05T10:00:00+02:00 (added to the library)\nduration: 20.0 s\nspeech: speech\n\nasr_quality: not recorded for 3 transcript(s); unknown, not healthy\n--- primary transcript (gemini, 2026-07-01T11:00:00+02:00, 2 words) ---\nТекст прогона\n\n--- realtime transcript (2026-10-25T02:30:00+01:00, 2 words) ---\nживой текст\n\n--- earlier local transcript (parakeet, 2026-01-10T10:00:00+01:00, 2 words) ---\nСтарый текст\n\n--- earlier transcript 1 (parakeet, 2026-01-10T10:00:00+01:00, replaced 2026-07-01T11:00:00+02:00, 2 words) --- = earlier local transcript (parakeet)"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-02_10-00-00_E0000005.md",
+          "text" : "id: 0FD8B463-C929-3741-317E-D75FDE996FA5\ndate: 2026-12-02T10:00:00+01:00 (captured)\nkind: text\n\n--- primary document ---\nЧерновик\n\n--- refined (edited 2026-12-02T13:00:00+01:00) ---\nПравка человека"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-02_10-00-00_E0000005.md",
+          "text" : "id: 0FD8B463-C929-3741-317E-D75FDE996FA5\ndate: 2026-12-02T10:00:00+01:00 (captured)\nkind: text\n\n--- primary document ---\nЧерновик\n\n--- refined (edited 2026-12-02T13:00:00+01:00) ---\nПравка человека"
         }
       ],
       "files" : {
@@ -197,6 +207,42 @@
           ],
           "mtime_ms" : 1796457600500,
           "sidecar" : "{\"fileExtension\":\"m4a\",\"duration\":20,\"addedAt\":\"2026-07-05T08:00:00Z\",\"transcription\":{\"transcript\":\"Текст прогона\",\"localTranscript\":\"живой текст\",\"provider\":\"gemini\",\"startedAt\":\"2026-07-01T09:00:00Z\",\"previousRuns\":[{\"transcript\":\"Старый текст\",\"provider\":\"parakeet\",\"startedAt\":\"2026-01-10T09:00:00Z\",\"replacedAt\":\"2026-07-01T09:00:00.75Z\"}]}}"
+        },
+        "Wimm_2026-12-02_10-00-00_E0000005.md" : {
+          "body" : "Черновик",
+          "fingerprint" : {
+            "analysis" : "68357bdede47b888b0262306",
+            "text" : "d823763741e2daa96bcb425c",
+            "wording" : "b3067d0b57b8e4091702827e"
+          },
+          "kinds" : [
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"md\",\"noteCard\":{\"refined_text\":\"Правка человека\",\"refined_edited_at\":817905600.75}}"
         }
       }
     },
@@ -721,6 +767,66 @@
           "full" : true,
           "id" : "Wimm_2026-12-02_10-00-00_B0000013.md",
           "text" : "id: 18F7AD4C-E2C4-7832-7C22-99FA71019EE3\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (fallback copy) ---\nМаяк и парус"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-02_10-00-00_B0000017.md",
+          "text" : "id: 5828209A-A116-FA4C-703E-45C6C81B6235\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (model) ---\nМаяк и лодку!"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-02_10-00-00_B0000017.md",
+          "text" : "id: 5828209A-A116-FA4C-703E-45C6C81B6235\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (model) ---\nМаяк и лодку!"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-02_10-00-00_B0000018.md",
+          "text" : "id: F2124B58-031B-4C94-2C6E-16A8680A8524\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (edited 2026-12-02T12:00:00Z) ---\nМаяк и лодку!"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-02_10-00-00_B0000018.md",
+          "text" : "id: F2124B58-031B-4C94-2C6E-16A8680A8524\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (edited 2026-12-02T12:00:00Z) ---\nМаяк и лодку!"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-02_10-00-00_B0000019.md",
+          "text" : "id: 43026BD7-8967-F6FB-B80E-2CAB6033E916\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (fallback copy) ---\nМаяк и парус"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-02_10-00-00_B0000019.md",
+          "text" : "id: 43026BD7-8967-F6FB-B80E-2CAB6033E916\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (fallback copy) ---\nМаяк и парус"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-02_10-00-00_B000001A.md",
+          "text" : "id: C2EAF66D-5B80-A5FF-74C1-3D4A4FFA4E57\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (model) ---\nМаяк и парус"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-02_10-00-00_B000001A.md",
+          "text" : "id: C2EAF66D-5B80-A5FF-74C1-3D4A4FFA4E57\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (model) ---\nМаяк и парус"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-02_10-00-00_B000001B.md",
+          "text" : "id: F6616BCB-2245-711D-8BB8-762415EA2361\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (fallback copy) ---\nМаяк и парус"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-02_10-00-00_B000001B.md",
+          "text" : "id: F6616BCB-2245-711D-8BB8-762415EA2361\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (fallback copy) ---\nМаяк и парус"
+        },
+        {
+          "full" : false,
+          "id" : "Wimm_2026-12-02_10-00-00_B000001C.md",
+          "text" : "id: 211F4852-18F7-C843-906D-C6C29E60DCF5\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (model) ---\nМаяк и лодку!"
+        },
+        {
+          "full" : true,
+          "id" : "Wimm_2026-12-02_10-00-00_B000001C.md",
+          "text" : "id: 211F4852-18F7-C843-906D-C6C29E60DCF5\ndate: 2026-12-02T10:00:00Z (captured)\nkind: text\n\n--- primary document ---\nЧерновик про маяк и лодку\n\n--- refined (model) ---\nМаяк и лодку!"
         },
         {
           "full" : false,
@@ -3053,6 +3159,114 @@
           ],
           "mtime_ms" : 1796457600500
         },
+        "Wimm_2026-12-02_10-00-00_B000001A.md" : {
+          "body" : "Черновик про маяк и лодку",
+          "fingerprint" : {
+            "analysis" : "83a24ffd258d5e37d997b6c2",
+            "text" : "0da28eb579e368511c297257",
+            "wording" : "f68db198e9fd54e00bc3da32"
+          },
+          "kinds" : [
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"md\",\"noteCard\":{\"refined_text\":\"Маяк и парус\",\"processed_at\":-978307200},\"embedding_model\":\"all-MiniLM-L6-v2\"}"
+        },
+        "Wimm_2026-12-02_10-00-00_B000001B.md" : {
+          "body" : "Черновик про маяк и лодку",
+          "fingerprint" : {
+            "analysis" : "83a24ffd258d5e37d997b6c2",
+            "text" : "0da28eb579e368511c297257",
+            "wording" : "f68db198e9fd54e00bc3da32"
+          },
+          "kinds" : [
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"md\",\"noteCard\":{\"refined_text\":\"Маяк и парус\",\"processed_at\":null},\"embedding_model\":\"all-MiniLM-L6-v2\"}"
+        },
+        "Wimm_2026-12-02_10-00-00_B000001C.md" : {
+          "body" : "Черновик про маяк и лодку",
+          "fingerprint" : {
+            "analysis" : "1e58fd8eaf2fa01c22d60c79",
+            "text" : "0da28eb579e368511c297257",
+            "wording" : "f68db198e9fd54e00bc3da32"
+          },
+          "kinds" : [
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"md\",\"noteCard\":{\"refined_text\":\"Маяк и лодку!\"},\"embedding_model\":\"all-MiniLM-L6-v2\"}"
+        },
         "Wimm_2026-12-02_10-00-00_B0000002.md" : {
           "body" : "﻿Файл с меткой порядка байтов",
           "fingerprint" : {
@@ -3613,6 +3827,114 @@
           ],
           "mtime_ms" : 1796457600500,
           "sidecar" : "{\"fileExtension\":\"md\",\"document\":{\"text\":\"Старая копия\"},\"noteCard\":{\"refined_text\":\"Старая копия\",\"processed_at\":\"2026-12-02T11:00:00Z\"}}"
+        },
+        "Wimm_2026-12-02_10-00-00_B0000017.md" : {
+          "body" : "Черновик про маяк и лодку",
+          "fingerprint" : {
+            "analysis" : "1e58fd8eaf2fa01c22d60c79",
+            "text" : "0da28eb579e368511c297257",
+            "wording" : "f68db198e9fd54e00bc3da32"
+          },
+          "kinds" : [
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"md\",\"noteCard\":{\"refined_text\":\"Маяк и лодку!\",\"refined_edited_at\":null,\"processed_at\":817902000.5}}"
+        },
+        "Wimm_2026-12-02_10-00-00_B0000018.md" : {
+          "body" : "Черновик про маяк и лодку",
+          "fingerprint" : {
+            "analysis" : "1e58fd8eaf2fa01c22d60c79",
+            "text" : "0da28eb579e368511c297257",
+            "wording" : "f68db198e9fd54e00bc3da32"
+          },
+          "kinds" : [
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"md\",\"noteCard\":{\"refined_text\":\"Маяк и лодку!\",\"refined_edited_at\":817905600.75,\"processed_at\":817902000}}"
+        },
+        "Wimm_2026-12-02_10-00-00_B0000019.md" : {
+          "body" : "Черновик про маяк и лодку",
+          "fingerprint" : {
+            "analysis" : "83a24ffd258d5e37d997b6c2",
+            "text" : "0da28eb579e368511c297257",
+            "wording" : "f68db198e9fd54e00bc3da32"
+          },
+          "kinds" : [
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "edited"
+            ],
+            [
+              "metadata"
+            ]
+          ],
+          "mtime_ms" : 1796457600500,
+          "sidecar" : "{\"fileExtension\":\"md\",\"noteCard\":{\"refined_text\":\"Маяк и парус\",\"processed_at\":-978307200}}"
         },
         "Wimm_2026-12-02_10-00-00_B0000030.md" : {
           "body" : "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word.",

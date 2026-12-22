@@ -143,6 +143,14 @@ final class RustEvidenceParityTests: XCTestCase {
             typed("B0000011", .text("Черновик про маяк и лодку"), #""noteCard":{"refined_text":"Текст модели","processed_at":"2026-12-02T11:00:00Z"}"#),
             typed("B0000012", .text("Черновик про маяк и лодку"), #""noteCard":{"refined_text":"Маяк и лодку!"}"#),
             typed("B0000013", .text("Черновик про маяк и лодку"), #""noteCard":{"refined_text":"Маяк и парус"}"#),
+            // The same with dates as Wimm stores them, seconds since 2001. 1970 is no date: the old
+            // Mac app's cards are the model's, the iPhone app's hold a copy of the transcript.
+            typed("B0000017", .text("Черновик про маяк и лодку"), #""noteCard":{"refined_text":"Маяк и лодку!","refined_edited_at":null,"processed_at":817902000.5}"#),
+            typed("B0000018", .text("Черновик про маяк и лодку"), #""noteCard":{"refined_text":"Маяк и лодку!","refined_edited_at":817905600.75,"processed_at":817902000}"#),
+            typed("B0000019", .text("Черновик про маяк и лодку"), #""noteCard":{"refined_text":"Маяк и парус","processed_at":-978307200}"#),
+            typed("B000001A", .text("Черновик про маяк и лодку"), #""noteCard":{"refined_text":"Маяк и парус","processed_at":-978307200},"embedding_model":"all-MiniLM-L6-v2""#),
+            typed("B000001B", .text("Черновик про маяк и лодку"), #""noteCard":{"refined_text":"Маяк и парус","processed_at":null},"embedding_model":"all-MiniLM-L6-v2""#),
+            typed("B000001C", .text("Черновик про маяк и лодку"), #""noteCard":{"refined_text":"Маяк и лодку!"},"embedding_model":"all-MiniLM-L6-v2""#),
             // Written by an agent on a mirror and delivered through the Outbox.
             typed("B0000014", .text("Текст агента с зеркала"), #""origin":{"source":"vic/agent-discussion"}"#),
             typed("B0000015", .text("Текст человека с зеркала"), #""origin":{"source":"vic/cli"}"#),
@@ -250,6 +258,7 @@ final class RustEvidenceParityTests: XCTestCase {
         return [
             run("E0000001", "2026-01-15_10-00-00"), run("E0000002", "2026-07-15_10-00-00"),
             run("E0000003", "2026-03-29_02-30-00"), run("E0000004", "2026-10-25_02-30-00"),
+            typed("E0000005", .text("Черновик"), #""noteCard":{"refined_text":"Правка человека","refined_edited_at":817905600.75}"#),
         ]
     }
 

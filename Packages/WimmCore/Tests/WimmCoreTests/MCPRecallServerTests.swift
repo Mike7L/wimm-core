@@ -332,6 +332,35 @@ final class MCPRecallServerTests: XCTestCase {
         MCPRecallServer(now: { Self.base }, timeZone: Self.berlin, isPrivate: { false }, library: { RecallLibrary(notes) })
     }
 
+    /// The dates come from the real writer, which stores numbers; the fingerprint must not notice them.
+    func testRefinedTextSaysWhoWroteItWhenTheCardHoldsNumericDates() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let media = dir.appendingPathComponent("Wimm_2026-12-02_10-00-00_ABCDEF01.txt")
+        try Data("Черновик про маяк и лодку".utf8).write(to: media)
+        let note = RecallNote(id: UUID().uuidString, date: Self.base, kind: "text", title: "Маяк", summary: nil,
+                              text: "Черновик про маяк и лодку", filePath: media.path)
+        func read(edited: Date?, processed: Date?) throws -> (short: String, full: String) {
+            NoteMeta.upsertNoteCard(for: media, card: NoteCard(
+                note_file: media.lastPathComponent, lang: nil, title: "Маяк", summary: "", refined_text: "Маяк и лодку!",
+                refined_edited_at: edited, processed_at: processed), lang: nil)
+            return (factServer([note]).readNote(note, full: false, format: .standard).text,
+                    factServer([note]).readNote(note, full: true, format: .secretaryPacketWithMetadata).text)
+        }
+        let copy = try read(edited: nil, processed: nil)
+        XCTAssertTrue(copy.short.contains("refined: unedited fallback copy"), copy.short)
+        XCTAssertTrue(copy.full.contains("title_source: fallback"), copy.full)
+        let untouched = NoteFingerprint.read(forRecordingURL: media)
+
+        let model = try read(edited: nil, processed: Self.base)
+        XCTAssertTrue(model.short.contains("--- refined (model) ---\nМаяк и лодку!"), model.short)
+        XCTAssertTrue(model.full.contains("title_source: model (analysis \(MCPRecallServer.iso(Self.base)))"), model.full)
+        let edited = try read(edited: Self.base, processed: Self.base)
+        XCTAssertTrue(edited.short.contains("--- refined (edited \(MCPRecallServer.iso(Self.base))) ---\nМаяк и лодку!"), edited.short)
+        XCTAssertEqual(NoteFingerprint.read(forRecordingURL: media), untouched)
+    }
+
     private func toolText(_ server: MCPRecallServer, _ name: String, _ args: String) async throws -> (String, Bool) {
         let raw = await server.handle(line: #"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"\#(name)","arguments":\#(args)}}"#)
         let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(raw).utf8)) as? [String: Any])

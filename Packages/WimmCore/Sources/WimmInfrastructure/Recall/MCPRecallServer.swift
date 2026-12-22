@@ -707,7 +707,7 @@ public struct MCPRecallServer: Sendable {
         if !compact, let title = note.title { out.append("title: \(title)") }
         if !compact, let summary = note.summary { out.append("summary: \(summary)") }
         if !compact, note.title != nil || note.summary != nil {
-            out.append(meta.processedAt.map { "title_source: model (analysis \(Self.iso($0))) — title and summary are generated, not the user's words" }
+            out.append(meta.processedStamp.map { "title_source: model (analysis \(Self.iso($0))) — title and summary are generated, not the user's words" }
                 ?? "title_source: fallback — no model analysis; title and summary are the first words of the text or typed by hand")
         }
         // The note's text does not depend on the marks: unreadable marks cost this one line.
@@ -1158,7 +1158,7 @@ public struct MCPRecallServer: Sendable {
             ))
         }
         if let refined = meta.refined {
-            let how = meta.refinedEditedAt.map { "edited \(Self.iso($0))" } ?? (meta.processedAt != nil ? "model" : "fallback copy")
+            let how = meta.refinedEditedStamp.map { "edited \(Self.iso($0))" } ?? (meta.isRefinedByModel ? "model" : "fallback copy")
             blocks.append(TextBlock(label: "refined (\(how))", text: refined))
         }
         if let ocr = meta.ocrText {

@@ -171,6 +171,27 @@ public struct RecallSidecar {
     /// of the transcript) and typed notes have none.
     var processedAt: String? { Self.text(card?["processed_at"]) }
 
+    /// The same two dates as readers see them. `NoteMeta` stores seconds since 2001, which the two
+    /// above do not read. `NoteFingerprint` and the marks made with it rest on that: reading the
+    /// numbers there would turn thousands of unchanged notes into changed ones.
+    var refinedEditedStamp: String? { Self.stamp(card?["refined_edited_at"]) }
+    var processedStamp: String? { Self.stamp(card?["processed_at"]) }
+
+    /// Whether the model wrote the refined text. Cards from before `processed_at` (February 2026)
+    /// lack it or carry 1970. In the Mac app of that time, which stamped `embedding_model`, only the
+    /// model wrote a refined text, though titles could be the first words; the iPhone app put a copy
+    /// of the transcript there.
+    var isRefinedByModel: Bool {
+        processedStamp != nil || (Self.text(dict["embedding_model"]) != nil && !(card?["processed_at"] is NSNull))
+    }
+
+    /// A date stored as text or as seconds since 2001, to the second. Zero and less is no date.
+    private static func stamp(_ value: Any?) -> String? {
+        if let text = text(value) { return text }
+        guard let seconds = (value as? NSNumber)?.doubleValue, seconds > 0, seconds < 1e10 else { return nil }
+        return ISO8601DateFormatter().string(from: Date(timeIntervalSinceReferenceDate: seconds.rounded(.down)))
+    }
+
     var documentText: String? { Self.text(document?["text"]) }
     var documentSource: String? {
         Self.join(Self.text(document?["textProvider"]), Self.text(document?["textModel"]))
