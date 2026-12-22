@@ -109,7 +109,7 @@ final class SameBaseSplitTests: XCTestCase {
         XCTAssertTrue(report.dryRun)
         XCTAssertEqual(try names(), before)
         XCTAssertEqual(try Data(contentsOf: recordings.appendingPathComponent("Offer.meta.json")), sidecarBefore)
-        XCTAssertNotNil(marks.marks()["Offer.docx"])
+        XCTAssertNotNil(try marks.marks()["Offer.docx"])
         XCTAssertEqual(Set(report.items.map(\.file)),
                        ["Offer.docx", "Resume.doc", "Photo 01.md"])
         XCTAssertEqual(report.byAction, ["split": 2, "duplicate": 1])
@@ -172,7 +172,7 @@ final class SameBaseSplitTests: XCTestCase {
 
         // The mark that judged the sidecar's text follows the file now shown;
         // a mark already on the owner stays, the split notes are unmarked.
-        let after = marks.marks()
+        let after = try marks.marks()
         XCTAssertNil(after["Offer.docx"])
         XCTAssertEqual(after["Offer.pdf"]?.source, "S1")
         XCTAssertEqual(after["Resume.docx"]?.source, "S2")

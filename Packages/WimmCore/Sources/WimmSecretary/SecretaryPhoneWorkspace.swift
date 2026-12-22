@@ -145,8 +145,10 @@ public struct SecretaryPhoneWorkspace: Sendable {
     }
 
     /// What waits for a pass in this library, by the marks this copy holds. No model call.
-    public func pending(recordings listing: (() async -> [URL])? = nil) async -> SecretaryPassScan? {
+    /// Throws when those marks cannot be read: "nothing waits" would be a wrong answer.
+    public func pending(recordings listing: (() async -> [URL])? = nil) async throws -> SecretaryPassScan? {
         guard let state = loadState(), let workspace = workspace(state) else { return nil }
+        _ = try marks.marks()
         return await SecretaryPassPlanner.scan(marks: marks, initialBoundary: .distantPast, recordings: listing,
                                                held: SecretaryUserHold.heldNotes(workspace: workspace))
     }
@@ -155,7 +157,11 @@ public struct SecretaryPhoneWorkspace: Sendable {
 
     public func decision(remoteArchive sha: String, remoteVersion: String?) -> Refresh {
         guard let state = loadState() else { return .adopt }
-        guard let last = state.steps.last else { return sha == state.baseArchive ? .current : .adopt }
+        guard let last = state.steps.last else {
+            guard sha == state.baseArchive else { return .adopt }
+            // With no pass of its own to lose, a copy whose marks cannot be read is taken from the Mac again.
+            return (try? marks.marks()) != nil && (try? baseMarks()) != nil ? .current : .adopt
+        }
         if remoteVersion == last.version { return .adopt } // The Mac installed everything made here.
         if remoteVersion == state.base || state.steps.contains(where: { $0.version == remoteVersion }) { return .ahead }
         return .conflict
@@ -252,6 +258,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
         guard var state = loadState(), let workspace = workspace(state) else { throw Failure.noWorkspace }
         guard state.openThreads == 0 else { throw Failure.openThreads(state.openThreads) }
+        _ = try baseMarks() // Without them the finished pass could not be sent to the Mac.
         try Self.activity.begin(root)
         defer { Self.activity.end(root) }
         let loaded: RecallLibrary
@@ -341,9 +348,22 @@ public struct SecretaryPhoneWorkspace: Sendable {
          SecretaryWorkspaceDetail.runs: state.steps.map(\.runID).joined(separator: ",")]
     }
 
+    /// The marks this copy started from. Without them every old mark would travel as new and
+    /// replace newer ones on the Mac.
+    private func baseMarks() throws -> [String: AgentMarkStore.Mark] {
+        guard let base = try? AgentMarkStore.marks(in: Data(contentsOf: baseMarksURL)) else {
+            throw Failure.damaged("the marks it started from are unreadable")
+        }
+        return base
+    }
+
     /// What the passes made here changed, for the Mac to install; nil when there are none.
     public func resultArchive() throws -> (data: Data, detail: [String: String])? {
         guard let state = loadState(), !state.steps.isEmpty, let workspace = workspace(state) else { return nil }
+        // Only marks set here travel, and never the boundary: this library is not the Mac's,
+        // so a boundary computed here could hide a note only the Mac holds.
+        let base = try baseMarks()
+        let changed = try marks.marks().filter { base[$0.key] != $0.value }
         var files: [String: Data] = [
             SecretaryWorkspaceFiles.document: try Data(contentsOf: workspace.document),
             SecretaryWorkspaceFiles.registry: try Data(contentsOf: SecretaryRegistry.url(document: workspace.document)),
@@ -353,10 +373,6 @@ public struct SecretaryPhoneWorkspace: Sendable {
             registry: files[SecretaryWorkspaceFiles.registry]!, queue: files[SecretaryWorkspaceFiles.queue] ?? Data()).id
         // A copy changed outside a recorded pass is not something to hand to the Mac.
         guard final == state.steps.last?.version else { throw Failure.damaged("the copy does not match its last pass") }
-        // Only marks set here travel, and never the boundary: this library is not the Mac's,
-        // so a boundary computed here could hide a note only the Mac holds.
-        let base = (try? AgentMarkStore.marks(in: Data(contentsOf: baseMarksURL))) ?? [:]
-        let changed = marks.marks().filter { base[$0.key] != $0.value }
         files[SecretaryWorkspaceFiles.marksDelta] = try AgentMarkStore.encode(marks: changed)
         for step in state.steps {
             for name in SecretaryWorkspaceFiles.runFiles {

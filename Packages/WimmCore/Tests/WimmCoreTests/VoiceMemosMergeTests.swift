@@ -95,7 +95,7 @@ final class VoiceMemosMergeTests: XCTestCase {
         XCTAssertEqual(rows.first?.source, "S10")
         XCTAssertEqual(try Data(contentsOf: sidecar(newName)), before)
         XCTAssertTrue(FileManager.default.fileExists(atPath: rec.appendingPathComponent(oldName).path))
-        XCTAssertNotNil(AgentMarkStore(directory: state).mark(forFile: oldName))
+        XCTAssertNotNil(try AgentMarkStore(directory: state).mark(forFile: oldName))
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: backups.path).isEmpty)
     }
 
@@ -117,7 +117,7 @@ final class VoiceMemosMergeTests: XCTestCase {
 
         // Marks follow the note: new key, new id, fresh digest, same fingerprint.
         let store = AgentMarkStore(directory: state)
-        XCTAssertNil(store.mark(forFile: oldName))
+        XCTAssertNil(try store.mark(forFile: oldName))
         let mark = try XCTUnwrap(store.mark(forFile: newName))
         let url = rec.appendingPathComponent(newName)
         XCTAssertEqual(mark.noteId, url.stableUUID.uuidString)
@@ -161,7 +161,7 @@ final class VoiceMemosMergeTests: XCTestCase {
         rows = VoiceMemosMerge.run(pairs: [pair], options: options(apply: true))
         XCTAssertEqual(rows.map(\.outcome), [.alreadyDone])
         XCTAssertEqual(try Data(contentsOf: me.appendingPathComponent("docs/me_structured.sources.json")), registryBytes)
-        XCTAssertNotNil(store.mark(forFile: newName))
+        XCTAssertNotNil(try store.mark(forFile: newName))
     }
 
     /// 13.11 a run was killed mid-way and its trash log was never written. A
@@ -237,7 +237,7 @@ final class VoiceMemosMergeTests: XCTestCase {
         guard case .skipped(let why) = rows.first?.outcome else { return XCTFail("expected skip, got \(String(describing: rows.first?.outcome))") }
         XCTAssertTrue(why.contains("conflict"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: rec.appendingPathComponent(oldName).path))
-        XCTAssertNotNil(AgentMarkStore(directory: state).mark(forFile: oldName))
+        XCTAssertNotNil(try AgentMarkStore(directory: state).mark(forFile: oldName))
         XCTAssertNil(VoiceMemosMerge.readDict(sidecar(newName))?["noteCard"])
     }
 
@@ -270,5 +270,18 @@ final class VoiceMemosMergeTests: XCTestCase {
         try write(new, sidecar(newName))
         let rows = VoiceMemosMerge.run(pairs: [pair], options: options(apply: true))
         guard case .skipped = rows.first?.outcome else { return XCTFail("expected skip") }
+    }
+
+    func testUnreadableMarksStopTheMergeBeforeAnythingMoves() throws {
+        try setUpPair()
+        let bytes = Data("{\"marks\":".utf8)
+        try bytes.write(to: state.appendingPathComponent("marks.json"), options: .atomic)
+        let before = try Data(contentsOf: sidecar(newName))
+        let rows = VoiceMemosMerge.run(pairs: [pair], options: options(apply: true))
+        guard rows.count == 1, case .failed(let why) = rows[0].outcome else { return XCTFail("expected a failure: \(rows)") }
+        XCTAssertTrue(why.contains("AgentState/marks.json"), why)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rec.appendingPathComponent(oldName).path))
+        XCTAssertEqual(try Data(contentsOf: sidecar(newName)), before)
+        XCTAssertEqual(try Data(contentsOf: state.appendingPathComponent("marks.json")), bytes)
     }
 }

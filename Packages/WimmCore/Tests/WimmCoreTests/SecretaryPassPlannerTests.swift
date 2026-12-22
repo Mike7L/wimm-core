@@ -87,13 +87,13 @@ final class SecretaryPassPlannerTests: XCTestCase {
         let queue = [waiting("read", 1_100_000), waiting("left", 1_300_000), waiting("reread", 1_200_000, marked: true),
                      waiting("stale", 1_400_000, marked: true)]
         try store.update(Dictionary(uniqueKeysWithValues: [mark("read"), mark("reread", text: "new"), mark("stale", text: "old")]))
-        let scan = SecretaryPassPlanner.remaining(of: queue, marks: store)
+        let scan = try SecretaryPassPlanner.remaining(of: queue, marks: store)
         XCTAssertEqual(scan.pending, 2, "left was never marked; stale still carries the mark it had at prepare")
         XCTAssertEqual(scan.unmarked, 1)
         XCTAssertEqual(scan.oldestPending, Date(timeIntervalSince1970: 1_300_000))
         XCTAssertEqual(SecretaryPassPlanner.advancedBoundary(after: scan, started: Date(timeIntervalSince1970: 2_000_000)),
                        Date(timeIntervalSince1970: 1_300_000))
-        XCTAssertEqual(SecretaryPassPlanner.remaining(of: [], marks: store).pending, 0)
+        XCTAssertEqual(try SecretaryPassPlanner.remaining(of: [], marks: store).pending, 0)
         // The packet header: the same queue without the portion, whatever else the portion names.
         XCTAssertEqual(SecretaryPassPlanner.remaining(of: queue, afterPortion: ["read.m4a", "reread.m4a", "elsewhere.m4a"]), 2)
         XCTAssertEqual(SecretaryPassPlanner.remaining(of: queue, afterPortion: []), 4)
@@ -104,13 +104,23 @@ final class SecretaryPassPlannerTests: XCTestCase {
         XCTAssertNil(none)
     }
 
+    /// Otherwise the whole library would count as waiting.
+    func testUnreadableMarksMeanUnknown() async throws {
+        try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
+        try Data("{\"marks\":".utf8).write(to: store.directory.appendingPathComponent("marks.json"), options: .atomic)
+        let found = await SecretaryPassPlanner.scan(marks: store, initialBoundary: .distantPast,
+            recordings: { [self.note("unreviewed")] }, lastChange: { _ in self.boundary })
+        XCTAssertNil(found)
+        XCTAssertThrowsError(try SecretaryPassPlanner.remaining(of: [], marks: store))
+    }
+
     func testHostCanPlanTheFirstBoundaryWithoutSkippingUnreviewedNotes() async throws {
         let found = await SecretaryPassPlanner.scan(marks: store, initialBoundary: .distantPast,
             recordings: { [self.note("unreviewed")] }, lastChange: { _ in self.boundary })
         let scan = try XCTUnwrap(found)
         XCTAssertEqual(scan.pending, 1)
         XCTAssertEqual(SecretaryPassPlanner.advancedBoundary(after: scan, started: boundary.addingTimeInterval(100)), boundary)
-        XCTAssertNil(store.pass(), "planning itself never writes a boundary")
+        XCTAssertNil(try store.pass(), "planning itself never writes a boundary")
     }
 
     func testMarkedUnchangedNotesAreNotPendingButUnmarkedAndEditedAre() async throws {

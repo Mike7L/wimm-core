@@ -256,6 +256,24 @@ final class MCPAgentToolsTests: XCTestCase {
 
     /// Private mode: no audio may leave the Mac, so only on-device Parakeet is
     /// queued; the reading tools stay closed.
+    func testUnreadableMarksAreReportedAndTheNoteStaysReadable() async throws {
+        let state = dir.appendingPathComponent("AgentState"), bad = Data("{\"marks\":".utf8)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try bad.write(to: state.appendingPathComponent("marks.json"))
+        for (name, args) in [("changed_notes", "{}"), ("marked_notes", "{}"),
+                             ("mark_notes", #"{"marks":[{"id":"AAAA","status":"applied"}]}"#),
+                             ("set_pass_boundary", #"{"as_of":"2026-10-13T00:00:00Z"}"#)] {
+            let (text, isError) = try await tool(name, args)
+            XCTAssertTrue(isError, "\(name): \(text)")
+            XCTAssertTrue(text.contains("AgentState/marks.json"), "\(name): \(text)")
+        }
+        let (note, isError) = try await tool("get_note", #"{"id":"AAAA"}"#)
+        XCTAssertFalse(isError)
+        XCTAssertTrue(note.contains("mark: unknown (AgentState/marks.json"), note)
+        XCTAssertTrue(note.contains("Да. Да. Да."), note)
+        XCTAssertEqual(try Data(contentsOf: state.appendingPathComponent("marks.json")), bad)
+    }
+
     func testPrivateModeQueuesOnlyOnDeviceRetranscription() async throws {
         let (cloud, cloudError) = try await tool("request_retranscription", #"{"ids":["AAAA"]}"#, isPrivate: true)
         XCTAssertTrue(cloudError)

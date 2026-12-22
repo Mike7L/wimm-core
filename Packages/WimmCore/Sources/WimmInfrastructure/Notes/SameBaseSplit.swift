@@ -81,6 +81,8 @@ public enum SameBaseSplit {
                             backupDirectory: backupDirectory?.path)
         let ledger = ledgerFiles(library: library)
         let marks = AgentMarkStore(directory: library.appendingPathComponent("AgentState", isDirectory: true))
+        // Marks follow the files this moves, so nothing moves while they cannot be read.
+        _ = try marks.marks()
         for group in FileRepository.sessionGroups(urls) {
             let media = group.files.filter { isMedia($0, base: group.base) }
             guard media.count > 1 else { continue }
@@ -238,8 +240,7 @@ public enum SameBaseSplit {
     /// file it showed, but the mark judged the sidecar's text, which stays.
     private static func moveMark(from old: URL?, to new: URL?, marks: AgentMarkStore, apply: Bool) -> String? {
         guard let old = old?.lastPathComponent, let new = new?.lastPathComponent, old != new else { return nil }
-        let all = marks.marks()
-        guard let mark = all[old], all[new] == nil else { return nil }
+        guard let all = try? marks.marks(), let mark = all[old], all[new] == nil else { return nil }
         if apply {
             do { try marks.update([old: nil, new: mark]) } catch { return nil }
         }

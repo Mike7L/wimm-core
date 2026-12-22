@@ -451,7 +451,7 @@ public struct MCPRecallServer: Sendable {
                         + page.notes.map { line(for: $0, detail: preview(of: $0)) }.joined(separator: "\n\n")
             case "changed_notes":
                 var since: Date?
-                let lastPass = marks.pass()
+                let lastPass = try marks.pass()
                 if (arguments["since"] as? String)?.trimmingCharacters(in: .whitespaces).lowercased() == "last_pass" {
                     guard let lastPass else {
                         throw ToolError("No pass boundary is stored yet; set one with set_pass_boundary.")
@@ -473,7 +473,7 @@ public struct MCPRecallServer: Sendable {
                 // Taken before the load, so a change landing during it is still
                 // at or after the next pass's `since`.
                 let asOf = now()
-                let allMarks = marks.marks()
+                let allMarks = try marks.marks()
                 let wanted = Set((arguments["marked_changes"] as? String ?? "")
                     .split(separator: ",").compactMap { NoteChangeKind(rawValue: $0.trimmingCharacters(in: .whitespaces).lowercased()) })
                 let skipUnchanged = bool(arguments["skip_unchanged_marked"]) == true
@@ -710,7 +710,9 @@ public struct MCPRecallServer: Sendable {
             out.append(meta.processedAt.map { "title_source: model (analysis \(Self.iso($0))) — title and summary are generated, not the user's words" }
                 ?? "title_source: fallback — no model analysis; title and summary are the first words of the text or typed by hand")
         }
-        if let mark = marks.mark(forFile: mediaURL.lastPathComponent) { out.append(markLine(mark, url: mediaURL)) }
+        // The note's text does not depend on the marks: unreadable marks cost this one line.
+        do { if let mark = try marks.mark(forFile: mediaURL.lastPathComponent) { out.append(markLine(mark, url: mediaURL)) } }
+        catch { out.append("mark: unknown (\(error.localizedDescription))") }
         if let request = queue.latest(forNote: note.filePath) { out.append("retranscription: \(describe(request))") }
         if isAudio, let split = meta.speakerSplit, let line = Self.voicesLine(split) { out.append(line) }
 
@@ -897,7 +899,7 @@ public struct MCPRecallServer: Sendable {
         let offset = max(0, int(arguments["offset"]) ?? 0)
         let lib = await library()
         var rows: [(file: String, mark: AgentMarkStore.Mark, note: RecallNote?)] = []
-        for (file, mark) in marks.marks() {
+        for (file, mark) in try marks.marks() {
             if let status, mark.status != status { continue }
             if let source, mark.source != source { continue }
             let note = NoteRecall.find(lib, reference: file)
@@ -910,7 +912,7 @@ public struct MCPRecallServer: Sendable {
         }
         rows.sort { $0.mark.markedAt != $1.mark.markedAt ? $0.mark.markedAt > $1.mark.markedAt : $0.file < $1.file }
         var head = "\(rows.count) marked note(s)\(range(offset, min(limit, max(0, rows.count - offset)), rows.count))"
-        if let pass = marks.pass() { head += "\nlast_pass: \(describe(pass))" }
+        if let pass = try marks.pass() { head += "\nlast_pass: \(describe(pass))" }
         let gone = rows.filter { $0.note == nil }.count
         if gone > 0 { head += "\n\(gone) of them no longer in the library (`wimm-cli secretary pending` reports and closes them)" }
         let shown = rows.dropFirst(offset).prefix(limit)

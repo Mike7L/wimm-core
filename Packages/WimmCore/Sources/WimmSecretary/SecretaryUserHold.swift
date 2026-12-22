@@ -156,6 +156,8 @@ public enum SecretaryUserHold {
             report.held[source] = name
         }
         guard apply, !updates.isEmpty else { return report }
+        // Read before anything is written: a released note behind an unmoved boundary would never be offered.
+        let pass = try marks.pass()
         let task = SecretaryTask(id: id, kind: .pass, workspace: workspace, threads: [], wimmCLI: "", createdAt: now)
         let next = try SecretaryRegistryRevision.patched(data: data, original: root, sources: sources, updates: updates, task: task,
                                                          method: "Wimm released explicit user holds at the user's request; no reading or status change")
@@ -171,7 +173,7 @@ public enum SecretaryUserHold {
         report.registryBackup = workspace.relative(backup)
         let recordings = workspace.root.appendingPathComponent("recordings")
         let earliest = report.held.values.compactMap { LibraryRecallSource.lastChange(of: recordings.appendingPathComponent($0)) }.min()
-        if let earliest, let pass = marks.pass(), earliest < pass.asOf {
+        if let earliest, let pass, earliest < pass.asOf {
             try marks.setPass(.init(asOf: earliest, cursor: nil,
                                     comment: "moved back to offer notes released from a user hold", setAt: now))
         }

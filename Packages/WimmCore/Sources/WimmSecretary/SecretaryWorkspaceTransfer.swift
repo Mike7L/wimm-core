@@ -112,6 +112,7 @@ public enum SecretaryWorkspaceExport {
         let lock = workspace.runsDirectory.appendingPathComponent(".lock")
         guard !FileManager.default.fileExists(atPath: lock.path) else { return nil }
         let before = stamp(workspace: workspace, marks: marks, priceTable: priceTable)
+        _ = try marks.marks() // Marks that cannot be read never replace the good copy the phone works from.
         var files: [String: Data] = [:]
         for source in sources(workspace, marks: marks, priceTable: priceTable) where source.name != "threads" {
             if let data = try? Data(contentsOf: source.url) { files[source.name] = data }
@@ -175,6 +176,7 @@ public enum SecretaryPhoneResult {
         }
         try SecretaryRegistry.parse(registry).checkCounts()
         let delta = try AgentMarkStore.decode(marks: rawDelta)
+        _ = try marks.marks() // The phone's marks go in last; checked before anything is replaced.
 
         let lock = try SecretaryRunLock.acquire(in: workspace.runsDirectory, runID: "phone-result")
         defer { lock.release() }

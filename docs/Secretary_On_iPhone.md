@@ -77,6 +77,10 @@ started from (`base`) and the version after each of its own passes (`chain`).
 - The phone's pass boundary never travels to the Mac: the phone's library is
   not the Mac's, and a boundary computed there could hide a note only the Mac
   holds. Only the marks the phone set travel.
+- Marks that cannot be read stop the exchange, never count as empty. The Mac
+  sends no workspace and installs no result until its `marks.json` is back.
+  A phone without unsent passes takes the Mac's copy again. One with unsent
+  passes keeps them until the Mac's files move on.
 - The price of a pass comes from the Mac's price table. A model without a row
   has an unknown cost, and an unknown estimate never refuses a request.
 - The workspace is unpacked only while the app is in front.

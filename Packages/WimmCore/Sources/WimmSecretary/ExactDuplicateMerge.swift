@@ -110,9 +110,9 @@ public enum ExactDuplicateMerge {
 
     // MARK: - Run
 
-    public static func run(options: Options) async -> Report {
+    public static func run(options: Options) async throws -> Report {
         var report = Report()
-        let marks = AgentMarkStore(directory: options.agentState).marks()
+        let marks = try AgentMarkStore(directory: options.agentState).marks()
         let registry = options.workspace.flatMap { VoiceMemosMerge.loadRegistry($0) }
         let rows = registry.map { VoiceMemosMerge.registryRows($0) } ?? []
 

@@ -1365,6 +1365,7 @@
 "ios.secretary.no_workspace" = "The secretary workspace has not arrived from the Mac yet. Open Studio on the Mac and wait for a sync.";
 "ios.secretary.need_key" = "An Anthropic API key is needed: Settings → Secretary.";
 "ios.secretary.nothing_waiting" = "No new notes for the secretary.";
+"ios.secretary.marks_unreadable" = "The secretary's marks on this iPhone cannot be read. They will be replaced with the next copy from your Mac.";
 "ios.secretary.run" = "Run a pass";
 "ios.secretary.running" = "The secretary is reading the notes. Keep the app open.";
 "ios.secretary.rejected" = "The reply was not accepted:";

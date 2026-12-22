@@ -70,7 +70,7 @@ public enum SecretaryPendingMarks {
         var byFile: [String: [String: Any]] = [:]
         for row in registry.rows { if let file = row["note_file"] as? String { byFile[file] = row } }
 
-        let pending = store.marks().filter { $0.value.status == .pending }
+        let pending = try store.marks().filter { $0.value.status == .pending }
         let presence = MarkedNotePresence.locate(pending.keys, active: active, trash: trash)
         var report = Report(runID: id, applied: apply, pending: pending.count)
         var closable: [String: AgentMarkStore.Mark] = [:]

@@ -60,7 +60,7 @@ public enum SplitMarkInheritance {
                            apply: Bool, only: Set<String>? = nil, now: Date = Date()) throws -> Report {
         let marks = marks ?? AgentMarkStore(directory: library.appendingPathComponent("AgentState", isDirectory: true))
         let recordings = library.appendingPathComponent("Recordings", isDirectory: true)
-        let known = marks.marks()
+        let known = try marks.marks()
         // Marks are keyed by the note file; a parent sidecar names only the base.
         var parentMarks: [String: (file: String, mark: AgentMarkStore.Mark)] = [:]
         for (file, mark) in known.sorted(by: { $0.key < $1.key }) {

@@ -97,11 +97,27 @@ public struct AgentMarkStore: Sendable {
 
     public func fileStamp() -> FileStamp? { Self.stamp(url.path) }
 
-    public func marks() -> [String: Mark] { read().marks }
+    /// The marks file is there but could not be read as marks. An empty answer instead made
+    /// the next change write that emptiness over every mark, so whoever writes, trashes or
+    /// starts a pass after reading the marks stops here.
+    public struct Unreadable: LocalizedError, Equatable {
+        public let reason: String
+        public var errorDescription: String? {
+            "AgentState/marks.json cannot be read (\(reason)), so the secretary's marks are unknown and the file is left as it is. "
+                + "Restore it from a backup. Only if there is none, move it aside: every note then counts as unmarked."
+        }
+    }
 
-    public func mark(forFile fileName: String) -> Mark? { read().marks[fileName] }
+    /// Empty while there is no marks file; throws `Unreadable` when there is one that cannot be read.
+    public func marks() throws -> [String: Mark] { try load().marks }
 
-    public func pass() -> PassBoundary? { read().pass }
+    public func mark(forFile fileName: String) throws -> Mark? { try load().marks[fileName] }
+
+    public func pass() throws -> PassBoundary? { try load().pass }
+
+    /// The marks for showing only: an unreadable file looks like no marks.
+    /// Nothing may be written, trashed or spent on the strength of this answer.
+    public func marksForDisplay() -> [String: Mark] { (try? marks()) ?? [:] }
 
     /// Sets (or with a nil mark, clears) the marks of these files in one locked write.
     public func update(_ changes: [String: Mark?]) throws {
@@ -178,20 +194,25 @@ public struct AgentMarkStore: Sendable {
                      seconds: Int(info.st_mtimespec.tv_sec), nanoseconds: Int(info.st_mtimespec.tv_nsec))
     }
 
-    func read() -> Document {
+    private func load() throws -> Document {
         let path = url.path
         // Stamp first: a write between stat and read is then re-read next time.
         let before = Self.stamp(path)
         if let before, let cached = Self.cache.get(path, before) { return cached }
-        guard let data = try? Data(contentsOf: url) else { return Document() }
-        guard let document = try? Self.decoder.decode(Document.self, from: data) else { return Document() }
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch CocoaError.fileReadNoSuchFile { return Document() }
+        catch { throw Unreadable(reason: error.localizedDescription) }
+        let document: Document
+        do { document = try Self.decoder.decode(Document.self, from: data) }
+        catch { throw Unreadable(reason: "it is not a valid marks file, \(data.count) bytes") }
         if let before { Self.cache.set(path, before, document) }
         return document
     }
 
     private func mutate(_ change: (inout Document) -> Void) throws {
         try AgentStateLock.withLock(in: directory, name: "marks") {
-            var doc = read()
+            var doc = try load()
             change(&doc)
             try Self.encoder.encode(doc).write(to: url, options: .atomic)
         }

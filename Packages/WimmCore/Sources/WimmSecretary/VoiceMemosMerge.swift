@@ -121,7 +121,9 @@ public enum VoiceMemosMerge {
     public static func run(pairs: [Pair], options: Options) -> [Row] {
         var rows: [Row] = []
         var eligible: [Prepared] = []
-        var marks = AgentMarkStore(directory: options.agentState).marks()
+        var marks: [String: AgentMarkStore.Mark]
+        do { marks = try AgentMarkStore(directory: options.agentState).marks() }
+        catch { return pairs.map { Row(pair: $0, outcome: .failed(error.localizedDescription)) } }
         let registry = options.workspace.flatMap { loadRegistry($0) }
 
         for pair in pairs {

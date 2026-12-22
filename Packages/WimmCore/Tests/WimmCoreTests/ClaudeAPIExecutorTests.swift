@@ -139,7 +139,7 @@ final class ClaudeAPIExecutorTests: XCTestCase {
         XCTAssertEqual(validation["reviewed_sources"] as? [String], ["S1"])
         XCTAssertEqual(try XCTUnwrap((validation["usage"] as? [String: Any])?["cost_usd"] as? Double), 0.002, accuracy: 1e-9)
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("Экспорт Markdown пока только план [S2]."))
-        XCTAssertEqual(store.mark(forFile: "n1.txt")?.status, .applied)
+        XCTAssertEqual(try store.mark(forFile: "n1.txt")?.status, .applied)
         let run = root.appendingPathComponent("secretary/runs/\(id)")
         let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: run.appendingPathComponent("run.json"))) as? [String: Any])
         XCTAssertEqual(record["executor"] as? String, "claude-api")

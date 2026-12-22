@@ -12,14 +12,14 @@ final class AgentMarkStoreCacheTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let reader = AgentMarkStore(directory: directory), writer = AgentMarkStore(directory: directory)
 
-        XCTAssertNil(reader.mark(forFile: "a.m4a"))
+        XCTAssertNil(try reader.mark(forFile: "a.m4a"))
         try writer.update(["a.m4a": mark(.pending)])
-        XCTAssertEqual(reader.mark(forFile: "a.m4a")?.status, .pending)
-        XCTAssertEqual(reader.mark(forFile: "a.m4a")?.status, .pending) // served from the cache
+        XCTAssertEqual(try reader.mark(forFile: "a.m4a")?.status, .pending)
+        XCTAssertEqual(try reader.mark(forFile: "a.m4a")?.status, .pending) // served from the cache
         try writer.update(["a.m4a": mark(.applied), "b.m4a": mark(.noise)])
-        XCTAssertEqual(reader.mark(forFile: "a.m4a")?.status, .applied)
-        XCTAssertEqual(reader.mark(forFile: "b.m4a")?.status, .noise)
+        XCTAssertEqual(try reader.mark(forFile: "a.m4a")?.status, .applied)
+        XCTAssertEqual(try reader.mark(forFile: "b.m4a")?.status, .noise)
         try writer.update(["a.m4a": nil])
-        XCTAssertNil(reader.mark(forFile: "a.m4a"))
+        XCTAssertNil(try reader.mark(forFile: "a.m4a"))
     }
 }

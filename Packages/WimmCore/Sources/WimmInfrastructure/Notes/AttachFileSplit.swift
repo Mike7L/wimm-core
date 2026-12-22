@@ -84,6 +84,8 @@ public enum AttachFileSplit {
     public static func run(apply: Bool, backupDirectory: URL?, library: URL = StoragePaths.baseDirectory(),
                            now: Date = Date()) throws -> Report {
         if apply, backupDirectory == nil { throw Failure.backupRequired }
+        // Marks follow the files this moves, so nothing moves while they cannot be read.
+        _ = try AgentMarkStore(directory: library.appendingPathComponent("AgentState", isDirectory: true)).marks()
         let recordings = library.appendingPathComponent("Recordings", isDirectory: true)
         let names = try FileManager.default.contentsOfDirectory(atPath: recordings.path).sorted()
         var report = Report(dryRun: !apply, library: library.path, startedAt: ISO8601.string(from: now),
@@ -147,7 +149,7 @@ public enum AttachFileSplit {
     public static func moveLeftMarks(recordings: URL, library: URL, apply: Bool,
                                      bases: Set<String>? = nil) throws -> [MarkMove] {
         let store = AgentMarkStore(directory: library.appendingPathComponent("AgentState", isDirectory: true))
-        let marks = store.marks()
+        let marks = try store.marks()
         var left: [String: [String]] = [:]
         for name in marks.keys {
             guard let range = name.range(of: marker) else { continue }
@@ -461,8 +463,7 @@ public enum AttachFileSplit {
         guard let now = anchor(base: base, extra: [], recordings: recordings)?.lastPathComponent,
               now != previousAnchor?.lastPathComponent else { return nil }
         let store = AgentMarkStore(directory: library.appendingPathComponent("AgentState", isDirectory: true))
-        let marks = store.marks()
-        guard marks[now] == nil else { return nil }
+        guard let marks = try? store.marks(), marks[now] == nil else { return nil }
         let promoted = marks.keys.filter { key in
             promotedSource.map { (key as NSString).deletingPathExtension == $0 } ?? false
         }.sorted()

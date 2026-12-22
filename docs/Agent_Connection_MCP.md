@@ -286,6 +286,9 @@ model analysis (title, summary, unedited refined text, `processed_at`).
 fingerprint now with the stored one, so a CloudKit `syncUpdatedAt` bump or a
 status write never reads as new content; `changed_notes
 skip_unchanged_marked: true` drops those notes from the walk.
+If the file exists but cannot be read, `mark_notes`, `marked_notes`,
+`changed_notes` and `set_pass_boundary` answer with that error and leave the
+file as it is; `get_note` still returns the text, with `mark: unknown`.
 
 **`changes:`** on each `changed_notes` line comes from the timestamps the
 pipeline stamps (`transcription.startedAt`, `previousRuns[].replacedAt`,

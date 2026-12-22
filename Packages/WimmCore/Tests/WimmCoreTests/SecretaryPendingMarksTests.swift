@@ -89,7 +89,7 @@ final class SecretaryPendingMarksTests: XCTestCase {
         let report = try audit(apply: true)
         XCTAssertEqual(report.cleared, ["binned.m4a", "loose.m4a"])
         XCTAssertTrue(report.findings.isEmpty)
-        let marks = store.marks()
+        let marks = try store.marks()
         XCTAssertNil(marks["binned.m4a"]); XCTAssertNil(marks["loose.m4a"])
         for file in ["live.m4a", "cited.m4a", "ahead.m4a", "renamed.m4a", "gone.m4a"] {
             XCTAssertEqual(marks[file]?.status, .pending, "\(file) stays pending")
@@ -106,10 +106,10 @@ final class SecretaryPendingMarksTests: XCTestCase {
     }
 
     func testClearLeavesAMarkThatChangedSinceItWasRead() throws {
-        let read = store.marks()["binned.m4a"]!
+        let read = try store.marks()["binned.m4a"]!
         try store.update(["binned.m4a": mark("S4", .noise)])
         XCTAssertEqual(try store.clear(ifUnchanged: ["binned.m4a": read]), [])
-        XCTAssertEqual(store.marks()["binned.m4a"]?.status, .noise)
+        XCTAssertEqual(try store.marks()["binned.m4a"]?.status, .noise)
     }
 
     func testPresenceTellsLibraryTrashAndMissingApart() {

@@ -130,7 +130,7 @@ final class SecretaryDispatcherTests: XCTestCase {
     }
 
     func testFullPassWithoutQueueEvidenceDoesNotMarkOrAdvanceBoundary() async throws {
-        let before = AgentMarkStore().pass()
+        let before = try AgentMarkStore().pass()
         let agent = FakeExecutor { request in
             try #"{"summary":"Done","threads":[],"reviewed_sources":[],"source_decisions":[]}"#
                 .write(to: request.runDirectory.appendingPathComponent("result.json"), atomically: true, encoding: .utf8)
@@ -142,7 +142,7 @@ final class SecretaryDispatcherTests: XCTestCase {
         XCTAssertEqual(record.outcome, .failed)
         XCTAssertNil(record.bookkeeping)
         XCTAssertNil(record.remainingNotes, "missing scan is unknown, not an empty queue")
-        XCTAssertEqual(AgentMarkStore().pass(), before)
+        XCTAssertEqual(try AgentMarkStore().pass(), before)
         XCTAssertTrue(record.findings.contains { $0.contains("queue coverage is unknown") })
     }
 

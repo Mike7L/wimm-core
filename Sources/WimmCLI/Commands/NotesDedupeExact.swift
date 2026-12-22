@@ -35,7 +35,7 @@ struct NotesDedupeExact: AsyncParsableCommand {
             workspace: workspace.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) },
             backupDirectory: StoragePaths.baseDirectory().appendingPathComponent("repair-backups", isDirectory: true),
             apply: apply, limit: limit)
-        let report = await ExactDuplicateMerge.run(options: options)
+        let report = try await ExactDuplicateMerge.run(options: options)
 
         print(apply ? "APPLIED" : "DRY RUN (nothing changed)")
         func label(_ copy: ExactDuplicateMerge.Copy) -> String {

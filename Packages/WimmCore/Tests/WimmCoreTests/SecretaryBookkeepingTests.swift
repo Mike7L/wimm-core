@@ -98,21 +98,21 @@ final class SecretaryBookkeepingTests: XCTestCase {
         XCTAssertEqual(mark.comment, "duplicate of S9")
         XCTAssertEqual(mark.text, NoteFingerprint.read(forRecordingURL: media).text)
         XCTAssertEqual(try Data(contentsOf: sidecar), before, "bookkeeping never edits note sidecars")
-        XCTAssertNil(store.pass(), "boundary is the dispatcher's responsibility after all checks")
+        XCTAssertNil(try store.pass(), "boundary is the dispatcher's responsibility after all checks")
     }
 
     func testListingWithoutReadingCannotMarkSources() async throws {
         let report = await finish(["S1"])
         XCTAssertEqual(report.stored, 0)
         XCTAssertTrue(report.findings.contains { $0.contains("no get_note receipt") })
-        XCTAssertTrue(store.marks().isEmpty)
+        XCTAssertTrue(try store.marks().isEmpty)
     }
 
     func testUnreviewedBacklogIsNotAutomaticallyRemarked() async throws {
         try await read()
         let report = await finish([])
         XCTAssertEqual(report.stored, 0, "a receipt alone is not a semantic decision")
-        XCTAssertTrue(store.marks().isEmpty)
+        XCTAssertTrue(try store.marks().isEmpty)
     }
 
     func testNewTranscriptAfterReadIsNotAcknowledged() async throws {
@@ -138,8 +138,8 @@ final class SecretaryBookkeepingTests: XCTestCase {
         try await read()
         let report = await finish(["S1"])
         XCTAssertEqual(report.findings, [])
-        XCTAssertEqual(store.mark(forFile: media.lastPathComponent)?.status, .pending)
-        XCTAssertEqual(store.mark(forFile: media.lastPathComponent)?.text, NoteFingerprint.read(forRecordingURL: media).text)
+        XCTAssertEqual(try store.mark(forFile: media.lastPathComponent)?.status, .pending)
+        XCTAssertEqual(try store.mark(forFile: media.lastPathComponent)?.text, NoteFingerprint.read(forRecordingURL: media).text)
     }
 
     func testOldRegistryErrorDoesNotLoseValidReviewsButBlocksCleanFinish() async throws {
@@ -172,7 +172,7 @@ final class SecretaryBookkeepingTests: XCTestCase {
         try await read()
         let report = await finish(["S1"])
         XCTAssertEqual(report.stored, 0)
-        XCTAssertEqual(store.mark(forFile: media.lastPathComponent)?.source, "S99")
+        XCTAssertEqual(try store.mark(forFile: media.lastPathComponent)?.source, "S99")
     }
 
     func testMissingReviewedListAndMalformedRegistryFailClosed() async throws {
@@ -388,7 +388,7 @@ final class SecretaryBookkeepingTests: XCTestCase {
         XCTAssertEqual(report.referencesAdded, 1)
         XCTAssertEqual(try Data(contentsOf: registryURL), beforeRegistry)
         XCTAssertEqual(try Data(contentsOf: document), beforeDoc)
-        XCTAssertTrue(store.marks().isEmpty)
+        XCTAssertTrue(try store.marks().isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("registry-before-host.json").path))
     }
 
@@ -451,8 +451,8 @@ final class SecretaryBookkeepingTests: XCTestCase {
             result: SecretaryResult(sourceDecisions: [.init(source: "S1", status: "duplicate", reason: "same episode", mergedWith: ["S2"])]),
             store: store, recordings: { [media] })
         XCTAssertEqual(result.findings, [])
-        XCTAssertEqual(store.mark(forFile: media.lastPathComponent)?.status, .applied)
-        XCTAssertEqual(store.mark(forFile: media.lastPathComponent)?.comment, "duplicate of S2")
+        XCTAssertEqual(try store.mark(forFile: media.lastPathComponent)?.status, .applied)
+        XCTAssertEqual(try store.mark(forFile: media.lastPathComponent)?.comment, "duplicate of S2")
         XCTAssertEqual((try registryObject()["sources"] as? [[String: Any]])?.first?["status"] as? String, "duplicate")
     }
     func testDeletionReconciliationResolvesSymlinkParentOfMissingFile() throws {

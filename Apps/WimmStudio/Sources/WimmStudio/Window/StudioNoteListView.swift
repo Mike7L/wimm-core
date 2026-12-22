@@ -295,7 +295,7 @@ struct StudioNoteListView<NoteView: View>: View {
             let only = selection.map { Set($0.lines.keys) }
             let open = panels.selectedNote
             let built = await Task.detached(priority: .userInitiated) {
-                let marks = only == nil && mark.needsMarks ? AgentMarkStore().marks().mapValues(\.status) : [:]
+                let marks = only == nil && mark.needsMarks ? AgentMarkStore().marksForDisplay().mapValues(\.status) : [:]
                 return StudioNoteList(notes: notes, filter: filter, mark: mark, marks: marks, cited: cited,
                                       only: only, open: open)
             }.value

@@ -133,9 +133,9 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         await phoneSync.syncNow()
         XCTAssertEqual(try Data(contentsOf: phoneDocument), try Data(contentsOf: document))
         XCTAssertEqual(copy.status()?.unsentPasses, 0)
-        XCTAssertEqual(phoneMarks.pass()?.comment, "mac", "the copy starts from the Mac's marks")
+        XCTAssertEqual(try phoneMarks.pass()?.comment, "mac", "the copy starts from the Mac's marks")
         let listed = files
-        let waiting = await copy.pending(recordings: { listed })
+        let waiting = try await copy.pending(recordings: { listed })
         XCTAssertEqual(waiting?.pending, 2)
         XCTAssertNotNil(copy.estimate(pendingBytes: 1_000, model: "claude-haiku-5-5"), "the price table came with the workspace")
 
@@ -162,10 +162,10 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         XCTAssertTrue(installed.contains("Экспорт Markdown пока только план [S2]."))
         XCTAssertEqual(try Data(contentsOf: document), try Data(contentsOf: phoneDocument))
         XCTAssertEqual(try Data(contentsOf: registry), try Data(contentsOf: SecretaryRegistry.url(document: phoneDocument)))
-        XCTAssertEqual(macMarks.mark(forFile: "n1.txt")?.status, .applied)
-        XCTAssertEqual(macMarks.mark(forFile: "n1.txt"), phoneMarks.mark(forFile: "n1.txt"))
-        XCTAssertEqual(macMarks.pass()?.comment, "mac", "the phone's boundary never reaches the Mac")
-        XCTAssertEqual(macMarks.pass()?.asOf, Date(timeIntervalSince1970: 1_000))
+        XCTAssertEqual(try macMarks.mark(forFile: "n1.txt")?.status, .applied)
+        XCTAssertEqual(try macMarks.mark(forFile: "n1.txt"), try phoneMarks.mark(forFile: "n1.txt"))
+        XCTAssertEqual(try macMarks.pass()?.comment, "mac", "the phone's boundary never reaches the Mac")
+        XCTAssertEqual(try macMarks.pass()?.asOf, Date(timeIntervalSince1970: 1_000))
         let backups = try FileManager.default.contentsOfDirectory(at: mac.appendingPathComponent("docs/.backups"), includingPropertiesForKeys: nil)
         XCTAssertEqual(backups.count, 1)
         XCTAssertEqual(try Data(contentsOf: backups[0]), before, "the document as it was is kept")
@@ -187,7 +187,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         XCTAssertNil(copy.aheadTexts())
         let resent = await resultCloud.publishes
         XCTAssertEqual(resent, 1)
-        let left = await copy.pending(recordings: { listed })
+        let left = try await copy.pending(recordings: { listed })
         XCTAssertEqual(left?.pending, 0)
     }
 
@@ -211,7 +211,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         let text = try String(contentsOf: document, encoding: .utf8)
         XCTAssertTrue(text.contains("Экспорт Markdown пока только план [S2]."))
         XCTAssertTrue(text.contains("Маяк покрасили в красный [S3]."))
-        XCTAssertEqual(macMarks.mark(forFile: "n2.txt")?.status, .applied)
+        XCTAssertEqual(try macMarks.mark(forFile: "n2.txt")?.status, .applied)
         await phoneSync.syncNow()
         XCTAssertEqual(copy.status()?.unsentPasses, 0)
     }
@@ -248,14 +248,14 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         await phoneSync.syncNow()
         await macSync.syncNow()
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), own, "nothing of the phone's result was written")
-        XCTAssertNil(macMarks.mark(forFile: "n1.txt"))
+        XCTAssertNil(try macMarks.mark(forFile: "n1.txt"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: mac.appendingPathComponent("docs/.backups").path))
 
         await phoneSync.syncNow()
         XCTAssertEqual(copy.status()?.unsentPasses, 0)
         XCTAssertEqual(copy.status()?.droppedPasses, 1)
         XCTAssertEqual(try String(contentsOf: phoneDocument, encoding: .utf8), own)
-        XCTAssertNil(phoneMarks.mark(forFile: "n1.txt"), "the notes of the dropped pass wait again")
+        XCTAssertNil(try phoneMarks.mark(forFile: "n1.txt"), "the notes of the dropped pass wait again")
         let kept = try FileManager.default.contentsOfDirectory(at: copy.root.appendingPathComponent("docs/.backups"), includingPropertiesForKeys: nil)
         XCTAssertEqual(kept.count, 1, "the dropped version stays on the phone as a backup")
         let resent = await resultCloud.publishes
@@ -277,8 +277,8 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         XCTAssertEqual(verdict, .ahead)
         XCTAssertEqual(copy.status()?.unsentPasses, 1)
         await macSync.syncNow()
-        XCTAssertEqual(macMarks.mark(forFile: "other.txt")?.status, .noise, "the Mac's own mark survives the install")
-        XCTAssertEqual(macMarks.mark(forFile: "n1.txt")?.status, .applied)
+        XCTAssertEqual(try macMarks.mark(forFile: "other.txt")?.status, .noise, "the Mac's own mark survives the install")
+        XCTAssertEqual(try macMarks.mark(forFile: "n1.txt")?.status, .applied)
     }
 
     // MARK: - Refusals
@@ -333,6 +333,102 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         lock.release()
         await macSync.syncNow()
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("Экспорт Markdown пока только план [S2]."))
+    }
+
+    func testUnreadableMarksOnEitherSideStopTheResultBeforeAnythingIsWritten() async throws {
+        await macSync.syncNow()
+        await phoneSync.syncNow()
+        answerWithAnEdit()
+        _ = try await pass()
+        let made = try copy.resultArchive()
+        let result = try XCTUnwrap(made)
+        let bad = Data("{\"marks\":".utf8)
+        let onMac = macMarks.directory.appendingPathComponent("marks.json")
+        try bad.write(to: onMac, options: .atomic)
+        let text = try Data(contentsOf: document), rows = try Data(contentsOf: registry)
+        XCTAssertThrowsError(try SecretaryPhoneResult.install(archive: result.data, detail: result.detail,
+                                                              workspace: workspace, marks: macMarks)) {
+            XCTAssertTrue($0 is AgentMarkStore.Unreadable, "\($0)")
+        }
+        XCTAssertEqual(try Data(contentsOf: document), text)
+        XCTAssertEqual(try Data(contentsOf: registry), rows)
+        XCTAssertEqual(try Data(contentsOf: onMac), bad)
+
+        try bad.write(to: phoneMarks.directory.appendingPathComponent("marks.json"), options: .atomic)
+        XCTAssertThrowsError(try copy.resultArchive()) { XCTAssertTrue($0 is AgentMarkStore.Unreadable, "\($0)") }
+    }
+
+    func testMacKeepsTheGoodCloudCopyWhileItsMarksCannotBeRead() async throws {
+        await macSync.syncNow()
+        let file = macMarks.directory.appendingPathComponent("marks.json"), good = try Data(contentsOf: file)
+        try Data("{\"marks\":".utf8).write(to: file, options: .atomic)
+        await macSync.syncNow()
+        let kept = await workspaceCloud.publishes
+        XCTAssertEqual(kept, 1, "unreadable marks are not sent over the good copy")
+        await phoneSync.syncNow()
+        XCTAssertEqual(try phoneMarks.pass()?.comment, "mac")
+
+        // A result from the phone waits, undownloaded, until the marks are back.
+        answerWithAnEdit()
+        _ = try await pass()
+        await phoneSync.syncNow()
+        await macSync.syncNow()
+        let fetches = await resultCloud.fetches
+        XCTAssertEqual(fetches, 0)
+        try good.write(to: file, options: .atomic)
+        await macSync.syncNow()
+        XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("Экспорт Markdown пока только план [S2]."))
+    }
+
+    func testPhoneWithoutPassesTakesDamagedMarksFromTheMacAgain() async throws {
+        await macSync.syncNow()
+        await phoneSync.syncNow()
+        for file in [phoneMarks.directory.appendingPathComponent("marks.json"), copy.root.appendingPathComponent("base-marks.json")] {
+            let good = try Data(contentsOf: file)
+            try Data("{\"marks\":".utf8).write(to: file, options: .atomic)
+            let verdict = try await phoneSync.exchangeNow()
+            XCTAssertEqual(verdict, .adopt)
+            XCTAssertEqual(try Data(contentsOf: file), good, file.lastPathComponent)
+        }
+        let settled = try await phoneSync.exchangeNow()
+        XCTAssertEqual(settled, .current)
+    }
+
+    func testPhoneWithDamagedMarksKeepsItsPassUntilTheMacMovesOn() async throws {
+        await macSync.syncNow()
+        await phoneSync.syncNow()
+        answerWithAnEdit()
+        _ = try await pass()
+        try Data("{\"marks\":".utf8).write(to: phoneMarks.directory.appendingPathComponent("marks.json"), options: .atomic)
+        do {
+            _ = try await phoneSync.exchangeNow()
+            XCTFail("expected the unsent pass to be reported")
+        } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
+        XCTAssertEqual(copy.status()?.unsentPasses, 1, "nothing is dropped while the Mac could still take it")
+        do {
+            _ = try await copy.pending(recordings: { [] })
+            XCTFail("expected pending to say that the marks cannot be read")
+        } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
+
+        let own = try String(contentsOf: document, encoding: .utf8).replacingOccurrences(of: "Старый факт", with: "Проверенный факт")
+        try own.write(to: document, atomically: true, encoding: .utf8)
+        await macSync.syncNow()
+        await phoneSync.syncNow()
+        XCTAssertEqual(copy.status()?.unsentPasses, 0)
+        XCTAssertEqual(copy.status()?.droppedPasses, 1)
+        XCTAssertEqual(try phoneMarks.pass()?.comment, "mac", "the Mac's copy brought readable marks")
+    }
+
+    func testPassIsNotPaidForWhenItsResultCouldNotBeSent() async throws {
+        await macSync.syncNow()
+        await phoneSync.syncNow()
+        try FileManager.default.removeItem(at: copy.root.appendingPathComponent("base-marks.json"))
+        answerWithAnEdit()
+        do {
+            _ = try await pass()
+            XCTFail("expected the pass to refuse")
+        } catch { XCTAssertTrue(error is SecretaryPhoneWorkspace.Failure, "\(error)") }
+        XCTAssertEqual(ClaudeFixtureProtocol.requestCount(), 0)
     }
 
     func testDamagedResultIsRefusedBeforeAnythingIsWritten() async throws {

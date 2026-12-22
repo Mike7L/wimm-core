@@ -46,7 +46,7 @@ enum SecretaryBookkeeping {
         guard !files.isEmpty else { return [] }
         do {
             try store.update(Dictionary(files.map { ($0, AgentMarkStore.Mark?.none) }, uniquingKeysWith: { first, _ in first }))
-            if let pass = store.pass(), earliest < pass.asOf {
+            if let pass = try store.pass(), earliest < pass.asOf {
                 try store.setPass(.init(asOf: earliest.addingTimeInterval(-1), cursor: nil,
                                         comment: "moved back to requeue sources a pass removed from the document", setAt: Date()))
             }
@@ -95,7 +95,7 @@ enum SecretaryBookkeeping {
             let files = reviewed.isEmpty && !reconcileMediaAliases ? [] : await (recordings ?? { await FileRepository().recordings() })()
             let allowed = Set(files.map { $0.standardizedFileURL.path })
             var changes: [String: AgentMarkStore.Mark?] = [:]
-            let existing = store.marks()
+            let existing = try store.marks()
             // Resolved once per receipt, not once per receipt for every reviewed source.
             let receiptSidecars = reviewed.isEmpty ? [] : receipts.map { URL(fileURLWithPath: $0.sidecar).resolvingSymlinksInPath() }
             for id in reviewed {

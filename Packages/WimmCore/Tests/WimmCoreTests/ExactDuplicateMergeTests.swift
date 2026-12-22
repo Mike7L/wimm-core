@@ -81,7 +81,7 @@ final class ExactDuplicateMergeTests: XCTestCase {
 
     func testDryRunPlansAndWritesNothing() async throws {
         let registryBefore = try Data(contentsOf: me.appendingPathComponent("docs/me_structured.sources.json"))
-        let report = await ExactDuplicateMerge.run(options: options(apply: false))
+        let report = try await ExactDuplicateMerge.run(options: options(apply: false))
         let byKeep = Dictionary(uniqueKeysWithValues: report.rows.map { ($0.keep.name, $0) })
 
         XCTAssertEqual(report.rows.count, 3)
@@ -92,11 +92,11 @@ final class ExactDuplicateMergeTests: XCTestCase {
         XCTAssertEqual(byKeep[replyA]?.outcome, .skipped("\(replyB): origin differs from the kept copy"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: rec.appendingPathComponent(dupName).path))
         XCTAssertEqual(try Data(contentsOf: me.appendingPathComponent("docs/me_structured.sources.json")), registryBefore)
-        XCTAssertNotNil(AgentMarkStore(directory: state).marks()[dupName])
+        XCTAssertNotNil(try AgentMarkStore(directory: state).marks()[dupName])
     }
 
     func testApplyTrashesCopyAndRepointsItsSource() async throws {
-        let report = await ExactDuplicateMerge.run(options: options(apply: true))
+        let report = try await ExactDuplicateMerge.run(options: options(apply: true))
         XCTAssertEqual(report.rows.filter { $0.outcome == .merged }.count, 2)
 
         let fm = FileManager.default
@@ -108,7 +108,7 @@ final class ExactDuplicateMergeTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: rec.appendingPathComponent(replyB).path))
         XCTAssertTrue(fm.fileExists(atPath: FileStore.trashDirectory().appendingPathComponent(dupName).path))
 
-        let marks = AgentMarkStore(directory: state).marks()
+        let marks = try AgentMarkStore(directory: state).marks()
         XCTAssertNil(marks[dupName])
         XCTAssertEqual(marks[kept]?.source, "S1")
 
@@ -132,7 +132,22 @@ final class ExactDuplicateMergeTests: XCTestCase {
         XCTAssertEqual(Set(entries.map { ($0[0] as NSString).lastPathComponent }), [dupName, pdf])
 
         // A rerun finds nothing left to merge.
-        let again = await ExactDuplicateMerge.run(options: options(apply: false))
+        let again = try await ExactDuplicateMerge.run(options: options(apply: false))
         XCTAssertEqual(again.rows.map(\.outcome), [.skipped("\(replyB): origin differs from the kept copy")])
+    }
+
+    func testUnreadableMarksStopTheMergeBeforeAnythingMoves() async throws {
+        let bytes = Data("{\"marks\":".utf8)
+        try bytes.write(to: state.appendingPathComponent("marks.json"), options: .atomic)
+        let document = try Data(contentsOf: me.appendingPathComponent("docs/me_structured.md"))
+        do {
+            _ = try await ExactDuplicateMerge.run(options: options(apply: true))
+            XCTFail("expected the merge to refuse")
+        } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
+        for name in [kept, dupName, pdf, pdfCopy] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: rec.appendingPathComponent(name).path), name)
+        }
+        XCTAssertEqual(try Data(contentsOf: state.appendingPathComponent("marks.json")), bytes)
+        XCTAssertEqual(try Data(contentsOf: me.appendingPathComponent("docs/me_structured.md")), document)
     }
 }

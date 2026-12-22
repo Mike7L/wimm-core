@@ -124,13 +124,13 @@ final class AttachFileSplitTests: XCTestCase {
         // The document takes its place back from its preview; the mark follows.
         XCTAssertEqual(try String(contentsOf: recordings.appendingPathComponent("2024.02.24 Insurer.pdf"), encoding: .utf8),
                        "%PDF-1 four pages")
-        XCTAssertEqual(marks.mark(forFile: "2024.02.24 Insurer.pdf")?.source, "S1")
-        XCTAssertNil(marks.mark(forFile: "2024.02.24 Insurer_Attach_0.heic"))
+        XCTAssertEqual(try marks.mark(forFile: "2024.02.24 Insurer.pdf")?.source, "S1")
+        XCTAssertNil(try marks.mark(forFile: "2024.02.24 Insurer_Attach_0.heic"))
 
         // A sidecar-only note gets one file; its mark moves from the file that held it.
         XCTAssertEqual(try String(contentsOf: recordings.appendingPathComponent("Wimm_2026-02-09_15-43-04.txt"),
                                   encoding: .utf8), "Atlas")
-        XCTAssertEqual(marks.mark(forFile: "Wimm_2026-02-09_15-43-04.txt")?.source, "S2")
+        XCTAssertEqual(try marks.mark(forFile: "Wimm_2026-02-09_15-43-04.txt")?.source, "S2")
         XCTAssertNotNil(try readJSON("Wimm_2026-02-09_15-43-04.meta.json")["splitPromoted"])
 
         // Splits: a note of their own with `splitFrom`, linked from a text parent.
@@ -214,13 +214,13 @@ final class AttachFileSplitTests: XCTestCase {
             .init(from: "Wimm_2026-01-15_19-58-30_Attach_0.heic", to: "Wimm_2026-01-15_19-58-30.heic"),
             .init(from: "Wimm_2026-01-16_10-00-00_Attach_0.heic", reason: "Wimm_2026-01-16_10-00-00.heic already has a mark"),
         ])
-        XCTAssertNotNil(marks.mark(forFile: "Wimm_2026-01-15_19-58-30_Attach_0.heic"), "a dry run writes no marks")
+        XCTAssertNotNil(try marks.mark(forFile: "Wimm_2026-01-15_19-58-30_Attach_0.heic"), "a dry run writes no marks")
 
         _ = try split()
-        XCTAssertEqual(marks.mark(forFile: "Wimm_2026-01-15_19-58-30.heic"), mark("S1"), "moved unchanged")
-        XCTAssertNil(marks.mark(forFile: "Wimm_2026-01-15_19-58-30_Attach_0.heic"))
-        XCTAssertEqual(marks.mark(forFile: "Wimm_2026-01-16_10-00-00.heic")?.source, "S3")
-        XCTAssertEqual(marks.mark(forFile: "Wimm_2026-01-16_10-00-00_Attach_0.heic")?.source, "S2")
+        XCTAssertEqual(try marks.mark(forFile: "Wimm_2026-01-15_19-58-30.heic"), mark("S1"), "moved unchanged")
+        XCTAssertNil(try marks.mark(forFile: "Wimm_2026-01-15_19-58-30_Attach_0.heic"))
+        XCTAssertEqual(try marks.mark(forFile: "Wimm_2026-01-16_10-00-00.heic")?.source, "S3")
+        XCTAssertEqual(try marks.mark(forFile: "Wimm_2026-01-16_10-00-00_Attach_0.heic")?.source, "S2")
         XCTAssertEqual(try split(apply: false).markMoves.compactMap(\.to), [])
     }
 }

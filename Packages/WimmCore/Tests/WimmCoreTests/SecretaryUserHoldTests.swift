@@ -87,7 +87,7 @@ final class SecretaryUserHoldTests: XCTestCase {
         XCTAssertThrowsError(try SecretaryPacket.prepare(task: task, library: library, marks: store)) {
             XCTAssertTrue($0.localizedDescription.contains("explicitly held"), $0.localizedDescription)
         }
-        XCTAssertTrue(store.marks().isEmpty)
+        XCTAssertTrue(try store.marks().isEmpty)
     }
 
     func testTwoRowsForOneSidecarAreNotGuessed() throws {
@@ -159,7 +159,19 @@ final class SecretaryUserHoldTests: XCTestCase {
                                                      apply: true, marks: store)
         XCTAssertEqual(released.held, ["S1": "lost.txt"])
         XCTAssertFalse(SecretaryUserHold.heldNotes(workspace: workspace)(media))
-        XCTAssertEqual(store.pass()?.asOf, LibraryRecallSource.lastChange(of: media))
+        XCTAssertEqual(try store.pass()?.asOf, LibraryRecallSource.lastChange(of: media))
         XCTAssertLessThan(try XCTUnwrap(store.pass()?.asOf), started)
+    }
+
+    func testUnreadableMarksKeepTheHold() throws {
+        _ = try SecretaryUserHold.hold(document: document, files: ["lost.txt"], reason: "user said hold", apply: true)
+        let state = root.appendingPathComponent("state"), before = try Data(contentsOf: registry)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try Data("{\"marks\":".utf8).write(to: state.appendingPathComponent("marks.json"))
+        XCTAssertThrowsError(try SecretaryUserHold.release(document: document, files: ["lost.txt"], reason: "user resumed",
+                                                           apply: true, marks: AgentMarkStore(directory: state))) {
+            XCTAssertTrue($0 is AgentMarkStore.Unreadable, "\($0)")
+        }
+        XCTAssertEqual(try Data(contentsOf: registry), before)
     }
 }

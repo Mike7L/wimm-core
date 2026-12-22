@@ -447,7 +447,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
     func testCountLimitKeepsCompleteSourceAndLeavesTheRestUnmarked() throws {
         let packet = try SecretaryPacket.prepare(task: task, library: library, marks: store, maxSources: 1)
         XCTAssertEqual(packet.selected.count, 1)
-        XCTAssertTrue(store.marks().isEmpty)
+        XCTAssertTrue(try store.marks().isEmpty)
         XCTAssertFalse(packet.payload["source_text_truncated"] as? Bool ?? true)
         XCTAssertEqual(Set(try prepare().selected), ["S1", "S2"])
     }
@@ -464,7 +464,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertFalse(try next.prompt().contains("unfinished_sources"), "host bookkeeping, not model input")
         let retry = try SecretaryPacket.prepare(task: task, library: library, marks: store, retryUnfinished: true)
         XCTAssertEqual(Set(retry.selected), ["S1", "S2"], "explicit retry supplies unchanged evidence without acknowledging it")
-        XCTAssertTrue(store.marks().isEmpty)
+        XCTAssertTrue(try store.marks().isEmpty)
         // An unrelated section changing does not resend it; the named one does.
         try text.replacingOccurrences(of: "Прочее.", with: "Прочее, обновлено.").write(to: document, atomically: true, encoding: .utf8)
         XCTAssertEqual(try prepare().selected, ["S1"])
@@ -565,7 +565,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(SecretaryHostQueues.self, from: Data(contentsOf: directory.appendingPathComponent(SecretaryHostQueues.fileName))),
                        SecretaryHostQueues(waitingForText: 0, waitingForViewing: 0, skipped: 0))
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("Семейный маяк.\n\nЭпизод экспорта [S2]."))
-        XCTAssertTrue(store.marks().isEmpty, "only the outer verified run finalizes marks")
+        XCTAssertTrue(try store.marks().isEmpty, "only the outer verified run finalizes marks")
     }
 
     // MARK: Status lines
@@ -838,6 +838,22 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertEqual(threads.filter { $0.status == .open }.count, 1)
     }
 
+    func testUnreadableMarksStopThePaidRequest() async throws {
+        let data = try await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
+            sourceKB: 64, library: library, marks: store)
+        let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let id = try XCTUnwrap(manifest["run_id"] as? String)
+        try Data("{\"marks\":".utf8).write(to: store.directory.appendingPathComponent("marks.json"), options: .atomic)
+        let fake = EditsFakeExecutor(bodies: [#"{"done_no_additions":[]}"#])
+        do {
+            _ = try await SecretaryPacketFiles.executePacket(runID: id, executor: fake, commit: false,
+                model: "haiku", effort: "high", marks: store)
+            XCTFail("expected a refusal")
+        } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
+        let requests = await fake.requests
+        XCTAssertEqual(requests.count, 0)
+    }
+
     func testFilePacketReadsAnUnsuppliedSectionOnceThenAsksAgain() async throws {
         // «Сад» shares no word with the notes and sits past the document start: not in the first request.
         try text.replacingOccurrences(of: "[S1]: ", with: "## Сад\n\nЯблони цветут.\n\n[S1]: ").write(to: document, atomically: true, encoding: .utf8)
@@ -926,7 +942,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertFalse(prompt.contains(key))
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), text)
         XCTAssertEqual(try Data(contentsOf: registry), registryBefore)
-        XCTAssertTrue(store.marks().isEmpty)
+        XCTAssertTrue(try store.marks().isEmpty)
     }
     #endif
 

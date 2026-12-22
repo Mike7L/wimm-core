@@ -1364,6 +1364,7 @@
 "ios.secretary.no_workspace" = "Die Werkstatt des Sekretärs ist noch nicht vom Mac angekommen. Öffnen Sie Studio auf dem Mac und warten Sie auf die Synchronisierung.";
 "ios.secretary.need_key" = "Ein Anthropic-API-Schlüssel wird gebraucht: Einstellungen → Sekretär.";
 "ios.secretary.nothing_waiting" = "Keine neuen Notizen für den Sekretär.";
+"ios.secretary.marks_unreadable" = "Die Markierungen des Sekretärs auf diesem iPhone sind nicht lesbar. Die nächste Kopie von deinem Mac ersetzt sie.";
 "ios.secretary.run" = "Durchgang starten";
 "ios.secretary.running" = "Der Sekretär liest die Notizen. Lassen Sie die App geöffnet.";
 "ios.secretary.rejected" = "Die Antwort wurde nicht angenommen:";

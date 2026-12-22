@@ -43,9 +43,9 @@ with its exact answer in `tests/document_differences.json`.
   default, so `wimm-cli mcp` must pass the Swift library path.
 - Moving a note to Trash also queues a tombstone in the sync ledger. That is
   why Trash moves with sync and not with the other note writes.
-- `AgentState.read()` returns an empty document when `marks.json` cannot be
-  decoded, and the next change writes that back. Fix this in Swift before
-  stage 6.
+- A `marks.json` that exists but cannot be read is an error, never "no
+  marks": Swift refuses every write, merge and pass on it
+  (`AgentMarkStore.Unreadable`). Rust must do the same from its first reader.
 - Private mode is off by default in Rust outside Apple systems
   (`WIMM_PRIVATE_MODE`). The ABI of stage 2 exists only on Apple systems and
   takes the state with each request. The Rust MCP server in stage 7 needs a

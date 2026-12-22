@@ -29,7 +29,7 @@ public enum SecretaryPacketFiles {
     /// differs from it. Unlike noise/applied, a punctuation-only change also counts: the mark recorded
     /// a failure to read, not a decision about the words.
     static func retranscribedSinceFailedMark(_ media: URL, marks: AgentMarkStore) -> Bool {
-        guard let mark = marks.mark(forFile: media.lastPathComponent), mark.status == .failed,
+        guard let mark = try? marks.mark(forFile: media.lastPathComponent), mark.status == .failed,
               FileManager.default.fileExists(atPath: media.path) else { return false }
         let kinds = NoteChangeKind.kinds(forRecordingURL: media, since: mark.markedAt)
         guard kinds.contains(.transcript) || kinds.contains(.edited) else { return false }
@@ -188,6 +188,7 @@ public enum SecretaryPacketFiles {
             throw SecretaryPacket.Failure("Packet size must be 64–1024 KB (1 KB = 1000 bytes).")
         }
         guard let workspace = SecretaryWorkspace(document: document) else { throw SecretaryError.notAWorkspace(document.path) }
+        _ = try marks.marks() // Unreadable marks would offer every note as new.
         let id = SecretaryClock.runID(now)
         defer { timing.write(runID: id, marks: marks) }
         let lock = try SecretaryRunLock.acquire(in: workspace.runsDirectory, runID: id)
@@ -671,7 +672,7 @@ extension SecretaryPacketFiles {
         }
         let resolution = try packet.resolveEdits(reply, prompt: prompt, marks: marks, checkLazyReply: false)
         timing.checkpoint("edit_validation")
-        let boundaryBefore = marks.pass()?.asOf
+        let boundaryBefore = try marks.pass()?.asOf
         // Sections an edit could not reach. With a partial rejection only the edits refused for an
         // unsupplied block count: a citation or wording error needs no further document context.
         var sectionsNeeded: [String] = []
@@ -701,7 +702,7 @@ extension SecretaryPacketFiles {
             return try encodeObject(["committed": committed, "response_format": 2,
                 // Where the pass boundary stood before this apply and where it stands now (unchanged on a dry run).
                 "pass_boundary": ["before": boundaryBefore.map { SecretaryClock.stamp($0) as Any } ?? NSNull(),
-                                  "after": marks.pass().map { SecretaryClock.stamp($0.asOf) as Any } ?? NSNull()],
+                                  "after": (try? marks.pass()).map { SecretaryClock.stamp($0.asOf) as Any } ?? NSNull()],
                 // Notes still waiting after this apply (unfinished and newly changed ones included); null on a dry run.
                 "remaining_notes": remaining ?? NSNull(),
                 "accepted": resolution.report.accepted, "rejection": resolution.report.rejection ?? NSNull(),
@@ -787,7 +788,7 @@ extension SecretaryPacketFiles {
                 let files = listed
                 // The queue was computed by `prepare`; only a session of an older build is listed again.
                 let scan: SecretaryPassScan?
-                if let waiting = state.waiting { scan = SecretaryPassPlanner.remaining(of: waiting, marks: marks) }
+                if let waiting = state.waiting { scan = try? SecretaryPassPlanner.remaining(of: waiting, marks: marks) }
                 else {
                     scan = await SecretaryPassPlanner.scan(marks: marks, initialBoundary: .distantPast,
                                                            recordings: files.map { files in { files } } ?? recordings,
@@ -1057,6 +1058,8 @@ extension SecretaryPacketFiles {
         }
         try validateWorkspace(state)
         try requireCurrentCodexSources(packet)
+        // Applying ends in marks: refuse before the model costs anything.
+        if executor != nil { _ = try marks.marks() }
         let policy = SecretaryPacket.editsResponseContract + "\n\nWorkspace semantic policy:\n"
             + String(decoding: state.workspacePolicy, as: UTF8.self)
         let feedback = priorValidationFeedback(directory: workspace.runDirectory(runID), sourceIDs: Set(packet.selected)) ?? ""

@@ -72,7 +72,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertEqual(m["source_count"] as? Int, 1)
         let input = try object(Data(contentsOf: URL(fileURLWithPath: m["input"] as! String)))
         XCTAssertEqual((input["sources"] as? [[String: Any]])?.compactMap { $0["source"] as? String }, ["S1"])
-        XCTAssertEqual(marks.mark(forFile: files[0].lastPathComponent)?.status, .pending)
+        XCTAssertEqual(try marks.mark(forFile: files[0].lastPathComponent)?.status, .pending)
     }
 
     /// 2026-11-15: notes marked `failed` on an empty transcript got parakeet text later; the
@@ -119,7 +119,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
             sourceKB: 64, library: notes, marks: marks, unreadPending: true))
         XCTAssertEqual(m["source_ids"] as? [String], ["S3"])
-        XCTAssertEqual(marks.mark(forFile: "retried.m4a")?.status, .failed, "prepare never re-marks")
+        XCTAssertEqual(try marks.mark(forFile: "retried.m4a")?.status, .failed, "prepare never re-marks")
     }
 
     func testUnreadPendingLeavesOverflowForLaterPackets() async throws {
@@ -129,7 +129,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
             sourceKB: 64, library: library, marks: marks, unreadPending: true))
         XCTAssertEqual(m["source_count"] as? Int, 1)
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
         let rows = try object(Data(contentsOf: registry))["sources"] as! [[String: Any]]
         XCTAssertEqual(rows.filter { $0["status"] as? String == "pending" }.count, 2)
     }
@@ -165,7 +165,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
             offset = next
         }
         XCTAssertTrue(complete)
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
         XCTAssertEqual(try Data(contentsOf: document), original)
     }
 
@@ -188,13 +188,13 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let result = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
             sourceKB: 64, library: library, marks: marks, unreadPending: true))
         XCTAssertTrue((result["source_ids"] as! [String]).contains("S3"))
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
         let body = try JSONSerialization.data(withJSONObject: ["done_no_additions": ["S1", "S2", "S3"].map { ["source": $0, "reason": "Повтор."] }])
         let applied = try object(await SecretaryPacketFiles.apply(runID: result["run_id"] as! String, response: body,
             marks: marks, recordings: { self.files }))
         XCTAssertEqual(Set(applied["stored_sources"] as! [String]), ["S1", "S2", "S3"])
-        XCTAssertEqual(marks.marks()[attachment.lastPathComponent]?.source, "S3")
-        XCTAssertEqual(marks.marks()[files[0].lastPathComponent]?.source, "S1")
+        XCTAssertEqual(try marks.marks()[attachment.lastPathComponent]?.source, "S3")
+        XCTAssertEqual(try marks.marks()[files[0].lastPathComponent]?.source, "S1")
         XCTAssertTrue((applied["findings"] as! [String]).isEmpty)
     }
 
@@ -208,7 +208,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let feedback = SecretaryPacketFiles.priorValidationFeedback(directory: directory, sourceIDs: ["S1", "S2"])
         XCTAssertTrue(feedback?.contains("HOST VALIDATION FEEDBACK") == true)
         XCTAssertNil(SecretaryPacketFiles.priorValidationFeedback(directory: directory, sourceIDs: ["S9"]))
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
         XCTAssertEqual(try Data(contentsOf: document), before)
     }
 
@@ -234,7 +234,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: document), current)
         XCTAssertEqual(try Data(contentsOf: registry), currentRegistry)
         XCTAssertEqual(try Data(contentsOf: session), sessionBefore)
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
         do {
             _ = try await SecretaryPacketFiles.replayGemini(runID: id, originalRequest: request,
                 output: output, model: "fixture", marks: marks)
@@ -263,7 +263,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertEqual(result["committed"] as? Bool, false)
         XCTAssertEqual(try Data(contentsOf: document), before)
         XCTAssertEqual(try Data(contentsOf: registry), reg)
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.appendingPathComponent("unused-marks/marks.json").path))
         try JSONSerialization.data(withJSONObject: ["done_no_additions": ["S1", "S2"]]).write(to: response)
         let invalid = try object(await SecretaryGeminiBenchmark.run(promptFile: prompt, inputFile: input, documentSnapshot: document,
@@ -315,7 +315,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertTrue(admitted.isSuperset(of: tail.ids))
         XCTAssertThrowsError(try read(id, "section", "Long section", offset: 2, tail: true))
         XCTAssertThrowsError(try read(id, "find", "Entry 27", tail: true))
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
     }
 
     func testSectionTailOfShortSectionMatchesPlainRead() async throws {
@@ -349,6 +349,24 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertNotNil(tail.item["next_block_bytes"])
         XCTAssertEqual(try SecretaryPacketFiles.load(id, marks: marks).documentReadBytes, spent)
     }
+    func testUnreadableMarksStopPrepareAndApply() async throws {
+        let m = try await prepare(), id = m["run_id"] as! String
+        let body = try response(m), text = try Data(contentsOf: document), rows = try Data(contentsOf: registry)
+        let file = marks.directory.appendingPathComponent("marks.json"), bad = Data("{\"marks\":".utf8)
+        try bad.write(to: file, options: .atomic)
+        do {
+            _ = try await SecretaryPacketFiles.apply(runID: id, response: body, marks: marks, recordings: { self.files })
+            XCTFail("expected apply to refuse")
+        } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
+        do {
+            _ = try await prepare()
+            XCTFail("expected prepare to refuse")
+        } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
+        XCTAssertEqual(try Data(contentsOf: document), text)
+        XCTAssertEqual(try Data(contentsOf: registry), rows)
+        XCTAssertEqual(try Data(contentsOf: file), bad)
+    }
+
     private func response(_ manifest: [String: Any]) throws -> Data {
         let input = try object(Data(contentsOf: URL(fileURLWithPath: manifest["input"] as! String)))
         let blocks = input["document_blocks"] as! [[String: String]]
@@ -386,7 +404,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
                                                                   recordings: { self.files + [canceled] }))
         XCTAssertEqual(applied["findings"] as? [String], [])
         XCTAssertEqual(applied["remaining_notes"] as? Int, 0)
-        XCTAssertEqual(Set(marks.marks().keys), ["one.txt", "two.txt"])
+        XCTAssertEqual(Set(try marks.marks().keys), ["one.txt", "two.txt"])
         XCTAssertGreaterThan(try XCTUnwrap(marks.pass()?.asOf), canceledAt, "the boundary reached the start of the pass")
     }
 
@@ -415,7 +433,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let applied = try object(await SecretaryPacketFiles.apply(runID: id, response: body, marks: marks, recordings: { self.files }))
         XCTAssertEqual(applied["findings"] as? [String], [])
         XCTAssertEqual(applied["remaining_notes"] as? Int, 1)
-        XCTAssertEqual(Array(marks.marks().keys), ["one.txt"])
+        XCTAssertEqual(Array(try marks.marks().keys), ["one.txt"])
         // The mark store keeps whole seconds; the boundary may sit just before the note, never after it.
         let boundary = try XCTUnwrap(marks.pass()?.asOf)
         XCTAssertLessThanOrEqual(boundary, older)
@@ -492,7 +510,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertLessThanOrEqual(m["source_text_bytes"] as! Int, 64000)
         XCTAssertEqual(try Data(contentsOf: document), before)
         XCTAssertEqual(try Data(contentsOf: registry), originalRegistry)
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("secretary/runs/.lock").path))
         let outline = try read(id, "outline")
         XCTAssertNotNil(outline["read_results"])
@@ -519,7 +537,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
             XCTAssertTrue(all.contains(SecretaryPacketFiles.compactSourceHeader(text)), id)
             XCTAssertTrue(all.contains("===== конец источника \(id) ====="), id)
         }
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
     }
 
     func testPagesMaskKeysInExportedFiles() async throws {
@@ -569,7 +587,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
             XCTAssertGreaterThan(next, offset); offset = next
         } while true
         XCTAssertEqual(assembled, expected)
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
         XCTAssertThrowsError(try read(id, "source", "S1", offset: expected.count + 1))
         XCTAssertThrowsError(try read(id, "source", "S1", limit: 0))
     }
@@ -584,7 +602,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         do { _ = try await SecretaryPacketFiles.apply(runID: id, response: response(m), marks: marks, recordings: { self.files }); XCTFail("stale workspace accepted") }
         catch { XCTAssertTrue(error.localizedDescription.contains("workspace/policy changed")) }
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), "new user edit")
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
     }
 
     func testRefreshRendersNewVersionAndRetainsAllVariantsWithoutIncreasingBudget() async throws {
@@ -614,7 +632,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertTrue((page["text"] as! String).contains("Источник")); XCTAssertFalse((page["text"] as! String).contains("FAKE"))
         let result = try object(await SecretaryPacketFiles.apply(runID: id, response: body, marks: marks, recordings: { self.files }))
         XCTAssertEqual(result["stored_sources"] as? [String], ["S1", "S2"])
-        XCTAssertEqual(marks.marks().count, 2)
+        XCTAssertEqual(try marks.marks().count, 2)
     }
 
     func testPrivateModeRejectsStoredTextAndApplyBeforeMutation() async throws {
@@ -629,7 +647,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         catch { XCTAssertEqual(error as? SecretaryError, .privateMode) }
         do { _ = try await SecretaryPacketFiles.warm(cli: URL(fileURLWithPath: "/unused")); XCTFail("private warm accepted") }
         catch { XCTAssertEqual(error as? SecretaryError, .privateMode) }
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
     }
 
     func testCachedContextReadsDoNotRewriteExportsOrStateAndRecordTimings() async throws {
@@ -654,7 +672,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         }
         let traces = try FileManager.default.contentsOfDirectory(at: marks.directory.appendingPathComponent("SecretaryFileSessions/\(id).timings"), includingPropertiesForKeys: nil)
         XCTAssertEqual(traces.count, 4) // prepare plus three reads
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
     }
 
     func testAdmittingDocumentContextWritesOnlyInputAndManifest() async throws {
@@ -696,7 +714,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let again = try object(await SecretaryPacketFiles.apply(runID: id, response: body, dryRun: true, marks: marks))
         XCTAssertEqual((again["rejected_edits"] as? [[String: Any]])?.count, 0)
         XCTAssertEqual(again["sections_supplied"] as? [String], [])
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), original + padding + "## Far section\n\nUnique distant evidence.\n\n")
     }
 
@@ -747,7 +765,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertEqual(manifest["source_ids"] as? [String], ["S2"])
         XCTAssertEqual((manifest["blocked_sources"] as! [[String: String]]).map { $0["source"]! }, ["S1"])
         XCTAssertEqual(try Data(contentsOf: registry), original)
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
         let input = try object(Data(contentsOf: URL(fileURLWithPath: manifest["input"] as! String)))
         XCTAssertEqual(input["remaining"] as? Int, 1)
         XCTAssertNil(input["blocked_sources"], "the model input never lists unadmitted sources")
@@ -755,7 +773,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: value).write(to: registry)
         do { _ = try await prepare(); XCTFail("all-blocked queue reported as an empty queue") }
         catch { XCTAssertTrue(error.localizedDescription.contains("Nothing acknowledged")) }
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
     }
 
     func testSecretaryBundleRetainsEveryTypedBlockAndSharesOnlyExactBytes() async throws {
@@ -785,6 +803,6 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let storage = bundle["evidence_storage"] as! [String: Int]
         XCTAssertLessThan(storage["unique_block_bytes"]!, storage["original_block_bytes"]!)
         for variant in ["No, not agreed.", "No not agreed!", "Agreed? No."] { XCTAssertTrue(pooled.values.contains(variant)) }
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
     }
 }

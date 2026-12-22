@@ -125,7 +125,7 @@ final class VoiceMemosMergeTwinTests: XCTestCase {
 
         // Marks: the primary's moved and still matches; the twin's is gone.
         let store = AgentMarkStore(directory: state)
-        XCTAssertNil(store.mark(forFile: oldName)); XCTAssertNil(store.mark(forFile: twinName))
+        XCTAssertNil(try store.mark(forFile: oldName)); XCTAssertNil(try store.mark(forFile: twinName))
         let mark = try XCTUnwrap(store.mark(forFile: newName))
         XCTAssertEqual(mark.source, "S419")
         let fp = NoteFingerprint.read(forRecordingURL: newURL)
@@ -177,7 +177,7 @@ final class VoiceMemosMergeTwinTests: XCTestCase {
         XCTAssertTrue(why.contains("status differs"), why)
         XCTAssertTrue(FileManager.default.fileExists(atPath: rec.appendingPathComponent(twinName).path))
         XCTAssertNil(VoiceMemosMerge.readDict(sidecar(newName))?["transcription"])
-        XCTAssertNotNil(AgentMarkStore(directory: state).mark(forFile: twinName))
+        XCTAssertNotNil(try AgentMarkStore(directory: state).mark(forFile: twinName))
     }
 
     func testUserAllowedStatusMismatchKeepsBothStatuses() throws {
@@ -188,8 +188,8 @@ final class VoiceMemosMergeTwinTests: XCTestCase {
         let twin = try registryRow("S898")
         XCTAssertEqual(twin["status"] as? String, "noise")
         XCTAssertNotNil(twin["removed_from_wimm"])
-        XCTAssertEqual(AgentMarkStore(directory: state).mark(forFile: newName)?.status, .applied)
-        XCTAssertNil(AgentMarkStore(directory: state).mark(forFile: twinName))
+        XCTAssertEqual(try AgentMarkStore(directory: state).mark(forFile: newName)?.status, .applied)
+        XCTAssertNil(try AgentMarkStore(directory: state).mark(forFile: twinName))
     }
 
     func testDifferentTranscriptIsRefused() throws {
@@ -205,13 +205,13 @@ final class VoiceMemosMergeTwinTests: XCTestCase {
         try makeGroup()
         let kept = VoiceMemosMerge.Pair(old: oldName, new: oldName, twins: [twinName], keepInPlace: true)
         let keptBytes = try Data(contentsOf: sidecar(oldName))
-        let keptMark = AgentMarkStore(directory: state).mark(forFile: oldName)
+        let keptMark = try AgentMarkStore(directory: state).mark(forFile: oldName)
         XCTAssertEqual(VoiceMemosMerge.run(pairs: [kept], options: options(apply: true)).map(\.outcome), [.merged])
 
         XCTAssertEqual(try Data(contentsOf: sidecar(oldName)), keptBytes, "kept sidecar is not written")
         XCTAssertTrue(FileManager.default.fileExists(atPath: rec.appendingPathComponent(oldName).path))
-        XCTAssertEqual(AgentMarkStore(directory: state).mark(forFile: oldName), keptMark)
-        XCTAssertNil(AgentMarkStore(directory: state).mark(forFile: twinName))
+        XCTAssertEqual(try AgentMarkStore(directory: state).mark(forFile: oldName), keptMark)
+        XCTAssertNil(try AgentMarkStore(directory: state).mark(forFile: twinName))
         XCTAssertFalse(FileManager.default.fileExists(atPath: rec.appendingPathComponent(twinName).path))
 
         let keptPath = "../recordings/\(base(oldName)).meta.json"

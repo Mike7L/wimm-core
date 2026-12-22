@@ -1833,6 +1833,7 @@ internal enum L10n {
             internal static let noWorkspace = NSLocalizedString("ios.secretary.no_workspace", comment: "Card: the Mac's copy has not arrived")
             internal static let needKey = NSLocalizedString("ios.secretary.need_key", comment: "Card: no Anthropic key")
             internal static let nothingWaiting = NSLocalizedString("ios.secretary.nothing_waiting", comment: "Card: no notes wait")
+            internal static let marksUnreadable = NSLocalizedString("ios.secretary.marks_unreadable", comment: "Card: the marks on this phone are damaged")
             internal static let run = NSLocalizedString("ios.secretary.run", comment: "Card button")
             internal static let running = NSLocalizedString("ios.secretary.running", comment: "Card: a pass is running")
             internal static let rejected = NSLocalizedString("ios.secretary.rejected", comment: "Card: the reply was refused")

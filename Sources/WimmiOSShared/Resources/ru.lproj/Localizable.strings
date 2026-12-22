@@ -1363,6 +1363,7 @@
 "ios.secretary.no_workspace" = "Мастерская секретаря ещё не пришла с Mac. Откройте Studio на Mac и дождитесь синхронизации.";
 "ios.secretary.need_key" = "Нужен ключ Anthropic API: Настройки → Секретарь.";
 "ios.secretary.nothing_waiting" = "Новых заметок для секретаря нет.";
+"ios.secretary.marks_unreadable" = "Отметки секретаря на этом iPhone не читаются. Их заменит следующая копия с Mac.";
 "ios.secretary.run" = "Запустить проход";
 "ios.secretary.running" = "Секретарь читает заметки. Не закрывайте приложение.";
 "ios.secretary.rejected" = "Ответ не принят:";

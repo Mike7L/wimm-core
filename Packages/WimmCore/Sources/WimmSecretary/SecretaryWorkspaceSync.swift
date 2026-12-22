@@ -74,8 +74,7 @@ public actor SecretaryWorkspaceSync {
                 if checksRemote { try await installPhoneResult(into: workspace) }
                 try await publishWorkspace(workspace)
             case .phone(let copy):
-                try await publishResult(of: copy)
-                if checksRemote { try await refresh(copy) }
+                if checksRemote { _ = try await exchange(copy) } else { try await publishResult(of: copy) }
             }
         } catch {
             log("[SecretarySync] \(error.localizedDescription)")
@@ -120,6 +119,8 @@ public actor SecretaryWorkspaceSync {
         if current != SecretaryPhoneResult.finalVersion(detail), !SecretaryPhoneResult.accepts(current: current, detail: detail) {
             outcome = .rejected("The document, registry or question queue changed on this Mac after the phone's copy was made.")
         } else {
+            // `install` refuses without readable marks; asked here first, it costs no download each time.
+            _ = try marks.marks()
             guard let (fetched, data) = try await resultTransport.fetchSnapshot(), fetched.sha256 == info.sha256,
                   PersonalDocumentSnapshotInfo.digest(data) == fetched.sha256 else {
                 throw RecordingSyncError.invalidCloudPayload("secretary result hash mismatch")
@@ -181,8 +182,18 @@ public actor SecretaryWorkspaceSync {
     /// For the phone's own screen: send and fetch now, and say what came of it.
     public func exchangeNow() async throws -> SecretaryPhoneWorkspace.Refresh {
         guard case .phone(let copy) = role else { return .current }
-        try await publishResult(of: copy)
-        return try await refresh(copy)
+        return try await exchange(copy)
+    }
+
+    /// A result that cannot be sent does not keep the Mac's newer copy away: that copy is what
+    /// replaces damaged marks here. The failure is reported unless the copy was replaced, since
+    /// then the Mac either has the passes or would refuse them.
+    private func exchange(_ copy: SecretaryPhoneWorkspace) async throws -> SecretaryPhoneWorkspace.Refresh {
+        var unsent: Error?
+        do { try await publishResult(of: copy) } catch { unsent = error }
+        let verdict = try await refresh(copy)
+        if let unsent, verdict != .adopt, verdict != .conflict { throw unsent }
+        return verdict
     }
 
     // MARK: - Ledger

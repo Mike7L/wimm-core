@@ -124,6 +124,8 @@ public enum AttachmentSplitMigration {
 
     public static func run(_ options: Options) throws -> Report {
         if options.apply, options.backupDirectory == nil { throw Failure.backupRequired }
+        // The new notes inherit marks, so nothing is split while those cannot be read.
+        _ = try AgentMarkStore(directory: options.library.appendingPathComponent("AgentState", isDirectory: true)).marks()
         let fm = FileManager.default
         let recordings = options.library.appendingPathComponent("Recordings", isDirectory: true)
         var report = Report(dryRun: !options.apply, library: options.library.path,

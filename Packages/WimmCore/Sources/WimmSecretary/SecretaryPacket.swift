@@ -92,7 +92,7 @@ struct SecretaryPacket {
         guard sampleRows.count == sampleSourceIDs.count, sampleFiles.count == sampleSourceIDs.count else {
             throw Failure("Sample IDs must identify distinct registry notes with a media file.")
         }
-        let known = marks.marks(), since = marks.pass()?.asOf ?? .distantPast
+        let known = try marks.marks(), since = try marks.pass()?.asOf ?? .distantPast
         let snapshots = library.fingerprintSnapshotsByPath()
         // The pass queue, computed once here; `apply` reads it back from the session.
         var journals = Set<String>()
@@ -1108,6 +1108,8 @@ struct SecretaryPacket {
     func apply(_ plan: Plan, prompt: String, marks: AgentMarkStore = AgentMarkStore(), validateOnly: Bool = false,
                validationRows: [String: [String: Any]]? = nil, validationBlocks: Set<String>? = nil) throws -> SecretaryResult {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
+        // What is written here is marked right after, so it is not written while marks cannot be read.
+        if !validateOnly { _ = try marks.marks() }
         let plan = try withoutUnadmittedDecisions(plan).plan
         guard (plan.readRequests ?? []).isEmpty else { throw Failure("Unresolved addressed reads; nothing applied.") }
         guard plan.tasks == nil else { throw Failure("Task envelope must be resolved before application.") }

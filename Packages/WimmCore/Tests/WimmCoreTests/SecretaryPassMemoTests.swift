@@ -356,8 +356,8 @@ final class SecretaryPassMemoTests: XCTestCase {
     func testMarksFileStampMovesWithAWriteAndOnlyWithAWrite() throws {
         XCTAssertNil(AgentMarkStore(directory: root.appendingPathComponent("no-marks")).fileStamp())
         let first = try XCTUnwrap(store.fileStamp())
-        _ = store.marks()
-        _ = store.pass()
+        _ = try store.marks()
+        _ = try store.pass()
         XCTAssertEqual(store.fileStamp(), first, "reading the marks is no write")
         try store.update(["a.m4a": AgentMarkStore.Mark(status: .applied, source: nil, markedAt: boundary, noteId: "a",
                                                         text: "t", analysis: "a")])

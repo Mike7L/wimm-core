@@ -103,7 +103,7 @@ final class SecretaryPacketPreviewTests: XCTestCase {
         XCTAssertTrue(previewText.contains("09:239"))
         XCTAssertTrue((try String(contentsOf: URL(fileURLWithPath: manifest["policy"] as! String), encoding: .utf8)).contains("not_a_note"))
         XCTAssertEqual(try Data(contentsOf: registry), before)
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
     }
 
     func testPreviewOnlyQueueStillPrepares() async throws {
@@ -129,8 +129,8 @@ final class SecretaryPacketPreviewTests: XCTestCase {
         XCTAssertTrue((noise["reason"] as? String)?.hasPrefix("partial view:") == true)
         XCTAssertEqual(noise["read_scope"] as? String, "partial_view")
         XCTAssertEqual(noise["primary_text_read"] as? Bool, false)
-        XCTAssertEqual(marks.marks()["app.txt"]?.status, .noise)
-        XCTAssertEqual(marks.marks()["app.txt"]?.source, id)
+        XCTAssertEqual(try marks.marks()["app.txt"]?.status, .noise)
+        XCTAssertEqual(try marks.marks()["app.txt"]?.source, id)
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), originalDocument)
     }
 
@@ -163,7 +163,7 @@ final class SecretaryPacketPreviewTests: XCTestCase {
                 receipt: receipt, task: state.packet().task, known: [id, source]))
         }
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), originalDocument)
-        XCTAssertTrue(marks.marks().isEmpty)
+        XCTAssertTrue(try marks.marks().isEmpty)
     }
 
     func testUntouchedPreviewStaysBlockedAndIsReported() async throws {
@@ -172,8 +172,8 @@ final class SecretaryPacketPreviewTests: XCTestCase {
         let report = try await apply(run, ["edits": [], "done_no_additions": [["source": source, "reason": "ничего нового"]]])
         XCTAssertEqual(report["findings"] as? [String], [])
         XCTAssertEqual(report["previews"] as? [[String: String]], [["source": id, "file": "app.txt", "outcome": "left_blocked", "reason": ""]])
-        XCTAssertNil(marks.marks()["app.txt"])
-        XCTAssertNotNil(marks.marks()["short.txt"])
+        XCTAssertNil(try marks.marks()["app.txt"])
+        XCTAssertNotNil(try marks.marks()["short.txt"])
         XCTAssertNil(try row(id), "an unused preview reserved an S id")
         (run, _, input) = try await prepare()
         XCTAssertEqual(((input["oversize_previews"] as? [[String: Any]])?.first?["file"]) as? String, "app.txt")

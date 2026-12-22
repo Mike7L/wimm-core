@@ -117,6 +117,8 @@ public struct SecretaryDispatcher: Sendable {
     public func run(_ task: SecretaryTask,
                     onEvent: @escaping @Sendable (SecretaryEvent) -> Void = { _ in }) async throws -> SecretaryRunRecord {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
+        // A pass ends in marks: refuse before the agent costs anything.
+        if task.kind == .pass { _ = try AgentMarkStore().marks() }
         let clock = SecretaryStageClock()
         let missing = await cliCheck(wimmCLI, task.kind)
         clock.mark("cli_check")

@@ -42,9 +42,9 @@ public enum SecretaryPassPlanner {
     /// settled once it has a mark it did not have then. A note that appeared or changed
     /// after `prepare` changed after the pass started, and the boundary never moves past
     /// the start, so the next `prepare` still finds it.
-    static func remaining(of waiting: [SecretaryWaitingNote], marks: AgentMarkStore) -> SecretaryPassScan {
-        let known = marks.marks()
-        var scan = SecretaryPassScan(boundary: marks.pass()?.asOf ?? .distantPast, pending: 0)
+    static func remaining(of waiting: [SecretaryWaitingNote], marks: AgentMarkStore) throws -> SecretaryPassScan {
+        let known = try marks.marks()
+        var scan = SecretaryPassScan(boundary: try marks.pass()?.asOf ?? .distantPast, pending: 0)
         for note in waiting {
             let mark = known[note.file]
             if let mark, note.markText == nil || mark.text != note.markText || mark.analysis != note.markAnalysis { continue }
@@ -67,7 +67,8 @@ public enum SecretaryPassPlanner {
         RecallSidecar.load(forRecordingURL: url)?.sidecar.isCanceled == true
     }
 
-    /// nil when no boundary is stored: nothing says what is new, so the pass runs.
+    /// nil when no boundary is stored: nothing says what is new, so the pass runs. Also nil
+    /// when the marks cannot be read; the pass itself then refuses to start, with the reason.
     ///
     /// The scan reads a note only when it must. What it learned about a note is kept per
     /// note file stamp, sidecar stamp and mark (`SecretaryPassMemo`), in memory and in a
@@ -139,7 +140,9 @@ public enum SecretaryPassPlanner {
         let ownReads = lastChange == nil && fingerprint == nil && kinds == nil && canceled == nil && textBytes == nil
         // Stamps before the reads they stand for: a write in between shows as a change next time.
         let marksStamp = marks.fileStamp()
-        guard let boundary = marks.pass()?.asOf ?? initialBoundary else { return nil }
+        let known: [String: AgentMarkStore.Mark], stored: Date?
+        do { known = try marks.marks(); stored = try marks.pass()?.asOf } catch { return nil }
+        guard let boundary = stored ?? initialBoundary else { return nil }
         var inputs: SecretaryPassMemo.Inputs?
         if ownReads, let folders, let heldVersion = held == nil ? "" : heldVersion {
             let current = SecretaryPassMemo.Inputs(marks: marksStamp, boundary: boundary,
@@ -148,7 +151,6 @@ public enum SecretaryPassPlanner {
             inputs = current
         }
         let recordings = recordings ?? { await FileRepository().recordings() }
-        let known = marks.marks()
 
         let lastChange = lastChange ?? { LibraryRecallSource.lastChange(of: $0) }
         let fingerprint = fingerprint ?? { NoteFingerprint.read(forRecordingURL: $0) }

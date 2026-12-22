@@ -158,7 +158,7 @@ final class AgentInboxTests: XCTestCase {
         _ = await run(sink: Sink())
         let written = try FileManager.default.contentsOfDirectory(atPath: state.path).sorted()
         XCTAssertEqual(written, [".inbox-cursors.lock", "inbox-cursors.json"])
-        XCTAssertNil(AgentMarkStore(directory: state).pass())
+        XCTAssertNil(try AgentMarkStore(directory: state).pass())
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(),
                        ["AgentState", url.lastPathComponent])
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date, before)
