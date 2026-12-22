@@ -9,8 +9,10 @@ mod task_probe;
 
 use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local};
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::changes::{self, Cursor};
@@ -21,12 +23,23 @@ use crate::marking;
 use crate::marks::{self, Marks};
 use crate::privacy;
 use crate::recall::{self, Window};
+use crate::receipts::{self, QueueReceipt};
+use crate::retranscription::{self, Queue};
+use crate::review;
 use crate::store::Store;
 
 pub const SERVER_NAME: &str = "wimm-rust";
 pub const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 /// Comma list of tool names; the server offers and runs only those.
 pub const TOOLS_ENV: &str = "WIMM_MCP_TOOLS";
+/// The most notes one page of a listing holds. A secretary's run sets it: a page of 50 notes is
+/// some 9k tokens that every later turn carries along.
+pub const PAGE_LIMIT_ENV: &str = "WIMM_MCP_PAGE_LIMIT";
+/// The file that records what a secretary's run has read (`receipts`).
+pub const READ_LOG_ENV: &str = "WIMM_SECRETARY_READ_LOG";
+/// The files of a secretary's run whose edits `secretary_review_document` shows, as JSON.
+pub const REVIEW_ENV: &str = "WIMM_SECRETARY_REVIEW";
+const REVIEW_TOOL: &str = "secretary_review_document";
 
 const INSTRUCTIONS: &str = "Wimm is the user's personal voice/file note library. Use search_notes to find \
 what the user said or wrote about something, recent_notes for \"what did I record today/this week\", \
@@ -60,6 +73,9 @@ pub struct McpServer {
     /// The personal document the `document_*` tools read; never an argument.
     document: Box<dyn Fn() -> Option<std::path::PathBuf> + Send>,
     allowed_tools: Option<HashSet<String>>,
+    page_limit: Option<usize>,
+    read_log: Option<PathBuf>,
+    review: Option<review::Context>,
     is_private: Box<dyn Fn() -> bool + Send>,
     now: Box<dyn Fn() -> DateTime<Local> + Send>,
 }
@@ -78,6 +94,9 @@ impl McpServer {
             documents: DocumentTools::default(),
             document: Box::new(move || document::configured(&document_store)),
             allowed_tools,
+            page_limit: std::env::var(PAGE_LIMIT_ENV).ok().and_then(|raw| page_limit(&raw)),
+            read_log: std::env::var_os(READ_LOG_ENV).filter(|path| !path.is_empty()).map(PathBuf::from),
+            review: std::env::var(REVIEW_ENV).ok().and_then(|raw| review::Context::parse(&raw)),
             is_private: Box::new(privacy::is_private),
             now: Box::new(Local::now),
         }
@@ -92,7 +111,7 @@ impl McpServer {
         if self.probe.is_some() {
             return task_probe::tools();
         }
-        let mut all = tools();
+        let mut all = tools(self.page_limit);
         all.extend(document::tools());
         all
     }
@@ -114,6 +133,21 @@ impl McpServer {
 
     pub fn with_allowed_tools(mut self, tools: Option<HashSet<String>>) -> McpServer {
         self.allowed_tools = tools;
+        self
+    }
+
+    pub fn with_page_limit(mut self, limit: Option<usize>) -> McpServer {
+        self.page_limit = limit;
+        self
+    }
+
+    pub fn with_read_log(mut self, log: Option<PathBuf>) -> McpServer {
+        self.read_log = log;
+        self
+    }
+
+    pub fn with_review(mut self, context: Option<review::Context>) -> McpServer {
+        self.review = context;
         self
     }
 
@@ -169,7 +203,7 @@ impl McpServer {
             }),
             "ping" => json!({}),
             "tools/list" => json!({
-                "tools": self.definitions().into_iter().filter(|tool| self.allows(tool["name"].as_str().unwrap_or("")))
+                "tools": self.definitions().into_iter().filter(|tool| self.lists(tool["name"].as_str().unwrap_or("")))
                     .collect::<Vec<_>>()
             }),
             "tools/call" => {
@@ -198,6 +232,11 @@ impl McpServer {
             Some(allowed) => allowed.contains(tool),
             None => !WRITING_TOOLS.contains(&tool),
         }
+    }
+
+    /// Outside a secretary's run there are no edits to review, and the tool is not offered.
+    fn lists(&self, tool: &str) -> bool {
+        self.allows(tool) && (tool != REVIEW_TOOL || self.review.is_some() || self.allowed_tools.is_some())
     }
 
     fn call_tool(&mut self, name: &str, arguments: &Map<String, Value>) -> Result<String, ToolError> {
@@ -237,7 +276,7 @@ impl McpServer {
                     return Err(ToolError("query is required".into()));
                 }
                 let window = window(arguments, None)?;
-                let limit = page_size(arguments.get("limit"), 10, 50);
+                let limit = self.page(arguments, 10, 50);
                 let offset = integer(arguments.get("offset")).unwrap_or(0).max(0) as usize;
                 let notes = self.notes()?;
                 let page = recall::search(notes, &query, &window, offset, limit);
@@ -249,7 +288,7 @@ impl McpServer {
                     .and_then(|days| recall::days_before((self.now)(), days));
                 let window = window(arguments, cutoff)?;
                 let include_empty = boolean(arguments.get("include_empty")).unwrap_or(true);
-                let limit = page_size(arguments.get("limit"), 20, 100);
+                let limit = self.page(arguments, 20, 100);
                 let offset = integer(arguments.get("offset")).unwrap_or(0).max(0) as usize;
                 let notes = self.notes()?;
                 let page = recall::recent(notes, &window, include_empty, offset, limit);
@@ -261,7 +300,12 @@ impl McpServer {
                 let store = self.library.store().clone();
                 let notes = self.notes()?;
                 let note = recall::resolve(notes, reference).map_err(ToolError)?;
-                Ok(crate::evidence::read_note(note, full, marks::note_line(&store, note)))
+                let (text, receipt) =
+                    crate::evidence::read_with_receipt(note, full, marks::note_lines(&store, note));
+                if let Some(receipt) = receipt {
+                    self.record(&receipt, "")?;
+                }
+                Ok(text)
             }
             "changed_notes" => {
                 let word = |name: &str| arguments.get(name).and_then(Value::as_str).unwrap_or("").trim();
@@ -274,7 +318,7 @@ impl McpServer {
                 let last_pass = word("since").to_lowercase() == "last_pass";
                 let skip_unchanged_marked = boolean(arguments.get("skip_unchanged_marked")).unwrap_or(false);
                 let needs_marks = last_pass || skip_unchanged_marked || !word("marked_changes").is_empty();
-                let marks = if self.has_no_marks() && !needs_marks { Marks::default() } else { self.marks()? };
+                let marks = if self.has_no_state() && !needs_marks { Marks::default() } else { self.marks()? };
                 let since = if last_pass {
                     let none = if self.allows("set_pass_boundary") {
                         "No pass boundary is stored yet; set one with set_pass_boundary."
@@ -289,15 +333,25 @@ impl McpServer {
                     since: since.or(after.as_ref().and_then(Cursor::since)),
                     after,
                     newest_first: word("order") == "newest_first",
-                    limit: page_size(arguments.get("limit"), 50, 200),
+                    limit: self.page(arguments, 50, 200),
                     skip_unchanged_marked,
                     marked_changes: word("marked_changes")
                         .split(',')
                         .filter_map(|kind| ChangeKind::parse(&kind.trim().to_lowercase()))
                         .collect(),
                 };
+                let new_words = [ChangeKind::Transcript, ChangeKind::Edited];
+                let policy = arguments.get("since").and_then(Value::as_str) == Some("last_pass")
+                    && query.skip_unchanged_marked
+                    && query.newest_first
+                    && new_words.iter().all(|kind| query.marked_changes.contains(kind))
+                    && query.marked_changes.iter().all(|kind| new_words.contains(kind));
                 let as_of = (self.now)();
-                Ok(changes::render(self.notes()?, &query, &marks, as_of))
+                let queue = Queue::read(self.library.store());
+                let page = changes::render(self.notes()?, &query, &marks, &queue, as_of);
+                let (returned, remaining) = (page.returned, page.remaining);
+                self.record(&QueueReceipt { initial: query.after.is_none(), policy, returned, remaining }, ".queue")?;
+                Ok(page.text)
             }
             "marked_notes" => {
                 let store = self.library.store().clone();
@@ -307,9 +361,25 @@ impl McpServer {
                     source: arguments.get("source").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()),
                     changed: boolean(arguments.get("changed_since_mark")).unwrap_or(false),
                 };
-                let limit = page_size(arguments.get("limit"), 50, 500);
+                let limit = self.page(arguments, 50, 500);
                 let offset = integer(arguments.get("offset")).unwrap_or(0).max(0) as usize;
                 Ok(marks::render(&marks, &store, self.notes()?, &filter, offset, limit))
+            }
+            "retranscription_queue" => {
+                if self.has_no_state() {
+                    return Err(ToolError("This library has no retranscription requests: they stay on the Mac.".into()));
+                }
+                let queue = Queue::read(self.library.store()).map_err(ToolError)?;
+                let state = arguments.get("state").and_then(Value::as_str).and_then(retranscription::State::parse);
+                Ok(retranscription::render(&queue, state, page_size(arguments.get("limit"), 50, 500)))
+            }
+            REVIEW_TOOL => {
+                let Some(context) = &self.review else {
+                    return Err(ToolError("Document review is only available in a configured secretary run.".into()));
+                };
+                let page = arguments.get("page").and_then(Value::as_i64);
+                let page = page.ok_or_else(|| ToolError("page is required (integer, starting at 0)".into()))?;
+                review::review(context, page).map_err(ToolError)
             }
             "mark_notes" => {
                 let (store, now) = (self.library.store().clone(), (self.now)());
@@ -323,15 +393,28 @@ impl McpServer {
         }
     }
 
+    fn page(&self, arguments: &Map<String, Value>, default: usize, max: usize) -> usize {
+        let limit = self.page_limit.unwrap_or(max);
+        page_size(arguments.get("limit"), default.min(limit), max.min(limit))
+    }
+
+    /// Adds to the run's log.
+    fn record(&self, receipt: &impl Serialize, extension: &str) -> Result<(), ToolError> {
+        let Some(log) = &self.read_log else { return Ok(()) };
+        let mut log = log.clone().into_os_string();
+        log.push(extension);
+        receipts::append(Path::new(&log), receipt).map_err(|error| ToolError(receipts::unrecorded(error)))
+    }
+
     /// A mirror. One that only reads has no outbox to tell it by, but no `AgentState` either.
-    fn has_no_marks(&self) -> bool {
+    fn has_no_state(&self) -> bool {
         let store = self.library.store();
         crate::outbox::directory(store).is_ok_and(|outbox| outbox.is_some())
             || store.base_dir().join("AgentState").try_exists().is_ok_and(|exists| !exists)
     }
 
     fn marks(&self) -> Result<Marks, ToolError> {
-        if self.has_no_marks() {
+        if self.has_no_state() {
             return Err(ToolError("This library has no secretary's marks: they stay on the Mac.".into()));
         }
         Marks::read(self.library.store()).map_err(ToolError)
@@ -343,7 +426,19 @@ impl McpServer {
     }
 }
 
-fn tools() -> Vec<Value> {
+fn page_limit(raw: &str) -> Option<usize> {
+    raw.trim().parse().ok().filter(|limit| *limit > 0)
+}
+
+fn tools(page_limit: Option<usize>) -> Vec<Value> {
+    let limit = |default: usize, max: usize| match page_limit.filter(|limit| *limit < max) {
+        Some(limit) => json!({
+            "type": "integer",
+            "maximum": limit,
+            "description": format!("Max results (default {}, max {limit} in this session — page with the cursor/offset)", default.min(limit)),
+        }),
+        None => json!({"type": "integer", "description": format!("Max results (default {default}, max {max})")}),
+    };
     vec![
         json!({
             "name": "search_notes",
@@ -355,7 +450,7 @@ fn tools() -> Vec<Value> {
                     "since": {"type": "string", "description": format!("Only notes recorded on/after this time ({DATE_HELP})")},
                     "until": {"type": "string", "description": format!("Only notes recorded before this time ({DATE_HELP})")},
                     "updated_since": {"type": "string", "description": format!("Only notes whose file or metadata changed on/after this time ({DATE_HELP})")},
-                    "limit": {"type": "integer", "description": "Max results (default 10, max 50)"},
+                    "limit": limit(10, 50),
                     "offset": {"type": "integer", "description": "Skip this many best matches (for the next page)"},
                 },
                 "required": ["query"],
@@ -372,13 +467,18 @@ fn tools() -> Vec<Value> {
                     "until": {"type": "string", "description": format!("Only notes recorded before this time ({DATE_HELP})")},
                     "updated_since": {"type": "string", "description": format!("Only notes whose file or metadata changed on/after this time ({DATE_HELP})")},
                     "include_empty": {"type": "boolean", "description": "false hides silent, failed and textless recordings (default true)"},
-                    "limit": {"type": "integer", "description": "Max results (default 20, max 100)"},
+                    "limit": limit(20, 100),
                     "offset": {"type": "integer", "description": "Skip this many newest notes (for the next page)"},
                 },
             },
         }),
         json!({
             "name": "get_note",
+            // What this server can do for a secretary's run, which asks before it starts.
+            "x-wimm-read-receipts": 1,
+            "x-wimm-text-coverage": 1,
+            "x-wimm-image-evidence": 1,
+            "x-wimm-document-layout": 1,
             "description": "Read one note: provenance, every labeled text variant (typed or transcribed, heard while recording, earlier transcripts, text read off an image, refined), speakers, transcription diagnostics and image evidence. The variants disagree and none is chosen for you. Image descriptions and refined text are model-written, not user statements. By default the texts share 20,000 characters and near-identical ones collapse; full: true returns every distinct text whole.",
             "inputSchema": {
                 "type": "object",
@@ -391,6 +491,7 @@ fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "changed_notes",
+            "x-wimm-queue-receipts": 1,
             "description": "Notes whose text, transcript, analysis or metadata changed at or after a moment — old notes included — oldest change first. Page with the returned next_cursor until remaining is 0; keep the last cursor (or as_of) as the start of your next pass. Change times come from file and sidecar modification times, so a sync or status write also counts as a change; each note says what changed (changes: transcript / analysis / edited / sync / metadata — read from the timestamps Wimm stores, a hint rather than a diff) and, when the secretary marked it, whether its text or analysis changed since the mark.",
             "inputSchema": {
                 "type": "object",
@@ -400,7 +501,7 @@ fn tools() -> Vec<Value> {
                     "skip_unchanged_marked": {"type": "boolean", "description": "true hides marked notes whose text and analysis are unchanged since the mark — a sync or metadata write alone does not bring them back (default false)"},
                     "marked_changes": {"type": "string", "description": "Comma list of change kinds (transcript, analysis, edited, sync, metadata). A marked note is listed only if one of these changed since `since`; unmarked notes are always listed. E.g. \"transcript,edited\" skips marked notes that were only re-analyzed or synced"},
                     "order": {"type": "string", "enum": ["oldest_first", "newest_first"], "description": "oldest_first (default) or newest_first. Pass the same order with every cursor"},
-                    "limit": {"type": "integer", "description": "Max results (default 50, max 200)"},
+                    "limit": limit(50, 200),
                 },
             },
         }),
@@ -413,9 +514,29 @@ fn tools() -> Vec<Value> {
                     "status": {"type": "string", "enum": ["applied", "pending", "noise", "failed"], "description": "Only this status"},
                     "source": {"type": "string", "description": "Only this source reference"},
                     "changed_since_mark": {"type": "boolean", "description": "true: only notes whose text or analysis changed after the mark"},
-                    "limit": {"type": "integer", "description": "Max results (default 50, max 500)"},
+                    "limit": limit(50, 500),
                     "offset": {"type": "integer", "description": "Skip this many (for the next page)"},
                 },
+            },
+        }),
+        json!({
+            "name": "retranscription_queue",
+            "description": "Retranscription requests and their outcome, newest first: queued, running, done (speech with old → new word counts / no_speech) or failed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "state": {"type": "string", "enum": ["queued", "running", "done", "failed"], "description": "Only requests in this state"},
+                    "limit": {"type": "integer", "description": "Max results (default 50, max 500)"},
+                },
+            },
+        }),
+        json!({
+            "name": REVIEW_TOOL,
+            "description": "Read the final document edits, with old text and new text plus context. Only available in a configured secretary run. Read every page after the last edit; Wimm records supplied coverage, not semantic correctness. Page numbers start at 0.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"page": {"type": "integer", "minimum": 0}},
+                "required": ["page"],
             },
         }),
         json!({
@@ -572,8 +693,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "search_notes", "recent_notes", "get_note", "changed_notes", "marked_notes", "create_note",
-                "document_outline", "document_section", "document_find", "document_blocks", "document_open_items"
+                "search_notes", "recent_notes", "get_note", "changed_notes", "marked_notes",
+                "retranscription_queue", "create_note", "document_outline", "document_section", "document_find", "document_blocks", "document_open_items"
             ]
         );
         assert_eq!(list["id"], "a");
@@ -689,6 +810,134 @@ mod tests {
         assert!(!error && text.contains("\nmark: unknown (") && text.ends_with("Купить молоко и хлеб"), "{text}");
     }
 
+    #[test]
+    fn a_queue_that_cannot_be_opened_is_never_an_empty_one() {
+        let (dir, mut server) = server();
+        fs::create_dir_all(dir.path().join("AgentState").join("retranscription-queue.json")).unwrap();
+        let (text, error) = call(&mut server, "retranscription_queue", json!({}));
+        assert!(error && text.starts_with("AgentState/retranscription-queue.json cannot be read ("), "{text}");
+        let (text, error) = call(&mut server, "changed_notes", json!({}));
+        assert!(!error && text.contains("\nretranscriptions: unknown (") && text.contains("Купить молоко"), "{text}");
+        let (text, error) = call(&mut server, "get_note", json!({"id": "Wimm_2026-11-02_10-00-00_BBBBBBBB"}));
+        assert!(!error && text.contains("\nretranscription: unknown (") && text.ends_with("Купить молоко и хлеб"), "{text}");
+    }
+
+    #[test]
+    fn a_page_limit_is_a_positive_number() {
+        for (raw, limit) in [("20", Some(20)), (" 20 ", Some(20)), ("0", None), ("-1", None), ("", None), ("many", None)] {
+            assert_eq!(page_limit(raw), limit, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn what_the_log_cannot_record_is_not_shown() {
+        let (dir, server) = server();
+        let note = "Wimm_2026-11-02_10-00-00_BBBBBBBB";
+        fs::write(dir.path().join("Recordings").join(format!("{note}.meta.json")), "{}").unwrap();
+        let log = dir.path().join("AgentState").join("SecretaryReads").join("run.jsonl");
+        let mut server = server.with_read_log(Some(log.clone()));
+        let calls = [("get_note", json!({"id": note})), ("changed_notes", json!({}))];
+        for (tool, arguments) in calls.clone() {
+            assert!(call(&mut server, tool, arguments).1, "{tool} without AgentState");
+        }
+        assert!(!dir.path().join("AgentState").exists());
+        fs::create_dir(dir.path().join("AgentState")).unwrap();
+        for (tool, arguments) in calls.clone() {
+            let (text, error) = call(&mut server, tool, arguments);
+            assert!(!error && text.contains("Купить молоко"), "{tool}: {text}");
+        }
+        let queue = log.with_file_name("run.jsonl.queue");
+        for file in [&log, &queue] {
+            assert_eq!(fs::read_to_string(file).unwrap().lines().count(), 1);
+            fs::remove_file(file).unwrap();
+            fs::create_dir(file).unwrap();
+        }
+        for (tool, arguments) in calls {
+            let (text, error) = call(&mut server, tool, arguments);
+            assert!(error && text.starts_with("The run's log could not record") && !text.contains("молоко"), "{tool}: {text}");
+        }
+    }
+
+    fn listed(server: &mut McpServer) -> Vec<Value> {
+        let reply = server.handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();
+        serde_json::from_str::<Value>(&reply).unwrap()["result"]["tools"].as_array().unwrap().clone()
+    }
+
+    /// The list of Swift's `SecretaryCLICheck`: without one of these a run does not start.
+    #[test]
+    fn a_secretary_run_finds_what_it_asks_for() {
+        let needed = [
+            ("search_notes", vec!["query", "limit"]),
+            ("get_note", vec!["id", "full"]),
+            ("recent_notes", vec!["since", "limit"]),
+            ("secretary_review_document", vec!["page"]),
+            ("changed_notes", vec!["since", "cursor", "skip_unchanged_marked", "marked_changes", "order", "limit"]),
+            ("marked_notes", vec!["changed_since_mark", "limit"]),
+        ];
+        let named = needed.iter().map(|(tool, _)| tool.to_string()).collect();
+        let (_dir, server) = server();
+        let mut server = server.with_allowed_tools(Some(named)).with_page_limit(Some(20));
+        let tools = listed(&mut server);
+        assert_eq!(tools.len(), needed.len());
+        for (name, arguments) in needed {
+            let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+            let properties = &tool["inputSchema"]["properties"];
+            for argument in arguments {
+                assert!(properties[argument].is_object(), "{name}.{argument}");
+                assert!(argument != "limit" || properties[argument]["maximum"] == 20, "{name}.limit");
+            }
+            let marks: &[&str] = match name {
+                "get_note" => &["read-receipts", "text-coverage", "image-evidence", "document-layout"],
+                "changed_notes" => &["queue-receipts"],
+                _ => &[],
+            };
+            for mark in marks {
+                assert_eq!(tool[format!("x-wimm-{mark}")], 1, "{name}: {mark}");
+            }
+        }
+    }
+
+    #[test]
+    fn edits_are_reviewed_only_in_a_run_and_not_in_private_mode() {
+        let (dir, mut server) = server();
+        let is_listed = |server: &mut McpServer| listed(server).iter().any(|tool| tool["name"] == REVIEW_TOOL);
+        assert!(!is_listed(&mut server));
+        let (text, error) = call(&mut server, REVIEW_TOOL, json!({"page": 0}));
+        assert!(error && text.contains("only available in a configured secretary run"), "{text}");
+
+        let path = |name: &str| dir.path().join(name);
+        fs::write(path("me.md"), "Новое").unwrap();
+        fs::write(path("before.md"), "Старое").unwrap();
+        let url = |name: &str| format!("file://{}", path(name).display());
+        let context = json!({"document": url("me.md"), "backup": url("before.md"), "log": url("run.review")});
+        let context = review::Context::parse(&context.to_string());
+        assert!(context.is_some());
+        let mut server = server.with_review(context).with_private_mode(|| true);
+        assert!(call(&mut server, REVIEW_TOOL, json!({"page": 0})).1);
+        assert!(!path("run.review").exists());
+
+        let mut server = server.with_private_mode(|| false);
+        assert!(is_listed(&mut server));
+        for page in [json!({}), json!({"page": "0"}), json!({"page": true}), json!({"page": 1}), json!({"page": 0.5})] {
+            assert!(call(&mut server, REVIEW_TOOL, page.clone()).1, "{page}");
+        }
+        assert!(!path("run.review").exists());
+        let (text, error) = call(&mut server, REVIEW_TOOL, json!({"page": 0}));
+        assert!(!error && text.contains("BEFORE L1 * Старое\nAFTER L1 * Новое"), "{text}");
+        assert_eq!(fs::read_to_string(path("run.review")).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn a_private_library_leaves_no_receipts() {
+        let (dir, server) = server();
+        let log = dir.path().join("run.jsonl");
+        let mut server = server.with_private_mode(|| true).with_read_log(Some(log.clone()));
+        for tool in ["get_note", "changed_notes"] {
+            assert!(call(&mut server, tool, json!({"id": "Wimm_2026-11-02_10-00-00_BBBBBBBB"})).1);
+        }
+        assert!(!log.exists() && !log.with_file_name("run.jsonl.queue").exists());
+    }
+
     /// A note saved while the library is read must not fall between two passes, nor one saved in
     /// the rest of that second: it is cut, not rounded.
     #[test]
@@ -710,9 +959,11 @@ mod tests {
     #[test]
     fn a_library_without_agent_state_says_where_the_marks_are() {
         let (_dir, mut server) = server();
-        for (tool, arguments) in
-            [("marked_notes", json!({})), ("changed_notes", json!({"skip_unchanged_marked": true}))]
-        {
+        for (tool, arguments) in [
+            ("marked_notes", json!({})),
+            ("retranscription_queue", json!({})),
+            ("changed_notes", json!({"skip_unchanged_marked": true})),
+        ] {
             let (text, error) = call(&mut server, tool, arguments);
             assert!(error && text.contains("stay on the Mac"), "{tool}: {text}");
         }
@@ -805,6 +1056,7 @@ mod tests {
             ("get_note", json!({"id": "A"})),
             ("changed_notes", json!({})),
             ("marked_notes", json!({})),
+            ("retranscription_queue", json!({})),
             ("create_note", json!({"title": "t", "markdown": "m"})),
             ("document_outline", json!({})),
         ] {

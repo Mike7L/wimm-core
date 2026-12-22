@@ -49,9 +49,9 @@ final class StudioTranscriptQueueTests: XCTestCase {
                           "the note boundary waited for the queue file on the main actor")
 
         // The file does not exist, so the drain that follows records it without a model.
-        await waitUntil { queue.entries().first?.state == .failed }
-        XCTAssertEqual(queue.entries().map(\.file), [missing.path])
-        XCTAssertEqual(queue.entries().first?.reason, "studio: local file run after recording")
+        await waitUntil { (try? queue.entries())?.first?.state == .failed }
+        XCTAssertEqual(try queue.entries().map(\.file), [missing.path])
+        XCTAssertEqual(try queue.entries().first?.reason, "studio: local file run after recording")
     }
 
     func testTwoNotesClosingTogetherAreBothQueued() async throws {
@@ -64,8 +64,8 @@ final class StudioTranscriptQueueTests: XCTestCase {
         catchUp.transcriptMissing(first)
         catchUp.transcriptMissing(second)
 
-        await waitUntil { queue.entries().filter { $0.state == .failed }.count == 2 }
-        XCTAssertEqual(Set(queue.entries().map(\.file)), [first.path, second.path])
+        await waitUntil { (try? queue.entries())?.filter { $0.state == .failed }.count == 2 }
+        XCTAssertEqual(Set(try queue.entries().map(\.file)), [first.path, second.path])
     }
 
     /// The sweep's first cut reads names only. It may keep too much, never too little:

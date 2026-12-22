@@ -14,12 +14,14 @@ use std::path::Path;
 use std::str::FromStr;
 
 use chrono::{DateTime, Local, TimeDelta};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::letters::{compose, is_mark, swift_trim, without_bom};
 use crate::library::{awaits_transcript, Note, NoteKind};
 use crate::recall::{format_seconds, MAX_NOTE_CHARS};
+use crate::receipts::{Coverage, ReadReceipt};
 use crate::store::{is_sidecar_name, sidecar_path};
 
 pub(crate) type Object = Map<String, Value>;
@@ -33,9 +35,16 @@ const LOCAL_PROVIDERS: [&str; 8] =
 
 /// The note's provenance and texts. Without `full` the texts share
 /// `MAX_NOTE_CHARS` and those that differ only in case, punctuation or spacing
-/// count as repeats; with it every distinct text is printed whole. `mark` is the line about the
-/// secretary's mark (`marks::note_line`).
-pub fn read_note(note: &Note, full: bool, mark: Option<String>) -> String {
+/// count as repeats; with it every distinct text is printed whole. `state` holds the lines about
+/// its mark and its retranscription (`marks::note_lines`).
+pub fn read_note(note: &Note, full: bool, state: impl IntoIterator<Item = String>) -> String {
+    read_with_receipt(note, full, state).0
+}
+
+/// `read_note` with the receipt of what the answer holds.
+pub fn read_with_receipt(
+    note: &Note, full: bool, state: impl IntoIterator<Item = String>,
+) -> (String, Option<ReadReceipt>) {
     let source = Source::of(note);
     let meta = &source.meta;
     let is_audio = note.kind == NoteKind::Audio;
@@ -80,7 +89,7 @@ pub fn read_note(note: &Note, full: bool, mark: Option<String>) -> String {
         (None, None) => out.extend(note.device.as_ref().map(|device| format!("device: {device}"))),
     }
     out.extend(location(meta));
-    out.extend(mark);
+    out.extend(state);
     let split = Split::of(meta);
     if is_audio {
         out.extend(split.as_ref().and_then(Split::line));
@@ -100,14 +109,14 @@ pub fn read_note(note: &Note, full: bool, mark: Option<String>) -> String {
         let others = blocks.iter().enumerate().filter(|(i, _)| *i != at);
         let elsewhere: HashSet<String> = others.flat_map(|(_, block)| words(block.shown())).collect();
         if words(blocks[at].shown()).iter().all(|word| elsewhere.contains(word)) {
-            blocks[at].omitted = true;
+            blocks[at].omitted = Some("fallback_copy");
             out.push("refined: unedited fallback copy; every word appears in the text below, omitted".into());
         }
     }
     if full {
         // Only exact copies collapse here: punctuation or case can change a meaning.
         let mut exact: HashMap<String, String> = HashMap::new();
-        for block in blocks.iter_mut().filter(|block| !block.omitted) {
+        for block in blocks.iter_mut().filter(|block| block.omitted.is_none()) {
             block.same_as = exact.get(block.shown()).cloned();
             if block.same_as.is_none() {
                 exact.insert(block.shown().to_string(), block.label.clone());
@@ -128,15 +137,15 @@ pub fn read_note(note: &Note, full: bool, mark: Option<String>) -> String {
     }
     out.push(String::new());
     let limit = if full { usize::MAX } else { MAX_NOTE_CHARS };
-    let (rendered, truncated) = render(&blocks, limit);
-    if truncated {
+    let (rendered, coverage) = render(&blocks, limit);
+    if coverage.iter().any(|text| text.state == "truncated") {
         out.push("text_scope: partial_text".into());
     }
     let mut unrecorded = 0;
     for block in blocks.iter().filter(|block| block.is_transcript) {
         match &block.quality {
             Some(quality) => out.push(format!("asr_quality[{}]: {quality}", block.label)),
-            None if !block.is_realtime => unrecorded += 1,
+            None if block.kind != Some(TranscriptKind::Realtime) => unrecorded += 1,
             None => {}
         }
     }
@@ -151,7 +160,7 @@ pub fn read_note(note: &Note, full: bool, mark: Option<String>) -> String {
     } else {
         "(no text)".into()
     });
-    out.join("\n")
+    (out.join("\n"), ReadReceipt::of(note, &source, coverage))
 }
 
 // MARK: - The note on disk
@@ -254,7 +263,7 @@ fn is_placeholder(text: &str) -> bool {
     PLACEHOLDERS.iter().any(|known| lower.strip_prefix(known).is_some_and(|rest| rest.is_empty() || rest.starts_with(" (")))
 }
 
-fn is_shown(text: &str) -> bool {
+pub(crate) fn is_shown(text: &str) -> bool {
     !text.is_empty() && !PLACEHOLDERS.contains(&text.to_lowercase().as_str())
 }
 
@@ -435,22 +444,38 @@ impl Split {
 
 // MARK: - Transcription runs
 
-#[derive(Clone, Copy, PartialEq)]
-enum RunKind {
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TranscriptKind {
+    /// Heard while recording.
+    Realtime,
     Local,
     Cloud,
 }
 
 /// Whether a run was made on a device or in the cloud; `None` for a provider that is neither.
-fn run_kind(provider: Option<&str>) -> Option<RunKind> {
+fn run_kind(provider: Option<&str>) -> Option<TranscriptKind> {
     let provider = swift_trim(provider?).to_lowercase();
     if LOCAL_PROVIDERS.contains(&provider.as_str()) || provider.starts_with("apple") || provider.contains("on-device") {
-        Some(RunKind::Local)
+        Some(TranscriptKind::Local)
     } else if provider.starts_with("gemini") || provider.starts_with("openrouter") {
-        Some(RunKind::Cloud)
+        Some(TranscriptKind::Cloud)
     } else {
         None
     }
+}
+
+/// By the provider, else by the model's name.
+fn transcript_kind(run: Option<&Object>) -> Option<TranscriptKind> {
+    let of_model = |model: &str| {
+        let model = model.to_lowercase();
+        let is_parakeet = model.strip_prefix("parakeet:").is_some_and(|variant| !variant.is_empty());
+        let is_local = is_parakeet
+            || ["whisper:", "whisper/", "local/", "apple"].iter().any(|start| model.starts_with(start))
+            || ["native", "vnrecognizetext", "vision", "pdfkit"].contains(&model.as_str());
+        if is_local { TranscriptKind::Local } else { TranscriptKind::Cloud }
+    };
+    run_kind(text(run, "provider")).or_else(|| text(run, "model").map(of_model))
 }
 
 /// A transcript that only repeats the live text: no file run has replaced it yet.
@@ -532,13 +557,15 @@ struct Block {
     /// The same words by voice, printed only when the block is printed whole.
     by_voice: Option<String>,
     is_transcript: bool,
-    is_realtime: bool,
+    /// `None` also for a transcript whose run is not known.
+    kind: Option<TranscriptKind>,
     is_primary: bool,
     date: Option<String>,
     quality: Option<String>,
     /// Label of an earlier block with the same text.
     same_as: Option<String>,
-    omitted: bool,
+    /// Why it is not printed: `default_status` or `fallback_copy`.
+    omitted: Option<&'static str>,
 }
 
 impl Block {
@@ -563,8 +590,7 @@ impl Block {
             || (is(" detected data (OCR candidates, unverified)") && self.text == "[]")
             || (is(" MLX description status") && self.text.starts_with("not recorded for this run"))
             || (is(" diagnostics") && self.text.contains(r#""issues":"""#));
-        self.omitted |= is_default;
-        is_default.then_some(())
+        is_default.then(|| self.omitted = Some("default_status"))
     }
 
     /// `primary transcript (gemini, 2026-12-01T10:00:00+01:00, 312 words)`
@@ -607,9 +633,11 @@ fn blocks(note: &Note, source: &Source, split: Option<&Split>) -> Vec<Block> {
     if let Some(words) = transcript.filter(|words| file.is_empty() || !file.contains(&plain(words))) {
         let made_by = joined(text(transcription, "provider"), text(transcription, "model"));
         let started = text(transcription, "startedAt").or(text(transcription, "transcribedAt")).map(iso_raw);
+        let is_realtime = legacy.is_some() || transcription.is_some_and(is_realtime_copy);
+        let kind = if is_realtime { Some(TranscriptKind::Realtime) } else { transcript_kind(transcription) };
         blocks.push(Block {
             is_transcript: is_audio,
-            is_realtime: legacy.is_some() || transcription.is_some_and(is_realtime_copy),
+            kind: kind.filter(|_| is_audio),
             is_primary: blocks.is_empty(),
             date: started.or_else(|| is_audio.then(captured).flatten()),
             quality: transcription.and_then(quality),
@@ -628,7 +656,7 @@ fn blocks(note: &Note, source: &Source, split: Option<&Split>) -> Vec<Block> {
     if let Some(live) = text(transcription, "localTranscript") {
         blocks.push(Block {
             is_transcript: true,
-            is_realtime: true,
+            kind: Some(TranscriptKind::Realtime),
             is_primary: blocks.is_empty(),
             date: captured(),
             ..Block::new("realtime transcript", live)
@@ -694,7 +722,7 @@ fn archived_runs(transcription: &Object, is_audio: bool) -> Vec<Block> {
     let has_run = text(Some(transcription), "transcript").is_some() && !is_realtime_copy(transcription);
     let current = has_run.then(|| run_kind(raw(transcription, "provider"))).flatten();
     let mut blocks = Vec::new();
-    for (kind, name) in [(RunKind::Local, "local"), (RunKind::Cloud, "cloud")] {
+    for (kind, name) in [(TranscriptKind::Local, "local"), (TranscriptKind::Cloud, "cloud")] {
         let newest = archived.iter().rev().find_map(|run| {
             let words = text(Some(run), "transcript").or(text(Some(run), "text"))?;
             (run_kind(raw(run, "provider")) == Some(kind)).then_some((run, words))
@@ -704,6 +732,7 @@ fn archived_runs(transcription: &Object, is_audio: bool) -> Vec<Block> {
             ["startedAt", "transcribedAt", "replacedAt"].iter().find_map(|key| raw(run, key).and_then(parse_whole));
         blocks.push(Block {
             is_transcript: true,
+            kind: Some(kind),
             date: started.map(iso),
             quality: quality(run),
             ..Block::new(labeled(&format!("earlier {name} transcript"), joined(raw(run, "provider"), raw(run, "model"))), words)
@@ -720,6 +749,7 @@ fn archived_runs(transcription: &Object, is_audio: bool) -> Vec<Block> {
         ];
         blocks.push(Block {
             is_transcript: is_audio,
+            kind: transcript_kind(run).filter(|_| is_audio),
             quality: run.and_then(quality),
             ..Block::new(labeled(&format!("earlier transcript {}", i + 1), details(detail)), words)
         });
@@ -809,12 +839,12 @@ fn word_count(text: &str) -> usize {
 // MARK: - Rendering
 
 /// Blocks share `limit`: short ones stay whole, the longest are cut to an equal share.
-/// Returns the text and whether anything was cut.
-fn render(blocks: &[Block], limit: usize) -> (String, bool) {
+/// Returns the text and how much of each block is in it.
+fn render(blocks: &[Block], limit: usize) -> (String, Vec<Coverage>) {
     let mut unique: Vec<(usize, usize)> = blocks
         .iter()
         .enumerate()
-        .filter(|(_, block)| block.same_as.is_none() && !block.omitted)
+        .filter(|(_, block)| block.same_as.is_none() && block.omitted.is_none())
         .map(|(i, block)| (i, block.chars()))
         .collect();
     unique.sort_by_key(|(_, chars)| *chars);
@@ -841,8 +871,25 @@ fn render(blocks: &[Block], limit: usize) -> (String, bool) {
             None => format!("--- {header} ---\n{}", block.shown()),
         }
     };
-    let entries: Vec<String> = blocks.iter().enumerate().filter(|(_, block)| !block.omitted).map(entry).collect();
-    (entries.join("\n\n"), !cuts.is_empty())
+    let is_whole = |i: usize| blocks[i].same_as.is_none() && blocks[i].omitted.is_none() && !cuts.contains_key(&i);
+    let state = |i: usize, block: &Block| match block.omitted {
+        Some(why) => why,
+        // "Repeats" that differ in case or punctuation are no proof that this text was given.
+        None if block.same_as.is_some() => {
+            let is_above = (0..i).any(|above| is_whole(above) && blocks[above].shown() == block.shown());
+            if is_above { "duplicate" } else { "omitted" }
+        }
+        None if cuts.contains_key(&i) => "truncated",
+        None => "full",
+    };
+    let coverage = blocks.iter().enumerate().map(|(i, block)| Coverage {
+        block: i,
+        label: block.label.clone(),
+        transcript_kind: block.kind,
+        state: state(i, block),
+    });
+    let entries = blocks.iter().enumerate().filter(|(_, block)| block.omitted.is_none()).map(entry);
+    (entries.collect::<Vec<_>>().join("\n\n"), coverage.collect())
 }
 
 // MARK: - JSON as Swift writes it

@@ -25,6 +25,9 @@ pub mod privacy;
 pub mod recall;
 #[cfg(any(target_os = "macos", windows))]
 pub mod recorder;
+pub mod receipts;
+pub mod retranscription;
+pub mod review;
 pub mod sidecar;
 pub mod store;
 pub mod trash;

@@ -415,7 +415,7 @@ fn transcribe_note(store: &Store, reference: &str) -> Result<()> {
     eprintln!("{}", transcribe::parakeet_file_run(store, &path)?);
     let notes = library.refresh()?;
     let note = recall::resolve(notes, &id).map_err(anyhow::Error::msg)?;
-    println!("{}", evidence::read_note(note, true, marks::note_line(store, note)));
+    println!("{}", evidence::read_note(note, true, marks::note_lines(store, note)));
     Ok(())
 }
 
@@ -453,7 +453,7 @@ fn notes(store: &Store, command: NotesCommand) -> Result<()> {
         NotesCommand::Get { note, full } => {
             let notes = library.refresh()?;
             let note = recall::resolve(notes, &note).map_err(anyhow::Error::msg)?;
-            println!("{}", evidence::read_note(note, full, marks::note_line(store, note)));
+            println!("{}", evidence::read_note(note, full, marks::note_lines(store, note)));
         }
         #[cfg(target_os = "macos")]
         NotesCommand::ImportOutbox { dir } => {

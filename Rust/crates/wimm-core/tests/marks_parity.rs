@@ -1,5 +1,8 @@
 //! Frozen Swift answers of `changed_notes`, `marked_notes` and `get_note` over notes with marks,
-//! and of `mark_notes` and `set_pass_boundary` with the marks file each call leaves.
+//! and of `mark_notes` and `set_pass_boundary` with the marks file each call leaves. Then the
+//! answers that show the retranscription queue, over different queue files, and what a server
+//! started for a secretary's run offers, answers and writes to the run's log, the pages of the
+//! document's edits included.
 //! scripts/check-recall.sh also compares the live Swift server.
 #![cfg(unix)]
 use chrono::{DateTime, Local};
@@ -10,6 +13,7 @@ use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 use std::{env, fs};
 use wimm_core::mcp::McpServer;
+use wimm_core::review::Context;
 use wimm_core::{store, Store};
 
 /// Set for the copy of this test that runs in the zone of the reference: answers carry local time.
@@ -31,6 +35,21 @@ fn write(path: &Path, text: &Value, ms: &Value) {
     fs::write(path, text.as_str().unwrap()).unwrap();
     let stamp = UNIX_EPOCH + Duration::from_millis(ms.as_u64().unwrap());
     fs::File::options().write(true).open(path).unwrap().set_modified(stamp).unwrap();
+}
+
+fn base64(text: &Value) -> Vec<u8> {
+    let digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let text = text.as_str().unwrap().trim_end_matches('=');
+    let (mut bytes, mut bits, mut count) = (Vec::new(), 0u32, 0);
+    for digit in text.chars() {
+        bits = bits << 6 | digits.find(digit).unwrap() as u32;
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            bytes.push((bits >> count) as u8);
+        }
+    }
+    bytes
 }
 
 /// The answer without the moment it was asked at.
@@ -84,7 +103,7 @@ fn compare() {
     // An hour after the first note, and a part of a second: the marks hold whole ones.
     let now: DateTime<Local> = (UNIX_EPOCH + Duration::from_millis(1_796_461_200_600)).into();
     let writing = ["mark_notes", "set_pass_boundary"].map(String::from);
-    let mut writer = McpServer::new(store)
+    let mut writer = McpServer::new(store.clone())
         .with_private_mode(|| false)
         .with_allowed_tools(Some(HashSet::from(writing)))
         .with_clock(move || now);
@@ -111,6 +130,69 @@ fn compare() {
             if !is_same {
                 problems.push(format!("{state}: marks after {} {}\nSwift: {swift}\nRust:  {rust}", call["tool"], call["arguments"]));
             }
+        }
+    }
+    fs::write(&marks, reference["states"]["whole"]["marks"].as_str().unwrap()).unwrap();
+    let queue = marks.with_file_name("retranscription-queue.json");
+    for (name, expected) in reference["queues"].as_object().unwrap() {
+        match expected["queue"].as_str() {
+            Some(text) => fs::write(&queue, text).unwrap(),
+            None => drop(fs::remove_file(&queue)),
+        }
+        for call in expected["calls"].as_array().unwrap() {
+            problems.extend(difference(&mut server, &format!("queue: {name}"), call));
+        }
+    }
+    fs::remove_file(&queue).ok();
+    let log = marks.with_file_name("SecretaryReads").join("run.jsonl");
+    let mut runner = McpServer::new(store)
+        .with_private_mode(|| false)
+        .with_allowed_tools(None)
+        .with_page_limit(Some(2))
+        .with_read_log(Some(log.clone()));
+    let expected = &reference["secretary"];
+    for call in expected["calls"].as_array().unwrap() {
+        problems.extend(difference(&mut runner, "secretary", call));
+    }
+    let listed = runner.handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();
+    let listed: Value = serde_json::from_str(&listed).unwrap();
+    let (mut limits, mut capabilities) = (json!({}), json!({}));
+    for tool in listed["result"]["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        if let Some(limit) = tool["inputSchema"]["properties"].get("limit") {
+            limits[name] = limit.clone();
+        }
+        for (key, value) in tool.as_object().unwrap().iter().filter(|(key, _)| key.starts_with("x-")) {
+            capabilities[name][key] = value.clone();
+        }
+    }
+    let receipts = fs::read_to_string(log.with_file_name("run.jsonl.queue")).unwrap();
+    let receipts: Vec<Value> = receipts.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    for (what, rust) in [("limits", limits), ("capabilities", capabilities), ("queue_receipts", json!(receipts))] {
+        if expected[what] != rust {
+            problems.push(format!("secretary: {what}\nSwift: {}\nRust:  {rust}", expected[what]));
+        }
+    }
+    let folder = root.path().join("Проверка й");
+    fs::create_dir(&folder).unwrap();
+    for (i, edit) in expected["reviews"].as_array().unwrap().iter().enumerate() {
+        fs::write(folder.join("before.md"), base64(&edit["before"])).unwrap();
+        let place = format!("file://{}/", folder.display());
+        let context = edit["context"].as_str().unwrap().replace("ROOT/", &place);
+        // Swift's name for the document, whichever form of `й` the address has.
+        let address = serde_json::from_str::<Value>(&context).unwrap()["document"].as_str().unwrap().to_string();
+        let name = if address.contains("%D0%B9") { "me й.md" } else { "me и\u{306}.md" };
+        fs::write(folder.join(name), base64(&edit["after"])).unwrap();
+        let log = folder.join("run.jsonl.review");
+        fs::remove_file(&log).ok();
+        runner = runner.with_review(Some(Context::parse(&context).unwrap()));
+        for call in edit["calls"].as_array().unwrap() {
+            problems.extend(difference(&mut runner, &format!("review {i}"), call));
+        }
+        let receipts = fs::read_to_string(&log).unwrap();
+        let receipts: Vec<Value> = receipts.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        if edit["receipts"] != json!(receipts) {
+            problems.push(format!("review {i}: receipts\nSwift: {}\nRust:  {}", edit["receipts"], json!(receipts)));
         }
     }
     assert!(problems.is_empty(), "{} differences\n{}", problems.len(), problems.join("\n\n"));

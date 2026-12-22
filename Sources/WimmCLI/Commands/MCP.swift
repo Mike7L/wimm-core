@@ -56,7 +56,8 @@ struct MCP: AsyncParsableCommand {
             Self.startDetachedWorker(executable: executable)
         }
         // Requests left over from a worker that died (or a Mac that slept) resume.
-        if RetranscriptionQueue().hasQueued { startWorker() }
+        do { if try RetranscriptionQueue().hasQueued { startWorker() } }
+        catch { FileHandle.standardError.write(Data("mcp: \(error.localizedDescription)\n".utf8)) }
         let server = MCPRecallServer(startRetranscriptionWorker: startWorker,
                                      pageLimit: MCPRecallServer.pageLimit(from: ProcessInfo.processInfo.environment),
                                      readLog: ProcessInfo.processInfo.environment[MCPRecallServer.readLogEnvironmentKey].map { URL(fileURLWithPath: $0) },

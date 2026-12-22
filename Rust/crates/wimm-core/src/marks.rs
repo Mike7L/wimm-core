@@ -18,6 +18,7 @@ use crate::fingerprint::Fingerprint;
 use crate::letters::nfc;
 use crate::library::Note;
 use crate::recall::entry;
+use crate::retranscription::Queue;
 use crate::store::{is_sidecar_name, Store};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -127,7 +128,7 @@ impl Pass {
 }
 
 /// Whole seconds, as Swift writes them; it takes a file with any other date for damaged.
-fn date<'de, D: Deserializer<'de>>(from: D) -> Result<DateTime<Local>, D::Error> {
+pub(crate) fn date<'de, D: Deserializer<'de>>(from: D) -> Result<DateTime<Local>, D::Error> {
     let raw = String::deserialize(from)?;
     parse_whole(&raw).ok_or_else(|| D::Error::custom("not a date"))
 }
@@ -167,13 +168,18 @@ pub(crate) fn directory(store: &Store) -> PathBuf {
     store.base_dir().join("AgentState")
 }
 
-/// `None` while there is no marks file.
-pub(crate) fn read_bytes(store: &Store) -> Result<Option<Vec<u8>>, String> {
-    match fs::read(directory(store).join("marks.json")) {
+/// `None` while there is no such file in `AgentState`.
+pub(crate) fn read_state(store: &Store, name: &str) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(directory(store).join(name)) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(unreadable(&error.to_string())),
+        Err(error) => Err(error),
     }
+}
+
+/// `None` while there is no marks file.
+pub(crate) fn read_bytes(store: &Store) -> Result<Option<Vec<u8>>, String> {
+    read_state(store, "marks.json").map_err(|error| unreadable(&error.to_string()))
 }
 
 pub(crate) fn parse(bytes: &[u8]) -> Result<MarksFile, String> {
@@ -187,13 +193,18 @@ pub(crate) fn unreadable(reason: &str) -> String {
     )
 }
 
-/// The line about its mark for one note's answer. The note's text does not depend on the marks:
-/// unreadable ones cost only this line.
-pub fn note_line(store: &Store, note: &Note) -> Option<String> {
-    match Marks::read(store) {
+/// The lines about its mark and its newest retranscription request for one note's answer. The
+/// note's text does not depend on these files: an unreadable one costs only its line.
+pub fn note_lines(store: &Store, note: &Note) -> impl Iterator<Item = String> {
+    let mark = match Marks::read(store) {
         Ok(marks) => marks.of(note).map(|mark| mark.line(note)),
         Err(error) => Some(format!("mark: unknown ({error})")),
-    }
+    };
+    let request = match Queue::read(store) {
+        Ok(queue) => queue.line(note),
+        Err(error) => Some(format!("retranscription: unknown ({error})")),
+    };
+    mark.into_iter().chain(request)
 }
 
 // MARK: - Listing

@@ -72,13 +72,7 @@ public enum SecretaryCompletion {
         if before == after { return [] }
         let old = String(decoding: before, as: UTF8.self).components(separatedBy: "\n")
         let new = String(decoding: after, as: UTF8.self).components(separatedBy: "\n")
-        var removed = Set<Int>(), inserted = Set<Int>()
-        for change in new.difference(from: old) {
-            switch change {
-            case .remove(let offset, _, _): removed.insert(offset)
-            case .insert(let offset, _, _): inserted.insert(offset)
-            }
-        }
+        let (removed, inserted) = changes(from: old, to: new)
         // A pure deletion must show the surviving join in the current document.
         var anchors = inserted
         var i = 0, j = 0
@@ -95,6 +89,66 @@ public enum SecretaryCompletion {
         let output = render(old, offsets: removed, label: "BEFORE") + "\n" + render(new, offsets: anchors, label: "AFTER")
         let chars = Array(output)
         return stride(from: 0, to: chars.count, by: 8_000).map { String(chars[$0..<min($0 + 8_000, chars.count)]) }
+    }
+
+    /// The removed and the inserted lines, with the fewest edits: Myers in linear space. There are
+    /// often several such answers, because blank lines repeat. `difference(from:)` picks one of them
+    /// by rules of the system's own, and another one can give another number of pages. The Rust
+    /// server (`review.rs`) makes the same steps, so change both or neither.
+    static func changes(from old: [String], to new: [String]) -> (removed: Set<Int>, inserted: Set<Int>) {
+        var removed = Set<Int>(), inserted = Set<Int>()
+        var parts = [(old: 0..<old.count, new: 0..<new.count)]
+        while let part = parts.popLast() {
+            var a = part.old, b = part.new
+            while !a.isEmpty, !b.isEmpty, old[a.lowerBound] == new[b.lowerBound] {
+                a = a.lowerBound + 1..<a.upperBound; b = b.lowerBound + 1..<b.upperBound
+            }
+            while !a.isEmpty, !b.isEmpty, old[a.upperBound - 1] == new[b.upperBound - 1] {
+                a = a.lowerBound..<a.upperBound - 1; b = b.lowerBound..<b.upperBound - 1
+            }
+            if a.isEmpty { inserted.formUnion(b); continue }
+            if b.isEmpty { removed.formUnion(a); continue }
+            let (from, to) = middle(old[a], new[b])
+            parts.append((a.lowerBound..<from.old, b.lowerBound..<from.new))
+            parts.append((from.old..<to.old, from.new..<to.new))
+            parts.append((to.old..<a.upperBound, to.new..<b.upperBound))
+        }
+        return (removed, inserted)
+    }
+
+    private typealias Place = (old: Int, new: Int)
+
+    /// One edit from the middle of the shortest way from `old` to `new`, with the equal lines next
+    /// to it: the places before and after. Searches from both ends until the two ways meet. Neither
+    /// the first nor the last lines are equal.
+    private static func middle(_ old: ArraySlice<String>, _ new: ArraySlice<String>) -> (from: Place, to: Place) {
+        let n = old.count, m = new.count, delta = n - m, most = (n + m + 1) / 2 + 1
+        func place(_ x: Int, _ y: Int) -> Place { (old.startIndex + x, new.startIndex + y) }
+        // How many old lines each diagonal k = (old lines - new lines) has passed, at k + most.
+        var forward = [Int](repeating: 0, count: 2 * most + 1), backward = forward
+        for d in 0..<most {
+            for k in stride(from: d, through: -d, by: -2) {
+                let inserts = k == -d || (k != d && forward[most + k - 1] < forward[most + k + 1])
+                let start = forward[most + (inserts ? k + 1 : k - 1)]
+                var x = inserts ? start : start + 1
+                while x < n, x - k < m, old[old.startIndex + x] == new[new.startIndex + x - k] { x += 1 }
+                forward[most + k] = x
+                if delta % 2 != 0, abs(delta - k) < d, x + backward[most + delta - k] >= n {
+                    return (place(start, inserts ? start - k - 1 : start - k + 1), place(x, x - k))
+                }
+            }
+            for k in stride(from: -d, through: d, by: 2) {
+                let inserts = k == -d || (k != d && backward[most + k - 1] + 1 < backward[most + k + 1])
+                let start = backward[most + (inserts ? k + 1 : k - 1)]
+                var x = inserts ? start : start + 1
+                while x < n, x - k < m, old[old.endIndex - 1 - x] == new[new.endIndex - 1 - x + k] { x += 1 }
+                backward[most + k] = x
+                if delta % 2 == 0, abs(delta - k) <= d, x + forward[most + delta - k] >= n {
+                    return (place(n - x, m - x + k), place(n - start, m - (inserts ? start - k - 1 : start - k + 1)))
+                }
+            }
+        }
+        preconditionFailure("two ways of at most half the lines meet")
     }
 
     public static func review(_ context: ReviewContext, page: Int) throws -> String {

@@ -10,6 +10,7 @@ use crate::fingerprint::ChangeKind;
 use crate::library::Note;
 use crate::marks::Marks;
 use crate::recall::{entry, preview};
+use crate::retranscription::Queue;
 
 /// Where a page ended: the change time and id of its last note. Not an offset, so notes that
 /// change while an agent pages through do not shift the pages under it.
@@ -86,10 +87,18 @@ impl Query {
     }
 }
 
+pub struct Page {
+    pub text: String,
+    pub returned: usize,
+    pub remaining: usize,
+}
+
 /// A page of changed notes, oldest change first unless `newest_first`. `as_of` is the moment
 /// before the library was read, shown cut to the second: a change that lands during the read
-/// belongs to the next pass.
-pub fn render(notes: &[Arc<Note>], query: &Query, marks: &Marks, as_of: DateTime<Local>) -> String {
+/// belongs to the next pass. The list does not depend on the queue: an unreadable one costs one line.
+pub fn render(
+    notes: &[Arc<Note>], query: &Query, marks: &Marks, queue: &Result<Queue, String>, as_of: DateTime<Local>,
+) -> Page {
     let mut all: Vec<(i64, &Arc<Note>)> = notes
         .iter()
         .filter(|note| query.includes(note, marks))
@@ -108,6 +117,7 @@ pub fn render(notes: &[Arc<Note>], query: &Query, marks: &Marks, as_of: DateTime
         all.reverse();
     }
     let page = &all[..all.len().min(query.limit)];
+    let (returned, remaining) = (page.len(), all.len() - page.len());
 
     let since = query.since.map(micros);
     let next = match page.last() {
@@ -115,9 +125,7 @@ pub fn render(notes: &[Arc<Note>], query: &Query, marks: &Marks, as_of: DateTime
         None => query.after.clone().map(|after| Cursor { since, ..after }),
     };
     let mut out = format!(
-        "total: {total}\nreturned: {}\nremaining: {}\nas_of: {}\n",
-        page.len(),
-        all.len() - page.len(),
+        "total: {total}\nreturned: {returned}\nremaining: {remaining}\nas_of: {}\n",
         iso(as_of.trunc_subsecs(0))
     );
     if let Some(next) = next {
@@ -126,8 +134,11 @@ pub fn render(notes: &[Arc<Note>], query: &Query, marks: &Marks, as_of: DateTime
     if let Some(pass) = &marks.pass {
         out += &format!("{}\n", pass.line());
     }
+    if let Err(error) = queue {
+        out += &format!("retranscriptions: unknown ({error})\n");
+    }
     if page.is_empty() {
-        return out + "\nNo changed notes.";
+        return Page { text: out + "\nNo changed notes.", returned, remaining };
     }
     let entries: Vec<String> = page
         .iter()
@@ -137,11 +148,13 @@ pub fn render(notes: &[Arc<Note>], query: &Query, marks: &Marks, as_of: DateTime
                     ChangeKind::since(note, since.to_utc()).into_iter().map(ChangeKind::as_str).collect();
                 format!("changes: {}", kinds.join(", "))
             });
-            let extra: Vec<String> = kinds.into_iter().chain(marks.of(note).map(|mark| mark.line(note))).collect();
+            let mark = marks.of(note).map(|mark| mark.line(note));
+            let request = queue.as_ref().ok().and_then(|queue| queue.line(note));
+            let extra: Vec<String> = [kinds, mark, request].into_iter().flatten().collect();
             entry(note, true, &extra, &preview(note))
         })
         .collect();
-    format!("{out}\n{}", entries.join("\n\n"))
+    Page { text: format!("{out}\n{}", entries.join("\n\n")), returned, remaining }
 }
 
 #[cfg(test)]

@@ -71,16 +71,27 @@ public struct RetranscriptionQueue: Sendable {
 
     private var url: URL { directory.appendingPathComponent("retranscription-queue.json") }
 
-    public func entries() -> [Entry] { read().entries }
+    /// The queue file is there but could not be read as a queue. An empty answer instead made
+    /// the next request write a queue without the earlier ones.
+    public struct Unreadable: LocalizedError, Equatable {
+        public let reason: String
+        public var errorDescription: String? {
+            "AgentState/retranscription-queue.json cannot be read (\(reason)), so nothing is queued or run from it and the file is left as it is. "
+                + "Restore it from a backup or move it aside: that loses only the requests and their outcomes, never a transcript."
+        }
+    }
+
+    /// Empty while there is no queue file; throws `Unreadable` when there is one that cannot be read.
+    public func entries() throws -> [Entry] { try read().entries }
 
     /// The newest entry for this recording file (by full path).
-    public func latest(forFile path: String) -> Entry? {
-        read().entries.last { $0.file == path }
+    public func latest(forFile path: String) throws -> Entry? {
+        try read().entries.last { $0.file == path }
     }
 
     /// The newest entry for this note: its own recording or one of its attachments.
-    public func latest(forNote path: String) -> Entry? {
-        read().entries.last { $0.file == path || $0.parentFile == path }
+    public func latest(forNote path: String) throws -> Entry? {
+        try read().entries.last { $0.file == path || $0.parentFile == path }
     }
 
     public enum EnqueueResult: Equatable, Sendable {
@@ -102,11 +113,12 @@ public struct RetranscriptionQueue: Sendable {
     }
 
     /// Marks the oldest queued entry as running under `pid` and returns it.
-    /// Entries left `running` by a worker that died go back to the queue first.
+    /// Entries left `running` by a worker that died go back to the queue first, and so does
+    /// one under `pid` itself: a worker claims only between entries, so its outcome was not stored.
     public func claimNext(pid: Int32, now: Date = Date(), isAlive: (Int32) -> Bool = Self.isAlive) throws -> Entry? {
         try mutate { doc in
             for i in doc.entries.indices where doc.entries[i].state == .running {
-                if let worker = doc.entries[i].workerPID, worker != pid, !isAlive(worker) {
+                if let worker = doc.entries[i].workerPID, worker == pid || !isAlive(worker) {
                     doc.entries[i].state = .queued
                     doc.entries[i].workerPID = nil
                 }
@@ -131,16 +143,20 @@ public struct RetranscriptionQueue: Sendable {
         }
     }
 
-    public var hasQueued: Bool { read().entries.contains { $0.state == .queued } }
+    public var hasQueued: Bool { get throws { try read().entries.contains { $0.state == .queued } } }
 
-    func read() -> Document {
-        guard let data = try? Data(contentsOf: url) else { return Document() }
-        return (try? AgentMarkStore.decoder.decode(Document.self, from: data)) ?? Document()
+    private func read() throws -> Document {
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch CocoaError.fileReadNoSuchFile { return Document() }
+        catch { throw Unreadable(reason: error.localizedDescription) }
+        do { return try AgentMarkStore.decoder.decode(Document.self, from: data) }
+        catch { throw Unreadable(reason: "it is not a valid queue file, \(data.count) bytes") }
     }
 
     private func mutate<T>(_ change: (inout Document) -> T) throws -> T {
         try AgentStateLock.withLock(in: directory, name: "retranscription-queue") {
-            var doc = read()
+            var doc = try read()
             let result = change(&doc)
             let finished = doc.entries.indices.filter { !doc.entries[$0].isOpen }
             if finished.count > Self.finishedLimit {

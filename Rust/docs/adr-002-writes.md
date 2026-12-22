@@ -100,11 +100,11 @@ Faults of today that moving to Rust neither repairs nor makes worse:
 
 **Stage 7, the retranscription queue**
 
-- Swift takes a queue file it cannot read for an empty one, and the next request
-  erases it. It must be an error, as for marks, and installed everywhere before
-  Rust writes the queue. The fault is there today and can be repaired now.
+- A queue file that cannot be read is an error in Swift since 2026-12-22, as for
+  marks. Older programs take it for an empty one, and the next request erases it.
+  The repair must be installed everywhere before Rust writes the queue.
 - The Rust server needs Studio's default model, the rule for on-device models in
-  private mode, `retranscription_queue`, and it must start the Swift worker
+  private mode, and it must start the Swift worker
   (`wimm-cli transcript drain-queue`), not itself.
 
 **Stage 8, changes to existing notes**

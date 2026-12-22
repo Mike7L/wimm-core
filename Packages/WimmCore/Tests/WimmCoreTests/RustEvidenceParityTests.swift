@@ -313,6 +313,11 @@ final class RustEvidenceParityTests: XCTestCase {
             XCTAssertEqual(TimeZone.current.secondsFromGMT(for: winter), zone == "UTC" ? 0 : 3600, "the zone must take effect")
             exported[zone] = try await Self.export(fixtures, put: put)
         }
+        let given = exported.values.compactMap { ($0 as? [String: Any])?["calls"] as? [[String: Any]] }.joined()
+            .compactMap { ($0["receipt"] as? [String: Any])?["suppliedText"] as? [[String: Any]] }.joined()
+        XCTAssertEqual(Set(given.compactMap { $0["state"] as? String }),
+                       ["full", "duplicate", "omitted", "truncated", "default_status", "fallback_copy"])
+        XCTAssertEqual(Set(given.compactMap { $0["transcriptKind"] as? String }), ["realtime", "local", "cloud"])
         let data = try JSONSerialization.data(withJSONObject: ["boundaries": Self.boundaries, "zones": exported],
                                               options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try data.write(to: URL(fileURLWithPath: output), options: .atomic)
@@ -359,14 +364,24 @@ final class RustEvidenceParityTests: XCTestCase {
         let notes = (0..<library.count).map { library[$0] }
         XCTAssertEqual(Set(notes.map { URL(fileURLWithPath: $0.filePath).lastPathComponent }), Set(files.keys))
         let state = root.appendingPathComponent("AgentState")
+        let log = state.appendingPathComponent("reads.jsonl")
         let server = MCPRecallServer(isPrivate: { false }, marks: AgentMarkStore(directory: state),
-                                     queue: RetranscriptionQueue(directory: state), library: { library })
+                                     queue: RetranscriptionQueue(directory: state), readLog: log, library: { library })
         var calls: [[String: Any]] = []
         for (id, full) in fixtures.flatMap({ [($0.name, false), ($0.name, true)] }) + references(notes).map({ ($0, false) }) {
+            try? FileManager.default.removeItem(at: log)
             let (text, isError) = try await answer(server, id: id, full: full)
-            calls.append(["id": id, "full": full, isError ? "error" : "text": text])
+            calls.append(["id": id, "full": full, isError ? "error" : "text": text, "receipt": try receipt(at: log)])
         }
         return ["files": files, "calls": calls]
+    }
+
+    /// What the server wrote about the text it gave, with file names for paths.
+    private static func receipt(at log: URL) throws -> Any {
+        guard let line = try? Data(contentsOf: log) else { return NSNull() }
+        var receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: line) as? [String: Any])
+        for key in ["file", "sidecar"] { receipt[key] = (try XCTUnwrap(receipt[key] as? String) as NSString).lastPathComponent }
+        return receipt
     }
 
     /// Every way a note can be named, by a note whose answer is short.

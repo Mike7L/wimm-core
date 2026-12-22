@@ -23,7 +23,7 @@ final class StudioTranscriptCatchUpTests: XCTestCase {
 
         let done = try await RetranscriptionWorker.drain(queue: queue, origin: "test", defaultReason: "test")
         XCTAssertNil(done)
-        XCTAssertEqual(queue.entries().map(\.state), [.queued])
+        XCTAssertEqual(try queue.entries().map(\.state), [.queued])
     }
 
     func testDrainRecordsAMissingFileAsFailed() async throws {
@@ -36,8 +36,8 @@ final class StudioTranscriptCatchUpTests: XCTestCase {
 
         let done = try await RetranscriptionWorker.drain(queue: queue, origin: "test", defaultReason: "test")
         XCTAssertEqual(done, 1)
-        XCTAssertEqual(queue.entries().map(\.state), [.failed])
-        XCTAssertEqual(queue.entries().first?.outcome, "recording file missing")
+        XCTAssertEqual(try queue.entries().map(\.state), [.failed])
+        XCTAssertEqual(try queue.entries().first?.outcome, "recording file missing")
     }
 
     func testSyncedRecordingWithOnlyLiveTextNeedsARun() throws {
@@ -63,6 +63,13 @@ final class StudioTranscriptCatchUpTests: XCTestCase {
         XCTAssertEqual(StudioTranscriptCatchUp.needingRun([fresh, old], queue: queue, minimumAge: 0, now: now), [fresh])
         XCTAssertEqual(StudioTranscriptCatchUp.needingRun([fresh], queue: queue,
                                                           minimumAge: StudioTranscriptCatchUp.minimumAge, now: now), [])
+
+        // With an unreadable queue nobody knows what ran before, so nothing is picked or written.
+        let bad = Data("{".utf8), file = queue.directory.appendingPathComponent("retranscription-queue.json")
+        try FileManager.default.createDirectory(at: queue.directory, withIntermediateDirectories: true)
+        try bad.write(to: file)
+        XCTAssertEqual(StudioTranscriptCatchUp.needingRun([fresh], queue: queue, minimumAge: 0, now: now), [])
+        XCTAssertEqual(try Data(contentsOf: file), bad)
     }
 
     /// The launch sweep checks names first and reads the queue once; it must
@@ -118,10 +125,10 @@ final class StudioTranscriptCatchUpTests: XCTestCase {
 
         for minimumAge in [0, StudioTranscriptCatchUp.minimumAge] {
             let cutoff = now.addingTimeInterval(-Double(StudioTranscriptCatchUp.sweepDays) * 86_400)
-            let perFile = listed.filter { $0.standardizedFileURL != active.standardizedFileURL }.filter { file in
+            let perFile = try listed.filter { $0.standardizedFileURL != active.standardizedFileURL }.filter { file in
                 guard let date = FileStore.recordingDateFromFileName(file),
                       date >= cutoff, now.timeIntervalSince(date) >= minimumAge,
-                      queue.latest(forFile: file.path) == nil else { return false }
+                      try queue.latest(forFile: file.path) == nil else { return false }
                 return TranscriptRuns.needsFileRun(file: file, sidecar: StudioTranscriptCatchUp.sidecar(of: file))
             }
             let swept = StudioTranscriptCatchUp.needingRun(listed, excluding: active, queue: queue,

@@ -502,7 +502,10 @@ public struct MCPRecallServer: Sendable {
                     head.append("next_cursor: \(next.token)")
                 }
                 if let lastPass { head.append("last_pass: \(describe(lastPass))") }
-                let queued = queue.entries()
+                // The list does not depend on the queue: an unreadable one costs this one line.
+                var queued: [RetranscriptionQueue.Entry] = []
+                do { queued = try queue.entries() }
+                catch { head.append("retranscriptions: unknown (\(error.localizedDescription))") }
                 text = head.joined(separator: "\n") + "\n\n"
                     + (page.notes.isEmpty
                         ? "No changed notes."
@@ -541,7 +544,7 @@ public struct MCPRecallServer: Sendable {
             case "retranscription_queue":
                 let state = (arguments["state"] as? String).flatMap(RetranscriptionQueue.Entry.State.init(rawValue:))
                 let limit = clamp(arguments["limit"], default: 50, max: 500)
-                let all = queue.entries().filter { state == nil || $0.state == state }
+                let all = try queue.entries().filter { state == nil || $0.state == state }
                 let shown = all.reversed().prefix(limit)
                 text = all.isEmpty
                     ? "No retranscription requests\(state.map { " in state \($0.rawValue)" } ?? "")."
@@ -713,7 +716,8 @@ public struct MCPRecallServer: Sendable {
         // The note's text does not depend on the marks: unreadable marks cost this one line.
         do { if let mark = try marks.mark(forFile: mediaURL.lastPathComponent) { out.append(markLine(mark, url: mediaURL)) } }
         catch { out.append("mark: unknown (\(error.localizedDescription))") }
-        if let request = queue.latest(forNote: note.filePath) { out.append("retranscription: \(describe(request))") }
+        do { if let request = try queue.latest(forNote: note.filePath) { out.append("retranscription: \(describe(request))") } }
+        catch { out.append("retranscription: unknown (\(error.localizedDescription))") }
         if isAudio, let split = meta.speakerSplit, let line = Self.voicesLine(split) { out.append(line) }
 
         var blocks = textBlocks(of: note, meta: meta, typed: typed)
@@ -847,7 +851,7 @@ public struct MCPRecallServer: Sendable {
         }
         let queuedCount = results.filter { $0 == .queued }.count
         if queuedCount > 0 { startRetranscriptionWorker() }
-        let open = queue.entries().filter(\.isOpen).count
+        let open = try queue.entries().filter(\.isOpen).count
         return "\(queuedCount) of \(refs.count) queued with \(model)\(analyze ? ", analysis after speech" : ", no analysis"); \(open) open in the queue.\n"
             + "Results show up in changed_notes (changes: transcript); a no-speech verdict leaves the note unchanged — retranscription_queue or get_note shows it.\n\n"
             + lines.joined(separator: "\n")

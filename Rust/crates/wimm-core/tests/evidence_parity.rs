@@ -1,4 +1,4 @@
-//! Frozen Swift answers of `get_note`, fingerprints and change kinds. scripts/check-recall.sh also compares the live Swift server.
+//! Frozen Swift answers of `get_note` and their receipts, fingerprints and change kinds. scripts/check-recall.sh also compares the live Swift server.
 //! `evidence_differences.json` lists every note where Rust answers otherwise, with its exact answer and why.
 #![cfg(unix)]
 use chrono::{DateTime, Utc};
@@ -7,6 +7,7 @@ use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 use std::{env, fs};
 use wimm_core::fingerprint::{ChangeKind, Fingerprint};
+use wimm_core::receipts::ReadReceipt;
 use wimm_core::{evidence, recall, store, Library, Store};
 
 /// Set for the copy of this test that runs in one time zone: answers carry local time.
@@ -49,8 +50,26 @@ fn library(zone: &Value, layout: &str) -> (tempfile::TempDir, Library, Vec<Strin
     (root, Library::new(store), absent)
 }
 
-/// Every call as `(note reference, full, Swift's answer, Rust's answer)`.
-fn answers(zone: &Value, layout: &str) -> Vec<(String, bool, String, String)> {
+/// The answer to one call and the receipt of it.
+struct Answer {
+    id: String,
+    full: bool,
+    swift: (String, Value),
+    rust: (String, Value),
+}
+
+/// With file names for paths.
+fn receipt(receipt: Option<ReadReceipt>) -> Value {
+    let mut receipt = json!(receipt);
+    for key in ["file", "sidecar"] {
+        if let Some(name) = receipt[key].as_str().and_then(|path| path.rsplit('/').next()) {
+            receipt[key] = json!(name);
+        }
+    }
+    receipt
+}
+
+fn answers(zone: &Value, layout: &str) -> Vec<Answer> {
     let (_root, mut library, absent) = library(zone, layout);
     let notes = library.refresh().unwrap();
     let calls = zone["calls"].as_array().unwrap().iter().map(|call| {
@@ -60,12 +79,15 @@ fn answers(zone: &Value, layout: &str) -> Vec<(String, bool, String, String)> {
             None => call["text"].as_str().unwrap().to_string(),
         };
         let rust = match recall::resolve(notes, id) {
-            Ok(note) => evidence::read_note(note, full, None),
-            Err(error) => format!("error: {error}"),
+            Ok(note) => {
+                let (text, read) = evidence::read_with_receipt(note, full, None);
+                (text, receipt(read))
+            }
+            Err(error) => (format!("error: {error}"), Value::Null),
         };
-        (id.to_string(), full, swift, rust)
+        Answer { id: id.to_string(), full, swift: (swift, call["receipt"].clone()), rust }
     });
-    calls.filter(|(id, ..)| !absent.contains(id)).collect()
+    calls.filter(|call| !absent.contains(&call.id)).collect()
 }
 
 /// The hashes are stored in the secretary's marks, so no difference is allowed here.
@@ -108,13 +130,18 @@ fn compare(name: &str) {
     let mut used = vec![false; known.len()];
     let mut problems = Vec::new();
     for layout in LAYOUTS {
-        for (id, full, swift, rust) in answers(zone, layout) {
+        for Answer { id, full, swift: (swift, swift_receipt), rust: (rust, rust_receipt) } in answers(zone, layout) {
             // A row without `full` or `layout` holds for both.
             let is = |row: &Value, key: &str, value: Value| row[key].is_null() || row[key] == value;
             let place = known.iter().position(|row| {
                 row["id"] == json!(id) && is(row, "full", json!(full)) && is(row, "layout", json!(layout))
             });
             let call = format!("{name} {layout} {id:?} full={full}");
+            // A mirror does not have the files a receipt names. A row can list another receipt.
+            let expected = place.and_then(|place| known[place].get("receipt")).unwrap_or(&swift_receipt);
+            if layout == "full" && *expected != rust_receipt {
+                problems.push(format!("{call} receipt\n  Swift: {expected}\n  Rust:  {rust_receipt}"));
+            }
             match place {
                 Some(place) => {
                     used[place] = true;

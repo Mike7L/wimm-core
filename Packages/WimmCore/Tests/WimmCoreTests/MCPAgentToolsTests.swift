@@ -203,8 +203,8 @@ final class MCPAgentToolsTests: XCTestCase {
         XCTAssertEqual(workerStarts.count, 1)
 
         let queue = RetranscriptionQueue(directory: dir.appendingPathComponent("AgentState"))
-        XCTAssertEqual(queue.entries().map(\.state), [.queued])
-        XCTAssertEqual(queue.entries().first?.reason, "looped")
+        XCTAssertEqual(try queue.entries().map(\.state), [.queued])
+        XCTAssertEqual(try queue.entries().first?.reason, "looped")
 
         let (note, _) = try await tool("get_note", #"{"id":"AAAA"}"#)
         XCTAssertTrue(note.contains("retranscription: queued 2026-09-21"))
@@ -251,11 +251,9 @@ final class MCPAgentToolsTests: XCTestCase {
         let reply = try await call("request_retranscription", #"{"ids":["CCCC"],"analyze":true}"#)
         XCTAssertTrue(reply.hasPrefix("0 of 1 queued"), reply)
         XCTAssertTrue(reply.contains("not audio (text)"), reply)
-        XCTAssertTrue(RetranscriptionQueue(directory: state).entries().isEmpty)
+        XCTAssertTrue(try RetranscriptionQueue(directory: state).entries().isEmpty)
     }
 
-    /// Private mode: no audio may leave the Mac, so only on-device Parakeet is
-    /// queued; the reading tools stay closed.
     func testUnreadableMarksAreReportedAndTheNoteStaysReadable() async throws {
         let state = dir.appendingPathComponent("AgentState"), bad = Data("{\"marks\":".utf8)
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
@@ -274,19 +272,60 @@ final class MCPAgentToolsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: state.appendingPathComponent("marks.json")), bad)
     }
 
+    func testAnUnreadableQueueIsReportedAndLeftAsItIs() async throws {
+        let state = dir.appendingPathComponent("AgentState"), bad = Data("{\"entries\":".utf8)
+        let file = state.appendingPathComponent("retranscription-queue.json")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try bad.write(to: file)
+        for (name, args) in [("request_retranscription", #"{"ids":["AAAA"],"model":"parakeet:ultra"}"#), ("retranscription_queue", "{}")] {
+            let (text, isError) = try await tool(name, args)
+            XCTAssertTrue(isError, "\(name): \(text)")
+            XCTAssertTrue(text.contains("AgentState/retranscription-queue.json"), "\(name): \(text)")
+        }
+        XCTAssertEqual(workerStarts.count, 0)
+        // Neither the list nor the note depends on the queue.
+        let (listed, listError) = try await tool("changed_notes", "{}")
+        XCTAssertFalse(listError)
+        XCTAssertTrue(listed.contains("retranscriptions: unknown (AgentState/retranscription-queue.json"), listed)
+        XCTAssertTrue(listed.contains("AAAA1111"), listed)
+        let (note, noteError) = try await tool("get_note", #"{"id":"AAAA"}"#)
+        XCTAssertFalse(noteError)
+        XCTAssertTrue(note.contains("retranscription: unknown (AgentState/retranscription-queue.json"), note)
+        XCTAssertTrue(note.contains("Да. Да. Да."), note)
+
+        let queue = RetranscriptionQueue(directory: state)
+        let entry = RetranscriptionQueue.Entry(file: audio.path, noteId: "AAAA", model: "m", analyze: false,
+                                               reason: nil, requestedAt: Self.base)
+        XCTAssertThrowsError(try queue.hasQueued)
+        XCTAssertThrowsError(try queue.enqueue([entry]))
+        XCTAssertThrowsError(try queue.claimNext(pid: 111))
+        XCTAssertThrowsError(try queue.finish(entry, failed: false, outcome: ""))
+        XCTAssertEqual(try Data(contentsOf: file), bad)
+
+        // There, but not to be opened as a file.
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try queue.entries()) { XCTAssertTrue($0 is RetranscriptionQueue.Unreadable) }
+        // Moved aside, the queue starts anew.
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(try queue.enqueue([entry]), [.queued])
+    }
+
+    /// Private mode: no audio may leave the Mac, so only on-device Parakeet is
+    /// queued; the reading tools stay closed.
     func testPrivateModeQueuesOnlyOnDeviceRetranscription() async throws {
         let (cloud, cloudError) = try await tool("request_retranscription", #"{"ids":["AAAA"]}"#, isPrivate: true)
         XCTAssertTrue(cloudError)
         XCTAssertTrue(cloud.contains("gemini-test-model would send the audio to the cloud"))
         let queue = RetranscriptionQueue(directory: dir.appendingPathComponent("AgentState"))
-        XCTAssertTrue(queue.entries().isEmpty)
+        XCTAssertTrue(try queue.entries().isEmpty)
         XCTAssertEqual(workerStarts.count, 0)
 
         let (local, localError) = try await tool("request_retranscription",
             #"{"ids":["AAAA"],"model":"parakeet:ultra"}"#, isPrivate: true)
         XCTAssertFalse(localError)
         XCTAssertTrue(local.hasPrefix("1 of 1 queued with parakeet:ultra"))
-        XCTAssertEqual(queue.entries().map(\.model), ["parakeet:ultra"])
+        XCTAssertEqual(try queue.entries().map(\.model), ["parakeet:ultra"])
         XCTAssertEqual(workerStarts.count, 1)
 
         let (listed, listError) = try await tool("retranscription_queue", "{}", isPrivate: true)
@@ -307,10 +346,12 @@ final class MCPAgentToolsTests: XCTestCase {
         // Worker 111 died: the entry goes back to the queue and 222 takes it.
         let retaken = try XCTUnwrap(try queue.claimNext(pid: 222, isAlive: { _ in false }))
         XCTAssertEqual(retaken.workerPID, 222)
+        // 222 could not store the outcome: its next claim takes the entry again.
+        XCTAssertEqual(try queue.claimNext(pid: 222, isAlive: { _ in true })?.workerPID, 222)
         try queue.finish(retaken, failed: false, outcome: "speech: 10 chars")
-        XCTAssertEqual(queue.latest(forFile: audio.path)?.state, .done)
-        XCTAssertEqual(queue.latest(forFile: audio.path)?.outcome, "speech: 10 chars")
-        XCTAssertFalse(queue.hasQueued)
+        XCTAssertEqual(try queue.latest(forFile: audio.path)?.state, .done)
+        XCTAssertEqual(try queue.latest(forFile: audio.path)?.outcome, "speech: 10 chars")
+        XCTAssertFalse(try queue.hasQueued)
         // A finished request does not block a new one.
         XCTAssertEqual(try queue.enqueue([entry]), [.queued])
     }

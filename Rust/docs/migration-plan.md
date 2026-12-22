@@ -45,6 +45,20 @@ with its exact answer in `tests/document_differences.json`.
 - Not done: the first write to the real library. ADR 002 lists what comes before
   it.
 
+## Where stage 7 stands
+
+- Rust reads the retranscription queue (`src/retranscription.rs`). It does not
+  write it yet: ADR 002 lists what comes before that.
+- Rust has the page limit (`WIMM_MCP_PAGE_LIMIT`) and writes the receipts of a
+  secretary's run (`src/receipts.rs`). It writes them only to the log that the
+  run names, never to notes or marks.
+- `tools/list` has all that `SecretaryCLICheck` asks for, with
+  `secretary_review_document` (`src/review.rs`). No run has used it yet.
+- The check also runs `comments reply` and `secretary registry`, so `wimm-cli`
+  stays the command and hands `mcp` to Rust.
+- Private mode: Swift keeps both queue tools open there, Rust refuses every tool.
+  To be decided with `request_retranscription`.
+
 ## Constraints found while planning
 
 - The notification and share extensions read and write notes in Swift and do

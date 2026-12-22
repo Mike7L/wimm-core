@@ -182,7 +182,7 @@ fn mutate(store: &Store, change: impl FnOnce(&mut Object) -> bool) -> Result<(),
                     library there Wimm makes the folder with its first mark, and this server does not."
             .into());
     }
-    let _lock = lock(&dir).map_err(|error| format!("Nothing was stored: the marks cannot be locked ({error})."))?;
+    let _lock = lock(&dir, "marks").map_err(|error| format!("Nothing was stored: the marks cannot be locked ({error})."))?;
     let mut file = match marks::read_bytes(store)? {
         // Checked as strictly as for reading, then changed as plain JSON.
         Some(bytes) => {
@@ -207,14 +207,14 @@ fn mutate(store: &Store, change: impl FnOnce(&mut Object) -> bool) -> Result<(),
         .map_err(|error| format!("The marks were not stored ({error})."))
 }
 
-/// Swift's `AgentStateLock`: `flock` on `.marks.lock`, held until the file is dropped. Whoever
+/// Swift's `AgentStateLock`: `flock` on `.<name>.lock`, held until the file is dropped. Whoever
 /// cannot take it does not write.
-fn lock(dir: &Path) -> io::Result<File> {
+pub(crate) fn lock(dir: &Path, name: &str) -> io::Result<File> {
     let mut options = File::options();
     options.create(true).truncate(false).read(true).write(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let file = options.open(dir.join(".marks.lock"))?;
+    let file = options.open(dir.join(format!(".{name}.lock")))?;
     loop {
         match file.lock() {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}

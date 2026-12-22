@@ -107,7 +107,13 @@ final class StudioTranscriptCatchUp {
             return file.standardizedFileURL != active?.standardizedFileURL
         }
         guard !candidates.isEmpty else { return [] }
-        let seen = Set(queue.entries().map(\.file))
+        let seen: Set<String>
+        do { seen = Set(try queue.entries().map(\.file)) }
+        catch {
+            // What ran before is unknown, and no request could be stored.
+            log("[Transcribe] did not look for recordings without text: \(error.localizedDescription)")
+            return []
+        }
         return candidates.filter { file in
             !seen.contains(file.path)
                 && TranscriptRuns.needsFileRun(file: file, sidecar: sidecar(of: file))
@@ -154,12 +160,12 @@ final class StudioTranscriptCatchUp {
         draining = true
         let queue = self.queue, notify = onNoteTranscribed
         Task.detached(priority: .utility) { [weak self] in
-            // Reading the queue file is part of the background work too.
-            guard queue.hasQueued else {
-                await self?.drainFinished()
-                return
-            }
             do {
+                // Reading the queue file is part of the background work too.
+                guard try queue.hasQueued else {
+                    await self?.drainFinished()
+                    return
+                }
                 let done = try await RetranscriptionWorker.drain(
                     queue: queue, origin: "WimmStudio.TranscriptCatchUp",
                     defaultReason: "Studio local file run", allowsAnalysis: false

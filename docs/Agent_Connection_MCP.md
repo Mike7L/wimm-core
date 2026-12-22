@@ -308,6 +308,9 @@ server and the agent session. One worker at a time (`flock` on
 `running`, and the server restarts it at startup when requests are left.
 One process per queue also means Parakeet loads its model once. Output goes to
 `AgentState/retranscription-worker.log` — stdout is the MCP channel.
+A queue file that cannot be read is an error and stays as it is: nothing is
+queued or run until it is restored or moved aside, and `get_note` and
+`changed_notes` say so in one line.
 
 The worker runs the ordinary `TranscriptionService.transcribe` (as `wimm-cli
 transcript retry`) and, after a transcript with speech and `analyze: true`,

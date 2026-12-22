@@ -122,8 +122,9 @@ public enum RetranscriptionWorker {
                     "reason": entry.reason ?? defaultReason,
                 ]
             )
-            try queue.finish(entry, failed: outcome.failed, outcome: outcome.summary)
+            // First: the transcript is in the note even if the queue can no longer be written.
             report(entry, outcome)
+            try queue.finish(entry, failed: outcome.failed, outcome: outcome.summary)
             done += 1
         }
         return done

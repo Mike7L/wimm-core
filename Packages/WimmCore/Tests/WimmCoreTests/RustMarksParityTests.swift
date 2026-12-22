@@ -7,7 +7,8 @@ import XCTest
 ///
 /// Exports what `changed_notes`, `marked_notes` and `get_note` answer over one small library with
 /// different marks files, damaged ones included, and what `mark_notes` and `set_pass_boundary` make
-/// of each of them. The Rust port reads the frozen copy
+/// of each of them. Then the answers that show the retranscription queue, over different queue
+/// files, and those of a server started as a secretary's run starts it. The Rust port reads the frozen copy
 /// (`Rust/crates/wimm-core/tests/swift_marks.json`).
 final class RustMarksParityTests: XCTestCase {
     private struct Fixture {
@@ -190,6 +191,161 @@ final class RustMarksParityTests: XCTestCase {
         ]
     }
 
+    /// Queue files, with `FOLDER` for the folder of the recordings. The damaged ones do not name it:
+    /// the answer to them tells their size.
+    private static func queues() throws -> [String: String?] {
+        typealias Entry = RetranscriptionQueue.Entry
+        func entry(_ file: String, _ state: Entry.State, at seconds: Double, parent: String? = nil, _ change: (inout Entry) -> Void = { _ in }) -> Entry {
+            var entry = Entry(file: file, noteId: "ID-\(seconds)", model: "gemini-test", analyze: false, reason: nil, requestedAt: date(seconds),
+                              parentFile: parent, attachmentID: parent == nil ? nil : "AT-1")
+            entry.state = state
+            change(&entry)
+            return entry
+        }
+        func note(_ id: String) -> String { "FOLDER/" + file(id) }
+        let whole = RetranscriptionQueue.Document(entries: [
+            entry(note("A0000001"), .done, at: 10) { $0.startedAt = date(11); $0.finishedAt = date(12); $0.outcome = "speech: 10 chars" },
+            entry(note("A0000002"), .running, at: 20) { $0.startedAt = date(21); $0.workerPID = 111; $0.reason = "looped" },
+            entry(note("A0000003"), .running, at: 30),
+            entry(note("A0000004"), .failed, at: 40) { $0.finishedAt = date(41); $0.outcome = "recording file missing" },
+            entry(note("A0000005"), .done, at: 50),
+            entry("/old/Attachments/sound.m4a", .queued, at: 60, parent: note("чай").precomposedStringWithCanonicalMapping),
+            entry("/old/Attachments/other.m4a", .queued, at: 65, parent: note("B0000002")),
+            entry("FOLDER/gone.m4a", .done, at: 70) { $0.finishedAt = date(71); $0.outcome = "no_speech" },
+            entry(note("A0000001"), .queued, at: 5) { $0.model = "parakeet:ultra"; $0.analyze = true },
+        ])
+        func one(in folder: String) -> String {
+            #"{"analyze":false,"file":"\#(folder)/\#(file("A0000001"))","model":"m","noteId":"N","requestedAt":"2026-12-05T08:01:00Z","state":"queued"}"#
+        }
+        func queue(_ entry: String, _ more: String = "") -> String { #"{"entries":[\#(entry)],"schema":"RetranscriptionQueue@v1"\#(more)}"# }
+        func also(_ more: String, in folder: String = "/old") -> String {
+            queue(one(in: folder).replacingOccurrences(of: "}", with: ",\(more)}"))
+        }
+        func edited(_ old: String, _ new: String) -> String { queue(one(in: "/old").replacingOccurrences(of: old, with: new)) }
+        return [
+            "whole": String(decoding: try AgentMarkStore.encoder.encode(whole), as: UTF8.self),
+            "no file": nil as String?,
+            "no entries yet": queue(""),
+            "another schema": #"{"entries":[],"schema":"RetranscriptionQueue@v2"}"#,
+            "smallest entry": queue(one(in: "FOLDER")),
+            // "whole" names this note in the composed form.
+            "decomposed name": queue(one(in: "FOLDER").replacingOccurrences(of: file("A0000001"), with: file("чай").decomposedStringWithCanonicalMapping)),
+            "nulls": also(#""parentFile":null,"attachmentID":null,"reason":null,"startedAt":null,"finishedAt":null,"workerPID":null,"outcome":null"#, in: "FOLDER"),
+            "unknown fields": queue(one(in: "FOLDER").replacingOccurrences(of: "}", with: #","later":[1]}"#), #","later":{}"#),
+            "empty file": "",
+            "cut short": String(queue(one(in: "/old")).dropLast(3)),
+            "a list": "[]",
+            "no schema": #"{"entries":[]}"#,
+            "no entries": #"{"schema":"RetranscriptionQueue@v1"}"#,
+            "unknown state": edited("queued", "waiting"),
+            "state in capitals": edited("queued", "Queued"),
+            "no analyze": edited(#""analyze":false,"#, ""),
+            "analyze is a number": edited("false", "0"),
+            "date with a fraction": edited("08:01:00Z", "08:01:00.500Z"),
+            "optional date with a fraction": also(#""finishedAt":"2026-12-05T08:01:00.500Z""#),
+            "optional date is a number": also(#""startedAt":817905600"#),
+            "worker is text": also(#""workerPID":"111""#),
+            "worker is too large": also(#""workerPID":3000000000"#),
+            "attachment is a number": also(#""attachmentID":1"#),
+            "reason is a number": also(#""reason":1"#),
+        ]
+    }
+
+    private static var queueCalls: [(String, [String: Any])] {
+        let lists: [[String: Any]] = [
+            ["state": "queued"], ["state": "running"], ["state": "done"], ["state": "failed"], ["state": "Queued"], ["state": 7],
+            ["limit": 2], ["limit": "1", "state": "done"], ["limit": 1000],
+        ]
+        let notes = ["A0000001", "A0000002", "A0000003", "A0000004", "A0000005", "A0000006", "B0000002"]
+        return fewQueueCalls + [("changed_notes", [:])] + lists.map { ("retranscription_queue", $0) } + notes.map { ("get_note", ["id": file($0)]) }
+    }
+
+    /// Asked of every queue file.
+    private static var fewQueueCalls: [(String, [String: Any])] { [
+        ("retranscription_queue", [:]), ("changed_notes", ["limit": 1]), ("changed_notes", ["since": "2027-01-01"]),
+        ("get_note", ["id": file("A0000001")]), ("get_note", ["id": file("чай")]),
+    ] }
+
+    /// Documents before and after a run. The random ones have few different lines, so that many
+    /// shortest differences exist.
+    private static func edits() -> [(before: Data, after: Data)] {
+        let page = (1...900).map { "Строка \($0): " + String(repeating: "слово ", count: $0 % 9) }
+        let edited = page.enumerated().compactMap { $0 % 41 == 5 ? nil : $0 % 23 == 7 ? $1 + "— новое" : $1 }
+        // Characters of several code points on both sides of a page's end.
+        let long = String(repeating: "и\u{306}👩‍👩‍👧e\u{301}🇩🇪a", count: 4_001)
+        var pairs: [(String, String)] = [
+            ("Одно\n", "Одно\n"), ("", "Новое"), ("Было", ""), ("а\nб\nв", "а\nв"), ("а\nб\nв", "б\nв"), ("а\nб\nв", "а\nб"),
+            ("а\nб", "а\nб\n"), ("а\n\n\nб", "а\n\nб"), ("1\n2\n3\n4\n5\n6\n7\n8\n9", "1\n2\n3\n4\nпять\n6\n7\n8\n9"),
+            ("1\n2\n3\n4\n5\n6", "4\n5\n6\n1\n2\n3"), ("чай\nмай".precomposedStringWithCanonicalMapping, "чай\nмай".decomposedStringWithCanonicalMapping),
+            ("чай\nмай".precomposedStringWithCanonicalMapping, "чай\nмай\nиюль".decomposedStringWithCanonicalMapping),
+            ("а\r\nб\r\nв", "а\r\nг\r\nв"), ("а\r\nб", "а\nб"), ("коротко", long), (long, "коротко\n" + long + "!"),
+            (page.joined(separator: "\n"), edited.joined(separator: "\n")), (page.joined(separator: "\n"), page.reversed().joined(separator: "\n")),
+        ]
+        var seed: UInt64 = 20_261_222
+        func random(_ below: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(below))
+        }
+        for _ in 0..<80 {
+            let texts = (0..<2).map { _ in (0..<random(14)).map { _ in ["a", "b", "c", ""][random(4)] }.joined(separator: "\n") }
+            pairs.append((texts[0], texts[1]))
+        }
+        // Paragraphs between blank lines, as in the real document.
+        for _ in 0..<6 {
+            let old = (1...150).map { "Абзац \($0). " + String(repeating: "слово ", count: random(40)) }
+            let new = old.flatMap { line -> [String] in
+                switch random(12) {
+                case 0: return []
+                case 1: return [line + "— новое"]
+                case 2: return [line, "Вставка \(random(5))"]
+                default: return [line]
+                }
+            }
+            pairs.append((old.joined(separator: "\n\n"), new.joined(separator: "\n\n")))
+        }
+        let broken: [UInt8] = [0xD0, 0xB0, 0x0A, 0xFF, 0xF0, 0x9F, 0x98, 0x0A, 0xE2, 0x82, 0x41]
+        return pairs.map { (Data($0.0.utf8), Data($0.1.utf8)) } + [(Data("а\nб".utf8), Data(broken))]
+    }
+
+    /// Every page of every edit, two pages that do not exist, and the log. `ROOT/` stands for the folder.
+    private static func reviews(in folder: URL, _ library: RecallLibrary) async throws -> [[String: Any]] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let document = folder.appendingPathComponent("me й.md"), backup = folder.appendingPathComponent("before.md")
+        let log = folder.appendingPathComponent("run.jsonl.review")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
+        let context = String(decoding: try encoder.encode(SecretaryCompletion.ReviewContext(document: document, backup: backup, log: log)), as: UTF8.self)
+        let server = MCPRecallServer(isPrivate: { false }, reviewConfiguration: context, library: { library })
+        var reviews: [[String: Any]] = []
+        for (before, after) in edits() {
+            try before.write(to: backup)
+            try after.write(to: document)
+            try? FileManager.default.removeItem(at: log)
+            let count = max(1, SecretaryCompletion.pages(before: before, after: after).count)
+            var calls: [[String: Any]] = []
+            for page in Array(0..<count) + [-1, count] { calls.append(try await ask(server, "secretary_review_document", ["page": page]).0) }
+            let receipts = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map { try JSONSerialization.jsonObject(with: Data($0.utf8)) }
+            reviews.append(["before": before.base64EncodedString(), "after": after.base64EncodedString(), "calls": calls, "receipts": receipts,
+                            "context": context.replacingOccurrences(of: folder.absoluteString, with: "ROOT/")])
+        }
+        return reviews
+    }
+
+    /// Asked of a server with pages of two notes and a log of what was read.
+    private static var runCalls: [(String, [String: Any])] {
+        let pass: [String: Any] = ["since": "last_pass", "skip_unchanged_marked": true, "marked_changes": "transcript,edited", "order": "newest_first"]
+        func changing(_ key: String, _ value: Any?) -> [String: Any] { var other = pass; other[key] = value; return other }
+        let pages: [[String: Any]] = [
+            pass, changing("limit", 1), changing("limit", 50), changing("marked_changes", " Edited,transcript,edited"), changing("marked_changes", "transcript"),
+            changing("marked_changes", "transcript,edited,sync"), changing("marked_changes", nil), changing("order", nil), changing("skip_unchanged_marked", nil),
+            changing("since", since), changing("since", "Last_Pass"), changing("cursor", "1796457600500000.-.0"), [:],
+        ]
+        return pages.map { ("changed_notes", $0) } + [
+            ("changed_notes", ["cursor": "no cursor"]),
+            ("marked_notes", [:]), ("marked_notes", ["limit": 1]), ("marked_notes", ["limit": 50, "offset": 1]),
+        ]
+    }
+
     func testExportSwiftMarks() async throws {
         guard let output = ProcessInfo.processInfo.environment["WIMM_MARKS_PARITY_OUTPUT"] else {
             throw XCTSkip("Cross-repository comparison only")
@@ -237,7 +393,8 @@ final class RustMarksParityTests: XCTestCase {
         try Self.writeMarks(to: store, recordings: recordings)
 
         var states: [String: Any] = [:]
-        for (name, text) in try Self.variants(of: String(contentsOf: marks, encoding: .utf8)) {
+        let whole = try String(contentsOf: marks, encoding: .utf8)
+        for (name, text) in try Self.variants(of: whole) {
             try? FileManager.default.removeItem(at: marks)
             if let text { try Data(text.utf8).write(to: marks) }
             var answers: [[String: Any]] = []
@@ -267,7 +424,43 @@ final class RustMarksParityTests: XCTestCase {
             }
             states[name] = ["marks": text as Any? ?? NSNull(), "calls": answers, "writes": written]
         }
-        let data = try JSONSerialization.data(withJSONObject: ["files": files, "trash": Self.trash, "states": states],
+
+        try Data(whole.utf8).write(to: marks)
+        let queue = state.appendingPathComponent("retranscription-queue.json")
+        // As the library spells it: the server compares whole paths.
+        let folder = URL(fileURLWithPath: NoteRecall.find(library, reference: Self.file("A0000001"))!.filePath)
+            .deletingLastPathComponent().path
+        var queues: [String: Any] = [:]
+        for (name, text) in try Self.queues() {
+            try? FileManager.default.removeItem(at: queue)
+            if let text { try Data(text.replacingOccurrences(of: "FOLDER", with: folder).utf8).write(to: queue) }
+            var answers: [[String: Any]] = []
+            for (tool, arguments) in name == "whole" ? Self.queueCalls : Self.fewQueueCalls {
+                answers.append(try await Self.ask(server, tool, arguments).0)
+            }
+            queues[name] = ["queue": text as Any? ?? NSNull(), "calls": answers]
+        }
+        try? FileManager.default.removeItem(at: queue)
+        let log = state.appendingPathComponent("SecretaryReads/run.jsonl")
+        let runner = MCPRecallServer(now: { Self.date(3600) }, isPrivate: { false }, marks: store, queue: RetranscriptionQueue(directory: state),
+                                     pageLimit: 2, readLog: log, library: { library })
+        var run: [[String: Any]] = []
+        for (tool, arguments) in Self.runCalls { run.append(try await Self.ask(runner, tool, arguments).0) }
+        let listing = await runner.handle(line: #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(listing).utf8)) as? [String: Any])
+        var limits: [String: Any] = [:], capabilities: [String: Any] = [:]
+        for tool in try XCTUnwrap((reply["result"] as? [String: Any])?["tools"] as? [[String: Any]]) {
+            let name = try XCTUnwrap(tool["name"] as? String), marked = tool.filter { $0.key.hasPrefix("x-") }
+            let properties = (tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+            if let limit = properties?["limit"] { limits[name] = limit }
+            if !marked.isEmpty { capabilities[name] = marked }
+        }
+        let receipts = try String(contentsOf: log.appendingPathExtension("queue"), encoding: .utf8).split(separator: "\n")
+            .map { try JSONSerialization.jsonObject(with: Data($0.utf8)) }
+        let secretary: [String: Any] = ["calls": run, "limits": limits, "capabilities": capabilities, "queue_receipts": receipts,
+                                        "reviews": try await Self.reviews(in: root.appendingPathComponent("Проверка й"), library)]
+        let data = try JSONSerialization.data(withJSONObject: ["files": files, "trash": Self.trash, "states": states, "queues": queues,
+                                                               "secretary": secretary],
                                               options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try data.write(to: URL(fileURLWithPath: output), options: .atomic)
     }

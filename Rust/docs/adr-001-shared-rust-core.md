@@ -130,8 +130,19 @@ without an `AgentState` folder counts as a mirror here. `as_of` is cut to the
 second, where Swift rounds up the last half millisecond. A cursor belongs to
 the server that gave it: Swift's can be a microsecond off.
 
-The retranscription queue is not in the Rust answers yet (stage 7 of the
-migration plan).
+`retranscription_queue` and the lines about a retranscription in `get_note` and
+`changed_notes` are Swift's too (same file). Differences: Rust finds the request
+of a note by its file name instead of its whole path, refuses the tool in
+private mode, where Swift still answers, and refuses it on a mirror.
+
+For a secretary's run the page limit, the capability markers and the log of what
+was read are Swift's as well: `tests/marks_parity.rs` compares the pages and
+their receipts, `tests/evidence_parity.rs` the receipts of `get_note`.
+`secretary_review_document` cuts the edits into the same pages, because Swift
+counts them again after the run (`tests/marks_parity.rs`). For that both sides
+have the same line comparison of their own: which of several shortest ones the
+system's library picks is not specified. A note
+whose media file is not here gets no receipt.
 
 A file and its sidecar must spell their name in the same Unicode form. Swift
 also pairs a composed name with a decomposed one. The Mac library had no such
