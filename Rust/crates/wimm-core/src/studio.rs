@@ -1,16 +1,87 @@
-//! Versioned in-process ABI. Studio checks the exchange lease and private mode
-//! before calling and before publishing the response. No user defaults subprocess.
-use crate::{library::StudioLibrary, recall, recall::SearchSnapshot as Snapshot, Store};
+//! Versioned in-process ABI for Studio and the iPhone app: four functions, JSON
+//! requests and answers. Swift checks the exchange lease and private mode before
+//! a call and before publishing its answer, and states private mode in every
+//! request that reads notes. No user defaults subprocess.
+//!
+//! Every call answers `{"ok":{…}}` or `{"error":{"code":…,"message":…}}`. An
+//! error's text is fixed by its code, so it never carries note text, a path, an
+//! ID or the request.
+use crate::library::{SnapshotError, StudioLibrary};
+use crate::recall::{self, SearchSnapshot};
+use crate::Store;
 use chrono::{DateTime, Local};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
-use std::panic::catch_unwind;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// One library root: its cache and the snapshots still in use. Calls may come
+/// from several threads at once, but none during or after `close`.
+struct Core {
+    library: Mutex<StudioLibrary>,
+    snapshots: Mutex<Snapshots>,
+}
+
+/// Snapshots stay valid across refreshes until they are released. Numbers are
+/// not reused within a core, and mean nothing in another one.
+#[derive(Default)]
+struct Snapshots {
+    last: u64,
+    open: HashMap<u64, Arc<SearchSnapshot>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    PrivateMode,
+    InvalidRequest,
+    UnknownOp,
+    UnknownSnapshot,
+    LibraryMissing,
+    LibraryUnreadable,
+    Internal,
+}
+
+impl Failure {
+    fn code(self) -> &'static str {
+        match self {
+            Failure::PrivateMode => "private_mode",
+            Failure::InvalidRequest => "invalid_request",
+            Failure::UnknownOp => "unknown_op",
+            Failure::UnknownSnapshot => "unknown_snapshot",
+            Failure::LibraryMissing => "library_missing",
+            Failure::LibraryUnreadable => "library_unreadable",
+            Failure::Internal => "internal",
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Failure::PrivateMode => "private mode is on or its state was not given",
+            Failure::InvalidRequest => "the request is not valid",
+            Failure::UnknownOp => "the operation is not known",
+            Failure::UnknownSnapshot => "the snapshot is not open",
+            Failure::LibraryMissing => "the library has no Recordings folder",
+            Failure::LibraryUnreadable => "the library could not be listed",
+            Failure::Internal => "the operation failed",
+        }
+    }
+}
 
 #[derive(Deserialize)]
-struct Request {
+#[serde(deny_unknown_fields)]
+struct OpenSnapshot {
+    /// File name of the note that asks, "" for none.
+    exclude: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Search {
+    snapshot: u64,
     query: String,
     since: Option<i64>,
     until: i64,
@@ -18,73 +89,44 @@ struct Request {
     limit: usize,
 }
 
-fn date(ms: i64) -> Option<DateTime<Local>> {
-    DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&Local))
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Read {
+    snapshot: u64,
+    /// None: the newest note before `until`.
+    id: Option<String>,
+    until: i64,
 }
 
-// The Studio actor exclusively owns a cache for one absolute root. Snapshots
-// are independent handles and stay valid across refreshes and cache eviction.
-#[no_mangle]
-unsafe extern "C" fn wimm_studio_cache_v1(base: *const c_char) -> *mut StudioLibrary {
-    catch_unwind(|| {
-        if base.is_null() {
-            return None;
-        }
-        let root = Path::new(CStr::from_ptr(base).to_str().ok()?);
-        if !root.is_absolute() {
-            return None;
-        }
-        Some(Box::into_raw(Box::new(StudioLibrary::new(Store::at(root)))))
-    })
-    .ok()
-    .flatten()
-    .unwrap_or(ptr::null_mut())
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Session {
+    snapshot: u64,
+    since: i64,
+    until: i64,
+    bytes: usize,
 }
 
-#[no_mangle]
-unsafe extern "C" fn wimm_studio_snapshot_v1(
-    cache: *mut StudioLibrary,
-    exclude: *const c_char,
-) -> *mut Snapshot {
-    catch_unwind(|| {
-        if exclude.is_null() {
-            return None;
-        }
-        let excluded = CStr::from_ptr(exclude).to_str().ok()?;
-        let snapshot = cache.as_mut()?.snapshot(excluded).ok()?;
-        Some(Box::into_raw(Box::new(snapshot)))
-    })
-    .ok()
-    .flatten()
-    .unwrap_or(ptr::null_mut())
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Release {
+    snapshot: u64,
 }
 
-#[no_mangle]
-unsafe extern "C" fn wimm_studio_release_v1(cache: *mut StudioLibrary) {
-    if !cache.is_null() {
-        drop(Box::from_raw(cache));
-    }
+fn fields<T: serde::de::DeserializeOwned>(request: Map<String, Value>) -> Result<T, Failure> {
+    serde_json::from_value(Value::Object(request)).map_err(|_| Failure::InvalidRequest)
 }
 
-// A null pointer signals an invalid request or failure. A successful lookup
-// that found no unique prior note returns the JSON value null.
-unsafe fn respond<T: serde::de::DeserializeOwned>(
-    snapshot: *const Snapshot,
-    request: *const c_char,
-    run: impl FnOnce(&Snapshot, T) -> Option<Value> + std::panic::UnwindSafe,
-) -> *mut c_char {
-    catch_unwind(|| {
-        let notes = snapshot.as_ref()?;
-        if request.is_null() {
-            return None;
-        }
-        let q = serde_json::from_slice(CStr::from_ptr(request).to_bytes()).ok()?;
-        let data = serde_json::to_vec(&run(notes, q)?).ok()?;
-        Some(CString::new(data).ok()?.into_raw())
-    })
-    .ok()
-    .flatten()
-    .unwrap_or(ptr::null_mut())
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn date(ms: i64) -> Result<DateTime<Local>, Failure> {
+    DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&Local)).ok_or(Failure::InvalidRequest)
+}
+
+fn window(since: Option<i64>, until: i64) -> Result<recall::Window, Failure> {
+    Ok(recall::Window { since: since.map(date).transpose()?, until: Some(date(until)?), updated_since: None })
 }
 
 fn listing(n: &crate::Note, text: &str) -> Value {
@@ -92,88 +134,94 @@ fn listing(n: &crate::Note, text: &str) -> Value {
            "speech":n.speech, "preview":text.chars().take(240).collect::<String>()})
 }
 
-fn window(since: Option<i64>, until: i64) -> Option<recall::Window> {
-    Some(recall::Window {
-        since: match since {
-            Some(ms) => Some(date(ms)?),
-            None => None,
-        },
-        until: Some(date(until)?),
-        updated_since: None,
-    })
-}
+impl Core {
+    fn new(store: Store) -> Core {
+        Core { library: Mutex::new(StudioLibrary::new(store)), snapshots: Mutex::default() }
+    }
 
-#[no_mangle]
-unsafe extern "C" fn wimm_studio_search_v1(
-    snapshot: *const Snapshot,
-    request: *const c_char,
-) -> *mut c_char {
-    respond(snapshot, request, |notes, q: Request| {
+    fn answer(&self, request: &[u8]) -> Result<Value, Failure> {
+        let mut request: Map<String, Value> =
+            serde_json::from_slice(request).map_err(|_| Failure::InvalidRequest)?;
+        let Some(Value::String(op)) = request.remove("op") else {
+            return Err(Failure::InvalidRequest);
+        };
+        // It reads no notes, so it needs no word on private mode.
+        if op == "release" {
+            let q: Release = fields(request)?;
+            let released = lock(&self.snapshots).open.remove(&q.snapshot);
+            drop(released);
+            return Ok(json!({}));
+        }
+        // Before the library is touched: only a stated `false` lets a read through.
+        if request.remove("private") != Some(Value::Bool(false)) {
+            return Err(Failure::PrivateMode);
+        }
+        match op.as_str() {
+            "snapshot" => self.open_snapshot(fields(request)?),
+            "search" => self.search(fields(request)?),
+            "read" => self.read(fields(request)?),
+            "session" => self.session(fields(request)?),
+            _ => Err(Failure::UnknownOp),
+        }
+    }
+
+    fn snapshot(&self, number: u64) -> Result<Arc<SearchSnapshot>, Failure> {
+        lock(&self.snapshots).open.get(&number).cloned().ok_or(Failure::UnknownSnapshot)
+    }
+
+    /// Lists the library again and rebuilds only what changed.
+    fn open_snapshot(&self, q: OpenSnapshot) -> Result<Value, Failure> {
+        let snapshot = lock(&self.library).snapshot(&q.exclude).map_err(|error| match error {
+            SnapshotError::Missing => Failure::LibraryMissing,
+            SnapshotError::Unreadable => Failure::LibraryUnreadable,
+        })?;
+        let (notes, failed) = (snapshot.len(), snapshot.failed);
+        let mut snapshots = lock(&self.snapshots);
+        snapshots.last += 1;
+        let number = snapshots.last;
+        snapshots.open.insert(number, Arc::new(snapshot));
+        Ok(json!({"snapshot":number, "notes":notes, "failed":failed}))
+    }
+
+    /// An empty query lists the window by date, notes without text included.
+    fn search(&self, q: Search) -> Result<Value, Failure> {
         if q.limit > 50 {
-            return None;
+            return Err(Failure::InvalidRequest);
         }
         let window = window(q.since, q.until)?;
+        let notes = self.snapshot(q.snapshot)?;
         let (items, total): (Vec<Value>, _) = if q.query.is_empty() {
             let page = notes.recent(&window, true, q.offset, q.limit);
-            (
-                page.items.iter().map(|n| listing(n, &n.text)).collect(),
-                page.total,
-            )
+            (page.items.iter().map(|n| listing(n, &n.text)).collect(), page.total)
         } else {
-            let page = notes.search(&q.query, &window, q.offset, q.limit);
-            (
-                page.items
-                    .iter()
-                    .map(|hit| listing(&hit.note, &hit.snippet))
-                    .collect(),
-                page.total,
-            )
+            let page = notes.search(&q.query, &window, q.offset, q.limit).ok_or(Failure::Internal)?;
+            (page.items.iter().map(|hit| listing(&hit.note, &hit.snippet)).collect(), page.total)
         };
-        Some(json!({"items":items, "total":total}))
-    })
-}
+        Ok(json!({"items":items, "total":total}))
+    }
 
-#[derive(Deserialize)]
-struct Read {
-    id: Option<String>,
-    until: i64,
-}
-
-// Return exactly one cached note. Swift renders its labeled evidence with
-// the same MCP formatter used by the secretary, without a second library.
-#[no_mangle]
-unsafe extern "C" fn wimm_studio_read_v1(
-    snapshot: *const Snapshot,
-    request: *const c_char,
-) -> *mut c_char {
-    respond(snapshot, request, |notes, q: Read| {
-        let Some(n) = notes.read(q.id.as_deref(), date(q.until)?) else {
-            return Some(Value::Null);
+    /// Exactly one cached note, or null when none or several match. Swift renders
+    /// its labeled evidence with the same MCP formatter used by the secretary,
+    /// without a second library.
+    fn read(&self, q: Read) -> Result<Value, Failure> {
+        let until = date(q.until)?;
+        let notes = self.snapshot(q.snapshot)?;
+        let Some(n) = notes.read(q.id.as_deref(), until) else {
+            return Ok(json!({"note":null}));
         };
-        Some(
-            json!({"id":n.id, "date":n.date.timestamp_millis(), "kind":n.kind.as_str(),
-            "text":n.text, "filePath":n.path.to_str()?, "duration":n.duration,
-            "speech":n.speech, "device":n.device, "updated":n.updated.timestamp_millis()}),
-        )
-    })
-}
+        let path = n.path.to_str().ok_or(Failure::Internal)?;
+        Ok(json!({"note":{"id":n.id, "date":n.date.timestamp_millis(), "kind":n.kind.as_str(),
+            "text":n.text, "filePath":path, "duration":n.duration,
+            "speech":n.speech, "device":n.device, "updated":n.updated.timestamp_millis()}}))
+    }
 
-#[derive(Deserialize)]
-struct Session {
-    since: i64,
-    until: i64,
-    bytes: usize,
-}
-
-// Keep the first whole note even if oversized. The caller budgets the
-// time and ID prefixes, so this body-only upper bound cannot omit a fit.
-#[no_mangle]
-unsafe extern "C" fn wimm_studio_session_v1(
-    snapshot: *const Snapshot,
-    request: *const c_char,
-) -> *mut c_char {
-    respond(snapshot, request, |notes, q: Session| {
-        let page = notes.recent(&window(Some(q.since), q.until)?, false, 0, 500);
+    /// Whole notes, newest first, within `bytes`. The first one is kept even if
+    /// oversized. The caller budgets the time and ID prefixes, so this body-only
+    /// upper bound cannot omit a fit.
+    fn session(&self, q: Session) -> Result<Value, Failure> {
+        let window = window(Some(q.since), q.until)?;
+        let notes = self.snapshot(q.snapshot)?;
+        let page = notes.recent(&window, false, 0, 500);
         let mut bytes = 0usize;
         let mut items = Vec::new();
         for n in &page.items {
@@ -183,21 +231,80 @@ unsafe extern "C" fn wimm_studio_session_v1(
             }
             items.push(json!({"id":n.id, "date":n.date.timestamp_millis(), "text":n.text}));
         }
-        Some(json!({"items":items, "total":page.items.len()}))
-    })
-}
-
-#[no_mangle]
-unsafe extern "C" fn wimm_studio_free_v1(s: *mut c_char) {
-    if !s.is_null() {
-        drop(CString::from_raw(s));
+        Ok(json!({"items":items, "total":page.items.len()}))
     }
 }
 
+fn encoded(reply: &Value) -> Result<CString, Failure> {
+    let bytes = serde_json::to_vec(reply).map_err(|_| Failure::Internal)?;
+    CString::new(bytes).map_err(|_| Failure::Internal)
+}
+
+/// A panic's own message can quote note text. Only its place is printed.
+fn keep_panics_quiet() {
+    #[cfg(not(test))]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            std::panic::set_hook(Box::new(|info| match info.location() {
+                Some(at) => eprintln!("[wimm-core] panic at {}:{}", at.file(), at.line()),
+                None => eprintln!("[wimm-core] panic"),
+            }));
+        });
+    }
+}
+
+/// `base` is the absolute path of the library folder. Reads nothing yet. Null
+/// for any other path.
 #[no_mangle]
-unsafe extern "C" fn wimm_studio_close_v1(s: *mut Snapshot) {
-    if !s.is_null() {
-        drop(Box::from_raw(s));
+unsafe extern "C" fn wimm_core_open_v1(base: *const c_char) -> *mut Core {
+    catch_unwind(|| {
+        keep_panics_quiet();
+        if base.is_null() {
+            return None;
+        }
+        let root = Path::new(CStr::from_ptr(base).to_str().ok()?);
+        if !root.is_absolute() {
+            return None;
+        }
+        Some(Box::into_raw(Box::new(Core::new(Store::at(root)))))
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
+}
+
+/// The answer belongs to the caller until `wimm_core_free_v1`.
+#[no_mangle]
+unsafe extern "C" fn wimm_core_call_v1(core: *const Core, request: *const c_char) -> *mut c_char {
+    let answer = catch_unwind(AssertUnwindSafe(|| {
+        let core = core.as_ref().ok_or(Failure::InvalidRequest)?;
+        if request.is_null() {
+            return Err(Failure::InvalidRequest);
+        }
+        encoded(&json!({"ok":core.answer(CStr::from_ptr(request).to_bytes())?}))
+    }))
+    .unwrap_or(Err(Failure::Internal));
+    answer
+        .or_else(|failure| {
+            encoded(&json!({"error":{"code":failure.code(), "message":failure.message()}}))
+        })
+        .map(CString::into_raw)
+        .unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+unsafe extern "C" fn wimm_core_free_v1(reply: *mut c_char) {
+    if !reply.is_null() {
+        drop(CString::from_raw(reply));
+    }
+}
+
+/// Drops the cache and every snapshot still open.
+#[no_mangle]
+unsafe extern "C" fn wimm_core_close_v1(core: *mut Core) {
+    if !core.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(Box::from_raw(core))));
     }
 }
 
@@ -205,6 +312,241 @@ unsafe extern "C" fn wimm_studio_close_v1(s: *mut Snapshot) {
 mod tests {
     use super::*;
     use std::fs;
+
+    /// The four functions as Swift uses them.
+    struct Client(*mut Core);
+    unsafe impl Sync for Client {}
+
+    impl Client {
+        fn open(base: &Path) -> Client {
+            let base = CString::new(base.to_str().unwrap()).unwrap();
+            let core = unsafe { wimm_core_open_v1(base.as_ptr()) };
+            assert!(!core.is_null());
+            Client(core)
+        }
+
+        fn raw(&self, request: &[u8]) -> Value {
+            let request = CString::new(request).unwrap();
+            unsafe { taken(wimm_core_call_v1(self.0, request.as_ptr())) }
+        }
+
+        fn ok(&self, request: Value) -> Value {
+            let reply = self.raw(request.to_string().as_bytes());
+            assert!(reply["ok"].is_object() && reply.get("error").is_none(), "{reply}");
+            reply["ok"].clone()
+        }
+
+        fn code(&self, request: Value) -> String {
+            code(&self.raw(request.to_string().as_bytes()))
+        }
+
+        fn snapshot(&self, exclude: &str) -> u64 {
+            let reply = self.ok(json!({"op":"snapshot", "private":false, "exclude":exclude}));
+            reply["snapshot"].as_u64().unwrap()
+        }
+    }
+
+    impl Drop for Client {
+        fn drop(&mut self) {
+            unsafe { wimm_core_close_v1(self.0) }
+        }
+    }
+
+    unsafe fn taken(reply: *mut c_char) -> Value {
+        assert!(!reply.is_null());
+        let value = serde_json::from_slice(CStr::from_ptr(reply).to_bytes()).unwrap();
+        wimm_core_free_v1(reply);
+        value
+    }
+
+    fn code(reply: &Value) -> String {
+        assert!(reply.get("ok").is_none(), "{reply}");
+        reply["error"]["code"].as_str().unwrap().to_string()
+    }
+
+    const FAR: i64 = 4_102_444_800_000; // 2100
+
+    fn search(snapshot: u64, query: &str, offset: usize, limit: usize) -> Value {
+        json!({"op":"search", "private":false, "snapshot":snapshot, "query":query,
+               "until":FAR, "offset":offset, "limit":limit})
+    }
+
+    fn library(notes: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path());
+        store.ensure_dirs().unwrap();
+        let folder = store.recordings_dir();
+        for (name, text) in notes {
+            fs::write(folder.join(name), text).unwrap();
+        }
+        (dir, folder)
+    }
+
+    #[test]
+    fn every_operation_answers_through_the_abi() {
+        let (dir, folder) = library(&[
+            ("Wimm_2026-01-02_10-00-00_AAAAAAAA.md", "Ёлка у маяка"),
+            ("Wimm_2026-01-02_11-00-00_BBBBBBBB.md", "нуль \0 внутри"),
+            ("Wimm_2026-01-02_12-00-00_CCCCCCCC.md", "вопрос про маяк"),
+        ]);
+        let client = Client::open(dir.path());
+        let opened = client.ok(json!({"op":"snapshot", "private":false,
+                                      "exclude":"Wimm_2026-01-02_12-00-00_CCCCCCCC.md"}));
+        assert_eq!((&opened["notes"], &opened["failed"]), (&json!(2), &json!(0)));
+        let s = opened["snapshot"].as_u64().unwrap();
+
+        let found = client.ok(search(s, "елка", 0, 10));
+        assert_eq!(found["total"], 1);
+        assert_eq!(found["items"][0]["preview"], "Ёлка у маяка");
+        let (first, second) = (client.ok(search(s, "", 0, 1)), client.ok(search(s, "", 1, 1)));
+        assert_eq!((&first["total"], &second["total"]), (&json!(2), &json!(2)));
+        assert_eq!(second["items"][0]["id"], found["items"][0]["id"], "newest first");
+
+        let read = |id: Value| client.ok(json!({"op":"read", "private":false, "snapshot":s, "id":id, "until":FAR}));
+        let previous = read(Value::Null);
+        assert_eq!(previous["note"]["text"], "нуль \0 внутри");
+        assert_eq!(previous["note"]["id"], first["items"][0]["id"]);
+        assert_eq!(read(json!("Wimm_2026-01-02_10-00-00_AAAAAAAA.md"))["note"]["text"], "Ёлка у маяка");
+        assert_eq!(read(json!("нет такой")), json!({"note":null}));
+
+        let session = |bytes: usize| {
+            client.ok(json!({"op":"session", "private":false, "snapshot":s, "since":0, "until":FAR, "bytes":bytes}))
+        };
+        assert_eq!(session(10_000)["items"].as_array().unwrap().len(), 2);
+        let short = session(1);
+        assert_eq!((short["items"].as_array().unwrap().len(), &short["total"]), (1, &json!(2)));
+
+        // A snapshot is frozen, a new one sees the change.
+        fs::write(folder.join("Wimm_2026-01-02_10-30-00_DDDDDDDD.md"), "ещё маяк").unwrap();
+        let later = client.snapshot("");
+        assert_ne!(later, s);
+        assert_eq!(client.ok(search(s, "маяк", 0, 10))["total"], 1);
+        assert_eq!(client.ok(search(later, "маяк", 0, 10))["total"], 3);
+
+        let release = json!({"op":"release", "snapshot":s});
+        assert_eq!(client.ok(release.clone()), json!({}));
+        assert_eq!(client.ok(release), json!({}), "a second release changes nothing");
+        assert_eq!(client.code(search(s, "маяк", 0, 10)), "unknown_snapshot");
+        assert_eq!(client.ok(search(later, "маяк", 0, 10))["total"], 3);
+    }
+
+    #[test]
+    fn only_a_stated_false_lets_a_read_through() {
+        let dir = tempfile::tempdir().unwrap();
+        // No library there: private mode is judged before anything is read.
+        let client = Client::open(&dir.path().join("нет"));
+        let requests = [
+            json!({"op":"snapshot", "exclude":""}),
+            search(1, "маяк", 0, 10),
+            json!({"op":"read", "snapshot":1, "until":FAR}),
+            json!({"op":"session", "snapshot":1, "since":0, "until":FAR, "bytes":10}),
+        ];
+        for request in requests {
+            for private in [None, Some(Value::Null), Some(json!(true)), Some(json!("false")), Some(json!(0))] {
+                let mut request = request.clone();
+                request.as_object_mut().unwrap().remove("private");
+                if let Some(private) = private {
+                    request["private"] = private;
+                }
+                assert_eq!(client.code(request.clone()), "private_mode", "{request}");
+            }
+        }
+        assert_eq!(client.ok(json!({"op":"release", "snapshot":1})), json!({}));
+    }
+
+    #[test]
+    fn a_failure_names_its_code_and_nothing_else() {
+        let (dir, _) = library(&[("секрет.md", "секрет")]);
+        let client = Client::open(dir.path());
+        let s = client.snapshot("");
+        let with = |mut request: Value, field: &str, value: Value| {
+            request[field] = value;
+            request
+        };
+        let mut unfinished = search(s, "секрет", 0, 10);
+        unfinished.as_object_mut().unwrap().remove("until");
+        for (request, wanted) in [
+            (json!({"op":"секрет", "private":false}), "unknown_op"),
+            (json!({"private":false, "exclude":"секрет"}), "invalid_request"),
+            (json!(["секрет"]), "invalid_request"),
+            (unfinished, "invalid_request"),
+            (with(search(s, "секрет", 0, 10), "секрет", json!(1)), "invalid_request"),
+            (with(search(s, "секрет", 0, 10), "until", json!(i64::MAX)), "invalid_request"),
+            (with(search(s, "секрет", 0, 10), "offset", json!(-1)), "invalid_request"),
+            (search(s, "секрет", 0, 51), "invalid_request"),
+            (json!({"op":"release", "snapshot":s, "private":false}), "invalid_request"),
+            (search(s + 1, "секрет", 0, 10), "unknown_snapshot"),
+        ] {
+            let reply = client.raw(request.to_string().as_bytes());
+            assert_eq!(code(&reply), wanted, "{request}");
+            assert!(!reply.to_string().contains("секрет"), "{reply}");
+        }
+        assert_eq!(code(&client.raw(b"{\"op\":\"search\"")), "invalid_request");
+        assert_eq!(code(&client.raw(b"{\"op\":\"\xff\"}")), "invalid_request");
+        unsafe {
+            assert_eq!(code(&taken(wimm_core_call_v1(client.0, ptr::null()))), "invalid_request");
+            assert_eq!(code(&taken(wimm_core_call_v1(ptr::null(), c"{}".as_ptr()))), "invalid_request");
+            assert!(wimm_core_open_v1(ptr::null()).is_null());
+            assert!(wimm_core_open_v1(c"relative/path".as_ptr()).is_null());
+            wimm_core_free_v1(ptr::null_mut());
+            wimm_core_close_v1(ptr::null_mut());
+        }
+    }
+
+    #[test]
+    fn a_missing_library_is_not_an_empty_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::open(dir.path());
+        let open = json!({"op":"snapshot", "private":false, "exclude":""});
+        let recordings = Store::at(dir.path()).recordings_dir();
+        assert_eq!(client.code(open.clone()), "library_missing");
+        fs::create_dir_all(recordings.parent().unwrap()).unwrap();
+        fs::write(&recordings, "a file, not a folder").unwrap();
+        assert_eq!(client.code(open.clone()), "library_unreadable");
+        fs::remove_file(&recordings).unwrap();
+        fs::create_dir(&recordings).unwrap();
+        assert_eq!(client.ok(open)["notes"], 0);
+    }
+
+    /// The note stays listed, is counted, and is read again once it can be.
+    #[test]
+    fn an_unreadable_file_is_counted_and_not_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, folder) = library(&[("a.md", "маяк"), ("b.md", "маяк")]);
+        let client = Client::open(dir.path());
+        let mode = |mode: u32| fs::set_permissions(folder.join("a.md"), fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o000);
+        if fs::read(folder.join("a.md")).is_ok() {
+            return; // root reads everything
+        }
+        let open = || client.ok(json!({"op":"snapshot", "private":false, "exclude":""}));
+        for _ in 0..2 {
+            let reply = open();
+            assert_eq!((&reply["notes"], &reply["failed"]), (&json!(2), &json!(1)));
+        }
+        mode(0o600);
+        let reply = open();
+        assert_eq!(reply["failed"], 0);
+        assert_eq!(client.ok(search(reply["snapshot"].as_u64().unwrap(), "маяк", 0, 10))["total"], 2);
+    }
+
+    #[test]
+    fn threads_share_one_core() {
+        let (dir, _) = library(&[("a.md", "маяк"), ("b.md", "маяк"), ("c.md", "порт")]);
+        let client = Client::open(dir.path());
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..20 {
+                        let s = client.snapshot("a.md");
+                        assert_eq!(client.ok(search(s, "маяк", 0, 10))["total"], 1);
+                        client.ok(json!({"op":"release", "snapshot":s}));
+                    }
+                });
+            }
+        });
+        client.snapshot(""); // still open when the core closes
+    }
 
     #[test]
     fn studio_excludes_source_and_virtual_mirror_entries() {
@@ -222,7 +564,7 @@ mod tests {
         .unwrap();
         let mut cache = StudioLibrary::new(store);
         let notes = cache.snapshot("current.md").unwrap();
-        let hits = notes.search("маяк", &Default::default(), 0, 10);
+        let hits = notes.search("маяк", &Default::default(), 0, 10).unwrap();
         assert_eq!(hits.total, 1);
         assert_eq!(hits.items[0].note.file_name, "prior.md");
     }
@@ -246,7 +588,7 @@ mod tests {
         };
         transcript("orange");
         let mut cache = StudioLibrary::new(store);
-        let search = |s: &Snapshot, q: &str| s.search(q, &Default::default(), 0, 10);
+        let search = |s: &SearchSnapshot, q: &str| s.search(q, &Default::default(), 0, 10).unwrap();
         let a = cache.snapshot("").unwrap();
         let first = search(&a, "alpha");
         assert_eq!(search(&a, "orange").total, 1);

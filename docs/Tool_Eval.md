@@ -44,8 +44,14 @@
 wimm-cli eval tools                  # случаи из AgentState/ToolEval/cases.jsonl
 wimm-cli eval tools --replay-vik     # плюс повтор чтений Алёны (~2,5 мин)
 wimm-cli eval tools --case <id> --verbose
+wimm-cli eval tools --surface vik --rust-library <libwimm_core.dylib>  # чтение через Rust
 wimm-cli eval compare <прогон-до> <прогон-после>
 ```
+
+Studio и iPhone читают заметки только через Rust. Без `--rust-library`
+проверяется прежний поиск на Swift, которым приложения уже не пользуются. Если библиотека не загрузилась, прогон останавливается
+и на Swift не переходит. Её путь и sha256 записываются в `run.json`. Журнал
+рабочей сессии (`session`) эта проверка не покрывает.
 
 Прогон пишет `run.json` (документ и его sha256, число заметок) и `results.jsonl`
 (все выдачи целиком) в `AgentState/ToolEval/runs/<stamp>/`. `compare` показывает

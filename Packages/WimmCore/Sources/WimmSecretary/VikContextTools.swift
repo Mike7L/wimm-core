@@ -56,6 +56,12 @@ public actor VikContextTools {
             self.read = read
             self.session = session
         }
+
+        /// For a build without the Rust core: every note read says so.
+        public static let unavailable = Reader(
+            search: { _, _, _, _, _ in throw NoteReadError(code: "core_missing") },
+            read: { _, _ in throw NoteReadError(code: "core_missing") },
+            session: { _, _, _ in throw NoteReadError(code: "core_missing") })
     }
     private let reader: Reader?
     private let library: Library
@@ -119,15 +125,27 @@ public actor VikContextTools {
     /// First pages of the three reads a question most often starts with, sent with
     /// the first request so the model does not spend a round asking for each.
     /// The note list waits on disk while the document parses once for outline and open items.
-    public func preloaded() async throws -> String {
-        async let listing = read("notes_today", arguments: "{}")
+    /// `requiringNotes` throws when the notes cannot be read: a read made ahead of the
+    /// question must not hand it a failure that may be over by then.
+    public func preloaded(requiringNotes: Bool = false) async throws -> String {
+        async let listing = try await (requiringNotes ? answer("notes_today", arguments: "{}") : read("notes_today", arguments: "{}"))
         let outline = try await read("document_outline", arguments: "{}")
         let items = try await read("open_items", arguments: "{}")
         let today = try await listing
         return "document_outline:\n\(outline)\n\nopen_items:\n\(items)\n\nnotes_today:\n\(today)"
     }
 
+    /// Notes that cannot be read are an answer, not the end of the exchange:
+    /// the document tools still work.
     public func read(_ name: String, arguments: String) async throws -> String {
+        do { return try await answer(name, arguments: arguments) } catch let error as NoteReadError {
+            try await checkAccess()
+            log("[VikContext] tool=\(name) unread=\(error.code)")
+            return "error: the user's notes cannot be read right now (\(error.code)); say so and do not guess what they contain; the document tools still work"
+        }
+    }
+
+    private func answer(_ name: String, arguments: String) async throws -> String {
         try await checkAccess()
         guard let args = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any] else {
             return "error: arguments must be a JSON object"
@@ -301,12 +319,15 @@ public actor VikContextTools {
     /// the newest are kept and the rest are counted, not cut mid-note.
     public func sessionLog(since: Date, byteLimit: Int = 24_000, calendar: Calendar = .current) async throws -> String {
         try await checkAccess()
-        let notes: [SessionNote], total: Int
+        var notes: [SessionNote] = [], total = 0
+        var unread: String?
         if let reader {
-            let page = try await reader.session(since, sourceDate, max(0, byteLimit))
+            do {
+                let page = try await reader.session(since, sourceDate, max(0, byteLimit))
+                notes = page.items
+                total = page.total
+            } catch let error as NoteReadError { unread = error.code }
             try await checkAccess()
-            notes = page.items
-            total = page.total
         } else {
             let candidates = await files()
             try await checkAccess()
@@ -335,6 +356,9 @@ public actor VikContextTools {
             lines.append(line); bytes += line.utf8.count
         }
         var parts: [String] = []
+        if let unread {
+            parts.append("(заметки этой работы сейчас не читаются: \(unread); скажи об этом и не догадывайся, что в них)")
+        }
         if lines.count < total {
             parts.append("(ещё \(total - lines.count) более ранних записей не поместились: search_notes с since)")
         }

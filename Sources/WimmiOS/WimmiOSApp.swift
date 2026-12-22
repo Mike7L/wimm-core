@@ -13,6 +13,7 @@ import WimmTranscription
 final class WimmPushDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        IOSSearchCheck.startIfAsked()
         application.registerForRemoteNotifications()
         if let service = CloudRecordingSyncService.live() {
             Task { await service.subscribeToChanges() }

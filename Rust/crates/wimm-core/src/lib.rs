@@ -8,6 +8,7 @@ pub mod audio;
 pub mod audio;
 pub mod document;
 pub mod identity;
+mod letters;
 pub mod library;
 pub mod markdown;
 pub mod mcp;
@@ -22,13 +23,13 @@ pub mod recorder;
 pub mod sidecar;
 pub mod store;
 pub mod trash;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod studio;
 #[cfg(any(target_os = "macos", windows))]
 pub mod transcribe;
 
 pub use identity::RecordingIdentity;
-pub use library::{load_note, Index, Library, Note, NoteHead, NoteKind};
+pub use library::{awaits_transcript, load_note, Index, Library, Note, NoteHead, NoteKind};
 #[cfg(any(target_os = "macos", windows))]
 pub use recorder::{FinishedRecording, InputDevice, LiveMode, RecordFormat, Recorder, Recording};
 pub use store::Store;

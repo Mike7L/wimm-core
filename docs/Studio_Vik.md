@@ -80,9 +80,8 @@
 при закрытии входного канала. Отдельной службы launchd нет.
 
 `scripts/make_studio.sh` собирает и подписывает `Contents/Helpers/wimm-worker`.
-Корень Rust задаёт `WIMM_RUST_ROOT`. По умолчанию сборка Worker следует
-`WIMM_STUDIO_RUST_SEARCH`. Её можно включить или отключить независимо
-через `WIMM_STUDIO_RUST_WORKER=1` или `0`. Без Worker поручения недоступны.
+Корень Rust задаёт `WIMM_RUST_ROOT`. Сборку Worker отключает
+`WIMM_STUDIO_RUST_WORKER=0`. Без Worker поручения недоступны.
 `scripts/test_wimm_worker.sh` проверяет Rust и Studio на временных данных
 с подставным CLI. При запуске Swift-тестов отдельно требуется путь
 `WIMM_TEST_WORKER` к собранному Worker.
@@ -558,7 +557,8 @@ JSON-анализ, OCR, секретарский Gemini executor и OpenRouter-�
   (HUD-баннер и голос): `[N:…, b12]` в одной скобке и голый UUID записи,
   найденный в replay 2026-11-07, больше не читаются вслух.
 
-Полная библиотека для поиска (`VikLibrary`) грузится как у `wimm-cli mcp`:
+С 2026-12-22 заметки читает только [Rust](Studio_Rust_Search.md). До этого
+полная библиотека для поиска (`VikLibrary`) грузилась как у `wimm-cli mcp`:
 изменённые заметки строит дочерний `wimm-cli mcp-build`, свой дисковый кэш
 `AgentState/VikRecallCache`, прогрев при обнаружении обращения (без вызова
 модели), выгрузка текста (~150–190 МБ) после 15 минут без поиска. Без

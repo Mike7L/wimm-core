@@ -25,7 +25,7 @@ use gpui::{
 };
 use wimm_core::recall;
 use wimm_core::recorder::{self, InputDevice, RecordFormat};
-use wimm_core::{load_note, Index, Note, NoteHead, NoteKind, Store};
+use wimm_core::{awaits_transcript, load_note, Index, Note, NoteHead, NoteKind, Store};
 
 use capture::{Capture, Phase, Snapshot};
 use island::{Edge, Effect, Island, Pointer, Rect};
@@ -192,7 +192,7 @@ impl Row {
         // A preview of the text, else the media type: no generated titles.
         let text = if !head.preview.is_empty() {
             head.preview.clone()
-        } else if head.kind == NoteKind::Audio && head.speech.is_none() {
+        } else if awaits_transcript(head.kind, head.speech.as_deref()) {
             match head.duration {
                 Some(seconds) => format!("запись, {}", clock(Duration::from_secs_f64(seconds))),
                 None => "запись".to_string(),
@@ -283,8 +283,8 @@ fn sections(note: &Note) -> Vec<Section> {
     if out.is_empty() {
         out.push(Section::remark(
             match (note.kind, note.speech.as_deref()) {
-                (NoteKind::Audio, None) => "Расшифровки пока нет.",
-                (NoteKind::Audio, Some(_)) => "Речи в записи нет.",
+                (kind, speech) if awaits_transcript(kind, speech) => "Расшифровки пока нет.",
+                (NoteKind::Audio, _) => "Речи в записи нет.",
                 _ => "Текста нет.",
             }
             .to_string(),
@@ -1283,6 +1283,11 @@ mod tests {
                     "localTranscript":"купить молоко","speechStatus":"speech","audioDurationSec":75}}"#,
             ),
             ("Wimm_2026-11-01_10-00-00_AAAAAAAA.aac", "audio"),
+            ("Wimm_2026-10-31_10-00-00_99999999.aac", "audio"),
+            (
+                "Wimm_2026-10-31_10-00-00_99999999.meta.json",
+                r#"{"transcription":{"speechStatus":"no_speech"}}"#,
+            ),
         ]);
 
         let text = sections(&notes[0]);
@@ -1299,6 +1304,7 @@ mod tests {
         let untranscribed = sections(&notes[2]);
         assert!(untranscribed[0].remark);
         assert_eq!(untranscribed[0].lines, ["Расшифровки пока нет."]);
+        assert_eq!(sections(&notes[3])[0].lines, ["Речи в записи нет."]);
     }
 
     #[test]

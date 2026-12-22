@@ -27,14 +27,23 @@ fn compare(mirror: bool) -> anyhow::Result<()> {
                 Some("txt" | "md" | "markdown")
             )
         {
-            fs::write(&path, fixture["body"].as_str().unwrap())?;
+            // Bytes that are not UTF-8 come as numbers.
+            let body = match &fixture["body"] {
+                Value::String(text) => text.as_bytes().to_vec(),
+                bytes => serde_json::from_value(bytes.clone())?,
+            };
+            fs::write(&path, body)?;
             fs::File::options()
                 .write(true)
                 .open(&path)?
                 .set_modified(stamp)?;
         }
+        // A companion file has no sidecar of its own.
+        let Some(metadata) = fixture["metadata"].as_object() else {
+            continue;
+        };
         let meta = store::sidecar_path(&path);
-        sidecar::upsert(&meta, fixture["metadata"].as_object().unwrap().clone())?;
+        sidecar::upsert(&meta, metadata.clone())?;
         fs::File::options()
             .write(true)
             .open(meta)?
@@ -54,15 +63,23 @@ fn compare(mirror: bool) -> anyhow::Result<()> {
         } else {
             n.date.naive_local().and_utc().timestamp()
         };
-        let actual = json!({"id":n.id, "date":date, "kind":n.kind.as_str(), "text":n.text});
-        for field in ["id", "date", "kind", "text"] {
-            assert_eq!(
-                actual[field], expected[&n.file_name][field],
-                "{} {field}",
-                n.file_name
-            );
+        let mut wanted = expected[&n.file_name].clone();
+        // Reviewed difference in ADR 001: Swift puts a placeholder where a
+        // recording, picture or document has no text, Rust leaves it empty.
+        let no_speech = wanted["kind"] == "audio" && wanted["speech"] != "speech";
+        if no_speech || (wanted["kind"] != "text" && wanted["text"] == "No text recognized") {
+            wanted["text"] = json!("");
+        }
+        // Swift writes whole seconds without a fraction.
+        wanted["duration"] = json!(wanted["duration"].as_f64());
+        let actual = json!({"id":n.id, "date":date, "kind":n.kind.as_str(), "text":n.text,
+                            "title":n.title, "summary":n.summary, "duration":n.duration, "speech":n.speech});
+        for (field, value) in actual.as_object().unwrap() {
+            assert_eq!(value, &wanted[field], "{} {field}", n.file_name);
         }
     }
+    let order: Vec<_> = notes.iter().map(|n| &n.id).collect();
+    assert_eq!(json!(order), reference["order"], "listing order");
     let mut failures = vec![];
     for item in reference["search"].as_array().unwrap() {
         let q = &item["case"];

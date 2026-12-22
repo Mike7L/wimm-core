@@ -58,12 +58,18 @@ directly from its sidecar:
 
 ### Known differences on the mirror
 
+- **A text file beside another file of the same name:** the Mac lists the
+  `.m4a` if there is one, otherwise the first file by name that is not a preview
+  image. The mirror has only the text file, so its note can have another ID.
 - **Legacy attachments without sidecars:** Non-text files (`.docx`, `.pdf`,
   audio, images) in `Recordings/` that have no `.meta.json` / `.metadata.json`
   are excluded by the mirror filter and only appear on the Mac.
 - **Undated files without `createdAt`:** For imported files whose name carries no
   date and whose sidecar has no `createdAt`, Windows falls back to the preserved
   `mtime` (`updated`) rather than the Mac's local filesystem `birthtime`.
+- **Undated files with `createdAt`:** the Mac shows the file's own creation
+  date. The mirror has only `createdAt`, which for an import can be the day it
+  was imported.
 
 ## Setup
 

@@ -5,12 +5,16 @@ Alyona uses one Rust snapshot for keyword and date-only `search_notes`,
 session's note log. Studio calls the bundled
 `libwimm_core.dylib`. The library is built from `Rust/` in this repository
 (override with `WIMM_RUST_ROOT`). See [ADR 001](../Rust/docs/adr-001-shared-rust-core.md).
+The Swift side is `RustStudioSearch` in `WimmSecretary`, shared with
+[Алёна on iPhone](Alena_On_iPhone.md), which links the same functions statically.
 
-The standard `scripts/make_studio.sh -i` package includes Rust. For a
-Swift-only build use `WIMM_STUDIO_RUST_SEARCH=0 scripts/make_studio.sh -i`. The packaging receipt includes
-the dylib contents. Setting `WIMM_STUDIO_RUST_SEARCH=0` at launch disables
-the bundled backend. Missing or incompatible symbols leave Swift active.
-An error during a Rust read fails that request.
+`scripts/make_studio.sh -i` always packages the library and stops before it
+touches the running Studio when one of the four functions is missing. The
+packaging receipt includes the dylib contents. There is no Swift fallback: if
+the library does not load, the log says why (`[Notes] rust_core failed: …`).
+When a read fails, the note tool answers `error:` with the code, Alyona says
+the notes cannot be read, and the document tools still work. A private-mode
+refusal or a cancellation ends the exchange as before.
 
 VikContextTools checks access before and after each read. Studio owns a
 single actor for the shared Rust cache. At the first note read of each
@@ -22,14 +26,32 @@ a frozen snapshot, so pagination survives refreshes and idle eviction.
 The shared cache is memory-only and expires after 15 minutes without a
 read. Switching library roots also drops the previous cache.
 
-The ABI returns a listing page, a single note or a batch of whole session
-texts limited by the session budget. Rust resolves IDs, unique prefixes
+The ABI has four functions: `wimm_core_open_v1`, `call`, `free` and `close`.
+`call` takes a JSON request with an `op` (`snapshot`, `search`, `read`,
+`session`, `release`) and answers `{"ok":{…}}` or
+`{"error":{"code":…,"message":…}}`. The codes and their fixed messages are in
+`studio.rs`. An error never carries note text, a path, an ID or the query.
+Every operation that reads notes must state `"private":false`; without it
+Rust refuses before it touches the library. Swift checks private mode before
+each call and again before it returns the answer.
+
+The log line `[Notes] rust_snapshot notes=… failed=… open_ms=…` appears when an
+exchange first reads notes. `failed` counts files that could not be read. They
+are tried again at the next exchange. `[Notes] rust_failed op=… code=…` names an
+error.
+
+Rust returns a listing page, a single note or a batch of whole session
+texts limited by the session budget. It resolves IDs, unique prefixes
 and filenames among notes strictly before the question. A missing match
-returns JSON null. Swift uses the shared MCP formatter for the selected
+returns `"note":null`. Swift uses the shared MCP formatter for the selected
 file, including current sidecar evidence and speaker labels. It caches the
 rendered text for pagination. Membership is frozen at snapshot creation,
 but the file and sidecar can change before the first full read.
-The Rust path skips Swift library prewarming and loading.
+
+Rust lists the same notes as Swift. The few deliberate differences are in
+[ADR 001](../Rust/docs/adr-001-shared-rust-core.md#which-files-are-notes), the
+order of the remaining work in the
+[migration plan](../Rust/docs/migration-plan.md).
 
 ## Measuring a configured library
 

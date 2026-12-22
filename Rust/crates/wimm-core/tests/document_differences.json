@@ -1,0 +1,25 @@
+[
+  {
+    "document": "folder",
+    "tool": "document_outline",
+    "arguments": {},
+    "reason": "A folder in the document's place: another wording of the same refusal",
+    "rust": "error: The personal document is not readable: document.md"
+  },
+  {
+    "document": "unconfigured",
+    "tool": "document_outline",
+    "arguments": {},
+    "reason": "The Rust server knows no document opened in Studio",
+    "rust": "error: No personal document is configured: start the server with WIMM_DOCUMENT=/path/to/document.md."
+  },
+  {
+    "document": "main",
+    "tool": "document_outline",
+    "arguments": {
+      "max_depth": true
+    },
+    "reason": "Swift reads true as 1; the schema asks for an integer, so Rust uses the default",
+    "rust": "{\"result\":{\"headings\":[{\"bytes\":676,\"depth\":1,\"id\":\"b1\",\"title\":\"# Личный документ\"},{\"bytes\":280,\"depth\":2,\"id\":\"b3\",\"title\":\"## Работа\"},{\"bytes\":185,\"depth\":3,\"id\":\"b5\",\"title\":\"### Поиск работы\"},{\"bytes\":326,\"depth\":2,\"id\":\"b6\",\"title\":\"## Дом\"},{\"bytes\":370,\"depth\":1,\"id\":\"b11\",\"title\":\"# решётка в начале блока внутри кода\"},{\"bytes\":274,\"depth\":3,\"id\":\"b12\",\"title\":\"### Заголовок с отступом\"},{\"bytes\":25,\"depth\":2,\"id\":\"b18\",\"title\":\"## Счета **[D15]**\"},{\"bytes\":426,\"depth\":1,\"id\":\"b21\",\"title\":\"# Второй раздел\"},{\"bytes\":96,\"depth\":2,\"id\":\"b27\",\"title\":\"## Закрытые дела\"}],\"total\":9},\"version\":\"d0b5dbb0e1e2\"}"
+  }
+]

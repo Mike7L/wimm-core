@@ -241,6 +241,53 @@ final class VikContextToolsTests: XCTestCase {
         XCTAssertTrue(result.contains("notes_last_hour"), result)
     }
 
+    /// Without the Rust core, or when it fails, she says so. No Swift reader steps in.
+    func testUnreadableNotesAreSaidAndTheDocumentStillAnswers() async throws {
+        let failing = VikContextTools.Reader(
+            search: { _, _, _, _, _ in throw NoteReadError(code: "library_unreadable") },
+            read: { _, _ in throw NoteReadError(code: "library_unreadable") },
+            session: { _, _, _ in throw NoteReadError(code: "library_unreadable") })
+        for (reader, code) in [(VikContextTools.Reader.unavailable, "core_missing"), (failing, "library_unreadable")] {
+            let said = VikReplyLog.Entry(date: Date(), request: "готово", answer: "Отлично.")
+            let tools = VikContextTools(document: document, source: current, isAllowed: { true },
+                                        files: { XCTFail("no Swift read"); return [] },
+                                        load: { _ in XCTFail("no Swift read"); return RecallLibrary([]) },
+                                        library: { XCTFail("no Swift read"); return nil }, reader: reader,
+                                        replies: { _ in [said] })
+            for (name, arguments) in [("search_notes", #"{"query":"Киль"}"#), ("notes_today", "{}"), ("notes_last_hour", "{}"),
+                                      ("previous_note", "{}"), ("read_note", #"{"id":"AB12CD34"}"#)] {
+                let result = try await tools.read(name, arguments: arguments)
+                XCTAssertTrue(result.hasPrefix("error:") && result.contains(code), "\(name): \(result)")
+            }
+            let context = try await tools.preloaded()
+            XCTAssertTrue(context.contains("## Семья") && context.contains(code), context)
+            do {
+                _ = try await tools.preloaded(requiringNotes: true)
+                XCTFail("a read ahead of the question must be tried again, not kept")
+            } catch { XCTAssertEqual((error as? NoteReadError)?.code, code) }
+            let log = try await tools.sessionLog(since: .distantPast)
+            XCTAssertTrue(log.contains(code) && log.contains("Отлично."), log)
+        }
+    }
+
+    func testARefusalOrACancellationInTheReaderStillEndsTheExchange() async throws {
+        for error in [PrivateModeError.cloudRequestRefused("test") as Error, CancellationError()] {
+            let reader = VikContextTools.Reader(search: { _, _, _, _, _ in throw error }, read: { _, _ in throw error },
+                                                session: { _, _, _ in throw error })
+            let tools = VikContextTools(document: document, source: current, isAllowed: { true }, reader: reader)
+            do {
+                _ = try await tools.read("search_notes", arguments: #"{"query":"Киль"}"#)
+                XCTFail("must throw")
+            } catch { XCTAssertFalse(error is NoteReadError) }
+            do {
+                _ = try await tools.sessionLog(since: .distantPast)
+                XCTFail("must throw")
+            } catch { XCTAssertFalse(error is NoteReadError) }
+            let evidence = await tools.transcript()
+            XCTAssertFalse(evidence.contains("search_notes") || evidence.contains("work_session_log"), evidence)
+        }
+    }
+
     func testDocumentFindReturnsBlocksWithHeadingPath() async throws {
         let tools = VikContextTools(document: document, source: current, isAllowed: { true }, files: { [] })
         let found = try object(await tools.read("document_find", arguments: "{\"queries\":[\"Киле\"]}"))

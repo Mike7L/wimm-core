@@ -31,8 +31,12 @@ commands available while their callers and behavior are being migrated.
 Use the Swift implementation in `..` as the initial reference for
 existing behavior. Add new shared rules in Rust and cover each migrated rule
 with a regression test. The cutover for each operation includes retiring its
-duplicate implementation after verifying the callers. Repository layout and
-the choice of binding generator remain open.
+duplicate implementation after verifying the callers.
+
+Apple apps call Rust through a small hand-written C ABI: four functions with
+JSON requests and answers, described in
+[Studio note reads](../../docs/Studio_Rust_Search.md). There is no binding
+generator (decided 2026-12-22): new operations need no new C functions.
 
 ## First milestone — read and search parity
 
@@ -65,11 +69,43 @@ remain searchable so existing results are not lost. They share the body
 cap. Swift NoteRecall searches only the selected body, title, summary and
 ID, and its low-level search returns every note on a blank query.
 
+### Which files are notes
+
+Since 2026-12-22 Rust lists the notes Swift lists: files of the types Swift
+supports, one file per recording, no canceled recordings, and Swift's rules
+for the speech state, the duration and the text of an empty text file. Before
+that, Rust also listed canceled recordings, stray files such as `.json`, and,
+on Windows and Linux, `tif`, `bmp` and `heif` pictures. The remaining
+differences are deliberate:
+
+| Case | Swift | Rust | Test |
+|---|---|---|---|
+| Audio, picture, PDF or document without text | A placeholder such as "Transcription failed" | Empty text. For audio `speech` tells why | `recall_parity.rs` |
+| Audio judged to have no speech, with a stored transcript | A placeholder | Keeps the transcript | `silent_audio_is_empty` |
+| Date of a file whose name has none | The file's creation time | The same, unless the sidecar's `createdAt` is earlier or the creation time is later than the last change: then the file is a copy, and `createdAt` or else the last change counts | `note_date_ignores_copy_birthtime_newer_than_mtime` |
+| Date of such a note whose file is not here (mirror) | Not listed | `createdAt`, which for an import can be the day it was imported | `an_import_keeps_the_date_of_its_file` |
+| Preview of a search result | Around the first query word that occurs | Around the first matching word in the text | `a_preview_starts_at_the_first_match_in_the_text` |
+| Date of a migrated `recording_…Z` file | The file's creation time | The date in its name | `recall_parity.rs` |
+| A letter stored as two characters (`й` as `и` and U+0306, common in PDF texts) | Not found in notes | Found, in both spellings | `two_character_letters_are_found` |
+| Note card with missing fields | The whole card is ignored | The fields that are there are used | `the_index_lists_what_the_library_does` |
+| `_micro` audio whose original is gone | Not listed | Listed, it may be the only audio | `folds_derived_files_and_reads_bodies` |
+| Sidecar without its file | Not listed | Listed (needed on the mirror), except in Studio and on the iPhone | `sidecar_only_mirror_matches_full_library_and_fallbacks` |
+| Top-level `title` in the sidecar | Ignored | Comes first | `folds_derived_files_and_reads_bodies` |
+| Text file that is not UTF-8, without a stored copy | A placeholder | Its readable parts | `an_unreadable_text_note_shows_its_stored_copy` |
+| `speechStatus: noSpeech` (old spelling) | Judged by the transcript | `no_speech` | `silent_audio_is_empty` |
+| Recorded duration of zero | Zero | The next known duration | `speech_and_duration_follow_the_swift_order` |
+
+A file and its sidecar must spell their name in the same Unicode form. Swift
+also pairs a composed name with a decomposed one. The Mac library had no such
+pair on 2026-12-22. Rust does not read the old `~/Applications/Wimm/Recordings`
+folder. The order of the remaining work is in the
+[migration plan](migration-plan.md).
+
 ### Running the first comparison
 
 Run `scripts/check-recall.sh` from `Rust/` on macOS with the
 Swift packages in the parent directory (or set `WIMM_SWIFT_ROOT`). The Swift test
-builds six disposable notes in UTC and exports the inputs and results.
+builds disposable notes in UTC and exports the inputs and results.
 The script checks them against `crates/wimm-core/tests/swift.json`.
 Rust reconstructs the same fixtures in full and mirror layouts and checks
 both against that snapshot, including the reviewed exceptions above.

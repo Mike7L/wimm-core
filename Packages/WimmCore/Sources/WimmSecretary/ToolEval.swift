@@ -339,15 +339,19 @@ public struct ToolEvalRunner: Sendable {
     public let library: @Sendable () async -> RecallLibrary
     public let files: VikContextTools.Files
     public let load: VikContextTools.Load
+    /// The Rust reader for a question note, as Studio and the iPhone use it.
+    /// `nil` reads through Swift.
+    public let reader: (@Sendable (URL) -> VikContextTools.Reader)?
     public let baseDirectory: URL
     public let timeZone: TimeZone
 
     public init(document: URL?, reviewQueue: URL?, library: @escaping @Sendable () async -> RecallLibrary,
                 files: @escaping VikContextTools.Files = { await FileRepository().recordings() },
                 load: @escaping VikContextTools.Load = { await LibraryRecallSource.loadFiles($0) },
+                reader: (@Sendable (URL) -> VikContextTools.Reader)? = nil,
                 baseDirectory: URL = StoragePaths.baseDirectory(), timeZone: TimeZone = .current) {
         self.document = document; self.reviewQueue = reviewQueue; self.library = library
-        self.files = files; self.load = load; self.baseDirectory = baseDirectory; self.timeZone = timeZone
+        self.files = files; self.load = load; self.reader = reader; self.baseDirectory = baseDirectory; self.timeZone = timeZone
     }
 
     public enum RunError: LocalizedError {
@@ -389,7 +393,7 @@ public struct ToolEvalRunner: Sendable {
         let library = self.library
         let tools = VikContextTools(document: document, source: source, asOf: asOf, calendar: calendar,
                                     isAllowed: { true }, files: files, load: load,
-                                    library: { await library() }, replies: { _ in [] },
+                                    library: { await library() }, reader: reader?(source), replies: { _ in [] },
                                     reviewQueue: { queue.flatMap { try? String(contentsOf: $0, encoding: .utf8) } })
         var results: [ToolEval.CallResult] = []
         for call in calls {

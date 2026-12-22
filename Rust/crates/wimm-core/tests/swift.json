@@ -11,6 +11,146 @@
       },
       "mtime" : 1779388464
     },
+    "Wimm_2026-12-12_01-00-00_F0000001.m4a" : {
+      "body" : "",
+      "metadata" : {
+        "fileExtension" : "m4a",
+        "isCanceled" : true,
+        "transcription" : "отменено"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_02-00-00_F0000002.m4a" : {
+      "body" : "",
+      "metadata" : {
+        "fileExtension" : "m4a",
+        "isCanceled" : false,
+        "transcription" : "возвращено"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_03-00-00_F0000003.m4a" : {
+      "body" : "",
+      "metadata" : {
+        "fileExtension" : "m4a",
+        "transcription" : {
+          "audioDurationSec" : 4,
+          "speechStatus" : "no_speech"
+        }
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_04-00-00_F0000004.m4a" : {
+      "body" : "",
+      "metadata" : {
+        "fileExtension" : "m4a",
+        "isStreamingSkipped" : true,
+        "streamingSkipDurationSec" : 6,
+        "streamingSkipReason" : "silence"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_05-00-00_F0000005.m4a" : {
+      "body" : "",
+      "metadata" : {
+        "fileExtension" : "m4a"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_06-00-00_F0000006.m4a" : {
+      "body" : "",
+      "metadata" : {
+        "duration" : "12.5",
+        "fileExtension" : "m4a",
+        "transcription" : {
+          "audioDurationSec" : 7,
+          "transcript" : "без статуса"
+        }
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_07-00-00_F0000007.txt" : {
+      "body" : "",
+      "metadata" : {
+        "fileExtension" : "txt",
+        "noteCard" : {
+          "note_file" : "Wimm_2026-12-12_07-00-00_F0000007.txt",
+          "refined_text" : "правленый текст",
+          "schema" : "NoteCard@v1",
+          "summary" : "Коротко",
+          "title" : "Заголовок"
+        }
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_08-00-00_F0000008.txt" : {
+      "body" : [
+        99,
+        97,
+        102,
+        233
+      ],
+      "metadata" : {
+        "document" : {
+          "text" : "сохранённая копия"
+        },
+        "fileExtension" : "txt"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_09-00-00_F0000009.tif" : {
+      "body" : "",
+      "metadata" : {
+        "fileExtension" : "tif"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_10-00-00_F000000A.heic" : {
+      "body" : "",
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_10-00-00_F000000A.pdf" : {
+      "body" : "",
+      "metadata" : {
+        "document" : {
+          "text" : "договор",
+          "title" : "Скан"
+        },
+        "fileExtension" : "pdf"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_11-00-00_F000000B.txt" : {
+      "body" : "та же секунда",
+      "metadata" : {
+        "fileExtension" : "txt"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_11-00-00_F000000C.txt" : {
+      "body" : "и ещё одна",
+      "metadata" : {
+        "fileExtension" : "txt"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_11-00-00_F000000D.txt" : {
+      "body" : "и третья",
+      "metadata" : {
+        "fileExtension" : "txt"
+      },
+      "mtime" : 1797206400
+    },
+    "Wimm_2026-12-12_12-00-00_F000000E.heic" : {
+      "body" : "",
+      "metadata" : {
+        "fileExtension" : "heic",
+        "ocr" : {
+          "text" : "с фото"
+        }
+      },
+      "mtime" : 1797206400
+    },
     "Wimm_2026-12-13_23-59-59_AAAAAAAA.md" : {
       "body" : "Ёлка маяк маяк маршрут подписку",
       "metadata" : {
@@ -62,7 +202,91 @@
       "date" : 1779388464,
       "id" : "7373156D-55B7-9A2E-A0E8-65F9EBD693EA",
       "kind" : "audio",
+      "speech" : "speech",
       "text" : "План маршрут"
+    },
+    "Wimm_2026-12-12_02-00-00_F0000002.m4a" : {
+      "date" : 1797040800,
+      "id" : "C969307B-2F39-3867-D36E-2342BC8D904F",
+      "kind" : "audio",
+      "speech" : "speech",
+      "text" : "возвращено"
+    },
+    "Wimm_2026-12-12_03-00-00_F0000003.m4a" : {
+      "date" : 1797044400,
+      "duration" : 4,
+      "id" : "C832D0B1-210B-B0E8-5464-CE944D0DA621",
+      "kind" : "audio",
+      "speech" : "no_speech",
+      "text" : "No speech detected"
+    },
+    "Wimm_2026-12-12_04-00-00_F0000004.m4a" : {
+      "date" : 1797048000,
+      "duration" : 6,
+      "id" : "C8A28342-22D9-DA2E-5F1D-84E724AE33A8",
+      "kind" : "audio",
+      "speech" : "skipped:silence",
+      "text" : "No speech detected"
+    },
+    "Wimm_2026-12-12_05-00-00_F0000005.m4a" : {
+      "date" : 1797051600,
+      "id" : "7DD80529-73F0-CD57-5315-8FB2EE94CB66",
+      "kind" : "audio",
+      "speech" : "failed",
+      "text" : "Transcription failed"
+    },
+    "Wimm_2026-12-12_06-00-00_F0000006.m4a" : {
+      "date" : 1797055200,
+      "duration" : 12.5,
+      "id" : "9866F32B-4685-950B-1ADF-8A013F1CCB17",
+      "kind" : "audio",
+      "speech" : "speech",
+      "text" : "без статуса"
+    },
+    "Wimm_2026-12-12_07-00-00_F0000007.txt" : {
+      "date" : 1797058800,
+      "id" : "F50369FB-1E37-900F-FF5D-FEC3F039BEB3",
+      "kind" : "text",
+      "summary" : "Коротко",
+      "text" : "правленый текст",
+      "title" : "Заголовок"
+    },
+    "Wimm_2026-12-12_08-00-00_F0000008.txt" : {
+      "date" : 1797062400,
+      "id" : "1FAC82A1-D35D-F34A-6FC2-AC3823B5001B",
+      "kind" : "text",
+      "text" : "сохранённая копия"
+    },
+    "Wimm_2026-12-12_10-00-00_F000000A.pdf" : {
+      "date" : 1797069600,
+      "id" : "1EA0EFFD-2FBA-7F3A-9EC5-B6708323F7B5",
+      "kind" : "pdf",
+      "text" : "договор",
+      "title" : "Скан"
+    },
+    "Wimm_2026-12-12_11-00-00_F000000B.txt" : {
+      "date" : 1797073200,
+      "id" : "23B6E0B4-57B7-15AE-4D9D-B1E69B93EA0E",
+      "kind" : "text",
+      "text" : "та же секунда"
+    },
+    "Wimm_2026-12-12_11-00-00_F000000C.txt" : {
+      "date" : 1797073200,
+      "id" : "B3E6D820-48F3-4F79-FD17-80B723E2DF7D",
+      "kind" : "text",
+      "text" : "и ещё одна"
+    },
+    "Wimm_2026-12-12_11-00-00_F000000D.txt" : {
+      "date" : 1797073200,
+      "id" : "B7730EFB-182A-D9CD-587F-107A75C89CCD",
+      "kind" : "text",
+      "text" : "и третья"
+    },
+    "Wimm_2026-12-12_12-00-00_F000000E.heic" : {
+      "date" : 1797076800,
+      "id" : "CC9E0E26-1BE3-6099-5396-DB67A21A8441",
+      "kind" : "image",
+      "text" : "No text recognized"
     },
     "Wimm_2026-12-13_23-59-59_AAAAAAAA.md" : {
       "date" : 1797206399,
@@ -74,7 +298,10 @@
       "date" : 1797206400,
       "id" : "2025D2FA-D442-5BE4-F3E5-67CF51C75914",
       "kind" : "audio",
-      "text" : "Маршрут елка подлодка"
+      "speech" : "speech",
+      "summary" : "маяк",
+      "text" : "Маршрут елка подлодка",
+      "title" : "План"
     },
     "Wimm_2026-12-14_01-00-00_CCCCCCCC.txt" : {
       "date" : 1797210000,
@@ -95,6 +322,26 @@
       "text" : "река река река река река река река река река река лес"
     }
   },
+  "order" : [
+    "2869C483-298F-00B9-AC78-4B3C03B8FD66",
+    "042DB30D-35DE-36F9-5C39-412EBA884804",
+    "F9250E0F-3C5A-4629-B966-14E08804D762",
+    "2025D2FA-D442-5BE4-F3E5-67CF51C75914",
+    "B1CFD516-2874-326B-0034-0F7B5AAC06A8",
+    "CC9E0E26-1BE3-6099-5396-DB67A21A8441",
+    "23B6E0B4-57B7-15AE-4D9D-B1E69B93EA0E",
+    "B3E6D820-48F3-4F79-FD17-80B723E2DF7D",
+    "B7730EFB-182A-D9CD-587F-107A75C89CCD",
+    "1EA0EFFD-2FBA-7F3A-9EC5-B6708323F7B5",
+    "1FAC82A1-D35D-F34A-6FC2-AC3823B5001B",
+    "F50369FB-1E37-900F-FF5D-FEC3F039BEB3",
+    "9866F32B-4685-950B-1ADF-8A013F1CCB17",
+    "7DD80529-73F0-CD57-5315-8FB2EE94CB66",
+    "C8A28342-22D9-DA2E-5F1D-84E724AE33A8",
+    "C832D0B1-210B-B0E8-5464-CE944D0DA621",
+    "C969307B-2F39-3867-D36E-2342BC8D904F",
+    "7373156D-55B7-9A2E-A0E8-65F9EBD693EA"
+  ],
   "search" : [
     {
       "case" : {
@@ -176,7 +423,11 @@
         "F9250E0F-3C5A-4629-B966-14E08804D762",
         "2025D2FA-D442-5BE4-F3E5-67CF51C75914",
         "B1CFD516-2874-326B-0034-0F7B5AAC06A8",
-        "7373156D-55B7-9A2E-A0E8-65F9EBD693EA"
+        "CC9E0E26-1BE3-6099-5396-DB67A21A8441",
+        "23B6E0B4-57B7-15AE-4D9D-B1E69B93EA0E",
+        "B3E6D820-48F3-4F79-FD17-80B723E2DF7D",
+        "B7730EFB-182A-D9CD-587F-107A75C89CCD",
+        "1EA0EFFD-2FBA-7F3A-9EC5-B6708323F7B5"
       ]
     },
     {

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use chrono::{DateTime, Local, NaiveDateTime, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, Local, LocalResult, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -107,7 +107,13 @@ pub fn iso8601<Tz: TimeZone>(date: DateTime<Tz>) -> String {
 /// second precision, the minute-truncated variant, and `Wimm_Stream_` segments.
 pub fn date_from_file_name(path: &Path) -> Option<DateTime<Local>> {
     let base = file_base(path);
-    let local = |naive: NaiveDateTime| Local.from_local_datetime(&naive).earliest();
+    // The hour that repeats when summer time ends is read as its second pass, like Swift's
+    // DateFormatter does. chrono does not always return the two in time order, so
+    // `earliest` and `latest` cannot be relied on here.
+    let local = |naive: NaiveDateTime| match Local.from_local_datetime(&naive) {
+        LocalResult::Ambiguous(one, other) => Some(one.max(other)),
+        clear => clear.single(),
+    };
     if let Some(stamp) = base.strip_prefix("recording_") {
         let stamp: String = stamp.chars().take(20).collect();
         for format in ["%Y-%m-%dT%H-%M-%SZ", "%Y-%m-%dT%H:%M:%SZ"] {
@@ -168,6 +174,20 @@ mod tests {
         std::fs::write(dir.path().join("Wimm_2026-11-29_01-19-21_61DB96D32560.meta.json"), b"{}").unwrap();
         let third = identity.new_file_path(dir.path(), "aac");
         assert!(third.ends_with("Wimm_2026-11-29_01-19-21_61DB96D325604FD8AED3D051F614AE10.aac"));
+    }
+
+    /// Runs its check only in a time zone with summer time, not in UTC.
+    #[test]
+    fn the_repeated_hour_is_its_second_pass() {
+        for day in 1..=365 {
+            let morning = Local.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap().date_naive() + chrono::Days::new(day);
+            let naive = morning.and_hms_opt(2, 30, 0).unwrap();
+            let LocalResult::Ambiguous(first, second) = Local.from_local_datetime(&naive) else { continue };
+            let name = format!("Wimm_{}_AAAAAAAA.aac", naive.format("%Y-%m-%d_%H-%M-%S"));
+            let read = date_from_file_name(Path::new(&name)).unwrap();
+            assert_eq!(read, first.max(second));
+            assert_ne!(read, first.min(second));
+        }
     }
 
     #[test]

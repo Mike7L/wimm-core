@@ -3,13 +3,13 @@ import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 
-/// Swift fallback when the bundled Rust reader is unavailable. Loaded the way
+/// Hands Alyona the bundled Rust reader. The Swift loading below is no longer
+/// reached by her (2026-12-22); it stays until a build without it has proved
+/// itself (`Rust/docs/migration-plan.md`, stage 2). It loads the way
 /// `wimm-cli mcp` loads it: changed notes are built by `wimm-cli mcp-build`
 /// in a child process, so the parsing garbage leaves with it, and a disk cache
 /// of its own (`AgentState/VikRecallCache`) makes a cold start a restore.
 /// The text (~150–190 MB) is dropped after `idleSeconds` without a search.
-/// Without an installed CLI there is no Swift fallback: building in Studio's own
-/// process would keep that garbage for the life of the app.
 actor VikLibrary {
     private let source: LibraryRecallSource?
     private let idleSeconds: TimeInterval
@@ -40,12 +40,6 @@ actor VikLibrary {
         log("[Vik] library_load_ms=\(Int(Date().timeIntervalSince(started) * 1000)) notes=\(library.count) restored=\(await source.restoredFromDisk)")
         scheduleRelease()
         return library
-    }
-
-    /// Starts a load ahead of a likely search (the address was heard); no model call.
-    nonisolated func prewarm() {
-        guard rust == nil else { return } // Avoid loading a second library for keyword searches.
-        Task { _ = await self.load() }
     }
 
     private func scheduleRelease() {

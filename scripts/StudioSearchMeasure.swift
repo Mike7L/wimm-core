@@ -20,9 +20,7 @@ struct StudioSearchMeasure {
         let until = Date()
         let queries = ["сегодня", "нужно сделать", "документ", "запись"]
         let swift = LibraryRecallSource(cacheDirectory: nil)
-        guard let rust = RustStudioSearch(url: URL(fileURLWithPath: path)) else {
-            throw CocoaError(.fileReadUnknown)
-        }
+        let rust = try RustStudioSearch(url: URL(fileURLWithPath: path))
         if engine == "swift-today" || engine == "rust-today" {
             var times: [Double] = []
             let clock = ProcessInfo.processInfo

@@ -16,8 +16,8 @@ use md5::{Digest, Md5};
 
 use crate::identity::date_from_file_name;
 use crate::store::{
-    extension_lowercased, file_base, is_sidecar_name, preview_image_session_base, sidecar_base,
-    strip_derived_audio_suffix, Store, AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, TEXT_EXTENSIONS,
+    extension_lowercased, file_base, is_listed_extension, is_sidecar_name, preview_image_session_base,
+    session_base, sidecar_base, strip_derived_audio_suffix, Store, AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, TEXT_EXTENSIONS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +78,8 @@ pub struct Note {
     /// Text read off an image or scan, when it is not already the body.
     pub ocr_text: Option<String>,
     pub duration: Option<f64>,
-    /// `speech`, `no_speech`, `failed`, … as the transcription stored it.
+    /// For audio `speech`, `no_speech`, `skipped:<reason>` or `failed` (also
+    /// when no transcript exists yet); `None` for a queued recording and other kinds.
     pub speech: Option<String>,
     pub device: Option<String>,
     pub audio_input: Option<String>,
@@ -102,6 +103,12 @@ impl Note {
         }
         self.kind == NoteKind::Audio && self.chars() == 0
     }
+}
+
+/// Whether audio without text still lacks a transcript, as opposed to holding
+/// no speech.
+pub fn awaits_transcript(kind: NoteKind, speech: Option<&str>) -> bool {
+    kind == NoteKind::Audio && matches!(speech, None | Some("failed"))
 }
 
 pub fn stable_id(store: &Store, path: &Path) -> String {
@@ -158,13 +165,18 @@ struct Stamp {
     file_len: u64,
     sidecar_modified: Option<SystemTime>,
     sidecar_len: u64,
+    beside_unlisted: bool,
 }
+
+/// What was built from each file, by path; `None` for a file that is not listed
+/// (a canceled recording), so that it is not read again at every refresh.
+type Cache<T> = HashMap<PathBuf, (Stamp, Option<Arc<T>>)>;
 
 /// The library kept warm between calls: a note is rebuilt only when its file or
 /// sidecar changed since the last `refresh`.
 pub struct Library {
     store: Store,
-    cache: HashMap<PathBuf, (Stamp, Arc<Note>)>,
+    cache: Cache<Note>,
     notes: Vec<Arc<Note>>,
 }
 
@@ -185,50 +197,72 @@ impl Library {
     /// Lists the library again and rebuilds what changed.
     pub fn refresh(&mut self) -> Result<&[Arc<Note>]> {
         let pending = crate::outbox::pending(&self.store)?;
-        self.notes = refresh_entries(&self.store, &mut self.cache, build_note)?;
+        self.notes = refresh_entries(&self.store, &mut self.cache, listed_note)?.entries;
         if !pending.is_empty() {
             let mirrored: HashSet<_> = self.notes.iter().map(|n| n.id.clone()).collect();
             self.notes.extend(pending.into_iter().filter(|n| !mirrored.contains(&n.id)).map(Arc::new));
         }
-        self.notes.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.file_name.cmp(&a.file_name)));
+        self.notes.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.id.cmp(&b.id)));
         Ok(&self.notes)
     }
 }
 
 /// One cache per Studio library. Refresh only at exchange boundaries, never
 /// between pages. Exclusions belong to the snapshot, not to the cache.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) struct StudioLibrary {
     store: Store,
-    entries: HashMap<PathBuf, (Stamp, Arc<crate::recall::SearchEntry>)>,
+    entries: Cache<crate::recall::SearchEntry>,
 }
 
-#[cfg(target_os = "macos")]
+/// Why there is no snapshot. An assistant must not take either for "no notes".
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[derive(Debug)]
+pub(crate) enum SnapshotError {
+    /// The library has no `Recordings` folder.
+    Missing,
+    Unreadable,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl StudioLibrary {
     pub(crate) fn new(store: Store) -> Self {
         Self { store, entries: HashMap::new() }
     }
 
-    pub(crate) fn snapshot(&mut self, excluded: &str) -> Result<crate::recall::SearchSnapshot> {
+    pub(crate) fn snapshot(&mut self, excluded: &str) -> Result<crate::recall::SearchSnapshot, SnapshotError> {
         use crate::recall::{SearchEntry, SearchSnapshot};
-        let mut entries = refresh_entries(&self.store, &mut self.entries,
-            |store, file| SearchEntry::new(build_note(store, file)))?;
+        fs::read_dir(self.store.recordings_dir()).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => SnapshotError::Missing,
+            _ => SnapshotError::Unreadable,
+        })?;
+        let Refreshed { mut entries, failed } = refresh_entries(&self.store, &mut self.entries,
+            |store, file| listed_note(store, file).map(SearchEntry::new)).map_err(|_| SnapshotError::Unreadable)?;
         entries.retain(|entry| {
             let n = &entry.note;
             n.file_name != excluded && n.path.file_name().and_then(|name| name.to_str())
                 .is_some_and(|name| !is_sidecar_name(name))
         });
-        Ok(SearchSnapshot::new(entries))
+        Ok(SearchSnapshot::new(entries, failed))
     }
+}
+
+struct Refreshed<T> {
+    entries: Vec<Arc<T>>,
+    /// Files that could not be read, or whose reading panicked. The former are
+    /// still listed, with what could be read. Neither is kept in the cache, so
+    /// the next refresh tries them again.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+    failed: usize,
 }
 
 /// Lists `store`'s library and rebuilds with `build` only the entries whose file
 /// or sidecar changed since the last call; `cache` carries the rest over.
 fn refresh_entries<T: Send + Sync>(
     store: &Store,
-    cache: &mut HashMap<PathBuf, (Stamp, Arc<T>)>,
-    build: impl Fn(&Store, &NoteFile) -> T + Sync,
-) -> Result<Vec<Arc<T>>> {
+    cache: &mut Cache<T>,
+    build: impl Fn(&Store, &NoteFile) -> Option<T> + Sync,
+) -> Result<Refreshed<T>> {
     let dir = store.recordings_dir();
     let files = match list_note_files(&dir) {
         Ok(files) => files,
@@ -236,7 +270,7 @@ fn refresh_entries<T: Send + Sync>(
         Err(error) => return Err(error).with_context(|| format!("listing {}", dir.display())),
     };
 
-    let mut kept: HashMap<PathBuf, (Stamp, Arc<T>)> = HashMap::with_capacity(files.len());
+    let mut kept: Cache<T> = HashMap::with_capacity(files.len());
     let mut stale: Vec<(NoteFile, Stamp)> = Vec::new();
     for file in files {
         let stamp = file.stamp();
@@ -252,14 +286,17 @@ fn refresh_entries<T: Send + Sync>(
     let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
     let chunk = stale.len().div_ceil(workers).max(1);
     let build = &build;
-    let built: Vec<(PathBuf, Stamp, T)> = std::thread::scope(|scope| {
+    // One file that cannot be read must not take its neighbours with it.
+    type Built<T> = (PathBuf, Stamp, std::thread::Result<Option<T>>, bool);
+    let built: Vec<Built<T>> = std::thread::scope(|scope| {
         let handles: Vec<_> = stale
             .chunks(chunk)
             .map(|part| {
                 scope.spawn(move || {
                     part.iter()
                         .map(|(file, stamp)| {
-                            (file.cache_key().to_path_buf(), stamp.clone(), build(store, file))
+                            let entry = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(store, file)));
+                            (file.cache_key().to_path_buf(), stamp.clone(), entry, file.is_readable())
                         })
                         .collect::<Vec<_>>()
                 })
@@ -267,12 +304,24 @@ fn refresh_entries<T: Send + Sync>(
             .collect();
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
-    for (path, stamp, entry) in built {
-        kept.insert(path, (stamp, Arc::new(entry)));
+    let mut failed = 0;
+    let mut uncached = Vec::new();
+    for (path, stamp, entry, readable) in built {
+        match entry {
+            Ok(entry) if readable => {
+                kept.insert(path, (stamp, entry.map(Arc::new)));
+            }
+            Ok(entry) => {
+                failed += 1;
+                uncached.extend(entry.map(Arc::new));
+            }
+            Err(_) => failed += 1,
+        }
     }
 
     *cache = kept;
-    Ok(cache.values().map(|(_, entry)| entry.clone()).collect())
+    let entries = cache.values().filter_map(|(_, entry)| entry.clone()).chain(uncached).collect();
+    Ok(Refreshed { entries, failed })
 }
 
 /// What a listing needs of a note, and nothing of its text beyond a short
@@ -306,26 +355,31 @@ impl NoteHead {
 
 /// Builds a head the way `build_note` builds a note, but reads only what a
 /// listing shows: the sidecar is walked once as `Meta<Cut>` without keeping the
-/// texts, and a text note's file is read for its first few kilobytes.
-fn build_head(_store: &Store, file: &NoteFile) -> NoteHead {
+/// texts, and a text note's file is read for its first few kilobytes. `None` for
+/// a file the library does not list.
+fn build_head(_store: &Store, file: &NoteFile) -> Option<NoteHead> {
     let meta: Meta<Cut> = file
         .sidecar
         .as_deref()
         .and_then(|p| fs::File::open(p).ok())
         .map(|f| Meta::from_reader(std::io::BufReader::with_capacity(64 * 1024, f)))
         .unwrap_or_default();
+    if !meta.is_listed(file) {
+        return None;
+    }
     let target = resolve_target(file, &meta);
 
-    // A text note's body is its file, even an empty one; the sidecar's copy
-    // stands in only when the file cannot be read.
-    let file_text: Option<Option<Cut>> = (target.kind == NoteKind::Text)
+    // As in `note_from`.
+    let file_text: Option<Prefix> = (target.kind == NoteKind::Text)
         .then(|| file.path.as_deref())
         .flatten()
         .and_then(|path| read_prefix(path).ok());
     let text: Option<&Cut> = match &file_text {
-        Some(read) => read.as_ref(),
+        Some(Prefix { cut, utf8: true }) => cut.as_ref(),
+        Some(Prefix { cut, utf8: false }) => meta.body(target.kind).or(cut.as_ref()),
         None => meta.body(target.kind),
     };
+    let text = text.or_else(|| meta.refined(target.kind));
     let summary = meta.note_card.0.summary.0.as_ref();
     let ocr = meta.ocr.0.text.0.as_ref();
     let preview = summary.or(text).or(ocr).map(Cut::preview).unwrap_or_default();
@@ -336,9 +390,9 @@ fn build_head(_store: &Store, file: &NoteFile) -> NoteHead {
     let sidecar_modified = sidecar_meta.as_ref().and_then(|m| m.modified().ok());
     let updated = file_modified.into_iter().chain(sidecar_modified).max().unwrap_or(SystemTime::UNIX_EPOCH);
     let created_at = meta.created_at.0.as_ref().map(|created| created.head.clone());
-    let date = note_date(&target.date_path, created_at, file_meta.as_ref().or(sidecar_meta.as_ref()), updated);
+    let date = note_date(&target.date_path, created_at, file_meta.as_ref(), sidecar_meta.as_ref(), updated);
 
-    NoteHead {
+    Some(NoteHead {
         path: target.disk_path,
         file_name: target.file_name,
         kind: target.kind,
@@ -346,7 +400,7 @@ fn build_head(_store: &Store, file: &NoteFile) -> NoteHead {
         preview,
         duration: meta.duration(target.kind),
         speech: meta.speech(target.kind),
-    }
+    })
 }
 
 /// A trimmed text cut to what a preview shows, with whether more followed.
@@ -383,20 +437,31 @@ impl Cut {
     }
 }
 
-/// The start of a text file, cut like a sidecar text: `Err` when the file
-/// cannot be read, `Ok(None)` when it holds no text.
-fn read_prefix(path: &Path) -> std::io::Result<Option<Cut>> {
+/// The start of a text file, cut like a sidecar text; no `cut` when it holds no text.
+struct Prefix {
+    cut: Option<Cut>,
+    /// False when these bytes are not UTF-8. Later bytes are not looked at.
+    utf8: bool,
+}
+
+fn read_prefix(path: &Path) -> std::io::Result<Prefix> {
     use std::io::Read;
     const PREFIX_BYTES: u64 = 8 * 1024;
     let file = fs::File::open(path)?;
     let length = file.metadata()?.len();
     let mut bytes = Vec::new();
     file.take(PREFIX_BYTES).read_to_end(&mut bytes)?;
-    let Some(mut cut) = Cut::of(&String::from_utf8_lossy(&bytes)) else {
-        return Ok(None);
+    let truncated = length > PREFIX_BYTES;
+    let utf8 = match std::str::from_utf8(&bytes) {
+        Ok(_) => true,
+        // The cut may have split the last character.
+        Err(error) => truncated && error.error_len().is_none(),
     };
-    cut.more |= length > PREFIX_BYTES && cut.head.chars().count() < HEAD_PREVIEW_CHARS;
-    Ok(Some(cut))
+    let mut cut = Cut::of(&String::from_utf8_lossy(&bytes));
+    if let Some(cut) = &mut cut {
+        cut.more |= truncated && cut.head.chars().count() < HEAD_PREVIEW_CHARS;
+    }
+    Ok(Prefix { cut, utf8 })
 }
 
 mod meta {
@@ -409,7 +474,7 @@ mod meta {
     //! sidecar of megabytes never exists in memory. A full note reads
     //! `Meta<String>`.
 
-    use super::{normalize_speech, Cut, NoteKind};
+    use super::{is_listed_extension, normalize_speech, Cut, NoteFile, NoteKind};
     use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
     use std::fmt;
     use std::marker::PhantomData;
@@ -447,6 +512,34 @@ mod meta {
     /// A number; anything else reads as absent.
     #[derive(Default)]
     pub struct Num(pub Option<f64>);
+
+    /// Seconds: a number, or a string holding one, as Swift reads durations.
+    #[derive(Default)]
+    pub struct Seconds(pub Option<f64>);
+
+    impl<'de> Deserialize<'de> for Seconds {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let value = serde_json::Value::deserialize(deserializer)?;
+            Ok(Seconds(value.as_f64().or_else(|| value.as_str()?.parse().ok())))
+        }
+    }
+
+    impl Seconds {
+        fn known(&self) -> Option<f64> {
+            self.0.filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+        }
+    }
+
+    /// JSON `true`, or the number 1, which Swift reads as true.
+    #[derive(Default)]
+    pub struct Flag(pub bool);
+
+    impl<'de> Deserialize<'de> for Flag {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let value = serde_json::Value::deserialize(deserializer)?;
+            Ok(Flag(value.as_bool() == Some(true) || value.as_f64() == Some(1.0)))
+        }
+    }
 
     /// An object read as `T`; anything else reads as `T::default()`.
     #[derive(Default)]
@@ -541,8 +634,7 @@ mod meta {
         pub transcript: Text<S>,
         pub local_transcript: Text<S>,
         pub speech_status: Text<S>,
-        pub duration: Num,
-        pub is_string: bool,
+        pub duration: Seconds,
     }
 
     #[derive(Default, serde::Deserialize)]
@@ -552,7 +644,7 @@ mod meta {
         local_transcript: Text<S>,
         speech_status: Text<S>,
         #[serde(rename = "audioDurationSec")]
-        duration: Num,
+        duration: Seconds,
     }
 
     impl<'de, S: Kept> Deserialize<'de> for Transcription<S> {
@@ -562,8 +654,7 @@ mod meta {
                 type Value = Transcription<S>;
                 fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("a transcription") }
                 fn visit_str<E>(self, value: &str) -> Result<Transcription<S>, E> {
-                    let transcript = Text(S::keep(value));
-                    Ok(Transcription { is_string: transcript.0.is_some(), transcript, ..Default::default() })
+                    Ok(Transcription { transcript: Text(S::keep(value)), ..Default::default() })
                 }
                 fn visit_f64<E>(self, _: f64) -> Result<Transcription<S>, E> { Ok(Default::default()) }
                 fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Transcription<S>, A::Error> {
@@ -574,7 +665,6 @@ mod meta {
                         local_transcript: object.local_transcript,
                         speech_status: object.speech_status,
                         duration: object.duration,
-                        is_string: false,
                     })
                 }
                 skip_other!();
@@ -588,6 +678,7 @@ mod meta {
     pub struct NoteCard<S> {
         pub title: Text<S>,
         pub summary: Text<S>,
+        pub refined_text: Text<S>,
     }
 
     #[derive(Default, serde::Deserialize)]
@@ -628,7 +719,10 @@ mod meta {
     #[serde(default, rename_all = "camelCase", bound(deserialize = "S: Kept"))]
     pub struct Meta<S> {
         pub transcription: Transcription<S>,
-        pub duration: Num,
+        pub is_canceled: Flag,
+        pub duration: Seconds,
+        pub streaming_skip_duration_sec: Seconds,
+        pub streaming_skip_reason: Text<S>,
         pub title: Text<S>,
         pub note_card: Obj<NoteCard<S>>,
         pub document: Obj<Document<S>>,
@@ -685,24 +779,61 @@ mod meta {
             }
         }
 
-        /// `speech`, `no_speech`, `failed`, … for audio; a legacy plain-string
-        /// transcription is speech.
+        /// The edited text of an empty text note.
+        pub fn refined(&self, kind: NoteKind) -> Option<&S> {
+            (kind == NoteKind::Text).then(|| self.note_card.0.refined_text.0.as_ref()).flatten()
+        }
+
+        /// Whether the library lists the note: not a canceled recording, and,
+        /// when only its sidecar is here, not of a type that is never listed.
+        pub(super) fn is_listed(&self, file: &NoteFile) -> bool {
+            if self.is_canceled.0 {
+                return false;
+            }
+            if file.path.is_some() {
+                return true;
+            }
+            if file.beside_unlisted {
+                return self.inferred_extension().is_some_and(|ext| is_listed_extension(&ext));
+            }
+            self.file_extension.0.as_deref().and_then(clean_ext).is_none_or(|ext| is_listed_extension(&ext))
+        }
+
+        /// Swift's `RecallSidecar.speech`: the model's no-speech verdict wins, a
+        /// transcript counts as speech even when the live gate had skipped the
+        /// recording earlier, and audio with neither has `failed`.
         pub fn speech(&self, kind: NoteKind) -> Option<String> {
             if kind != NoteKind::Audio {
                 return None;
             }
-            match &self.transcription.speech_status.0 {
-                Some(status) => Some(normalize_speech(status.as_str())),
-                None => self.transcription.is_string.then(|| "speech".to_string()),
+            let status = self.transcription.speech_status.0.as_ref();
+            if status.is_some_and(|status| normalize_speech(status.as_str()) == "no_speech") {
+                return Some("no_speech".to_string());
             }
+            if let Some(transcript) = &self.transcription.transcript.0 {
+                let state = match transcript.as_str().to_lowercase().as_str() {
+                    "no speech detected" => "no_speech",
+                    "transcription failed" | "no text recognized" => "failed",
+                    _ => "speech",
+                };
+                return Some(state.to_string());
+            }
+            Some(match &self.streaming_skip_reason.0 {
+                Some(reason) => format!("skipped:{}", reason.as_str()),
+                None => "failed".to_string(),
+            })
         }
 
-        /// Seconds of audio, when the sidecar knows them.
+        /// Seconds of audio: what the recorder counted, else what the
+        /// transcription or the silence gate measured.
         pub fn duration(&self, kind: NoteKind) -> Option<f64> {
             if kind != NoteKind::Audio {
                 return None;
             }
-            self.transcription.duration.0.or(self.duration.0).filter(|seconds| *seconds > 0.0)
+            self.duration
+                .known()
+                .or_else(|| self.transcription.duration.known())
+                .or_else(|| self.streaming_skip_duration_sec.known())
         }
 
         /// Original file extension inferred from explicit `fileExtension`, then legacy path hints.
@@ -740,7 +871,7 @@ use meta::Meta;
 /// The library's listing kept warm between calls, without note texts.
 pub struct Index {
     store: Store,
-    cache: HashMap<PathBuf, (Stamp, Arc<NoteHead>)>,
+    cache: Cache<NoteHead>,
     heads: Vec<Arc<NoteHead>>,
 }
 
@@ -760,19 +891,19 @@ impl Index {
 
     /// Lists the library again and rebuilds what changed.
     pub fn refresh(&mut self) -> Result<&[Arc<NoteHead>]> {
-        self.heads = refresh_entries(&self.store, &mut self.cache, |store, file| {
-            build_head(store, file)
-        })?;
-        self.heads.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.file_name.cmp(&a.file_name)));
+        self.heads = refresh_entries(&self.store, &mut self.cache, build_head)?.entries;
+        let store = &self.store;
+        self.heads.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.id(store).cmp(&b.id(store))));
         Ok(&self.heads)
     }
 }
 
-/// Reads one note in full from its file and sidecar (or from the sidecar alone).
+/// Reads one note in full from its file and sidecar (or from the sidecar alone),
+/// whether or not the library lists it.
 pub fn load_note(store: &Store, path: &Path) -> Option<Note> {
     if path.file_name().and_then(|n| n.to_str()).is_some_and(is_sidecar_name) {
         fs::metadata(path).ok()?;
-        return Some(build_note(store, &NoteFile { path: None, sidecar: Some(path.to_path_buf()) }));
+        return Some(build_note(store, &NoteFile { path: None, sidecar: Some(path.to_path_buf()), beside_unlisted: false }));
     }
     let dir = path.parent()?;
     let base = file_base(path);
@@ -781,9 +912,9 @@ pub fn load_note(store: &Store, path: &Path) -> Option<Note> {
         .map(|name| dir.join(name))
         .find(|candidate| candidate.is_file());
     if path.is_file() {
-        Some(build_note(store, &NoteFile { path: Some(path.to_path_buf()), sidecar }))
+        Some(build_note(store, &NoteFile { path: Some(path.to_path_buf()), sidecar, beside_unlisted: false }))
     } else if let Some(sidecar) = sidecar {
-        Some(build_note(store, &NoteFile { path: None, sidecar: Some(sidecar) }))
+        Some(build_note(store, &NoteFile { path: None, sidecar: Some(sidecar), beside_unlisted: false }))
     } else {
         None
     }
@@ -792,11 +923,24 @@ pub fn load_note(store: &Store, path: &Path) -> Option<Note> {
 struct NoteFile {
     path: Option<PathBuf>,
     sidecar: Option<PathBuf>,
+    /// Only the sidecar is a candidate, but a file of a type that is never
+    /// listed has its name: the sidecar may belong to that file.
+    beside_unlisted: bool,
 }
 
 impl NoteFile {
     fn cache_key(&self) -> &Path {
         self.path.as_deref().or(self.sidecar.as_deref()).expect("NoteFile has path or sidecar")
+    }
+
+    /// Whether what a note is built from can be opened: the sidecar, and a text
+    /// note's own file. A file that is gone by now is no failure.
+    fn is_readable(&self) -> bool {
+        let text = self.path.as_deref().filter(|path| NoteKind::of(path) == NoteKind::Text);
+        self.sidecar.as_deref().into_iter().chain(text).all(|path| match fs::File::open(path) {
+            Ok(_) => true,
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        })
     }
 
     fn stamp(&self) -> Stamp {
@@ -818,16 +962,21 @@ impl NoteFile {
             file_len: file.as_ref().map(|m| m.len()).unwrap_or(0),
             sidecar_modified: sidecar.as_ref().and_then(|m| m.modified().ok()),
             sidecar_len: sidecar.as_ref().map(|m| m.len()).unwrap_or(0),
+            beside_unlisted: self.beside_unlisted,
         }
     }
 }
 
-/// Every entry in `dir` that is a note of its own: not hidden, not a derived file
-/// (`_micro`/`_mini` audio, a preview image) of another note, and pairing each
-/// primary file with its sidecar (or keeping sidecar-only notes when originals
-/// are absent).
+/// One entry per note in `dir`, by the rules of Swift's `FileRepository`: files
+/// of a listed type, not hidden, grouped by `session_base`, and one of each group
+/// standing for the note. Each is paired with its sidecar. Beyond Swift, derived
+/// audio whose original is gone and sidecars without their file are notes too.
 fn list_note_files(dir: &Path) -> std::io::Result<Vec<NoteFile>> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut groups: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    let mut derived_audio: Vec<PathBuf> = Vec::new();
+    // Bases of files that are never listed, and files that stand for no note.
+    let mut unlisted: HashSet<String> = HashSet::new();
+    let mut folded: Vec<PathBuf> = Vec::new();
     let mut sidecars: HashMap<String, PathBuf> = HashMap::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -857,42 +1006,54 @@ fn list_note_files(dir: &Path) -> std::io::Result<Vec<NoteFile>> {
             }
             continue;
         }
-        candidates.push(entry_path);
+        let base = file_base(&entry_path);
+        if !is_listed_extension(&extension_lowercased(&entry_path)) {
+            unlisted.insert(base);
+        } else if is_hidden_in_finder(&entry) {
+            folded.push(entry_path);
+        } else if NoteKind::of(&entry_path) == NoteKind::Audio && strip_derived_audio_suffix(&base) != base {
+            derived_audio.push(entry_path);
+        } else {
+            groups.entry(session_base(&base).to_string()).or_default().push(entry_path);
+        }
     }
 
-    let is_derived_audio = |path: &Path| {
-        let base = file_base(path);
-        NoteKind::of(path) == NoteKind::Audio && strip_derived_audio_suffix(&base) != base
-    };
-    // Bases that have a primary file on disk: neither derived audio nor shaped
-    // like a preview image. Only real files on disk suppress preview images;
-    // sidecars alone must not suppress a standalone image note that has a sidecar.
-    let primary_bases: HashSet<String> = candidates
-        .iter()
-        .filter(|path| !is_derived_audio(path) && preview_image_session_base(path).is_none())
-        .map(|path| file_base(path))
-        .collect();
     let non_derived_sidecar_bases: HashSet<String> = sidecars
         .keys()
         .filter(|base| strip_derived_audio_suffix(base) == base.as_str())
         .cloned()
         .collect();
 
-    let mut files = Vec::with_capacity(candidates.len() + sidecars.len());
-    for path in candidates {
+    // Names of real files, not of a recording's pictures.
+    let mut primary_bases: HashSet<String> = HashSet::new();
+    let mut files = Vec::with_capacity(groups.len() + derived_audio.len() + sidecars.len());
+    for (base, mut group) in groups {
+        group.sort();
+        let is_preview = |path: &PathBuf| preview_image_session_base(path).as_deref() == Some(base.as_str());
+        let anchor = group
+            .iter()
+            .position(|path| extension_lowercased(path) == "m4a")
+            .or_else(|| group.iter().position(|path| !is_preview(path)))
+            .unwrap_or(0);
+        primary_bases.extend(group.iter().filter(|path| !is_preview(path)).map(|path| file_base(path)));
+        let path = group.swap_remove(anchor);
+        let sidecar = sidecars.remove(&file_base(&path));
+        files.push(NoteFile { path: Some(path), sidecar, beside_unlisted: false });
+        folded.append(&mut group);
+    }
+    for path in derived_audio {
         let base = file_base(&path);
         // Old `_micro` files remain and some are a note's only audio: fold one
         // only while its original is there.
-        if is_derived_audio(&path) && primary_bases.contains(strip_derived_audio_suffix(&base)) {
+        if primary_bases.contains(strip_derived_audio_suffix(&base)) {
             continue;
         }
-        if let Some(session) = preview_image_session_base(&path) {
-            if primary_bases.contains(&session) {
-                continue;
-            }
-        }
         let sidecar = sidecars.remove(&base);
-        files.push(NoteFile { path: Some(path), sidecar });
+        files.push(NoteFile { path: Some(path), sidecar, beside_unlisted: false });
+    }
+    // The sidecar of a file that is here but not listed is no note either.
+    for path in folded {
+        sidecars.remove(&file_base(&path));
     }
     for (base, sidecar_path) in sidecars {
         let stripped = strip_derived_audio_suffix(&base);
@@ -901,9 +1062,25 @@ fn list_note_files(dir: &Path) -> std::io::Result<Vec<NoteFile>> {
         {
             continue;
         }
-        files.push(NoteFile { path: None, sidecar: Some(sidecar_path) });
+        let beside_unlisted = unlisted.contains(&base);
+        files.push(NoteFile { path: None, sidecar: Some(sidecar_path), beside_unlisted });
     }
     Ok(files)
+}
+
+/// The Finder's hidden flag, which Swift's listing honors too.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn is_hidden_in_finder(entry: &fs::DirEntry) -> bool {
+    #[cfg(target_os = "ios")]
+    use std::os::ios::fs::MetadataExt;
+    #[cfg(target_os = "macos")]
+    use std::os::macos::fs::MetadataExt;
+    entry.metadata().is_ok_and(|meta| meta.st_flags() & libc::UF_HIDDEN != 0)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+fn is_hidden_in_finder(_: &fs::DirEntry) -> bool {
+    false
 }
 
 struct ResolvedTarget {
@@ -952,23 +1129,45 @@ fn resolve_target<S: meta::Kept>(file: &NoteFile, meta: &Meta<S>) -> ResolvedTar
     }
 }
 
-fn build_note(store: &Store, file: &NoteFile) -> Note {
-    let meta: Meta<String> = file
-        .sidecar
+fn read_meta(file: &NoteFile) -> Meta<String> {
+    file.sidecar
         .as_deref()
         .and_then(|p| fs::read(p).ok())
         .map(|bytes| Meta::from_slice(&bytes))
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn build_note(store: &Store, file: &NoteFile) -> Note {
+    note_from(store, file, read_meta(file))
+}
+
+/// The note, or `None` for a file the library does not list.
+fn listed_note(store: &Store, file: &NoteFile) -> Option<Note> {
+    let meta = read_meta(file);
+    meta.is_listed(file).then(|| note_from(store, file, meta))
+}
+
+fn note_from(store: &Store, file: &NoteFile, meta: Meta<String>) -> Note {
     let target = resolve_target(file, &meta);
 
-    // A text note's body is its file, even an empty one; the sidecar's copy
-    // stands in only when the file cannot be read.
-    let file_text = (target.kind == NoteKind::Text)
+    // A text note's body is its file, even an empty one. The sidecar's copy
+    // stands in only when the file cannot be read as UTF-8, and without a copy
+    // its readable parts are shown.
+    let file_bytes = (target.kind == NoteKind::Text)
         .then(|| file.path.as_deref())
         .flatten()
-        .and_then(|path| fs::read(path).ok())
-        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string());
-    let text = file_text.unwrap_or_else(|| meta.body(target.kind).cloned().unwrap_or_default());
+        .and_then(|path| fs::read(path).ok());
+    let mut text = match file_bytes.as_deref().map(|bytes| (std::str::from_utf8(bytes), bytes)) {
+        Some((Ok(text), _)) => text.trim().to_string(),
+        Some((Err(_), bytes)) => meta
+            .body(target.kind)
+            .cloned()
+            .unwrap_or_else(|| String::from_utf8_lossy(bytes).trim().to_string()),
+        None => meta.body(target.kind).cloned().unwrap_or_default(),
+    };
+    if text.is_empty() {
+        text = meta.refined(target.kind).cloned().unwrap_or_default();
+    }
     let speech = meta.speech(target.kind);
     let duration = meta.duration(target.kind);
 
@@ -980,7 +1179,7 @@ fn build_note(store: &Store, file: &NoteFile) -> Note {
 
     let (note_card, document, origin, location) =
         (meta.note_card.0, meta.document.0, meta.origin.0, meta.location.0);
-    let date = note_date(&target.date_path, meta.created_at.0, file_meta.as_ref().or(sidecar_meta.as_ref()), updated);
+    let date = note_date(&target.date_path, meta.created_at.0, file_meta.as_ref(), sidecar_meta.as_ref(), updated);
 
     Note {
         id: stable_id(store, &target.id_path),
@@ -1003,26 +1202,32 @@ fn build_note(store: &Store, file: &NoteFile) -> Note {
     }
 }
 
-/// When the thing was made: from the file name, else the sidecar's `createdAt`,
-/// else the file's creation time, else its last change.
+/// When the thing was made: from the file name, else the file's own creation
+/// time, as in Swift. An import's `createdAt` can be the day it was imported,
+/// so it counts only when it is earlier (the file is a copy) or the file is not
+/// here. Without either, the last change.
 fn note_date(
     path: &Path,
     created_at: Option<String>,
-    metadata: Option<&fs::Metadata>,
+    file: Option<&fs::Metadata>,
+    sidecar: Option<&fs::Metadata>,
     updated: SystemTime,
 ) -> DateTime<Local> {
-    date_from_file_name(path)
-        .or_else(|| {
-            created_at
-                .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
-                .map(|date| date.with_timezone(&Local))
-        })
-        .or_else(|| {
-            metadata
-                .and_then(|m| m.created().ok())
-                .filter(|&created| created <= updated)
-                .map(DateTime::<Local>::from)
-        })
+    if let Some(date) = date_from_file_name(path) {
+        return date;
+    }
+    // A creation time after the last change is the day of a copy.
+    let made = |meta: Option<&fs::Metadata>| {
+        meta.and_then(|m| m.created().ok()).filter(|&at| at <= updated).map(DateTime::<Local>::from)
+    };
+    let stored = created_at
+        .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
+        .map(|date| date.with_timezone(&Local));
+    stored
+        .into_iter()
+        .chain(made(file))
+        .min()
+        .or_else(|| made(sidecar))
         .unwrap_or_else(|| DateTime::<Local>::from(updated))
 }
 
@@ -1161,6 +1366,16 @@ mod tests {
         // An empty text note stays empty: the sidecar's copy is not its body.
         write(&rec, "Wimm_2026-11-01_13-00-00_DDDDDDDD.txt", "  \n");
         write(&rec, "Wimm_2026-11-01_13-00-00_DDDDDDDD.meta.json", r#"{"document":{"text":"старая копия"}}"#);
+        // Without a copy to show, an edited text stands in for an empty file.
+        write(&rec, "Wimm_2026-11-01_14-00-00_EEEEEEEE.txt", "");
+        write(&rec, "Wimm_2026-11-01_14-00-00_EEEEEEEE.meta.json", r#"{"noteCard":{"schema":"NoteCard@v1","note_file":"x.txt","title":"","summary":"","refined_text":"Правленый текст"}}"#);
+        // Not UTF-8, with and without a stored copy, and a long file cut inside a character.
+        fs::write(rec.join("Wimm_2026-11-01_15-00-00_FFFFFFFF.txt"), b"caf\xe9").unwrap();
+        fs::write(rec.join("Wimm_2026-11-01_16-00-00_ABABABAB.txt"), b"caf\xe9").unwrap();
+        write(&rec, "Wimm_2026-11-01_16-00-00_ABABABAB.meta.json", r#"{"document":{"text":"café"}}"#);
+        write(&rec, "Wimm_2026-11-01_17-00-00_CDCDCDCD.txt", &format!("a{}", "я".repeat(5000)));
+        write(&rec, "Wimm_2026-11-01_17-00-00_CDCDCDCD.meta.json", r#"{"document":{"text":"старая копия"}}"#);
+        write(&rec, "Wimm_2026-11-01_17-00-00_EFEFEFEF.txt", "та же секунда");
         write(&rec, "Массив.pdf", "%PDF");
         write(&rec, "Массив.meta.json", r#"["не объект", 1]"#);
         write(&rec, "Скан.pdf", "%PDF");
@@ -1221,7 +1436,7 @@ mod tests {
         assert_eq!((audio.summary.as_deref(), audio.live_text.as_deref()), (None, None));
         assert_eq!((audio.device.as_deref(), audio.audio_input.as_deref()), (Some("iPhone"), Some("AirPods")));
         assert_eq!((audio.location, audio.recording_id.as_deref()), (Some((52.5, 13.0)), Some("R2")));
-        assert_eq!((audio.duration, audio.speech.as_deref()), (Some(9.0), None));
+        assert_eq!((audio.duration, audio.speech.as_deref()), (Some(9.0), Some("speech")));
 
         let image = &notes[0];
         assert_eq!((image.text.as_str(), image.ocr_text.as_deref()), ("", Some("с фото")));
@@ -1241,9 +1456,149 @@ mod tests {
         write(&rec, "Wimm_2026-11-01_11-00-00_CCCCCCCC.aac", "not transcribed yet");
         let notes = library.refresh().unwrap();
         assert!(notes.iter().all(|n| n.is_empty()));
-        let silent = notes.iter().find(|n| n.speech.is_some()).unwrap();
-        assert_eq!(silent.speech.as_deref(), Some("no_speech"));
-        assert_eq!(silent.chars(), 0);
+        let state = |name: &str| notes.iter().find(|n| n.file_name.contains(name)).unwrap();
+        assert_eq!(state("AAAAAAAA").speech.as_deref(), Some("no_speech"));
+        assert_eq!(state("AAAAAAAA").chars(), 0);
+        assert_eq!(state("CCCCCCCC").speech.as_deref(), Some("failed"));
+    }
+
+    #[test]
+    fn a_canceled_recording_is_not_listed() {
+        let (_dir, mut library) = library();
+        let store = library.store().clone();
+        let rec = store.recordings_dir();
+        for name in ["a.m4a", "b.m4a"] {
+            write(&rec, name, "audio");
+        }
+        write(&rec, "a.meta.json", r#"{"isCanceled":true,"transcription":"маяк"}"#);
+        write(&rec, "b.meta.json", r#"{"isCanceled":"true","transcription":"маяк"}"#);
+        // The mirror has only the sidecar.
+        write(&rec, "c.meta.json", r#"{"isCanceled":1,"fileExtension":"m4a","transcription":"маяк"}"#);
+        let mut index = Index::new(store.clone());
+        let names = |notes: &[Arc<Note>]| notes.iter().map(|n| n.file_name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(library.refresh().unwrap()), ["b.m4a"]);
+        assert_eq!(names(library.refresh().unwrap()), ["b.m4a"]);
+        assert_eq!(index.refresh().unwrap().len(), 1);
+        assert_eq!(load_note(&store, &rec.join("a.m4a")).unwrap().text, "маяк");
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let mut studio = StudioLibrary::new(store.clone());
+            assert_eq!(studio.snapshot("").unwrap().search("маяк", &Default::default(), 0, 10).unwrap().total, 1);
+        }
+
+        write(&rec, "a.meta.json", r#"{"isCanceled":false,"transcription":"маяк снова"}"#);
+        assert_eq!(library.refresh().unwrap().len(), 2);
+        assert_eq!(index.refresh().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn only_listed_types_and_one_file_per_recording_are_notes() {
+        let (_dir, mut library) = library();
+        let rec = library.store().recordings_dir();
+        for name in [
+            "a.m4a", "a.pdf", "a_screen1.heic", // the original audio stands for the note
+            "b.pdf", "b.heic", // then the first file that is no preview
+            "c.heic", "c.png", // then the first picture
+            "d_screen1.heic", "d_screen2.heic", // screenshots without a recording
+            "e_screen1.heic", "e_micro.m4a", // a recording's only audio is kept
+            "k_screen1.webp", "k_micro.m4a", "l_micro.txt", "l_micro.m4a", // so is this one
+            "m.m4a", "m_screen2.m4a", "m_screen2_micro.m4a", // a copy whose original is folded
+            "f_screenshot.png", "g.json", "n.json", "h.tif", "i.csv", "a.code-workspace",
+        ] {
+            write(&rec, name, "x");
+        }
+        write(&rec, "a.meta.json", r#"{"transcription":"текст"}"#);
+        write(&rec, "d_screen2.meta.json", r#"{"fileExtension":"heic"}"#);
+        write(&rec, "h.meta.json", r#"{"fileExtension":"tif"}"#);
+        write(&rec, "g.meta.json", "{}");
+        // This sidecar is of a recording that is gone, not of the file beside it.
+        write(&rec, "n.meta.json", r#"{"fileExtension":"m4a","transcription":"маяк"}"#);
+        write(&rec, "j.meta.json", r#"{"fileExtension":"tif"}"#);
+        let mut names: Vec<String> = library.refresh().unwrap().iter().map(|n| n.file_name.clone()).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "a.m4a", "b.pdf", "c.heic", "d_screen1.heic", "e_micro.m4a", "e_screen1.heic", "f_screenshot.png",
+                "i.csv", "k_micro.m4a", "k_screen1.webp", "l_micro.m4a", "l_micro.txt", "m.m4a", "n.m4a"
+            ]
+        );
+        assert_eq!(library.notes().iter().find(|n| n.file_name == "a.m4a").unwrap().text, "текст");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_hidden_in_finder_is_not_listed() {
+        let (_dir, mut library) = library();
+        let rec = library.store().recordings_dir();
+        write(&rec, "a.m4a", "audio");
+        write(&rec, "a.meta.json", r#"{"fileExtension":"m4a","transcription":"маяк"}"#);
+        assert_eq!(library.refresh().unwrap().len(), 1);
+        let path = std::ffi::CString::new(rec.join("a.m4a").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::chflags(path.as_ptr(), libc::UF_HIDDEN) }, 0);
+        assert_eq!(library.refresh().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn one_file_that_panics_hides_no_other() {
+        let (_dir, library) = library();
+        let rec = library.store().recordings_dir();
+        for name in ["a.md", "b.md", "c.md"] {
+            write(&rec, name, "маяк");
+        }
+        let mut cache = HashMap::new();
+        let first = refresh_entries(library.store(), &mut cache, |store, file| {
+            assert!(!file.cache_key().ends_with("b.md"), "invented failure");
+            listed_note(store, file)
+        })
+        .unwrap();
+        assert_eq!((first.entries.len(), first.failed), (2, 1));
+        let next = refresh_entries(library.store(), &mut cache, listed_note).unwrap();
+        assert_eq!((next.entries.len(), next.failed), (3, 0));
+    }
+
+    #[test]
+    fn speech_and_duration_follow_the_swift_order() {
+        use serde_json::Value;
+        let read = |value: Value| {
+            let meta: Meta<String> = Meta::from_slice(value.to_string().as_bytes());
+            (meta.speech(NoteKind::Audio).unwrap(), meta.duration(NoteKind::Audio))
+        };
+        for (sidecar, speech, duration) in [
+            (json!({}), "failed", None),
+            (json!({"transcription": "сказано"}), "speech", None),
+            (json!({"transcription": {"transcript": "x", "speechStatus": "no_speech"}}), "no_speech", None),
+            (json!({"transcription": {"transcript": "No speech detected"}}), "no_speech", None),
+            (json!({"transcription": {"transcript": "Transcription failed"}}), "failed", None),
+            (json!({"transcription": {"transcript": "x"}, "streamingSkipReason": "silence"}), "speech", None),
+            (json!({"streamingSkipReason": "silence", "streamingSkipDurationSec": "4.5"}), "skipped:silence", Some(4.5)),
+            (json!({"duration": "x", "transcription": {"audioDurationSec": "7"}}), "failed", Some(7.0)),
+            (json!({"duration": 9, "transcription": {"audioDurationSec": 7}}), "failed", Some(9.0)),
+            (json!({"duration": 0, "transcription": {"audioDurationSec": 7}}), "failed", Some(7.0)),
+        ] {
+            assert_eq!(read(sidecar.clone()), (speech.to_string(), duration), "{sidecar}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_text_note_shows_its_stored_copy() {
+        let (_dir, library) = library();
+        let rec = library.store().recordings_dir();
+        fs::write(rec.join("a.txt"), b"caf\xe9").unwrap();
+        assert_eq!(load_note(library.store(), &rec.join("a.txt")).unwrap().text, "caf\u{fffd}");
+        write(&rec, "a.meta.json", r#"{"document":{"text":"café"}}"#);
+        assert_eq!(load_note(library.store(), &rec.join("a.txt")).unwrap().text, "café");
+    }
+
+    #[test]
+    fn notes_of_one_second_are_listed_by_id() {
+        let (_dir, mut library) = library();
+        let rec = library.store().recordings_dir();
+        for tail in ["AAAAAAAA", "BBBBBBBB", "CCCCCCCC", "DDDDDDDD"] {
+            write(&rec, &format!("Wimm_2026-11-01_10-00-00_{tail}.txt"), tail);
+        }
+        let ids: Vec<String> = library.refresh().unwrap().iter().map(|n| n.id.clone()).collect();
+        assert!(ids.is_sorted(), "{ids:?}");
     }
 
     #[test]
@@ -1373,13 +1728,34 @@ mod tests {
     fn note_date_ignores_copy_birthtime_newer_than_mtime() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("copied.meta.json");
-        let file = fs::File::create(&path).unwrap();
-        let older_mtime = SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
-        file.set_modified(older_mtime).unwrap();
-        drop(file);
-
+        fs::write(&path, "").unwrap();
+        // The file as it is, with an earlier last change: setting that on the file
+        // would move its creation time back too on a Mac.
         let meta = fs::metadata(&path).unwrap();
-        let resolved = note_date(&path, None, Some(&meta), older_mtime);
+        let older_mtime = SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+        let resolved = note_date(&path, None, Some(&meta), None, older_mtime);
         assert_eq!(resolved, DateTime::<Local>::from(older_mtime));
+        // The sidecar's date is better than either of a copy.
+        let october = || Some("2026-10-30T08:00:00Z".to_string());
+        let stored = note_date(&path, october(), Some(&meta), None, older_mtime);
+        assert_eq!(stored.to_utc().to_rfc3339(), "2026-10-30T08:00:00+00:00");
+    }
+
+    #[test]
+    fn an_import_keeps_the_date_of_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Скан.pdf");
+        write(dir.path(), "Скан.pdf", "x");
+        let meta = fs::metadata(&path).unwrap();
+        // Some Linux filesystems record no creation time.
+        let Ok(created) = meta.created() else { return };
+        let day = std::time::Duration::from_secs(86_400);
+        let imported = Some(DateTime::<Local>::from(created + day).to_rfc3339());
+        let updated = created + day * 2;
+        let date = note_date(&path, imported.clone(), Some(&meta), None, updated);
+        assert_eq!(date, DateTime::<Local>::from(created));
+        // Without the file, as on the mirror, the sidecar's date is all there is.
+        let mirrored = note_date(&path, imported, None, Some(&meta), updated);
+        assert_eq!(mirrored, DateTime::<Local>::from(created + day));
     }
 }

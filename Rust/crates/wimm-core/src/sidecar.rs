@@ -212,7 +212,7 @@ fn lock_directory() -> PathBuf {
     darwin_user_temp_dir().unwrap_or_else(std::env::temp_dir).join(LOCK_DIRECTORY_NAME)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn darwin_user_temp_dir() -> Option<PathBuf> {
     let mut buffer = vec![0u8; libc::PATH_MAX as usize];
     // SAFETY: `confstr` writes at most `buffer.len()` bytes, NUL-terminated.
@@ -226,7 +226,7 @@ fn darwin_user_temp_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..end])))
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
 fn darwin_user_temp_dir() -> Option<PathBuf> {
     None
 }

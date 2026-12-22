@@ -48,9 +48,8 @@ private final class Replay: LiveAudioSource, @unchecked Sendable {
 @main
 struct CaptureLoad {
     @MainActor static func main() async throws {
-        guard StoragePaths.isTestProcess, CommandLine.arguments.count == 3,
-              let engine = RustStudioSearch(url: URL(fileURLWithPath: CommandLine.arguments[1]))
-        else { exit(2) }
+        guard StoragePaths.isTestProcess, CommandLine.arguments.count == 3 else { exit(2) }
+        let engine = try RustStudioSearch(url: URL(fileURLWithPath: CommandLine.arguments[1]))
         let root = StoragePaths.baseDirectory()
         let corpus = root.appendingPathComponent("corpus")
         let speech = URL(fileURLWithPath: CommandLine.arguments[2])

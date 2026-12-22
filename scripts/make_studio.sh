@@ -61,18 +61,27 @@ if [[ -z "$CODESIGN_ID" || "$CODESIGN_ID" == "-" ]]; then
   echo 'Warning: ad-hoc Studio builds may require screen-recording permission again after each update.' >&2
 fi
 export CODESIGN_ID
-# Build Rust before touching the running Studio. Set WIMM_STUDIO_RUST_SEARCH=0
-# for a Swift-only package.
+# Build Rust before touching the running Studio. Alyona reads notes only through
+# it, so there is no package without the library.
+if [[ "${WIMM_STUDIO_RUST_SEARCH:-1}" != 1 ]]; then
+  echo 'WIMM_STUDIO_RUST_SEARCH is gone: Studio cannot read notes without the Rust library. Unset it.' >&2
+  exit 2
+fi
 RUST_ROOT="${WIMM_RUST_ROOT:-$ROOT_DIR/Rust}"
 export WIMM_STUDIO_DYLIB=""
 export WIMM_STUDIO_WORKER=""
-if [[ "${WIMM_STUDIO_RUST_WORKER:-${WIMM_STUDIO_RUST_SEARCH:-1}}" == 1 ]]; then
+if [[ "${WIMM_STUDIO_RUST_WORKER:-1}" == 1 ]]; then
   (cd "$RUST_ROOT" && PATH="$PATH:$HOME/.cargo/bin" CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -j 2 -p wimm-worker)
   WIMM_STUDIO_WORKER="$RUST_ROOT/target/release/wimm-worker"
 fi
-if [[ "${WIMM_STUDIO_RUST_SEARCH:-1}" == 1 ]]; then
-  WIMM_STUDIO_DYLIB="$("$ROOT_DIR/scripts/build_studio_search.sh" "$RUST_ROOT")"
-fi
+WIMM_STUDIO_DYLIB="$("$ROOT_DIR/scripts/build_studio_search.sh" "$RUST_ROOT")"
+exported=$(nm -gU "$WIMM_STUDIO_DYLIB")
+for name in open call free close; do
+  if [[ "$exported" != *" _wimm_core_${name}_v1"* ]]; then
+    echo "The Rust library lacks wimm_core_${name}_v1. Update cancelled." >&2
+    exit 1
+  fi
+done
 wimm_swift build --product wimm-studio -c "$CONFIG" \
   --build-path "$ROOT_DIR/.build" --triple arm64-apple-macosx
 BUILD_DONE=$SECONDS
@@ -122,13 +131,9 @@ else
     rm -f "$worker"
   fi
   framework="$APP_DIR/Contents/Frameworks/libwimm_core.dylib"
-  if [[ -n "$WIMM_STUDIO_DYLIB" ]]; then
-    mkdir -p "$APP_DIR/Contents/Frameworks"
-    cp "$WIMM_STUDIO_DYLIB" "$framework"
-    codesign --force --options runtime -s "$CODESIGN_ID" "$framework"
-  else
-    rm -f "$framework"
-  fi
+  mkdir -p "$APP_DIR/Contents/Frameworks"
+  cp "$WIMM_STUDIO_DYLIB" "$framework"
+  codesign --force --options runtime -s "$CODESIGN_ID" "$framework"
   chmod -R u+w "$APP_DIR/Contents/Resources"
   for resource in "$(dirname "$BIN")/"*.bundle; do
     [[ -d "$resource" ]] || continue

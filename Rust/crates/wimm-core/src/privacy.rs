@@ -31,7 +31,12 @@ pub fn is_private() -> bool {
 }
 
 /// `defaults read group.com.wimm.app privateMode`; a missing key is "off".
+/// iOS has no `defaults` to ask, so the switch is unknown here and counts as on:
+/// the app checks its own switch before it calls the note ABI.
 fn stored_switch() -> bool {
+    if cfg!(target_os = "ios") {
+        return true;
+    }
     if !cfg!(target_os = "macos") {
         return false;
     }

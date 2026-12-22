@@ -51,6 +51,9 @@ struct Eval: AsyncParsableCommand {
         @Option(name: .long, help: "Personal document (default: WIMM_DOCUMENT, else Studio's)")
         var document: String?
 
+        @Option(name: .long, help: "Read Alyona's notes through this libwimm_core.dylib, as Studio does (default: Swift)")
+        var rustLibrary: String?
+
         @Flag(name: .long, help: "Print every outcome, not only the ones that need a look")
         var verbose = false
 
@@ -75,6 +78,20 @@ struct Eval: AsyncParsableCommand {
                 throw ValidationError("case \(bad.id): as_of is not a date: \(bad.asOf)")
             }
             let folder = try Self.runFolder(output, stamp: started)
+            let surfaces = surface.map { [$0] } ?? ToolEval.Surface.allCases
+            let rustURL = rustLibrary.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            var reader: (@Sendable (URL) -> VikContextTools.Reader)?
+            var rustHash: String?
+            if let rustURL {
+                guard surfaces.contains(.vik) else { throw ValidationError("--rust-library is for the vik surface.") }
+                do {
+                    // Now, not after the run: a build meanwhile would replace the file.
+                    rustHash = SHA256.hash(data: try Data(contentsOf: rustURL)).map { String(format: "%02x", $0) }.joined()
+                    let rust = try RustStudioSearch(url: rustURL)
+                    let base = StoragePaths.baseDirectory()
+                    reader = { rust.reader(base: base, excluding: $0) }
+                } catch { throw ValidationError("The Rust library did not load: \(error.localizedDescription)") }
+            }
 
             let documentURL = document.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? MCP.personalDocument()
             let documentData = documentURL.flatMap { try? Data(contentsOf: $0) }
@@ -96,17 +113,19 @@ struct Eval: AsyncParsableCommand {
                 return copy
             }
             defer { if let frozen { try? FileManager.default.removeItem(at: frozen.deletingLastPathComponent()) } }
-            let runner = ToolEvalRunner(document: frozen, reviewQueue: queue, library: { await source.load() })
-            let surfaces = surface.map { [$0] } ?? ToolEval.Surface.allCases
+            let runner = ToolEvalRunner(document: frozen, reviewQueue: queue, library: { await source.load() }, reader: reader)
 
             var outcomes: [ToolEval.Outcome] = []
+            // One surface at a time: a failed read of Alyona's says nothing about MCP.
             for testCase in list {
-                do { outcomes += try await runner.run(testCase, surfaces: surfaces, documentText: documentText) }
-                catch let error as ToolEvalRunner.RunError { throw ValidationError(error.localizedDescription) }
-                catch {
-                    outcomes += surfaces.map { ToolEval.Outcome(caseId: testCase.id, surface: $0, status: .error, calls: [],
-                                                                missingNoteIds: [], missingText: [], problems: ["\(error)"],
-                                                                knownGap: testCase.knownGap) }
+                for surface in surfaces {
+                    do { outcomes += try await runner.run(testCase, surfaces: [surface], documentText: documentText) }
+                    catch let error as ToolEvalRunner.RunError { throw ValidationError(error.localizedDescription) }
+                    catch {
+                        outcomes.append(ToolEval.Outcome(caseId: testCase.id, surface: surface, status: .error, calls: [],
+                                                         missingNoteIds: [], missingText: [], problems: ["\(error)"],
+                                                         knownGap: testCase.knownGap))
+                    }
                 }
             }
 
@@ -118,7 +137,9 @@ struct Eval: AsyncParsableCommand {
             let run = RunInfo(startedAt: ToolEval.iso(started), cases: replayOnly ? nil : casesURL.path, caseCount: list.count,
                               document: documentURL?.path,
                               documentSHA256: documentData.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() },
-                              notes: await source.load().count, surfaces: surfaces)
+                              notes: await source.load().count, surfaces: surfaces,
+                              rustLibrary: rustURL?.path,
+                              rustLibrarySHA256: rustHash)
             try encoder.encode(run).write(to: folder.appendingPathComponent("run.json"))
             Eval.write(Self.summary(outcomes, verbose: verbose))
             Eval.write("saved: \(folder.path)")
@@ -130,8 +151,11 @@ struct Eval: AsyncParsableCommand {
             let caseCount: Int
             let document: String?
             let documentSHA256: String?
+            /// As Swift counts them, also in a run through Rust.
             let notes: Int
             let surfaces: [ToolEval.Surface]
+            let rustLibrary: String?
+            let rustLibrarySHA256: String?
         }
 
         static func replayCases() -> [ToolEval.Case] {

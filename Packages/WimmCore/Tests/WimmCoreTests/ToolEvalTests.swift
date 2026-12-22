@@ -176,6 +176,38 @@ final class ToolEvalTests: XCTestCase {
         }
     }
 
+    /// With a reader every note read of Alyona goes through it, and its failure is no Swift answer.
+    func testRunnerReadsNotesThroughTheGivenReader() async throws {
+        let asked = try XCTUnwrap(ToolEval.date("2026-11-21T22:10:53+01:00"))
+        let swift = RecallLibrary([
+            RecallNote(id: "FFFF0000-1111-2222-3333-444455556666", date: asked.addingTimeInterval(-86400), kind: "text",
+                       title: nil, summary: nil, text: "Киль, прочитанный через Swift.", filePath: "/fixture/a.txt"),
+        ])
+        func runner(_ search: @escaping VikContextTools.Search) -> ToolEvalRunner {
+            ToolEvalRunner(document: nil, reviewQueue: nil, library: { swift }, files: { [] }, load: { _ in swift },
+                           reader: { source in
+                               XCTAssertEqual(source.lastPathComponent, "question.txt")
+                               return .init(search: search, read: { _, _ in nil },
+                                            session: { _, _, _ in throw CocoaError(.featureUnsupported) })
+                           }, baseDirectory: folder)
+        }
+        let testCase = ToolEval.Case(
+            id: "reader", asOf: "2026-11-21T22:10:53+01:00", currentNote: "question.txt",
+            calls: .init(vik: [.init(tool: "search_notes", args: .object(["query": .string("Киль")]))]),
+            expect: .init(noteIds: ["ab12cd34"]))
+        let found = VikContextTools.Listing(id: "AB12CD34-1111-2222-3333-444455556666", date: asked.addingTimeInterval(-3600),
+                                            kind: "text", speech: nil, preview: "Киль через Rust")
+        let outcome = try await runner { _, _, _, _, _ in .init(items: [found], total: 1) }.run(testCase, surfaces: [.vik])[0]
+        XCTAssertEqual(outcome.status, .pass, "\(outcome.problems) \(outcome.missingNoteIds)")
+        XCTAssertFalse(outcome.calls[0].output.contains("FFFF0000"))
+
+        do {
+            let failed = try await runner { _, _, _, _, _ in throw CocoaError(.fileReadCorruptFile) }.run(testCase, surfaces: [.vik])[0]
+            XCTAssertNotEqual(failed.status, .pass)
+            XCTAssertFalse(failed.calls.contains { $0.output.contains("FFFF0000") }, "No Swift answer in its place")
+        } catch is CocoaError {}
+    }
+
     func testRunnerRefusesWritesAndPrivateMode() async throws {
         let runner = ToolEvalRunner(document: nil, reviewQueue: nil, library: { RecallLibrary([]) },
                                     files: { [] }, load: { _ in RecallLibrary([]) }, baseDirectory: folder)

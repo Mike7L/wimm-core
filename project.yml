@@ -24,8 +24,20 @@ targets:
         buildPhase: resources
       - path: Sources/WimmPhoneRelay
       - path: Sources/WimmQuickRecord
+    # The Rust note search, for a physical iPhone only (no simulator library).
+    preBuildScripts:
+      - name: Rust note search
+        script: |
+          [ "$PLATFORM_NAME" = iphoneos ] || exit 0
+          "$SRCROOT/scripts/build_ios_core.sh" --from-xcode
+        outputFiles:
+          - $(SRCROOT)/Rust/target/aarch64-apple-ios/release/libwimm_core_ios.a
+        basedOnDependencyAnalysis: false
     settings:
       INFOPLIST_FILE: Sources/WimmiOS/Info.plist
+      SWIFT_OBJC_BRIDGING_HEADER: Sources/WimmiOS/WimmCore-Bridging.h
+      "OTHER_LDFLAGS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/Rust/target/aarch64-apple-ios/release/libwimm_core_ios.a
+      ENABLE_USER_SCRIPT_SANDBOXING: NO
       CODE_SIGN_ENTITLEMENTS: Sources/WimmiOS/WimmiOSApp.entitlements
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       PRODUCT_BUNDLE_IDENTIFIER: com.micha.wimm
@@ -59,6 +71,9 @@ targets:
       - path: Tests/WimmiOSTests
     settings:
       GENERATE_INFOPLIST_FILE: YES
+      # Tests on a physical iPhone need a signed bundle too.
+      DEVELOPMENT_TEAM: 32KX9D23R9
+      CODE_SIGN_STYLE: Automatic
     dependencies:
       - target: WimmiOSApp
   WimmNotificationService:

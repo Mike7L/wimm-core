@@ -51,8 +51,9 @@ Handle fixed phrases locally, including code drafts and secretary offers.
 - For both input modes attach up to five exchanges from the past day via
   `VikContextTools.recentExchanges` and `VikReplyLog`. Exclude check-ins and
   avoid duplicating the current session. No `my_recent_replies` or wider
-  history without a new decision. Reuse secretary/MCP readers. `VikLibrary`
-  searches via `mcp-build` with its own cache, released when idle.
+  history without a new decision. Alyona reads notes only
+  [through Rust](../Studio_Rust_Search.md), with no Swift fallback: a failed
+  read answers `error:` and she says so.
 - In `VikPanel`, typed text replaces the current note. Never attach the feed.
   `typingStarted` can prefetch local reads for 60 s without model calls.
   `ask(text:)` owns no capture and may only stop recording on explicit

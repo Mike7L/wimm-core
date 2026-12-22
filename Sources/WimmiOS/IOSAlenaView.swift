@@ -418,7 +418,7 @@ final class IOSAlenaSession: ObservableObject {
         let source = StoragePaths.baseDirectory().appendingPathComponent("alena-iphone", isDirectory: false)
         let reader = VikContextTools(document: document, source: source,
                                      isAllowed: { token.alive && !PrivateMode.isEnabled },
-                                     library: { await Self.library.load() })
+                                     reader: IOSRustSearch.reader(excluding: source))
         let context = (try? await reader.preloaded()) ?? "Предварительное чтение не удалось; используй инструменты."
         try Task.checkCancellation()
         try PrivateMode.checkCloudEgress(provider: "Alena")
@@ -462,8 +462,6 @@ final class IOSAlenaSession: ObservableObject {
         day.dateFormat = "yyyy-MM-dd"
         return "\(format.string(from: date)) (\(TimeZone.current.identifier)); ISO \(day.string(from: date))"
     }
-
-    nonisolated private static let library = LibraryRecallSource()
 
     nonisolated private static let prompt = """
         # Роль

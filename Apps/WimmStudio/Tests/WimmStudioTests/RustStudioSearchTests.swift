@@ -9,7 +9,18 @@ final class RustStudioSearchTests: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["WIMM_TEST_SEARCH_DYLIB"] else {
             throw XCTSkip("Run scripts/benchmark_studio_search.sh")
         }
-        return try XCTUnwrap(RustStudioSearch(url: URL(fileURLWithPath: path), idleSeconds: idleSeconds))
+        return try RustStudioSearch(url: URL(fileURLWithPath: path), idleSeconds: idleSeconds)
+    }
+
+    func testAFailedLoadSaysWhy() {
+        let missing = URL(fileURLWithPath: "/nonexistent/libwimm_core.dylib")
+        XCTAssertThrowsError(try RustStudioSearch(url: missing)) {
+            XCTAssertTrue($0.localizedDescription.contains("libwimm_core.dylib"), $0.localizedDescription)
+        }
+        // A library of the system, without our functions.
+        XCTAssertThrowsError(try RustStudioSearch(url: URL(fileURLWithPath: "/usr/lib/libz.dylib"))) {
+            XCTAssertEqual($0.localizedDescription, "no function wimm_core_open_v1")
+        }
     }
 
     func testStudioKeywordSearch() async throws {
@@ -139,6 +150,31 @@ final class RustStudioSearchTests: XCTestCase {
         XCTAssertFalse(retained)
         let original = try await old.search("маяк", nil, .distantFuture, 0, 10)
         XCTAssertEqual(original.total, 1)
+    }
+
+    /// Both cores number their first snapshot alike. Neither exchange may see the other's notes.
+    func testSnapshotsOfTwoCoresStayApart() async throws {
+        let api = try bindings()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appendingPathComponent("Recordings")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let note = dir.appendingPathComponent("alpha.md")
+        try "маяк".write(to: note, atomically: true, encoding: .utf8)
+        let none = root.appendingPathComponent("question")
+        var first: VikContextTools.Reader? = api.reader(base: root, excluding: none)
+        let before = try await first?.search("маяк", nil, .distantFuture, 0, 10)
+        XCTAssertEqual(before?.total, 1)
+        await api.evict()
+        try "порт".write(to: note, atomically: true, encoding: .utf8)
+        let second = api.reader(base: root, excluding: none)
+        let fresh = try await second.search("порт", nil, .distantFuture, 0, 10)
+        XCTAssertEqual(fresh.total, 1)
+        let kept = try await first?.search("маяк", nil, .distantFuture, 0, 10)
+        XCTAssertEqual(kept?.total, 1)
+        first = nil
+        let still = try await second.search("порт", nil, .distantFuture, 0, 10)
+        XCTAssertEqual(still.total, 1)
     }
 
     func testSearchBenchmark() async throws {

@@ -10,6 +10,9 @@ cd "$ROOT_DIR"
 source "$ROOT_DIR/scripts/build_budget.sh"
 
 echo "[release-gate] 1/5 swift test"
+# With the library, the tests of its binding run instead of being skipped.
+WIMM_TEST_SEARCH_DYLIB=$(scripts/build_studio_search.sh)
+export WIMM_TEST_SEARCH_DYLIB
 WIMM_TEST_MODE=1 wimm_swift test
 
 echo "[release-gate] 2/5 swift build -c release"

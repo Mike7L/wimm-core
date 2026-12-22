@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 
-use crate::library::{Note, NoteKind};
+use crate::letters::compose;
+use crate::library::{awaits_transcript, Note, NoteKind};
 
 /// Default cap on a note's text in `render_note` without `full`.
 pub const MAX_NOTE_CHARS: usize = 20_000;
@@ -65,11 +66,11 @@ pub fn stem(word: &str) -> String {
 }
 
 fn query_stems(query: &str) -> Vec<String> {
-    words(query).map(|word| stem(&word)).collect()
+    words(&compose(query)).map(|word| stem(&word)).collect()
 }
 
 fn folded(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).map(|c| if c == 'ё' { 'е' } else { c }).collect()
+    compose(text).chars().flat_map(char::to_lowercase).map(|c| if c == 'ё' { 'е' } else { c }).collect()
 }
 
 struct FoldedText {
@@ -94,35 +95,41 @@ impl FoldedText {
 
 // Keep the folded text with its immutable note version. Snapshots can
 // outlive the cache and share unchanged versions across exchanges.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) struct SearchEntry {
     pub(crate) note: Arc<Note>,
     folded: Arc<std::sync::OnceLock<FoldedText>>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl SearchEntry {
     pub(crate) fn new(note: Note) -> Self {
         Self { note: Arc::new(note), folded: Arc::default() }
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) struct SearchSnapshot {
+    /// Files of the library that could not be read.
+    pub(crate) failed: usize,
     notes: Vec<Arc<Note>>,
     cache: Vec<Arc<std::sync::OnceLock<FoldedText>>>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl SearchSnapshot {
-    pub(crate) fn new(mut entries: Vec<Arc<SearchEntry>>) -> Self {
+    pub(crate) fn new(mut entries: Vec<Arc<SearchEntry>>, failed: usize) -> Self {
         // recent() expects descending dates. Equal timestamps must paginate
         // in the same ID order as keyword hits, independent of hash-map order.
         entries.sort_unstable_by(|a, b| b.note.date.cmp(&a.note.date)
             .then_with(|| a.note.id.cmp(&b.note.id)));
         let (notes, cache) = entries.into_iter()
             .map(|entry| (entry.note.clone(), entry.folded.clone())).unzip();
-        Self { notes, cache }
+        Self { failed, notes, cache }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.notes.len()
     }
 
     pub(crate) fn recent(&self, window: &Window, include_empty: bool, offset: usize, limit: usize) -> Page<Arc<Note>> {
@@ -138,8 +145,11 @@ impl SearchSnapshot {
         }
     }
 
-    pub(crate) fn search(&self, query: &str, window: &Window, offset: usize, limit: usize) -> Page<Hit> {
-        search_impl(&self.notes, query, window, offset, limit, Some(&self.cache))
+    /// None when a part of the notes could not be searched: fewer hits would
+    /// read as "there is no such note".
+    pub(crate) fn search(&self, query: &str, window: &Window, offset: usize, limit: usize) -> Option<Page<Hit>> {
+        let (page, complete) = search_impl(&self.notes, query, window, offset, limit, Some(&self.cache));
+        complete.then_some(page)
     }
 }
 
@@ -169,21 +179,23 @@ fn score(note: &Note, stems: &[String], cache: Option<&std::sync::OnceLock<Folde
 
 /// Best matches first; equal scores newest first.
 pub fn search(notes: &[Arc<Note>], query: &str, window: &Window, offset: usize, limit: usize) -> Page<Hit> {
-    search_impl(notes, query, window, offset, limit, None)
+    search_impl(notes, query, window, offset, limit, None).0
 }
 
+/// The page, and whether every note was searched.
 fn search_impl(
     notes: &[Arc<Note>], query: &str, window: &Window, offset: usize, limit: usize,
     cache: Option<&[Arc<std::sync::OnceLock<FoldedText>>]>,
-) -> Page<Hit> {
+) -> (Page<Hit>, bool) {
     let stems = query_stems(query);
     if stems.is_empty() {
-        return Page { items: Vec::new(), total: 0 };
+        return (Page { items: Vec::new(), total: 0 }, true);
     }
     // A linear scan over every note's text, split across the cores.
     let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
     let chunk = notes.len().div_ceil(workers).max(1);
     let stems_ref = &stems;
+    let mut complete = true;
     let mut matches: Vec<(usize, &Arc<Note>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = notes
             .chunks(chunk)
@@ -200,7 +212,14 @@ fn search_impl(
                 })
             })
             .collect();
-        handles.into_iter().flat_map(|handle| handle.join().unwrap_or_default()).collect()
+        let mut found = Vec::new();
+        for handle in handles {
+            match handle.join() {
+                Ok(part) => found.extend(part),
+                Err(_) => complete = false,
+            }
+        }
+        found
     });
     matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.date.cmp(&a.1.date)).then_with(|| a.1.id.cmp(&b.1.id)));
     let total = matches.len();
@@ -210,7 +229,7 @@ fn search_impl(
         .take(limit)
         .map(|(_, note)| Hit { snippet: snippet(note, &stems), note: note.clone() })
         .collect();
-    Page { items, total }
+    (Page { items, total }, complete)
 }
 
 /// The text around the first matching word, on one line.
@@ -223,7 +242,7 @@ fn snippet(note: &Note, stems: &[String]) -> String {
         note.summary.as_deref(),
     ];
     for source in sources.into_iter().flatten() {
-        let flat: Vec<char> = source.chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
+        let flat: Vec<char> = compose(source).chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
         if let Some(offset) = first_match(&flat, stems) {
             let start = offset.saturating_sub(RADIUS);
             let end = (offset + RADIUS).min(flat.len());
@@ -479,8 +498,8 @@ pub fn render_note(note: &Note, full: bool) -> String {
     }
     if !any {
         out.push_str(match (note.kind, note.speech.as_deref()) {
-            (NoteKind::Audio, None) => "\n(no transcript yet)\n",
-            (NoteKind::Audio, Some(_)) => "\n(no speech text)\n",
+            (kind, speech) if awaits_transcript(kind, speech) => "\n(no transcript yet)\n",
+            (NoteKind::Audio, _) => "\n(no speech text)\n",
             _ => "\n(no text)\n",
         });
     }
@@ -517,6 +536,21 @@ pub fn parse_date(raw: &str) -> Result<DateTime<Local>, String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// Both spellings of `й`, `ё` and `ü` find each other, and the preview starts at the word.
+    #[test]
+    fn two_character_letters_are_found() {
+        let filler = "слово ".repeat(60);
+        let notes = [
+            note("AAAAAAAA", 1, None, &format!("{filler}синии\u{306} чаи\u{306}ник, Mu\u{308}nchen")),
+            note("BBBBBBBB", 2, None, &format!("{filler}синий чайник, München")),
+        ];
+        for query in ["чайник", "чаи\u{306}ник", "München", "mu\u{308}nchen"] {
+            let page = search(&notes, query, &Window::default(), 0, 10);
+            assert_eq!(page.total, 2, "{query}");
+            assert!(page.items.iter().all(|hit| hit.snippet.contains("чайник")), "{query}");
+        }
+    }
 
     fn note(id: &str, day: u32, title: Option<&str>, text: &str) -> Arc<Note> {
         let date = Local.with_ymd_and_hms(2026, 11, day, 10, 0, 0).unwrap();
@@ -556,6 +590,14 @@ mod tests {
         assert_eq!(stem("tools"), "tool");
         assert_eq!(stem("class"), "class");
         assert_eq!(stem("кот"), "кот");
+    }
+
+    /// Swift starts at the first word of the query, a reviewed difference in ADR 001.
+    #[test]
+    fn a_preview_starts_at_the_first_match_in_the_text() {
+        let notes = vec![note("AAAA0001", 1, None, &format!("Маяк {}берег", "река ".repeat(60)))];
+        let page = search(&notes, "берег маяк", &Window::default(), 0, 10);
+        assert!(page.items[0].snippet.starts_with("Маяк"), "{}", page.items[0].snippet);
     }
 
     #[test]
@@ -646,6 +688,20 @@ mod tests {
         let mut two = sample();
         two.push(note("AAAA0009", 4, None, "x"));
         assert!(resolve(&two, "AAAA").unwrap_err().contains("matches 2 notes"));
+    }
+
+    #[test]
+    fn render_note_tells_an_unfinished_transcript_from_silence() {
+        let audio = |speech: Option<&str>| {
+            let mut note = (*note("a", 1, None, "")).clone();
+            note.kind = NoteKind::Audio;
+            note.speech = speech.map(str::to_string);
+            render_note(&note, true)
+        };
+        assert!(audio(None).ends_with("(no transcript yet)\n"));
+        assert!(audio(Some("failed")).ends_with("(no transcript yet)\n"));
+        assert!(audio(Some("no_speech")).ends_with("(no speech text)\n"));
+        assert!(audio(Some("skipped:silence")).ends_with("(no speech text)\n"));
     }
 
     #[test]

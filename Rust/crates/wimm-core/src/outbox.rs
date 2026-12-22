@@ -308,6 +308,8 @@ pub fn pending(store: &Store) -> Result<Vec<Note>> {
                 };
                 note.id = id;
                 note.date = date;
+                // Nobody has tried to transcribe it yet.
+                note.speech = note.speech.filter(|speech| speech != "failed");
                 notes.push(note);
             }
         }
@@ -555,6 +557,7 @@ mod tests {
         let waiting = pending(&mirror).unwrap();
         assert_eq!(waiting.len(), 1);
         assert_eq!((waiting[0].kind, waiting[0].duration), (NoteKind::Audio, Some(12.5)));
+        assert_eq!(waiting[0].speech, None, "not a failed transcription");
         assert!(!mirror.recordings_dir().join(&name).exists(), "a mirror publishes nothing itself");
 
         let mut ack = import(&mac, &queue).unwrap();

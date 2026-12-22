@@ -22,6 +22,12 @@ pub const TEXT_EXTENSIONS: &[&str] = &["txt", "md", "markdown"];
 pub const IMAGE_EXTENSIONS: &[&str] = &[
     "heic", "heif", "png", "jpg", "jpeg", "gif", "webp", "tiff", "tif", "bmp",
 ];
+/// Everything besides audio that the library lists as a note: Swift's
+/// `supportedDocumentExtensions`. Any other file in `Recordings` is not a note.
+pub const DOCUMENT_EXTENSIONS: &[&str] = &[
+    "pdf", "png", "jpg", "jpeg", "heic", "gif", "webp", "txt", "md", "markdown", "log", "csv", "text", "docx",
+    "doc",
+];
 /// Image types that, named `{base}.<ext>` beside another file of the same base,
 /// are its preview or screenshot rather than a note.
 pub const PREVIEW_IMAGE_EXTENSIONS: &[&str] = &["heic", "png", "jpg", "jpeg"];
@@ -119,6 +125,28 @@ pub fn extension_lowercased(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
+/// Whether the library lists a file with this lower-case extension at all.
+pub fn is_listed_extension(ext: &str) -> bool {
+    AUDIO_EXTENSIONS.contains(&ext) || DOCUMENT_EXTENSIONS.contains(&ext)
+}
+
+/// The note a file name belongs to: `{base}_screenN` and `_mini` / `_micro`
+/// copies share their original's base. Another name with `_screen` in it is
+/// kept whole. Swift's `FileRepository.canonicalSessionID`.
+pub fn session_base(stem: &str) -> &str {
+    match stem.rfind("_screen") {
+        Some(_) => strip_screen_suffix(stem).unwrap_or(stem),
+        None => strip_derived_audio_suffix(stem),
+    }
+}
+
+/// `{base}_screenN` → `{base}`; `None` for any other name.
+fn strip_screen_suffix(stem: &str) -> Option<&str> {
+    let index = stem.rfind("_screen")?;
+    let digits = &stem[index + "_screen".len()..];
+    (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| &stem[..index])
+}
+
 pub fn is_sidecar_name(name: &str) -> bool {
     name.ends_with(".meta.json") || name.ends_with(".metadata.json")
 }
@@ -153,13 +181,7 @@ pub fn preview_image_session_base(path: &Path) -> Option<String> {
         return None;
     }
     let name = file_base(path);
-    if let Some(index) = name.rfind("_screen") {
-        let digits = &name[index + "_screen".len()..];
-        if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
-            return Some(name[..index].to_string());
-        }
-    }
-    Some(name)
+    Some(strip_screen_suffix(&name).unwrap_or(&name).to_string())
 }
 
 /// `path` with symlinks resolved. A library that does not exist yet resolves

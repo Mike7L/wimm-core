@@ -20,8 +20,9 @@ This repository holds the current apps only:
 ## Build
 
 Studio builds its Rust components with Cargo from the included workspace.
-Install the Rust toolchain with rustup. For a Swift-only build, set
-`WIMM_STUDIO_RUST_SEARCH=0` and `WIMM_STUDIO_RUST_WORKER=0`.
+Install the Rust toolchain with rustup. Alyona reads notes only through
+Rust, so Studio is not packaged without the library. The worker for delegated
+tasks can be left out with `WIMM_STUDIO_RUST_WORKER=0`.
 
 ```bash
 scripts/make_studio.sh -i      # Studio app (needs a signing identity, or ALLOW_ADHOC=1)

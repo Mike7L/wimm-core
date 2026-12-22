@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::letters::compose;
 use crate::store::Store;
 
 /// The document the tools read; without it, a mirror's single Markdown file.
@@ -157,7 +158,7 @@ fn heading(text: &str) -> Option<Heading> {
         return None;
     }
     let title = swift_trim(title);
-    Some(Heading { line: format!("{} {title}", &line[..depth]), title: title.to_lowercase(), depth })
+    Some(Heading { line: format!("{} {title}", &line[..depth]), title: compose(title).to_lowercase(), depth })
 }
 
 /// Where Swift's `(?m)^` starts a line: after any of these.
@@ -198,7 +199,8 @@ fn context_ids(text: &str) -> HashSet<String> {
 
 /// Words of four letters or more, lowercased, without the filler words.
 fn terms(text: &str) -> HashSet<String> {
-    text.to_lowercase()
+    compose(text)
+        .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| word.chars().count() >= 4 && !STOP_TERMS.contains(word))
         .map(str::to_string)
@@ -354,12 +356,12 @@ impl Snapshot {
     /// blocks from `offset` up to `limit` bytes, at least one. Returns the read
     /// and the bytes of block text it carries.
     fn section(&self, query: &str, offset: usize, limit: usize) -> (Value, usize) {
-        let lowered = query.to_lowercase();
+        let lowered = compose(query).to_lowercase();
         let trimmed = swift_trim(&lowered);
         let found: Vec<usize> = (0..self.all.len())
             .filter(|index| {
                 self.parsed[*index].as_ref().is_some_and(|heading| {
-                    self.all[*index].id == query || heading.title == trimmed || heading.line.to_lowercase() == lowered
+                    self.all[*index].id == query || heading.title == trimmed || compose(&heading.line).to_lowercase() == lowered
                 })
             })
             .collect();
@@ -483,7 +485,7 @@ impl Snapshot {
                 .collect();
             Index {
                 citations: self.all.iter().map(|block| context_ids(&block.text)).collect(),
-                lowered: self.all.iter().map(|block| block.text.to_lowercase()).collect(),
+                lowered: self.all.iter().map(|block| compose(&block.text).to_lowercase()).collect(),
                 postings,
                 path_terms,
                 searchable: self.definitions.iter().filter(|definition| !**definition).count(),
@@ -548,7 +550,7 @@ impl Snapshot {
         let mut matched: Vec<HashSet<usize>> = vec![HashSet::new(); requests.len()];
         for (request_index, request) in requests.iter().enumerate() {
             for clause in request.split(';').filter(|clause| !clause.is_empty()) {
-                let lower = clause.to_lowercase();
+                let lower = compose(clause).to_lowercase();
                 let ids = context_ids(clause);
                 let mut query: HashSet<String> = terms(clause).iter().map(|word| query_stem(word)).collect();
                 query.extend(
@@ -834,7 +836,7 @@ impl DocumentTools {
             }
             "document_find" => {
                 let queries = strings(arguments.get("queries"));
-                if !(1..=5).contains(&queries.len()) || queries.iter().any(|query| query.chars().count() > 200) {
+                if !(1..=5).contains(&queries.len()) || queries.iter().any(|query| query.graphemes(true).count() > 200) {
                     return Err("queries must list 1 to 5 non-empty strings of at most 200 characters".into());
                 }
                 snapshot.find(&queries, byte_limit(arguments))

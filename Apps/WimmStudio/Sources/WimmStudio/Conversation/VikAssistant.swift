@@ -258,7 +258,7 @@ final class VikAssistant {
     /// Starts a secretary pass; nil when it started, else why not (spoken as is).
     @ObservationIgnored private let runSecretary: () -> String?
     @ObservationIgnored private let isPrivate: () -> Bool
-    /// The whole library for `search_notes`; nil leaves the tool reporting it unavailable.
+    /// The notes, read through the Rust core; nil leaves the note tools saying they cannot be read.
     @ObservationIgnored private let library: VikLibrary?
     /// The secretary's `review_queue.md` of the open document's workspace, if any.
     @ObservationIgnored private let reviewQueue: () -> URL?
@@ -542,7 +542,6 @@ final class VikAssistant {
             voice.prepare()
             voice.warmUp()
             startPrefetch(file: file)
-            if stream == nil { library?.prewarm() }
         }
         request = query
         // Spoken Send has the same authority as the button, even on a noisy mic.
@@ -667,7 +666,6 @@ final class VikAssistant {
         invalidate()
         // The reads started while typing are kept for this question (`typingStarted`).
         if prefetch?.typed != true { dropPrefetch() }
-        if stream == nil { library?.prewarm() }
         isTextExchange = true
         requestOrigin = .typed
         sourceFile = nil
@@ -682,16 +680,14 @@ final class VikAssistant {
     }
 
     /// The first keystroke of a typed question: the same local reads the question will
-    /// need (outline, the hour's notes) and the library load start now instead of at
-    /// Enter, where they cost 2.4–2.8 s and 1.6–3.2 s of silence (2026-11-22). No
-    /// model call; nothing is read that the question itself would not read.
+    /// need (outline, the hour's notes) start now instead of at Enter, where they
+    /// cost 2.4–2.8 s of silence (2026-11-22). No model call; nothing is read that the question itself would not read.
     func typingStarted() {
         guard enabled, stream == nil, !isPrivate(), phase == .idle || phase == .failed else { return }
         let source = capture.recordingURL ?? Self.typedSource
         if let prefetch, prefetch.typed, prefetch.file == source,
            Self.typedPrefetchIsFresh(made: prefetch.made) { return }
         startPrefetch(file: source, typed: true)
-        library?.prewarm()
     }
 
     /// A typed question's early reads are frozen when typing began: older than this
@@ -1216,10 +1212,9 @@ final class VikAssistant {
 
     private func contextTools(document: String, source: URL,
                               isAllowed: @escaping @Sendable () async -> Bool) -> VikContextTools {
-        let library = self.library, queue = reviewQueue()
+        let queue = reviewQueue()
         return VikContextTools(document: document, source: source, isAllowed: isAllowed,
-                               library: { await library?.load() },
-                               reader: library?.reader(excluding: source),
+                               reader: library?.reader(excluding: source) ?? .unavailable,
                                reviewQueue: { queue.flatMap { try? String(contentsOf: $0, encoding: .utf8) } })
     }
 
@@ -1249,7 +1244,7 @@ final class VikAssistant {
             await self?.allowsPrefetch(id) ?? false
         })
         prefetch = Prefetch(id: id, file: file, document: doc, reader: reader,
-                            context: Task { try await reader.preloaded() }, typed: typed)
+                            context: Task { try await reader.preloaded(requiringNotes: true) }, typed: typed)
     }
 
     /// Same limits as a turn's reads: the draft that asked, or the exchange that owns it.
