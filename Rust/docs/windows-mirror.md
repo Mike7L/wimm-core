@@ -17,7 +17,7 @@ Mac (source of truth)                         Windows (always-online mirror)
                                               C:\Users\<User>\WimmData\
 /path/to/personal-doc.md           ──────────▶    <personal-doc>.md
                                                         │
-launchd (every 120 s) runs scripts/sync_mirror.sh       ▼
+Wimm Studio (every 120 s) runs wimm-worker mirror      ▼
                                               wimm.exe mcp (read-only)
 ```
 
@@ -138,50 +138,50 @@ Other supported `WIMM_SYNC_DEST` transports (pass `--dry-run` to preview):
 - **Mounted Windows SMB share:** `WIMM_SYNC_DEST="/Volumes/WimmData"` (uses `rsync -rt --delete-delay --inplace`)
 - **`rsync` over SSH:** `WIMM_SYNC_DEST="<User>@<windows-host>:/c/Users/<User>/WimmData"` (uses `rsync -az --delete-delay`)
 
-### 5. Enable automatic periodic sync (`launchd` on Mac)
+### 5. Let Wimm Studio deliver (Mac)
 
-Create `~/Library/LaunchAgents/com.wimm.sync-mirror.plist` (macOS `launchd`
-GUI agents automatically inherit `SSH_AUTH_SOCK` for `rclone` agent auth):
+Studio runs the delivery itself: every two minutes, one pass per mirror, one
+pass at a time, in full and light mode. A pass is `wimm-worker mirror` from
+the app bundle (`wimm_core::mirror`): the same steps as the rclone branch of
+`sync_mirror.sh`, which stays for manual runs and `--dry-run`. List the
+mirrors in `~/Library/Application Support/Wimm/sync/mirror/hosts.json`:
 
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key>
-	<string>com.wimm.sync-mirror</string>
-	<key>ProgramArguments</key>
-	<array>
-		<string>/path/to/wimm-core/Rust/scripts/sync_mirror.sh</string>
-	</array>
-	<key>EnvironmentVariables</key>
-	<dict>
-		<key>WIMM_LIBRARY</key>
-		<string>/Users/<mac-user>/Library/Application Support/Wimm</string>
-		<key>WIMM_DOCUMENT</key>
-		<string>/path/to/personal-doc.md</string>
-		<key>WIMM_SYNC_DEST</key>
-		<string>rclone:<windows-host>:/C:/Users/<User>/WimmData</string>
-	</dict>
-	<key>StartInterval</key>
-	<integer>120</integer>
-	<key>RunAtLoad</key>
-	<true/>
-	<key>StandardOutPath</key>
-	<string>/Users/<mac-user>/Library/Logs/wimm-sync-mirror.log</string>
-	<key>StandardErrorPath</key>
-	<string>/Users/<mac-user>/Library/Logs/wimm-sync-mirror.log</string>
-</dict>
-</plist>
+```json
+{"hosts": [
+  {"name": "<windows-host>", "remote": "<windows-host>:/C:/Users/<User>/WimmData"},
+  {"name": "<other-host>", "remote": "<other-host>:/C:/Users/<User>/WimmData", "sendsDocument": false}
+]}
 ```
 
-Load and inspect the agent:
+`remote` is the rclone remote and folder (`WIMM_SYNC_DEST` without
+`rclone:`). Studio sends its own personal document unless `sendsDocument` is
+false. rclone must be in `/opt/homebrew/bin` or `/usr/local/bin` and reach
+the key through `ssh-agent`. Without the file Studio does nothing. Studio
+reads the file again before each pass.
+
+The menu **Studio → Зеркала** (in light mode the app menu) shows each mirror's
+last delivery, how many messages wait in its Outbox, refused messages and the
+last error; **Доставить сейчас** runs a pass at once. The same state is in
+`sync/mirror/status.json`; each pass logs a `[Mirror]` line. After two failed
+passes and 15 minutes without delivery the HUD names the mirror and the error.
+
+The first pass imports everything that waits in the Outbox. To deliver one
+message first, copy it to an empty folder and run
+`wimm --library "$HOME/Library/Application Support/Wimm" notes import-outbox --dir <folder>`;
+a later pass acknowledges it without a second note (receipt per UUID).
+
+Retire the old launchd jobs before writing `hosts.json`, so two schedulers
+never share a mirror:
 
 ```bash
-launchctl bootout "gui/$(id -u)/com.wimm.sync-mirror" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.wimm.sync-mirror.plist"
-launchctl print "gui/$(id -u)/com.wimm.sync-mirror" | head -n 20
+for job in "$HOME"/Library/LaunchAgents/com.wimm.sync-mirror*.plist; do
+  launchctl bootout "gui/$(id -u)/$(basename "$job" .plist)" 2>/dev/null || true
+done
+mkdir -p ~/Library/LaunchAgents/disabled
+mv ~/Library/LaunchAgents/com.wimm.sync-mirror*.plist ~/Library/LaunchAgents/disabled/
 ```
+
+Tools that unload user LaunchAgents to free memory no longer stop delivery.
 
 ### 6. Build `wimm.exe` on Windows
 
@@ -242,11 +242,11 @@ by that process. The sync script expects the remote directory named `Outbox`
 beside `Recordings`. Keep queued UUID JSON files immutable. Search, recent and
 get include pending notes by the same path-based ID used after delivery.
 
-On Mac set `WIMM_PULL_BIN` in the relevant LaunchAgent's EnvironmentVariables
-to the absolute path of the new binary and reload the agent. The script pulls
-a snapshot, runs `wimm --library "$WIMM_LIBRARY" notes import-outbox --dir DIR`
-and moves acknowledged files to `Sent` only after a successful mirror sync.
-Dry runs skip the pull. Sent contains full text and has no automatic expiry.
+On the Mac, Studio's pass (step 5) pulls a snapshot, imports it as
+`notes import-outbox` does and moves acknowledged files to `Sent` only after a
+successful mirror sync. A manual `sync_mirror.sh` run pulls only with
+`WIMM_PULL_BIN` set; dry runs skip the pull. Sent contains full text and has
+no automatic expiry.
 
 Back up `Import/receipts` with the Mac library. Each UUID directory keeps a
 SHA-256 digest and any files still awaiting atomic publication. Removing
@@ -309,13 +309,13 @@ C:\Users\<User>\Projects\wimm-core\Rust\target\release\wimm.exe --library C:\Use
 (Get-FileHash C:\Users\<User>\WimmData\<personal-doc>.md -Algorithm SHA256).Hash
 ```
 
-Check Mac `launchd` sync status and logs:
+Check delivery on the Mac: **Studio → Зеркала**, or
 
 ```bash
-launchctl print "gui/$(id -u)/com.wimm.sync-mirror" | grep -E "state|runs|last exit"
-tail -n 50 "$HOME/Library/Logs/wimm-sync-mirror.log"
+cat "$HOME/Library/Application Support/Wimm/sync/mirror/status.json"
 ```
 
-If an earlier sync crashed abruptly and left a stale lock directory behind,
-remove `/tmp/wimm-sync-mirror.lock` after confirming no `rclone`/`rsync`
-process is running.
+Studio's passes lock `sync/mirror/<hash>.lock` per mirror; the lock ends
+with the process. A manual script run that crashed may leave
+`/tmp/wimm-sync-mirror-<hash>.lock`: remove it after confirming no
+`rclone`/`rsync` process is running.

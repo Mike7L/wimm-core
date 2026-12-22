@@ -337,7 +337,8 @@ fn cancel_on_mac(dir: &Path, id: &str) -> Result<CancelOutcome> {
 }
 
 /// The Mac side of the mirror pull: copies requests and cancel markers that
-/// `sync_mirror.sh` fetched into `dir` into this library's queue. Returns the
+/// the mirror pass (`mirror.rs`, or `sync_mirror.sh`) fetched into `dir` into
+/// this library's queue. Returns the
 /// file names that may leave the mirror's Outbox (delivered, or already known).
 pub fn import(store: &Store, dir: &Path) -> Result<Vec<String>> {
     ensure!(!is_mirror(store)?, "cannot import into a mirror");

@@ -3,6 +3,10 @@
 # an optional personal Markdown document to an always-online Windows machine
 # over Tailscale.
 #
+# Wimm Studio now runs the rclone delivery itself (`wimm-worker mirror`,
+# Rust/docs/windows-mirror.md step 5); this script stays for manual runs,
+# --dry-run and the rsync destinations.
+#
 # Environment:
 #   WIMM_LIBRARY    Source library (default: ~/Library/Application Support/Wimm)
 #   WIMM_PULL_BIN  Optional absolute path to wimm for pulling Outbox before rclone sync

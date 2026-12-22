@@ -205,6 +205,13 @@ private struct StudioAppCommands: Commands {
                 }
                 .disabled(appDelegate.cloudSync?.isAvailable != true)
 
+                Menu("Зеркала") {
+                    ForEach(appDelegate.mirrors.summary(), id: \.self) { Text($0) }
+                    Divider()
+                    Button("Доставить сейчас") { appDelegate.mirrors.deliver() }
+                        .disabled(appDelegate.mirrors.hosts.isEmpty || appDelegate.mirrors.isRunning)
+                }
+
                 Toggle("Import Codex and Claude Sessions", isOn: Binding(
                     get: { appDelegate.importsAgentSessions },
                     set: { appDelegate.importsAgentSessions = $0 }
@@ -303,6 +310,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     /// Trash requests an agent left at the user's word (`wimm notes trash`).
     @ObservationIgnored private lazy var trashRequests = StudioTrashRequests(
         onTrashed: { [weak self] in self?.recentNotes.reload() })
+    /// Delivery to and from the always-online mirrors (`sync/mirror/hosts.json`).
+    let mirrors = StudioMirrorDelivery()
+    @ObservationIgnored private lazy var mirrorMenu = MirrorMenu(delivery: mirrors)
     /// Reads the web panel's angel-and-demon lines aloud (the model loads here when the
     /// panel starts or first asks). Lazy: its player builds an audio engine graph that a
     /// light Studio never needs.
@@ -678,6 +688,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private func startCloudSync() {
         if !DocumentProfile.enabled && !StoragePaths.isTestProcess {
             trashRequests.start()
+            mirrors.onAlarm = { [weak self] in self?.capture.errorMessage = $0 }
+            mirrors.start()
         }
         let sync = StudioCloudSync(
             onRemoteChanges: { [weak self] in
@@ -818,6 +830,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         releaseHotKeys()
         cloudSync?.stop()
         trashRequests.stop()
+        mirrors.stop()
         StudioLaunchMode.launchAnotherInstance { [weak self] launched in
             guard let self else { return }
             if launched {
@@ -827,7 +840,10 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             StudioLaunchMode.store(self.mode, openNote: nil)
             self.registerHotKeys()
             self.cloudSync?.start()
-            if !DocumentProfile.enabled && !StoragePaths.isTestProcess { self.trashRequests.start() }
+            if !DocumentProfile.enabled && !StoragePaths.isTestProcess {
+                self.trashRequests.start()
+                self.mirrors.start()
+            }
             self.isSwitchingMode = false
             self.capture.errorMessage = "Не удалось перезапустить Studio в другом режиме."
             self.showHUD()
@@ -853,6 +869,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         let keepAwake = item("Не давать Mac засыпать", #selector(lightToggleKeepAwake(_:)), target: self)
         keepAwake.state = sleepPrevention.isEnabled ? .on : .off
         app.addItem(keepAwake)
+        let mirrorsItem = NSMenuItem(title: "Зеркала", action: nil, keyEquivalent: "")
+        mirrorsItem.submenu = mirrorMenu.menu
+        app.addItem(mirrorsItem)
         app.addItem(.separator())
         app.addItem(item("Quit Wimm Studio", #selector(NSApplication.terminate(_:)), key: "q", target: nil))
         let edit = NSMenu(title: "Edit")
@@ -885,6 +904,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         capture.finishForTermination()
         cloudSync?.stop()
         trashRequests.stop()
+        mirrors.stop()
         if externalShoulderVoiceStarted { externalShoulderVoice.stop() }
         if let obs = captureCommandObserver {
             DistributedNotificationCenter.default().removeObserver(obs)

@@ -11,6 +11,8 @@ pub mod identity;
 pub mod library;
 pub mod markdown;
 pub mod mcp;
+#[cfg(target_os = "macos")]
+pub mod mirror;
 pub mod ogg;
 pub mod outbox;
 pub mod privacy;

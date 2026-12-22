@@ -23,12 +23,20 @@
   `WIMM_BASE_DIR="$HOME/Library/Application Support/Wimm"` to the Rust
   `wimm notes trash` command. Never use MCP, permanent deletion or
   `sync tombstone-trash` to complete a request.
-- The Rust CLI writes `Requests/trash`. Mirrors use `Outbox/trash` and
-  `sync_mirror.sh`.
+- The Rust CLI writes `Requests/trash`. Mirrors use `Outbox/trash`, which
+  Studio's [mirror pass](#mirror-delivery) takes in.
   Only Studio moves files via `NoteTrashRequests` → `NoteTrash` and its sync
   engine. Requests wait up to 24 h. Keep cancel and claim competing for the
   same atomic rename of `<id>.request` in `wimm_core::trash` and
   `NoteTrashRequests`. See [tombstones](../Sync_Delete_Tombstones.md).
+
+## Mirror delivery
+
+Studio delivers to and from the [Windows mirrors](../../Rust/docs/windows-mirror.md)
+(`StudioMirrorDelivery` → `wimm-worker mirror` → `wimm_core::mirror`), never a
+launchd job. Keep the transport in Rust and the schedule, status and menu in
+Swift. Mirrors are listed in `sync/mirror/hosts.json`; without it nothing runs.
+Show every failure in `sync/mirror/status.json` and the Зеркала menu.
 
 ## When the phone wakes
 

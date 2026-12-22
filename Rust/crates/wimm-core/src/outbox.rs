@@ -415,26 +415,49 @@ mod pull {
     }
 
     pub fn import(store: &Store, dir: &Path) -> Result<Vec<String>> {
+        let imported = import_reporting(store, dir)?;
+        for (name, reason) in &imported.retained {
+            eprintln!("Retaining {}: {reason}", dir.join(name).display());
+        }
+        Ok(imported.ack)
+    }
+
+    /// `import`, with the messages it kept back and why, for a caller that shows them.
+    pub fn import_reporting(store: &Store, dir: &Path) -> Result<Imported> {
         ensure!(directory(store)?.is_none(), "cannot import into a mirror");
         store.ensure_dirs()?;
         let root = store.base_dir().join("Import/receipts");
         fs::create_dir_all(&root)?;
         let lock = fs::File::create(root.join(".lock"))?;
         lock.lock()?;
-        let mut ack = Vec::new();
+        let mut imported = Imported::default();
         for path in messages(dir)? {
             match import_one(store, &path, &root) {
                 Ok(parts) => {
-                    ack.extend(parts.iter().map(|part| part.file_name().unwrap().to_string_lossy().into_owned()))
+                    imported.messages += 1;
+                    imported
+                        .ack
+                        .extend(parts.iter().map(|part| part.file_name().unwrap().to_string_lossy().into_owned()))
                 }
-                Err(e) => eprintln!("Retaining {}: {e:#}", path.display()),
+                Err(e) => imported
+                    .retained
+                    .push((path.file_name().unwrap().to_string_lossy().into_owned(), format!("{e:#}"))),
             }
         }
-        Ok(ack)
+        Ok(imported)
     }
 }
 #[cfg(target_os = "macos")]
-pub use pull::import;
+pub use pull::{import, import_reporting};
+
+/// What one import took in: the file names that may leave the mirror's Outbox,
+/// how many messages they make, and the messages kept back with the reason.
+#[derive(Default)]
+pub struct Imported {
+    pub ack: Vec<String>,
+    pub messages: usize,
+    pub retained: Vec<(String, String)>,
+}
 
 #[cfg(test)]
 mod tests {
