@@ -14,9 +14,7 @@ use std::time::Duration;
 #[cfg(any(target_os = "macos", windows))]
 use std::time::Instant;
 
-#[cfg(any(target_os = "macos", windows))]
-use anyhow::bail;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use chrono::Local;
 use clap::{Args, Parser, Subcommand};
 use wimm_core::recall::{self, Window};
@@ -63,6 +61,9 @@ enum Command {
         /// Serve only synthetic test tasks for this process, without library tools
         #[arg(long)]
         task_probe: bool,
+        /// Only say whether the tools that WIMM_MCP_TOOLS names can be served from this library
+        #[arg(long, conflicts_with = "task_probe")]
+        check: bool,
     },
     /// Open the recording HUD
     #[cfg(any(target_os = "macos", windows))]
@@ -268,7 +269,8 @@ fn run(cli: Cli) -> Result<()> {
         #[cfg(any(target_os = "macos", windows))]
         Command::Devices => devices(),
         Command::Notes(command) => notes(&store, command),
-        Command::Mcp { task_probe } => serve_mcp(store, task_probe),
+        Command::Mcp { check: true, .. } => check_mcp(store),
+        Command::Mcp { task_probe, .. } => serve_mcp(store, task_probe),
         #[cfg(any(target_os = "macos", windows))]
         Command::Hud { record, edge, no_island, format } => open_hud(&store, record, edge, no_island, format),
         #[cfg(target_os = "macos")]
@@ -633,6 +635,14 @@ fn trash_pending(store: &Store) -> Result<()> {
 }
 
 // MARK: - mcp, hud, info
+
+/// `wimm-cli mcp` asks before it hands a session over.
+fn check_mcp(store: Store) -> Result<()> {
+    match McpServer::new(store).obstacle() {
+        Some(reason) => bail!(reason),
+        None => Ok(()),
+    }
+}
 
 fn serve_mcp(store: Store, task_probe: bool) -> Result<()> {
     #[cfg(unix)]

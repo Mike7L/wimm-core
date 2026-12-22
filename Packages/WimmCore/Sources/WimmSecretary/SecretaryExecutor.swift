@@ -24,7 +24,7 @@ public struct SecretaryExecutionRequest: Sendable {
         var environment = kind.mcpEnvironment
         // Preserve an explicitly selected library/profile in the MCP child.
         // Otherwise an isolated CLI run may unexpectedly read the default library.
-        for key in ["WIMM_BASE_DIR","WIMM_DEFAULTS_SUITE","WIMM_APP_DEFAULTS_DOMAIN","WIMM_PRIVATE_MODE"] {
+        for key in ["WIMM_BASE_DIR","WIMM_DEFAULTS_SUITE","WIMM_APP_DEFAULTS_DOMAIN","WIMM_PRIVATE_MODE","WIMM_MCP_RUST"] {
             if let value = ProcessInfo.processInfo.environment[key] { environment[key] = value }
         }
         if systemPrompt == nil {

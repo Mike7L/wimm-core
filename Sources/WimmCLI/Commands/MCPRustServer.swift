@@ -1,0 +1,80 @@
+import Foundation
+import WimmDomain
+import WimmInfrastructure
+import WimmSecretary
+
+/// The Rust server in place of this one, for a secretary's run. Only when `WIMM_MCP_RUST` names
+/// the `wimm` executable: nothing sets it, and a run on the real library needs the user's consent
+/// first (`Rust/docs/adr-002-writes.md`), because the server writes the run's receipts.
+///
+/// `wimm-cli` stays the command an agent starts: a run also needs its `comments` and `secretary`.
+enum MCPRustServer {
+    static let environmentKey = "WIMM_MCP_RUST"
+
+    /// Turns this process into the Rust server and does not return. Returns when none is named or
+    /// it cannot serve this session; then the Swift server serves it, and stderr says why.
+    static func takeOver() {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment[environmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { return }
+        let arguments = ["--library", StoragePaths.baseDirectory().path, "mcp"]
+        let reason = obstacle(executable: path, arguments: arguments, tools: environment[MCPRecallServer.toolsEnvironmentKey])
+            ?? "it could not be started: \(String(cString: strerror(replaceProcess(with: [path] + arguments))))"
+        FileHandle.standardError.write(Data("mcp: the Swift server serves, not \(path): \(reason)\n".utf8))
+    }
+
+    /// Why the Rust server cannot serve these tools; nil when it can.
+    private static func obstacle(executable: String, arguments: [String], tools: String?) -> String? {
+        // Every other session may write, or read images, which only Swift does.
+        let known = Set(SecretaryRunKind.pass.wimmTools)
+        guard let tools, Set(tools.split(separator: ",").map(String.init)).isSubset(of: known) else {
+            return "it serves only the tools of a secretary's run"
+        }
+        guard executable.hasPrefix("/") else { return "the path is not absolute" }
+        // The program itself says whether it can: an older one does not know the question.
+        let check = Process(), errors = Pipe(), ended = DispatchSemaphore(value: 0)
+        check.executableURL = URL(fileURLWithPath: executable)
+        check.arguments = arguments + ["--check"]
+        check.standardInput = FileHandle.nullDevice
+        check.standardOutput = FileHandle.nullDevice
+        check.standardError = errors
+        check.terminationHandler = { _ in ended.signal() }
+        do { try check.run() } catch { return error.localizedDescription }
+        guard ended.wait(timeout: .now() + 5) == .success else {
+            kill(check.processIdentifier, SIGKILL)
+            return "it did not answer within 5 seconds"
+        }
+        guard check.terminationReason == .exit, check.terminationStatus == 0 else {
+            // What is there now: something the program left running may still hold the pipe.
+            let pipe = errors.fileHandleForReading.fileDescriptor
+            _ = fcntl(pipe, F_SETFL, O_NONBLOCK)
+            var bytes = [UInt8](repeating: 0, count: 4_096)
+            let count = read(pipe, &bytes, bytes.count)
+            let said = String(decoding: bytes.prefix(max(0, count)), as: UTF8.self)
+            return said.split(separator: "\n").first.map(String.init) ?? "it ended with status \(check.terminationStatus)"
+        }
+        return nil
+    }
+
+    /// `execve` with a clean start: the same process ID, parent, environment and standard streams,
+    /// no other open file, and no signal blocked by the thread that calls this. Returns the error.
+    private static func replaceProcess(with command: [String]) -> Int32 {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETEXEC | POSIX_SPAWN_CLOEXEC_DEFAULT
+            | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+        var none = sigset_t(), all = sigset_t()
+        sigemptyset(&none)
+        sigfillset(&all)
+        posix_spawnattr_setsigmask(&attributes, &none)
+        posix_spawnattr_setsigdefault(&attributes, &all)
+        var streams: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&streams)
+        defer { posix_spawn_file_actions_destroy(&streams) }
+        for stream: Int32 in [0, 1, 2] { posix_spawn_file_actions_addinherit_np(&streams, stream) }
+        let argv: [UnsafeMutablePointer<CChar>?] = command.map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
+        var pid: pid_t = 0
+        return posix_spawn(&pid, command[0], &streams, &attributes, argv, environ)
+    }
+}

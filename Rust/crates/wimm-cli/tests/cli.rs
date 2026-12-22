@@ -82,6 +82,21 @@ fn mcp_speaks_json_rpc_on_stdio() {
 }
 
 #[test]
+fn mcp_says_what_keeps_it_from_serving() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |tools: &str| wimm(dir.path()).args(["mcp", "--check"]).env("WIMM_MCP_TOOLS", tools).output().unwrap();
+    let run = "search_notes,get_note,recent_notes,secretary_review_document,changed_notes,marked_notes";
+    let new = check(run);
+    assert!(!new.status.success() && text(&new.stderr).contains("no AgentState"), "{}", text(&new.stderr));
+    std::fs::create_dir(dir.path().join("AgentState")).unwrap();
+    let run = check(run);
+    assert!(run.status.success() && run.stdout.is_empty(), "{}", text(&run.stderr));
+    let more = check("get_note,request_retranscription,get_note_image");
+    assert!(!more.status.success());
+    assert!(text(&more.stderr).contains("get_note_image, request_retranscription"), "{}", text(&more.stderr));
+}
+
+#[test]
 fn mcp_refuses_in_private_mode() {
     let dir = tempfile::tempdir().unwrap();
     let mut mcp = wimm(dir.path());

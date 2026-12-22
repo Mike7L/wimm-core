@@ -23,6 +23,14 @@ struct MCP: AsyncParsableCommand {
             await MCPTaskProbe.serve()
             return
         }
+        let startWorker: @Sendable () -> Void = {
+            guard let executable = Bundle.main.executableURL else { return }
+            Self.startDetachedWorker(executable: executable)
+        }
+        // Requests left over from a worker that died (or a Mac that slept) resume.
+        do { if try RetranscriptionQueue().hasQueued { startWorker() } }
+        catch { FileHandle.standardError.write(Data("mcp: \(error.localizedDescription)\n".utf8)) }
+        MCPRustServer.takeOver()
         // Changed notes are built by `mcp-build` in a child process, so the
         // parsing garbage leaves with it instead of staying in this one.
         let mode: LibraryRecallSource.BuildMode = Bundle.main.executableURL.map {
@@ -51,13 +59,6 @@ struct MCP: AsyncParsableCommand {
                 if getppid() != originalParent { Foundation.exit(0) }
             }
         }
-        let startWorker: @Sendable () -> Void = {
-            guard let executable = Bundle.main.executableURL else { return }
-            Self.startDetachedWorker(executable: executable)
-        }
-        // Requests left over from a worker that died (or a Mac that slept) resume.
-        do { if try RetranscriptionQueue().hasQueued { startWorker() } }
-        catch { FileHandle.standardError.write(Data("mcp: \(error.localizedDescription)\n".utf8)) }
         let server = MCPRecallServer(startRetranscriptionWorker: startWorker,
                                      pageLimit: MCPRecallServer.pageLimit(from: ProcessInfo.processInfo.environment),
                                      readLog: ProcessInfo.processInfo.environment[MCPRecallServer.readLogEnvironmentKey].map { URL(fileURLWithPath: $0) },

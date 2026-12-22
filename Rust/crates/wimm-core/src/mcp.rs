@@ -227,6 +227,20 @@ impl McpServer {
         Some(json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string())
     }
 
+    /// Why the tools this session names cannot be served; none when they can.
+    pub fn obstacle(&self) -> Option<String> {
+        let here: HashSet<String> =
+            self.definitions().iter().filter_map(|tool| tool["name"].as_str().map(str::to_string)).collect();
+        let mut missing: Vec<String> = self.allowed_tools.iter().flatten().cloned().collect();
+        missing.retain(|tool| !here.contains(tool));
+        missing.sort();
+        if !missing.is_empty() {
+            return Some(format!("this server does not have {}", missing.join(", ")));
+        }
+        // Marks and the run's log live there, and this server never makes the folder.
+        self.has_no_state().then(|| "this library has no AgentState folder".into())
+    }
+
     fn allows(&self, tool: &str) -> bool {
         match &self.allowed_tools {
             Some(allowed) => allowed.contains(tool),

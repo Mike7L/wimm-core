@@ -55,7 +55,15 @@ with its exact answer in `tests/document_differences.json`.
 - `tools/list` has all that `SecretaryCLICheck` asks for, with
   `secretary_review_document` (`src/review.rs`). No run has used it yet.
 - The check also runs `comments reply` and `secretary registry`, so `wimm-cli`
-  stays the command and hands `mcp` to Rust.
+  stays the command. With `WIMM_MCP_RUST=<absolute path of wimm>` its `mcp`
+  becomes the Rust server (`Sources/WimmCLI/Commands/MCPRustServer.swift`), only
+  for a session whose `WIMM_MCP_TOOLS` names nothing but a secretary's tools and
+  only when `wimm mcp --check` agrees: it has the tools and the library has
+  `AgentState`. Otherwise Swift serves and stderr says why. Nothing sets the
+  variable: the receipts are written into `AgentState`, so the first run on the
+  real library needs the user's consent.
+- Sessions of other agents stay with Swift. They still need
+  `request_retranscription`, `get_note_image` and a decision about writing.
 - Private mode: Swift keeps both queue tools open there, Rust refuses every tool.
   To be decided with `request_retranscription`.
 

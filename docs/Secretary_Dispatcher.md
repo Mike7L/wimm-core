@@ -101,6 +101,8 @@ Verification never edits anything; it produces findings shown with the result.
    `Secretary.maxTurns` for a long rewrite). The server gets
    `WIMM_MCP_PAGE_LIMIT=20`, and a CLI that does not advertise everything the
    task uses (`SecretaryCLICheck`) refuses the run before the agent starts.
+   `WIMM_MCP_RUST` (unset by default) lets the Rust server serve the run
+   (`Rust/docs/migration-plan.md`, stage 7).
 6. **Cost**: the result's `total_cost_usd` and token counts go into the event
    log as an `app` event `secretary` (attributes `tokens_in`, `tokens_out`,
    `cost_usd`, `model`, `executor`). `wimm-cli cost` does not aggregate them
