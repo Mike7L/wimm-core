@@ -20,7 +20,7 @@ public struct Note: Identifiable, Hashable, Codable, Sendable {
     public let hasRaw: Bool
     public let screenshotURL: URL?
     public let metadataURL: URL?
-    /// Lowercased in-memory projection of sidecar JSON used by linear search.
+    /// Lowercased in-memory projection of sidecar JSON.
     /// Derived while loading a note and intentionally omitted from Codable output.
     public let metadataSearchText: String
     public let documentPageCount: Int?

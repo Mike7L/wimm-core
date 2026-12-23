@@ -54,7 +54,7 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
         PromptLoader.load("transcription_standard_prompt", variables: ["lang_hint": ""])
     }
 
-    /// Shared session re-used across ad-hoc adapter instances (e.g. GeminiLiveTranscriptionAdapter).
+    /// Shared session re-used across ad-hoc adapter instances.
     /// Callers that need testability should inject their own session via init.
     public static let defaultSession: URLSession = {
         let config = URLSessionConfiguration.default

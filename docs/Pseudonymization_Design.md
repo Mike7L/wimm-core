@@ -166,8 +166,8 @@ unmask(response, map)    -> response with real values
 ```
 
 Doing this per caller guarantees that some path eventually skips it. Audio
-adapters (`GeminiTranscriptionAdapter`, `OpenRouterTranscriptionAdapter`,
-`GeminiLiveTranscriptionAdapter`) and Gemini OCR cannot be masked. In private
+adapters (`GeminiTranscriptionAdapter`, `OpenRouterTranscriptionAdapter`) and
+Gemini OCR cannot be masked. In private
 mode they refuse instead (see "Audio and images").
 
 ### Detectors, deterministic first
@@ -306,8 +306,8 @@ Code: `Packages/WimmCore/Sources/WimmInfrastructure/Privacy/`.
   Settings key probe). That covers cloud OCR and `TranscriptionService` without
   touching them. `GeminiTextGeneration` (used by `GeminiAdapter` and the
   note-collection / question answering adapters) builds its own URL and has
-  the same guard; `GeminiTranscriptionAdapter`, `OpenRouterTranscriptionAdapter`
-  and `GeminiLiveTranscriptionAdapter` refuse explicitly. The hybrid adapter
+  the same guard; `GeminiTranscriptionAdapter` and
+  `OpenRouterTranscriptionAdapter` refuse explicitly. The hybrid adapter
   then keeps its native transcript.
 - **Glossary** — `PersonalGlossaryStore.analysisVocabulary(bundled:privateMode:)`
   reads the document once and returns both the glossary artifact (without

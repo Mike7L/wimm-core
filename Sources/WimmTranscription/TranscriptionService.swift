@@ -75,10 +75,6 @@ public struct TranscriptionService: Sendable {
         return max(base, dynamic, 120)
     }
 
-// ProgressCoordinator moved to TranscriptionDelegates.swift
-
-// UploadProgressDelegate moved to TranscriptionDelegates.swift
-
     // OpenRouter request/response
     // Chat Completions payload
     private struct ORMessage: Encodable { let role: String; let content: AnyEncodable }

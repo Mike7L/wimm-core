@@ -3,7 +3,7 @@ import Foundation
 // Centralized keys for UserDefaults to avoid magic strings scattered across the codebase.
 public enum DefaultsKey {
     public static let appLanguage = "appLanguage"
-    public static let analysisModel = "analysisModel" // model for AnalysisCard/induction JSON LLM (Gemini or OpenRouter id)
+    public static let analysisModel = "analysisModel" // model for note analysis (Gemini or OpenRouter id)
     public static let transcribeModel = "transcribeModel" // Transcription model (Gemini id or OpenRouter model id)
     public static let documentOCREngine = "documentOCREngine" // "vision" | "mlx" | "gemini" | "minicpm"
     public static let documentOCRGeminiModel = "documentOCRGeminiModel"
@@ -11,8 +11,6 @@ public enum DefaultsKey {
     
     public static let ttsLanguage = "ttsLanguage"
 
-    public static let profilingEnabled = "profilingEnabled" // Bool or env WIMM_PROFILING=1
-    
     public static let skipSilencePlayback = "skipSilencePlayback"
     public static let activeNoteId = "activeNoteId"
 
@@ -29,7 +27,6 @@ public enum DefaultsKey {
     // Artifact Visualization
     public static let showArtifacts = "showArtifacts"
     
-    // CapturedNote Display
     public static let showCanceledNotes = "showCanceledNotes"
     
     public static let transcriptionLanguage = "transcriptionLanguage"

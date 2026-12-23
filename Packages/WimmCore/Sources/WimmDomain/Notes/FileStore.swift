@@ -35,15 +35,11 @@ public final class DefaultFileStore: FileStoreProtocol, @unchecked Sendable {
     private let dfStreamFileName: DateFormatter = {
         let f = DateFormatter(); f.locale = .init(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd_HHmmss"; return f
     }()
-    private let dfClock: DateFormatter = {
-        let f = DateFormatter(); f.locale = .init(identifier: "en_US_POSIX"); f.dateFormat = "HH:mm:ss"; return f
-    }()
     private let dfFull: DateFormatter = {
         let f = DateFormatter(); f.locale = .init(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd • HH:mm:ss"; return f
     }()
 
     public func fullDateTime(_ date: Date) -> String { dfFull.string(from: date) }
-    public func timeStr(_ date: Date) -> String { dfClock.string(from: date) }
 
     public func baseDirectory() -> URL { StoragePaths.baseDirectory() }
 
@@ -362,7 +358,6 @@ public enum FileStore {
     public static func microURL(forRecordingURL recording: URL) -> URL { DefaultFileStore.shared.microURL(forRecordingURL: recording) }
 
     public static func fullDateTime(_ date: Date) -> String { DefaultFileStore.shared.fullDateTime(date) }
-    public static func timeStr(_ date: Date) -> String { DefaultFileStore.shared.timeStr(date) }
 
     public static func append(text: String, to url: URL) {
         guard let data = (text + "\n").data(using: .utf8) else { return }

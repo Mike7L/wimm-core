@@ -33,18 +33,10 @@ final class NoteBuilderSearchMetadataTests: XCTestCase {
             metaRepo: MetadataRepository(),
             transcriptRepo: TranscriptRepository()
         )
-        let service = NotesQueryService()
 
         XCTAssertTrue(note.isFailed)
-        XCTAssertEqual(service.textMatchIndices(notes: [note], query: "termin"), [0])
-        XCTAssertEqual(service.textMatchIndices(notes: [note], query: "zahnarzt"), [0])
-        XCTAssertEqual(
-            service.textMatchIndices(
-                notes: [note],
-                query: "DAD75C63-C0BF-41CC-B8D7-705EE119AED8"
-            ),
-            [0]
-        )
+        XCTAssertTrue(note.metadataSearchText.contains("zahnarzt termin"))
+        XCTAssertTrue(note.metadataSearchText.contains("dad75c63-c0bf-41cc-b8d7-705ee119aed8"))
     }
 
     func testSearchTextKeepsTheSidecarBytes() async throws {
@@ -74,10 +66,7 @@ final class NoteBuilderSearchMetadataTests: XCTestCase {
             note.metadataSearchText.range(of: "zzlast")!.lowerBound,
             note.metadataSearchText.range(of: "aafirst")!.lowerBound
         )
-        XCTAssertEqual(
-            NotesQueryService().textMatchIndices(notes: [note], query: "alpha-marker"),
-            [0]
-        )
+        XCTAssertTrue(note.metadataSearchText.contains("alpha-marker"))
     }
 
     func testUnicodeEscapeInSidecarStaysSearchable() async throws {
@@ -99,10 +88,7 @@ final class NoteBuilderSearchMetadataTests: XCTestCase {
             file: file, index: 0,
             metaRepo: MetadataRepository(), transcriptRepo: TranscriptRepository()
         )
-        XCTAssertEqual(
-            NotesQueryService().textMatchIndices(notes: [note], query: "киндер"),
-            [0]
-        )
+        XCTAssertTrue(note.metadataSearchText.contains("киндер"))
     }
 
     func testNoteCardComesFromTheSingleParse() async throws {

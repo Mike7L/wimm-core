@@ -129,7 +129,7 @@
             }
         }
 
-        /// Same folding as Reader's `ReaderSearchCorpus.normalize`.
+        /// Same folding as the document search.
         nonisolated static func normalize(_ text: String) -> String {
             DocumentSearch.normalize(text)
         }
