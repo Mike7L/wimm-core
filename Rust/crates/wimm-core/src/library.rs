@@ -247,6 +247,16 @@ impl StudioLibrary {
     }
 }
 
+/// The notes with a file of their own, for the iPhone's snapshot (`phone.rs`).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn files_with_media(store: &Store) -> Result<Vec<(PathBuf, NoteFile)>, SnapshotError> {
+    let files = list_note_files(&store.recordings_dir()).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => SnapshotError::Missing,
+        _ => SnapshotError::Unreadable,
+    })?;
+    Ok(files.into_iter().filter_map(|file| Some((file.path.clone()?, file))).collect())
+}
+
 struct Refreshed<T> {
     entries: Vec<Arc<T>>,
     /// Files that could not be read, or whose reading panicked. The former are
@@ -920,7 +930,7 @@ pub fn load_note(store: &Store, path: &Path) -> Option<Note> {
     }
 }
 
-struct NoteFile {
+pub(crate) struct NoteFile {
     path: Option<PathBuf>,
     sidecar: Option<PathBuf>,
     /// Only the sidecar is a candidate, but a file of a type that is never
@@ -933,9 +943,15 @@ impl NoteFile {
         self.path.as_deref().or(self.sidecar.as_deref()).expect("NoteFile has path or sidecar")
     }
 
+    /// The sidecar as it is now. The listing may be older.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub(crate) fn set_sidecar(&mut self, sidecar: Option<PathBuf>) {
+        self.sidecar = sidecar;
+    }
+
     /// Whether what a note is built from can be opened: the sidecar, and a text
     /// note's own file. A file that is gone by now is no failure.
-    fn is_readable(&self) -> bool {
+    pub(crate) fn is_readable(&self) -> bool {
         let text = self.path.as_deref().filter(|path| NoteKind::of(path) == NoteKind::Text);
         self.sidecar.as_deref().into_iter().chain(text).all(|path| match fs::File::open(path) {
             Ok(_) => true,
@@ -1142,7 +1158,7 @@ fn build_note(store: &Store, file: &NoteFile) -> Note {
 }
 
 /// The note, or `None` for a file the library does not list.
-fn listed_note(store: &Store, file: &NoteFile) -> Option<Note> {
+pub(crate) fn listed_note(store: &Store, file: &NoteFile) -> Option<Note> {
     let meta = read_meta(file);
     meta.is_listed(file).then(|| note_from(store, file, meta))
 }

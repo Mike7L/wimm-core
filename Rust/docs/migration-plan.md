@@ -62,10 +62,11 @@ with its exact answer in `tests/document_differences.json`.
 - The check also runs `comments reply` and `secretary registry`, so `wimm-cli`
   stays the command. `scripts/make_cli.sh` installs `wimm` beside it, and its
   `mcp` becomes that program (`Sources/WimmCLI/Commands/MCPRustServer.swift`)
-  when `wimm mcp --check` agrees: it has the tools and the library has
-  `AgentState`. A session that names no tools gets all of them, as from Swift.
-  Otherwise Swift serves and stderr says why. `WIMM_MCP_RUST` names another
-  `wimm` or, as `off`, keeps Swift.
+  when `wimm mcp --check` agrees. A session that names no tools gets all of
+  them. `WIMM_MCP_RUST` names another `wimm`.
+- On 2026-12-23 the user closed the stage and the stdio loop of the Swift server
+  went. When Rust cannot serve, the session ends and stderr says why.
+  `MCPRecallServer` keeps what others call.
 - On 2026-12-23 the user consented to Rust writing marks, the pass boundary,
   requests and new notes on the real library, for every agent and the
   secretary's runs.
@@ -75,18 +76,32 @@ with its exact answer in `tests/document_differences.json`.
 - After `WIMM_MCP_IDLE_RELEASE_SECONDS` (600) without a request the server drops
   its notes, some 340 MB for the Mac library on 2026-12-23. The next call reads
   them again in about a second.
-- Left: some days of use, with one pass of the secretary. Then the stdio loop of
-  the Swift server goes, and `MCPRecallServer` keeps what others call.
+- Not seen yet: a paid pass of the secretary through Rust.
+
+## Where stage 8 stands
+
+- The iPhone's notification extension answers `search_notes`, `recent_notes` and
+  `get_note` through Rust (`src/phone.rs`). The app writes one file,
+  `Cache/VoiceSearch/notes-v1.snapshot`. The extension maps it and answers a note
+  only while its file and sidecar are the ones it was read from.
+- Not measured yet: memory and time on the iPhone (`--search-check phone`, and
+  `[Relay] free_kib` in the log of the extension).
+- For one build `VoiceNoteSearch` stands in while the app has not written the new
+  file (`PhoneNotes.swift`). After one good TestFlight build it goes, with its
+  tests and `publishForVoiceSearch`. `LibraryRecallSource` stays for the iPhone's
+  secretary until stage 10.
+- Left: the document tools of the extension, the share extension, then note
+  writes.
 
 ## Constraints found while planning
 
-- The notification and share extensions read and write notes in Swift and do
-  not link Rust. Until stage 8 gives them Rust, keep `VoiceNoteSearch`,
+- The notification extension reads the document and saves notes in Swift, and the
+  share extension does not link Rust. Until stage 8 gives them Rust, keep
   `VoiceDocumentSearch`, `SecretaryDocumentReader`, `RecallCacheCoding` and
   the cache writer. The notification extension has a 24 MB memory limit.
 - `MCPRecallServer.swift` also serves the Swift secretary, Alyona's note
   rendering, `AgentInbox`, `VoiceNoteSearch`, the document tool types and tool
-  eval. Stage 7 can remove its stdio loop. The file goes with its last user.
+  eval. The file goes with its last user.
 - The attachment-split migrations are live code: sync runs them on every
   installed note and the iPhone at launch. They stay until stage 11.
 - Stage 7 also needs `secretary_review_document` and the capability markers

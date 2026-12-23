@@ -40,6 +40,7 @@ merging or splitting cards. See [voice tags](AGENTS-AUDIO.MD).
 | Changed result | Version to raise |
 | --- | --- |
 | Recall content (`NoteBuilder`, `NoteContent`, `RecallNote`, folding, `NoteFingerprint`) | `LibraryRecallSource.cacheBuilderVersion` for `SecretaryRecallCache/` and `SecretaryPassMemo` |
+| What Rust reads a note into (text, date, folding, empty notes) | `RULES` in `Rust/crates/wimm-core/src/phone.rs` for `Cache/VoiceSearch/notes-v1.snapshot`. A test pins it |
 | `NotePassFacts` or `needsPass` | `NoteFingerprint.passFactsVersion` |
 | `StudioLibraryNote` title, label, timeline kind/minutes, date or ID | `StudioLibraryCache.projectionVersion` for `Cache/StudioLibrary/projection.bin` |
 

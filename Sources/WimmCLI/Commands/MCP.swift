@@ -1,15 +1,14 @@
 import ArgumentParser
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 
-/// `wimm-cli mcp` — connects Wimm to an agent. Register it once, e.g.
-/// `claude mcp add wimm -- /path/to/WimmCLI mcp`, and the agent can search
-/// and read the library to answer basic questions, or save discussion as a
-/// new Markdown note. Other writes are agent marks (`AgentState/`) and
-/// retranscription requests, which a detached `transcript drain-queue`
-/// worker runs through the ordinary transcription path.
-struct MCP: AsyncParsableCommand {
+/// `wimm-cli mcp` connects Wimm to an agent, which can then search and read the
+/// notes and save a discussion as a new one. Register it once, e.g.
+/// `claude mcp add wimm -- /path/to/WimmCLI mcp`. The server is the Rust program
+/// `wimm`; it calls back `mcp-helper` and starts `transcript drain-queue`.
+struct MCP: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mcp",
         abstract: "Serve the note library to an AI agent over MCP (stdio)"
@@ -18,56 +17,28 @@ struct MCP: AsyncParsableCommand {
     @Flag(help: "Serve only temporary synthetic test tasks, without note tools or workers.")
     var taskProbe = false
 
-    func run() async throws {
-        if taskProbe {
-            await MCPTaskProbe.serve()
-            return
-        }
-        let startWorker: @Sendable () -> Void = {
-            guard let executable = Bundle.main.executableURL else { return }
-            Self.startDetachedWorker(executable: executable)
-        }
-        // Requests left over from a worker that died (or a Mac that slept) resume.
-        do { if try RetranscriptionQueue().hasQueued { startWorker() } }
-        catch { FileHandle.standardError.write(Data("mcp: \(error.localizedDescription)\n".utf8)) }
-        MCPRustServer.takeOver()
-        // Changed notes are built by `mcp-build` in a child process, so the
-        // parsing garbage leaves with it instead of staying in this one.
-        let mode: LibraryRecallSource.BuildMode = Bundle.main.executableURL.map {
-            .subprocess(executable: $0, arguments: [MCPBuild.configuration.commandName!])
-        } ?? .inProcess
-        let library = LibraryRecallSource(buildMode: mode)
-        // The library loads on the first tool call, not here: every agent
-        // session starts its own server, and most never ask Wimm anything
-        // (~150–190 MB each once loaded). After `idleSeconds` without a call
-        // the text is dropped again; the next call reloads it (~3 s).
-        let idleSeconds = Self.idleReleaseSeconds(from: ProcessInfo.processInfo.environment)
-        if idleSeconds > 0 {
-            Task.detached {
-                while true {
-                    try? await Task.sleep(nanoseconds: 30 * 1_000_000_000)
-                    await library.releaseIfIdle(after: idleSeconds)
+    func run() throws {
+        if !taskProbe {
+            // Marks and requests live in `AgentState`, and the server never makes the folder.
+            // A library named by hand is not made: the name may be mistyped.
+            let base = StoragePaths.baseDirectory().path
+            if ProcessInfo.processInfo.environment["WIMM_BASE_DIR"]?.isEmpty == false,
+               !FileManager.default.fileExists(atPath: base) {
+                FileHandle.standardError.write(Data("mcp: the library folder \(base) does not exist\n".utf8))
+                throw ExitCode.failure
+            }
+            try? FileManager.default.createDirectory(at: RetranscriptionQueue().directory, withIntermediateDirectories: true)
+            // Requests left over from a worker that died (or a Mac that slept) resume.
+            do {
+                if try RetranscriptionQueue().hasQueued, let executable = Bundle.main.executableURL {
+                    Self.startDetachedWorker(executable: executable)
                 }
-            }
+            } catch { FileHandle.standardError.write(Data("mcp: \(error.localizedDescription)\n".utf8)) }
         }
-        // The client exiting normally closes stdin and ends `serveStdio`; a
-        // client killed hard can leave the server reparented to launchd.
-        let originalParent = getppid()
-        Task.detached {
-            while true {
-                try? await Task.sleep(nanoseconds: 10 * 1_000_000_000)
-                if getppid() != originalParent { Foundation.exit(0) }
-            }
-        }
-        let server = MCPRecallServer(startRetranscriptionWorker: startWorker,
-                                     pageLimit: MCPRecallServer.pageLimit(from: ProcessInfo.processInfo.environment),
-                                     readLog: ProcessInfo.processInfo.environment[MCPRecallServer.readLogEnvironmentKey].map { URL(fileURLWithPath: $0) },
-                                     reviewConfiguration: ProcessInfo.processInfo.environment["WIMM_SECRETARY_REVIEW"],
-                                     allowedTools: ProcessInfo.processInfo.environment[MCPRecallServer.toolsEnvironmentKey].map { Set($0.split(separator: ",").map(String.init)) },
-                                     extraTools: SecretaryDocumentTools.mcpTools(document: Self.personalDocument),
-                                     extraInstructions: SecretaryDocumentTools.instructions,
-                                     library: { await library.load() })
-        await server.serveStdio()
+        // stdout is the protocol.
+        let reason = MCPRustServer.takeOver(taskProbe: taskProbe)
+        FileHandle.standardError.write(Data("mcp: \(reason)\n".utf8))
+        throw ExitCode.failure
     }
 
     /// The document the document tools read: `WIMM_DOCUMENT`, else the one open in
@@ -78,12 +49,6 @@ struct MCP: AsyncParsableCommand {
             return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
         }
         return PersonalDocumentLocation.current(defaults: UserDefaults(suiteName: appSettingsDefaultsDomain) ?? .standard)
-    }
-
-    /// `WIMM_MCP_IDLE_RELEASE_SECONDS`: 0 keeps the library for the server's
-    /// life; default 600.
-    static func idleReleaseSeconds(from environment: [String: String]) -> TimeInterval {
-        environment["WIMM_MCP_IDLE_RELEASE_SECONDS"].flatMap(TimeInterval.init) ?? 600
     }
 
     /// Starts `transcript drain-queue` in a session of its own, through a shell
@@ -119,11 +84,11 @@ struct MCP: AsyncParsableCommand {
     }
 }
 
-/// Child half of `mcp`: recording paths on stdin, built notes on stdout.
+/// Child half of `LibraryRecallSource`: recording paths on stdin, built notes on stdout.
 struct MCPBuild: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mcp-build",
-        abstract: "Internal: build notes for the MCP server",
+        abstract: "Internal: build notes for the secretary",
         shouldDisplay: false
     )
 

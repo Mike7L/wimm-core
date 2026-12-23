@@ -1,81 +1,18 @@
-import Darwin
 import Foundation
 import WimmDomain
 import WimmInfrastructure
 
-/// Why notes could not be read through the Rust core. `code` is one of the core's
-/// own error codes (`studio.rs`) or `bad_reply`, never note text, a path or an ID.
-public struct NoteReadError: LocalizedError, Equatable {
-    public let code: String
-    public var errorDescription: String? { "Заметки сейчас не читаются (\(code))." }
-}
-
 /// Note reads through the Rust core (`Rust/crates/wimm-core/src/studio.rs`).
-/// Studio loads the library from its bundle; the iPhone app links it and passes
-/// the functions in, so targets without the library still link this package.
 public actor RustStudioSearch {
-    /// The core's C functions.
-    public struct Functions: Sendable {
-        public typealias Open = @convention(c) @Sendable (UnsafePointer<CChar>) -> OpaquePointer?
-        public typealias Call = @convention(c) @Sendable (OpaquePointer, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
-        public typealias Free = @convention(c) @Sendable (UnsafeMutablePointer<CChar>) -> Void
-        public typealias Close = @convention(c) @Sendable (OpaquePointer) -> Void
-        let open: Open
-        let call: Call
-        let free: Free
-        let close: Close
-
-        public init(open: @escaping Open, call: @escaping Call, free: @escaping Free, close: @escaping Close) {
-            self.open = open
-            self.call = call
-            self.free = free
-            self.close = close
-        }
-    }
-
-    /// The core opened on one library, closed when its last owner lets go. The
-    /// core itself allows calls from several threads.
-    private final class Core: @unchecked Sendable {
-        private let pointer: OpaquePointer
-        private let functions: Functions
-
-        init?(_ functions: Functions, base: URL) {
-            guard let pointer = functions.open(base.path) else { return nil }
-            self.pointer = pointer
-            self.functions = functions
-        }
-
-        deinit { functions.close(pointer) }
-
-        /// The answer's `ok` part. An error answer throws and is logged by its code.
-        func call<Answer: Decodable>(_ request: Request) throws -> Answer {
-            do {
-                let json = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
-                guard let reply = functions.call(pointer, json) else { throw NoteReadError(code: "internal") }
-                defer { functions.free(reply) }
-                let decoder = JSONDecoder()
-                decoder.dateDecodingStrategy = .millisecondsSince1970
-                // A decoding error can quote the answer, so only its fact is passed on.
-                guard let answer = try? decoder.decode(Reply<Answer>.self, from: Data(bytes: reply, count: strlen(reply))) else {
-                    throw NoteReadError(code: "bad_reply")
-                }
-                if let ok = answer.ok { return ok }
-                throw NoteReadError(code: answer.error?.code ?? "bad_reply")
-            } catch let error as NoteReadError {
-                log("[Notes] rust_failed op=\(request.op) code=\(error.code)")
-                if error.code == "private_mode" { throw PrivateModeError.cloudRequestRefused("a Vik search request") }
-                throw error
-            }
-        }
-    }
+    public typealias Functions = RustCore.Functions
 
     /// One exchange's frozen view of the notes. Its number means something only
     /// in its own core, so the two stay together.
     private final class Snapshot: Sendable {
-        let core: Core
+        let core: RustCore
         let number: UInt64
 
-        init(core: Core, number: UInt64) {
+        init(core: RustCore, number: UInt64) {
             self.core = core
             self.number = number
         }
@@ -85,8 +22,7 @@ public actor RustStudioSearch {
         }
     }
 
-    /// Absent fields are left out: the core refuses a field it does not know.
-    private struct Request: Encodable, Sendable {
+    private struct Request: RustCoreRequest, Sendable {
         let op: String
         /// Stated for every request that reads notes, as of the moment it is sent.
         var `private`: Bool? = nil
@@ -99,12 +35,6 @@ public actor RustStudioSearch {
         var offset: Int? = nil
         var limit: Int? = nil
         var bytes: Int? = nil
-    }
-
-    private struct Reply<Answer: Decodable>: Decodable {
-        struct Failure: Decodable { let code: String }
-        let ok: Answer?
-        let error: Failure?
     }
 
     private struct Nothing: Decodable {}
@@ -120,7 +50,7 @@ public actor RustStudioSearch {
 
     private let functions: Functions
     private let idleSeconds: TimeInterval
-    private var cache: Core?
+    private var cache: RustCore?
     private var root: URL?
     private var timeout: Task<Void, Never>?
 
@@ -146,32 +76,9 @@ public actor RustStudioSearch {
         }
     }()
 
-    /// Why the library did not load: the system's reason or the missing function.
-    public struct LoadError: LocalizedError {
-        public let errorDescription: String?
-    }
-
     /// Keeps the image loaded for the process lifetime, including Rust thread-local destructors.
     public init(url: URL, idleSeconds: TimeInterval = 15 * 60) throws {
-        guard let image = dlopen(url.path, RTLD_LOCAL | RTLD_NOW) else {
-            throw LoadError(errorDescription: dlerror().map { String(cString: $0) } ?? "dlopen failed")
-        }
-        func symbol(_ name: String) throws -> UnsafeMutableRawPointer {
-            guard let found = dlsym(image, name) else { throw LoadError(errorDescription: "no function \(name)") }
-            return found
-        }
-        let functions: Functions
-        do {
-            functions = Functions(
-                open: unsafeBitCast(try symbol("wimm_core_open_v1"), to: Functions.Open.self),
-                call: unsafeBitCast(try symbol("wimm_core_call_v1"), to: Functions.Call.self),
-                free: unsafeBitCast(try symbol("wimm_core_free_v1"), to: Functions.Free.self),
-                close: unsafeBitCast(try symbol("wimm_core_close_v1"), to: Functions.Close.self))
-        } catch {
-            dlclose(image)
-            throw error
-        }
-        self.init(functions: functions, idleSeconds: idleSeconds)
+        self.init(functions: try Functions(library: url), idleSeconds: idleSeconds)
     }
     #endif
 
@@ -248,7 +155,7 @@ public actor RustStudioSearch {
     private func open(_ base: URL, excluding excluded: String) throws -> Snapshot {
         if root != base { evict() }
         if cache == nil {
-            cache = Core(functions, base: base)
+            cache = RustCore(functions, base: base)
             root = base
         }
         guard let cache else { throw NoteReadError(code: "internal") }

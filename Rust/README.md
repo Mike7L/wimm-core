@@ -176,9 +176,8 @@ only the model on the Mac. After ten minutes without a request the
 server drops its notes from memory (`WIMM_MCP_IDLE_RELEASE_SECONDS`, 0 keeps
 them). `wimm mcp --check` only says whether the
 tools named in `WIMM_MCP_TOOLS` can be served from this library. `wimm-cli mcp` asks this before it
-becomes this server (see the
-[migration plan](docs/migration-plan.md)); `scripts/test_mcp_rust_handoff.py`
-checks the two together.
+becomes this server, the only one since 2026-12-23;
+`scripts/test_mcp_rust_handoff.py` checks the two together.
 
 ### Windows mirror (Tailscale)
 

@@ -32,17 +32,20 @@ pub(crate) fn compose(text: &str) -> Cow<'_, str> {
     if !text.as_bytes().contains(&0xCC) {
         return Cow::Borrowed(text);
     }
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match out.chars().next_back().and_then(|last| joined(last, c)) {
-            Some(letter) => {
-                out.pop();
-                out.push(letter);
-            }
-            None => out.push(c),
+    Cow::Owned(composed(text).collect())
+}
+
+/// The characters of `compose(text)`, one by one.
+pub(crate) fn composed(text: &str) -> impl Iterator<Item = char> + '_ {
+    let mut chars = text.chars().peekable();
+    std::iter::from_fn(move || {
+        let mut letter = chars.next()?;
+        while let Some(whole) = chars.peek().and_then(|mark| joined(letter, *mark)) {
+            letter = whole;
+            chars.next();
         }
-    }
-    Cow::Owned(out)
+        Some(letter)
+    })
 }
 
 /// One spelling for names that mean the same file, and for Swift's idea of equal texts.

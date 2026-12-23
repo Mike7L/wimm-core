@@ -1,7 +1,7 @@
 //! Requests to transcribe a note again and their outcome. This module adds requests, by the rules
 //! of `docs/adr-002-writes.md`; the Swift worker (`RetranscriptionQueue`) runs them and writes the
 //! outcome. Reading is checked against the Swift server's frozen answers in `tests/marks_parity.rs`,
-//! requests by `scripts/test_mcp_rust_handoff.py`.
+//! requests with the running worker by `scripts/test_mcp_rust_handoff.py`.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;

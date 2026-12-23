@@ -59,12 +59,15 @@ phone switch too, each off by default.
   `wall_ms` and step timings (pending receipts logged only when slow), and
   `[Execution] receipt` run and `since_start_ms`.
 
-## Swift MCP
+## MCP
 
-Run the binary directly as `wimm-cli mcp`. Reserve stdout for stdio protocol
-throughout the call graph. Read via `FileRepository` and `NoteBuilder`, build
-changed notes in a child process and never edit note text. `document_*` reads
-only the configured document (`WIMM_DOCUMENT`, else Studio's), accepts no path
-and parses once per version via `SecretaryDocumentTools`. Register external
-tools through `MCPRecallServer.ExtraTool` to enforce private mode and
-`WIMM_MCP_TOOLS`. Run the [read-tool evaluation](AGENTS-TESTING.MD) around changes.
+Agents run `wimm-cli mcp`, which becomes the Rust program `wimm mcp`
+(`Rust/crates/wimm-core/src/mcp.rs`). Change the tools there. Reserve stdout for
+the protocol and never edit note text. `document_*` reads only the configured
+document (`WIMM_DOCUMENT`, else Studio's) and accepts no path. Private mode and
+`WIMM_MCP_TOOLS` apply to every tool. `MCPRecallServer` in Swift serves no agent.
+The Swift secretary and the parity tests call it, so a change to what a tool
+answers goes into both. After a change run `Rust/scripts/check-recall.sh`
+and, with a built pair, `scripts/test_mcp_rust_handoff.py`. The
+[read-tool evaluation](AGENTS-TESTING.MD) covers agents' tools only in Swift, and
+Алёна's in Rust with `--rust-library`. Run it around changes too.

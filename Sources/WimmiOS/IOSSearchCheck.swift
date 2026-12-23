@@ -6,9 +6,10 @@ import WimmInfrastructure
 import WimmSecretary
 
 /// Read-only check of note search on a physical iPhone, started from the Mac:
-/// `devicectl device process launch --console … com.micha.wimm --search-check rust|swift|compare <query>…`
+/// `devicectl device process launch --console … com.micha.wimm --search-check rust|swift|compare|phone <query>…`
 /// Prints times, memory, totals and how far both searches agree, never a note,
-/// an ID or a query. Measure `rust` and `swift` in separate launches.
+/// an ID or a query. Measure `rust` and `swift` in separate launches. `phone`
+/// writes the notification extension's file, a cache, and searches it.
 enum IOSSearchCheck {
     private struct Page {
         let ids: [String]
@@ -53,9 +54,31 @@ enum IOSSearchCheck {
                     + "first=\(a.ids.count)/\(b.ids.count) shared=\(Set(a.ids).intersection(b.ids).count) same_order=\(a.ids == b.ids)")
             }
             try await compareLists()
+        case "phone":
+            try await phone(queries)
         default:
             say("unknown mode")
         }
+    }
+
+    private static func phone(_ queries: [String]) async throws {
+        guard let notes = PhoneNotes.shared else { throw CocoaError(.featureUnsupported) }
+        say("phone ready=\(notes.isReady)")
+        for round in 1...2 {
+            let started = ProcessInfo.processInfo.systemUptime
+            let done = try await notes.publish()
+            let bytes = try FileManager.default.attributesOfItem(atPath: done.path)[.size] as? Int ?? 0
+            say("phone publish round=\(round) notes=\(done.notes) read=\(done.read) failed=\(done.failed) written=\(done.written) "
+                + "mib=\(bytes / 1_048_576) ms=\(Int(elapsed(started))) footprint_mib=\(footprint())")
+        }
+        for (index, query) in queries.enumerated() {
+            let started = ProcessInfo.processInfo.systemUptime
+            let found = try notes.search(.init(query: query, limit: 8))
+            say("phone search case=\(index) count=\(found.count) ms=\(String(format: "%.1f", elapsed(started))) footprint_mib=\(footprint())")
+        }
+        let started = ProcessInfo.processInfo.systemUptime
+        let recent = try notes.recent(.init(limit: 15))
+        say("phone recent count=\(recent.count) ms=\(String(format: "%.1f", elapsed(started))) footprint_mib=\(footprint())")
     }
 
     /// Which notes only one of them lists, and which both list under another

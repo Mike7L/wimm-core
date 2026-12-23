@@ -1,5 +1,5 @@
-//! Versioned in-process ABI for Studio and the iPhone app: four functions, JSON
-//! requests and answers. Swift checks the exchange lease and private mode before
+//! Versioned in-process ABI for Studio, the iPhone app and its notification
+//! extension: four functions, JSON requests and answers. Swift checks the exchange lease and private mode before
 //! a call and before publishing its answer, and states private mode in every
 //! request that reads notes. No user defaults subprocess.
 //!
@@ -7,6 +7,7 @@
 //! error's text is fixed by its code, so it never carries note text, a path, an
 //! ID or the request.
 use crate::library::{SnapshotError, StudioLibrary};
+use crate::phone::{self, PhoneError};
 use crate::recall::{self, SearchSnapshot};
 use crate::Store;
 use chrono::{DateTime, Local};
@@ -22,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
 struct Core {
+    store: Store,
     library: Mutex<StudioLibrary>,
     snapshots: Mutex<Snapshots>,
 }
@@ -42,7 +44,25 @@ enum Failure {
     UnknownSnapshot,
     LibraryMissing,
     LibraryUnreadable,
+    PhoneSnapshotMissing,
+    PhoneSnapshotLocked,
+    PhoneSnapshotOutdated,
+    PhoneSnapshotNotWritten,
     Internal,
+}
+
+impl From<PhoneError> for Failure {
+    fn from(error: PhoneError) -> Failure {
+        match error {
+            PhoneError::Missing => Failure::PhoneSnapshotMissing,
+            PhoneError::Locked => Failure::PhoneSnapshotLocked,
+            PhoneError::Outdated => Failure::PhoneSnapshotOutdated,
+            PhoneError::NotWritten => Failure::PhoneSnapshotNotWritten,
+            PhoneError::InvalidRequest => Failure::InvalidRequest,
+            PhoneError::LibraryMissing => Failure::LibraryMissing,
+            PhoneError::LibraryUnreadable => Failure::LibraryUnreadable,
+        }
+    }
 }
 
 impl Failure {
@@ -54,6 +74,10 @@ impl Failure {
             Failure::UnknownSnapshot => "unknown_snapshot",
             Failure::LibraryMissing => "library_missing",
             Failure::LibraryUnreadable => "library_unreadable",
+            Failure::PhoneSnapshotMissing => "phone_snapshot_missing",
+            Failure::PhoneSnapshotLocked => "phone_snapshot_locked",
+            Failure::PhoneSnapshotOutdated => "phone_snapshot_outdated",
+            Failure::PhoneSnapshotNotWritten => "phone_snapshot_not_written",
             Failure::Internal => "internal",
         }
     }
@@ -66,6 +90,10 @@ impl Failure {
             Failure::UnknownSnapshot => "the snapshot is not open",
             Failure::LibraryMissing => "the library has no Recordings folder",
             Failure::LibraryUnreadable => "the library could not be listed",
+            Failure::PhoneSnapshotMissing => "the app has not written the notes for the extension",
+            Failure::PhoneSnapshotLocked => "the notes for the extension may not be opened now",
+            Failure::PhoneSnapshotOutdated => "the notes for the extension must be written again",
+            Failure::PhoneSnapshotNotWritten => "the notes for the extension could not be written",
             Failure::Internal => "the operation failed",
         }
     }
@@ -113,6 +141,34 @@ struct Release {
     snapshot: u64,
 }
 
+/// The dates are milliseconds: Swift reads what the agent wrote and knows the time zone.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneSearch {
+    query: String,
+    since: Option<i64>,
+    until: Option<i64>,
+    limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneRecent {
+    since: Option<i64>,
+    until: Option<i64>,
+    limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneNote {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Nothing {}
+
 fn fields<T: serde::de::DeserializeOwned>(request: Map<String, Value>) -> Result<T, Failure> {
     serde_json::from_value(Value::Object(request)).map_err(|_| Failure::InvalidRequest)
 }
@@ -136,7 +192,7 @@ fn listing(n: &crate::Note, text: &str) -> Value {
 
 impl Core {
     fn new(store: Store) -> Core {
-        Core { library: Mutex::new(StudioLibrary::new(store)), snapshots: Mutex::default() }
+        Core { store: store.clone(), library: Mutex::new(StudioLibrary::new(store)), snapshots: Mutex::default() }
     }
 
     fn answer(&self, request: &[u8]) -> Result<Value, Failure> {
@@ -161,6 +217,30 @@ impl Core {
             "search" => self.search(fields(request)?),
             "read" => self.read(fields(request)?),
             "session" => self.session(fields(request)?),
+            // The app, for its notification extension. Neither uses the cache above.
+            "phone_state" => {
+                let Nothing {} = fields(request)?;
+                Ok(json!({"ready":phone::is_ready(&self.store)}))
+            }
+            "phone_publish" => {
+                let Nothing {} = fields(request)?;
+                let done = phone::publish(&self.store)?;
+                let path = done.path.to_str().ok_or(Failure::Internal)?;
+                Ok(json!({"path":path, "notes":done.notes, "failed":done.failed, "read":done.read, "written":done.written}))
+            }
+            // The extension.
+            "phone_search" => {
+                let q: PhoneSearch = fields(request)?;
+                Ok(phone::search(&self.store, &q.query, phone::Dates { since: q.since, until: q.until }, q.limit)?)
+            }
+            "phone_recent" => {
+                let q: PhoneRecent = fields(request)?;
+                Ok(phone::recent(&self.store, phone::Dates { since: q.since, until: q.until }, q.limit)?)
+            }
+            "phone_note" => {
+                let q: PhoneNote = fields(request)?;
+                Ok(phone::note(&self.store, &q.id)?)
+            }
             _ => Err(Failure::UnknownOp),
         }
     }
@@ -440,6 +520,11 @@ mod tests {
             search(1, "маяк", 0, 10),
             json!({"op":"read", "snapshot":1, "until":FAR}),
             json!({"op":"session", "snapshot":1, "since":0, "until":FAR, "bytes":10}),
+            json!({"op":"phone_state"}),
+            json!({"op":"phone_publish"}),
+            json!({"op":"phone_search", "query":"маяк"}),
+            json!({"op":"phone_recent"}),
+            json!({"op":"phone_note", "id":"A"}),
         ];
         for request in requests {
             for private in [None, Some(Value::Null), Some(json!(true)), Some(json!("false")), Some(json!(0))] {
@@ -491,6 +576,47 @@ mod tests {
             wimm_core_free_v1(ptr::null_mut());
             wimm_core_close_v1(ptr::null_mut());
         }
+    }
+
+    #[test]
+    fn the_extension_reads_what_the_app_wrote() {
+        let (dir, _) = library(&[("a.md", "секрет у маяка"), ("b.md", "порт")]);
+        let client = Client::open(dir.path());
+        let op = |op: &str| json!({"op":op, "private":false});
+        let search = |query: &str| json!({"op":"phone_search", "private":false, "query":query});
+        assert_eq!(client.ok(op("phone_state")), json!({"ready":false}));
+        assert_eq!(client.code(search("маяк")), "phone_snapshot_missing");
+        let published = client.ok(op("phone_publish"));
+        assert_eq!((&published["notes"], &published["written"]), (&json!(2), &json!(true)));
+        assert_eq!(client.ok(op("phone_state")), json!({"ready":true}));
+
+        // The relay may send several requests at once.
+        std::thread::scope(|scope| {
+            for _ in 0..6 {
+                scope.spawn(|| {
+                    let found = client.ok(search("маяк"));
+                    assert_eq!((&found["count"], &found["snippets"]), (&json!(1), &json!(["секрет у маяка"])));
+                    let items: Value = serde_json::from_str(found["text"].as_str().unwrap()).unwrap();
+                    let note = client.ok(json!({"op":"phone_note", "private":false, "id":items[0]["id"]}));
+                    assert!(note["text"].as_str().unwrap().contains("секрет у маяка"));
+                    assert_eq!(client.ok(op("phone_recent"))["count"], 2);
+                });
+            }
+        });
+        assert!(lock(&client_core(&client).snapshots).open.is_empty());
+
+        let mut unknown = search("маяк");
+        unknown["секрет"] = json!(1);
+        assert_eq!(client.code(unknown), "invalid_request");
+        assert_eq!(client.code(search("?")), "invalid_request");
+        fs::write(published["path"].as_str().unwrap(), "секрет").unwrap();
+        let reply = client.raw(search("секрет").to_string().as_bytes());
+        assert_eq!(code(&reply), "phone_snapshot_outdated");
+        assert!(!reply.to_string().contains("секрет"));
+    }
+
+    fn client_core(client: &Client) -> &Core {
+        unsafe { &*client.0 }
     }
 
     #[test]

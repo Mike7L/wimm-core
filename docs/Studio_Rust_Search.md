@@ -7,6 +7,7 @@ session's note log. Studio calls the bundled
 (override with `WIMM_RUST_ROOT`). See [ADR 001](../Rust/docs/adr-001-shared-rust-core.md).
 The Swift side is `RustStudioSearch` in `WimmSecretary`, shared with
 [Алёна on iPhone](Alena_On_iPhone.md), which links the same functions statically.
+The library is opened and called by `RustCore` in `WimmInfrastructure`.
 
 `scripts/make_studio.sh -i` always packages the library and stops before it
 touches the running Studio when one of the four functions is missing. The
@@ -28,7 +29,8 @@ read. Switching library roots also drops the previous cache.
 
 The ABI has four functions: `wimm_core_open_v1`, `call`, `free` and `close`.
 `call` takes a JSON request with an `op` (`snapshot`, `search`, `read`,
-`session`, `release`) and answers `{"ok":{…}}` or
+`session`, `release`, and `phone_*` for the iPhone's notification extension) and
+answers `{"ok":{…}}` or
 `{"error":{"code":…,"message":…}}`. The codes and their fixed messages are in
 `studio.rs`. An error never carries note text, a path, an ID or the query.
 Every operation that reads notes must state `"private":false`; without it

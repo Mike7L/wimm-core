@@ -1,5 +1,6 @@
 // The Rust core's note reads (Rust/crates/wimm-core/src/studio.rs), linked into
-// the app for a physical iPhone only. Used by IOSRustSearch.swift.
+// the app and its notification extension for a physical iPhone only. Used by
+// Sources/WimmPhoneRelay/PhoneNotesCore.swift.
 #pragma clang assume_nonnull begin
 
 typedef struct WimmCore WimmCore;

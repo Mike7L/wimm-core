@@ -3,52 +3,62 @@ import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 
-/// The Rust server in place of this one: the `wimm` that `scripts/make_cli.sh` installs beside this
-/// program, or the one `WIMM_MCP_RUST` names. `WIMM_MCP_RUST=off` keeps Swift, and a development
-/// build has no `wimm` beside it. What the server writes is in `Rust/docs/adr-002-writes.md`.
+/// The MCP server is the Rust program `wimm` that `scripts/make_cli.sh` installs with this one.
+/// What it writes is in `Rust/docs/adr-002-writes.md`.
 ///
 /// `wimm-cli` stays the command an agent starts: a run also needs its `comments` and `secretary`,
 /// and the Rust server its `mcp-helper` and `transcript drain-queue`.
 enum MCPRustServer {
     static let environmentKey = "WIMM_MCP_RUST"
 
-    /// Turns this process into the Rust server and does not return. Returns when none is named or
-    /// it cannot serve this session; then the Swift server serves it, and stderr says why.
-    static func takeOver() {
+    /// Turns this process into the Rust server and does not return, or returns why it cannot.
+    static func takeOver(taskProbe: Bool) -> String {
         let environment = ProcessInfo.processInfo.environment
-        guard let path = executable(named: environment[environmentKey], beside: Bundle.main.executableURL) else { return }
-        let arguments = ["--library", StoragePaths.baseDirectory().path, "mcp"]
+        let path: String
+        switch executable(named: environment[environmentKey], beside: Bundle.main.executableURL,
+                          home: FileManager.default.homeDirectoryForCurrentUser) {
+        case .success(let found): path = found
+        case .failure(let missing): return missing.reason
+        }
+        var arguments = ["--library", StoragePaths.baseDirectory().path, "mcp"]
         // This very program is the helper of the server, not another copy on PATH.
         if let own = Bundle.main.executableURL { setenv("WIMM_SWIFT_CLI", own.path, 1) }
-        // Swift gives a session that names no tools all of them. Rust offers those that write only by
-        // name, so here they are named.
-        let isUnnamed = environment[MCPRecallServer.toolsEnvironmentKey] == nil
-        if isUnnamed {
-            let tools = MCPRecallServer.ordinaryTools + SecretaryDocumentTools.mcpTools(document: { nil }).map(\.name)
-            setenv(MCPRecallServer.toolsEnvironmentKey, tools.joined(separator: ","), 1)
+        if taskProbe {
+            arguments.append("--task-probe")
+        } else {
+            // A session that names no tools gets all of them. Rust offers those that write only by
+            // name, so here they are named.
+            if environment[MCPRecallServer.toolsEnvironmentKey] == nil {
+                let tools = MCPRecallServer.ordinaryTools + SecretaryDocumentTools.mcpTools(document: { nil }).map(\.name)
+                setenv(MCPRecallServer.toolsEnvironmentKey, tools.joined(separator: ","), 1)
+            }
+            if let reason = obstacle(executable: path, arguments: arguments) { return "\(path) cannot serve: \(reason)" }
         }
-        let reason = obstacle(executable: path, arguments: arguments)
-            ?? "it could not be started: \(String(cString: strerror(replaceProcess(with: [path] + arguments))))"
-        if isUnnamed { unsetenv(MCPRecallServer.toolsEnvironmentKey) }
-        FileHandle.standardError.write(Data("mcp: the Swift server serves, not \(path): \(reason)\n".utf8))
+        return "\(path) could not be started: \(String(cString: strerror(replaceProcess(with: [path] + arguments))))"
     }
 
-    /// nil: Swift serves, and nothing is wrong.
-    static func executable(named name: String?, beside own: URL?) -> String? {
-        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            return name.isEmpty || name == "off" ? nil : name
+    struct Missing: Error { let reason: String }
+
+    /// The `wimm` that `name` gives by its absolute path, else the one beside this program, else the
+    /// installed one: a development build and `WimmCLI.app` have none beside them.
+    static func executable(named name: String?, beside own: URL?, home: URL) -> Result<String, Missing> {
+        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            if name == "off" { return .failure(.init(reason: "\(environmentKey)=off: there is no Swift server any more; remove the setting")) }
+            return name.hasPrefix("/") ? .success(name) : .failure(.init(reason: "\(environmentKey) is not an absolute path: \(name)"))
         }
         // `wimm-cli` on PATH is a link to the installed program.
-        guard let folder = own?.resolvingSymlinksInPath().deletingLastPathComponent(),
-              // By its listed name: in `Wimm.app` the path `wimm` is also `Wimm`, the old Mac app.
-              (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.contains("wimm") == true else { return nil }
-        let path = folder.appendingPathComponent("wimm").path
-        return FileManager.default.isExecutableFile(atPath: path) ? path : nil
+        let folders = [own?.resolvingSymlinksInPath().deletingLastPathComponent(), home.appendingPathComponent(".local/share/wimm")]
+        for folder in folders.compactMap({ $0 }) {
+            // By its listed name: in `Wimm.app` the path `wimm` is also `Wimm`, the old Mac app.
+            guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.contains("wimm") == true else { continue }
+            let path = folder.appendingPathComponent("wimm").path
+            if FileManager.default.isExecutableFile(atPath: path) { return .success(path) }
+        }
+        return .failure(.init(reason: "the server program `wimm` is not installed; run scripts/make_cli.sh"))
     }
 
     /// Why the Rust server cannot serve these tools; nil when it can.
     private static func obstacle(executable: String, arguments: [String]) -> String? {
-        guard executable.hasPrefix("/") else { return "the path is not absolute" }
         // The program itself says whether it can: an older one does not know the question.
         let check = Process(), errors = Pipe(), ended = DispatchSemaphore(value: 0)
         check.executableURL = URL(fileURLWithPath: executable)

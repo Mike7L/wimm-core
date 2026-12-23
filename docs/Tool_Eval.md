@@ -11,8 +11,11 @@
 
 - **vik** — инструменты Алёны (`VikContextTools`, теперь в `WimmSecretary`), с её
   окнами времени: точка отсчёта — время вопроса и текущая заметка.
-- **mcp** — инструменты агентов: тот же `MCPRecallServer` в процессе, только
+- **mcp** — инструменты агентов на Swift: `MCPRecallServer` в процессе, только
   чтение (`ToolEvalRunner.mcpReadTools`), «сейчас» = время вопроса.
+
+Агентам с 2026-12-23 отвечает программа на Rust, и поверхность `mcp` её изменений не
+видит. Их проверяют `Rust/scripts/check-recall.sh` и `scripts/test_mcp_rust_handoff.py`.
 
 Каждый случай (`ToolEval.Case`) задаёт:
 - время вопроса (`as_of`) и текущую заметку;

@@ -2,11 +2,10 @@ import CryptoKit
 import Foundation
 import WimmDomain
 
-/// A minimal Model Context Protocol server (JSON-RPC 2.0, one message per
-/// line on stdio) that lets an outside agent — Claude Code, Claude Desktop,
-/// any MCP client — answer basic questions from the library: find notes,
-/// list recent ones, read one in full, and save discussion as a new Markdown
-/// note. Existing note text is never edited through this server.
+/// The MCP tools in Swift. Agents get them from the Rust program (`wimm mcp`);
+/// this one serves no process any more. The Swift secretary, Alyona's note
+/// rendering, `AgentInbox`, `VoiceNoteSearch`, tool eval and the parity tests
+/// still call it. Existing note text is never edited through it.
 public struct MCPRecallServer: Sendable {
     public static let serverName = "wimm"
     public static let defaultProtocolVersion = "2025-06-18"
@@ -31,7 +30,6 @@ public struct MCPRecallServer: Sendable {
     private let allowedTools: Set<String>?
     private let noteDirectory: @Sendable () -> URL
     private let extraTools: [ExtraTool]
-    private let instructionsOverride: String?
     private let extraInstructions: String?
 
     /// A read tool supplied by a module above this one (the document tools live in
@@ -77,12 +75,10 @@ public struct MCPRecallServer: Sendable {
         noteDirectory: @escaping @Sendable () -> URL = { FileStore.recordingsDirectory() },
         extraTools: [ExtraTool] = [],
         extraInstructions: String? = nil,
-        instructionsOverride: String? = nil,
         library: @escaping @Sendable () async -> RecallLibrary
     ) {
         self.allowedTools = allowedTools
         self.extraTools = extraTools
-        self.instructionsOverride = instructionsOverride
         self.extraInstructions = extraInstructions
         self.noteDirectory = noteDirectory
         self.readLog = readLog
@@ -97,15 +93,6 @@ public struct MCPRecallServer: Sendable {
         self.retranscriptionModel = retranscriptionModel
         self.startRetranscriptionWorker = startRetranscriptionWorker
         self.library = library
-    }
-
-    /// Serves until stdin closes. Logs must go to stderr — stdout is the
-    /// protocol channel, and one stray line breaks the client.
-    public func serveStdio() async {
-        while let line = readLine(strippingNewline: true) {
-            guard let reply = await handle(line: line) else { continue }
-            FileHandle.standardOutput.write(Data((reply + "\n").utf8))
-        }
     }
 
     /// One incoming line → the reply line, or nil for notifications.
@@ -131,7 +118,7 @@ public struct MCPRecallServer: Sendable {
                 "protocolVersion": params["protocolVersion"] as? String ?? Self.defaultProtocolVersion,
                 "capabilities": ["tools": [String: Any]()],
                 "serverInfo": ["name": Self.serverName, "version": version],
-                "instructions": instructionsOverride ?? extraInstructions.map { Self.instructions + "\n\n" + $0 } ?? Self.instructions,
+                "instructions": extraInstructions.map { Self.instructions + "\n\n" + $0 } ?? Self.instructions,
             ]
         case "ping":
             result = [:]

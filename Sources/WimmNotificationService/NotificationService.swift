@@ -1,5 +1,7 @@
 import Foundation
+import os
 import UserNotifications
+import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 
@@ -181,7 +183,9 @@ final class NotificationService: UNNotificationServiceExtension {
             default: break
             }
             var upload: (id: String, sent: String)?
+            let before = os_proc_available_memory()
             let (text, status) = try execute(job, fixture: relay.fixture) { upload = ($0, $1) }
+            log("[Relay] free_kib before=\(before / 1024) after=\(os_proc_available_memory() / 1024)")
             var banner = status
             var confirmed = true
             do {
@@ -221,6 +225,11 @@ final class NotificationService: UNNotificationServiceExtension {
                 return banner
             }
             _ = try? await transfer(["error": "search_unavailable"])
+            switch (error as? NoteReadError)?.code {
+            case "phone_snapshot_outdated": return "MCP · откройте Wimm и дождитесь снимка библиотеки"
+            case "phone_snapshot_locked": return "MCP · нет доступа к снимку. Откройте Wimm"
+            default: break
+            }
             if let error = error as? CocoaError {
                 switch error.code {
                 case .fileReadNoSuchFile, .fileNoSuchFile:
@@ -330,29 +339,27 @@ final class NotificationService: UNNotificationServiceExtension {
             try requireLibrary()
             return try draft(text, client: client)
         case .searchNotes(let args):
-            let hits = try VoiceNoteSearch.search(args)
-            return try noteList(
-                hits, action: "Поиск заметок",
+            let found = try notes().search(args)
+            return noteList(
+                found, action: "Поиск заметок",
                 request: [args.query, dateRange(since: args.since, until: args.until)].compactMap { $0 }.joined(separator: " · ")
             )
         case .recentNotes(let args):
-            let hits = try VoiceNoteSearch.recent(args)
-            return try noteList(
-                hits, action: "Свежие заметки",
+            let found = try notes().recent(args)
+            return noteList(
+                found, action: "Свежие заметки",
                 request: dateRange(since: args.since, until: args.until, days: args.days)
             )
         case .getNote(let args):
-            guard let detail = try VoiceNoteSearch.note(args) else {
+            let found = try notes().note(args)
+            guard let text = found.text else {
                 return ("Заметка не найдена.", VoiceRelayNotificationPreview.make(
                     action: "Чтение заметки", request: args.id, outcome: "заметка не найдена"
                 ))
             }
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            let text = String(decoding: try encoder.encode(detail), as: UTF8.self)
             return (text, VoiceRelayNotificationPreview.make(
                 action: "Чтение заметки", request: args.id, outcome: "текст заметки",
-                snippets: [detail.text]
+                snippets: found.snippets
             ))
         case .documentOutline(let args):
             let outcome = try VoiceDocumentSearch.outline(args)
@@ -371,6 +378,11 @@ final class NotificationService: UNNotificationServiceExtension {
         }
     }
 
+    private static func notes() throws -> PhoneNotes {
+        guard let notes = PhoneNotes.shared else { throw NoteReadError(code: "unavailable") }
+        return notes
+    }
+
     private static func dateRange(since: String?, until: String?, days: Int? = nil) -> String? {
         var parts: [String] = []
         if let since { parts.append("с \(since.prefix(10))") }
@@ -380,13 +392,12 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 
     private static func noteList(
-        _ hits: [VoiceNoteSearch.Fragment], action: String, request: String?
-    ) throws -> (text: String, status: String) {
-        let (text, count) = try encodeFragments(hits)
-        return (text, VoiceRelayNotificationPreview.make(
+        _ found: PhoneNotes.Answer, action: String, request: String?
+    ) -> (text: String, status: String) {
+        (found.text ?? "[]", VoiceRelayNotificationPreview.make(
             action: action, request: request,
-            outcome: count == 0 ? "ничего не найдено" : "заметок: \(count)",
-            snippets: Array(hits.prefix(min(2, count)).map(\.text))
+            outcome: found.count == 0 ? "ничего не найдено" : "заметок: \(found.count)",
+            snippets: found.snippets
         ))
     }
 
@@ -398,17 +409,5 @@ final class NotificationService: UNNotificationServiceExtension {
             action: action, request: request, outcome: summaryText,
             snippets: outcome.available ? VoiceRelayNotificationPreview.documentSnippets(outcome.text) : []
         ))
-    }
-
-    private static func encodeFragments(_ hits: [VoiceNoteSearch.Fragment]) throws -> (text: String, count: Int) {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        var trimmed = hits
-        var data = try encoder.encode(trimmed)
-        while data.count > 23_500 && trimmed.count > 1 {
-            trimmed.removeLast()
-            data = try encoder.encode(trimmed)
-        }
-        return (String(decoding: data, as: UTF8.self), trimmed.count)
     }
 }

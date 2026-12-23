@@ -213,13 +213,15 @@ Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json
 the Xcode of 2026-12-07). Set `WIMM_BASE_DIR` in the client's
 env block to point it at a scratch library.
 
-The script also installs the Rust `wimm` beside `WimmCLI`, and `WimmCLI mcp`
-becomes that program: it serves the same tools. A dev build has no `wimm`
-beside it, so Swift serves; `WIMM_MCP_RUST` names one by its absolute path.
-`WIMM_MCP_RUST=off` in the client's env block keeps Swift. The next section
-describes the Swift server.
+The server is the Rust program `wimm`, which the script installs beside
+`WimmCLI`; `WimmCLI mcp` becomes that program. A dev build takes the installed
+one, or the one `WIMM_MCP_RUST` names by its absolute path. When it cannot
+serve, the session ends and stderr says why: there is no Swift server since
+2026-12-23. How Rust reads the library is in `Rust/README.md`.
 
-## How it reads the library
+## How the Swift loader reads the library
+
+The secretary's packets and tool eval use it.
 
 - `LibraryRecallSource` lists notes with the same `FileRepository` +
   `NoteBuilder` the Reader uses (the old WimmTUI `FileSystemAdapter` stack

@@ -135,8 +135,8 @@ the server that gave it: Swift's can be a microsecond off.
 of a note by its file name instead of its whole path and refuses the tool on a
 mirror.
 
-`get_note_image` and `request_retranscription` answer as in Swift
-(`scripts/test_mcp_rust_handoff.py`). Differences: wrong arguments are refused in
+`get_note_image` and `request_retranscription` answered as in Swift when the
+Swift server went (compared until 2026-12-23). Differences: wrong arguments are refused in
 other words, and a request finds an open one by its file name instead of its
 whole path. In private mode both servers keep the queue and requests for the
 model on the Mac, whose answers carry no note text.
@@ -155,6 +155,23 @@ also pairs a composed name with a decomposed one. The Mac library had no such
 pair on 2026-12-22. Rust does not read the old `~/Applications/Wimm/Recordings`
 folder. The order of the remaining work is in the
 [migration plan](migration-plan.md).
+
+### The iPhone's notification extension
+
+Since stage 8 the phone relay's note tools answer through Rust. Its answers keep
+their form, and differ from the Swift reader (`VoiceNoteSearch`) as follows:
+
+- Hits are ranked as for Alyona: a title counts five times, a summary three
+  times. `е` and `ё` are equal, and the text in pictures and the live transcript
+  are searched too.
+- A silent recording is not in `recent_notes`. One that waits for its transcript
+  is, with its live transcript or as "(no transcript yet)". Swift listed
+  placeholders such as "Transcription failed".
+- A note that changed after the app last ran is left out, as before. The log
+  counts them (`stale`).
+- The excerpt is cut around the longest word of the query that the text has, as
+  in Swift. Alyona's starts at the first match.
+- The simulator has no Rust library and answers `search_unavailable`.
 
 ### Running the first comparison
 

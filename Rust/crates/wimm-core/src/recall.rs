@@ -1,12 +1,13 @@
 //! Literal recall over the library: search, recent notes, one note in full.
 //! A rebuild-free linear scan, as in the Swift apps; no index.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 
 use crate::evidence::iso;
-use crate::letters::{compose, nfc};
+use crate::letters::{compose, composed, nfc};
 use crate::library::Note;
 
 /// Default cap on a note's texts in `evidence::read_note` without `full`.
@@ -66,7 +67,7 @@ pub fn stem(word: &str) -> String {
     word.to_string()
 }
 
-fn query_stems(query: &str) -> Vec<String> {
+pub(crate) fn query_stems(query: &str) -> Vec<String> {
     words(&compose(query)).map(|word| stem(&word)).collect()
 }
 
@@ -74,16 +75,16 @@ fn folded(text: &str) -> String {
     compose(text).chars().flat_map(char::to_lowercase).map(|c| if c == 'ё' { 'е' } else { c }).collect()
 }
 
-struct FoldedText {
-    title: String,
-    summary: String,
-    body: String,
-    ocr: Option<String>,
-    live: Option<String>,
+pub(crate) struct FoldedText {
+    pub(crate) title: String,
+    pub(crate) summary: String,
+    pub(crate) body: String,
+    pub(crate) ocr: Option<String>,
+    pub(crate) live: Option<String>,
 }
 
 impl FoldedText {
-    fn new(note: &Note) -> Self {
+    pub(crate) fn new(note: &Note) -> Self {
         Self {
             title: folded(note.title.as_deref().unwrap_or_default()),
             summary: folded(note.summary.as_deref().unwrap_or_default()),
@@ -165,12 +166,20 @@ fn score(note: &Note, stems: &[String], cache: Option<&std::sync::OnceLock<Folde
             &temporary
         }
     };
+    let bodies = [body.as_str(), ocr.as_deref().unwrap_or_default(), live.as_deref().unwrap_or_default()];
+    score_folded(title, summary, bodies, Some(&note.id), stems)
+}
+
+/// The score of folded texts; `None` when a word is in none of them. A word may
+/// also be the start of `id`.
+pub(crate) fn score_folded(
+    title: &str, summary: &str, bodies: [&str; 3], id: Option<&str>, stems: &[String],
+) -> Option<usize> {
     let mut score = 0;
     for term in stems {
-        let hits = [Some(body.as_str()), ocr.as_deref(), live.as_deref()]
-            .into_iter().flatten().flat_map(|text| text.matches(term.as_str())).take(10).count();
+        let hits = bodies.into_iter().flat_map(|text| text.matches(term.as_str())).take(10).count();
         let points = 5 * title.matches(term.as_str()).count() + 3 * summary.matches(term.as_str()).count() + hits;
-        if points == 0 && !note.id.get(..term.len()).is_some_and(|id| id.eq_ignore_ascii_case(term)) {
+        if points == 0 && !id.and_then(|id| id.get(..term.len())).is_some_and(|id| id.eq_ignore_ascii_case(term)) {
             return None;
         }
         score += points;
@@ -235,50 +244,46 @@ fn search_impl(
 
 /// The text around the first matching word, on one line.
 fn snippet(note: &Note, stems: &[String]) -> String {
-    const RADIUS: usize = 120;
     let sources = [
         Some(note.text.as_str()),
         note.ocr_text.as_deref(),
         note.live_text.as_deref(),
         note.summary.as_deref(),
     ];
-    for source in sources.into_iter().flatten() {
-        let flat: Vec<char> = compose(source).chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
-        if let Some(offset) = first_match(&flat, stems) {
-            let start = offset.saturating_sub(RADIUS);
-            let end = (offset + RADIUS).min(flat.len());
-            let mut out = String::new();
-            if start > 0 {
-                out.push('…');
-            }
-            out.extend(&flat[start..end]);
-            if end < flat.len() {
-                out.push('…');
-            }
-            return out;
-        }
-    }
-    preview(note)
+    sources.into_iter().flatten().find_map(|source| excerpt(source, stems)).unwrap_or_else(|| preview(note))
 }
 
-/// Character offset of the first matching word.
-fn first_match(chars: &[char], stems: &[String]) -> Option<usize> {
-    let mut start = None;
-    for index in 0..=chars.len() {
-        let in_word = index < chars.len() && chars[index].is_alphanumeric();
-        match (start, in_word) {
-            (None, true) => start = Some(index),
-            (Some(begin), false) => {
-                let word = folded(&chars[begin..index].iter().collect::<String>());
-                if stems.iter().any(|term| word.contains(term.as_str())) {
-                    return Some(begin);
-                }
-                start = None;
-            }
-            _ => {}
+/// The text around its first matching word, on one line. The text itself is not
+/// copied: the iPhone's notification extension has 24 MB.
+pub(crate) fn excerpt(source: &str, stems: &[String]) -> Option<String> {
+    const RADIUS: usize = 120;
+    let mut chars = composed(source);
+    // The end of what was read, one character more than is shown.
+    let (mut before, mut word) = (VecDeque::new(), String::new());
+    loop {
+        let next = chars.next();
+        if let Some(c) = next.filter(|c| c.is_alphanumeric()) {
+            word.push(c);
+            continue;
         }
+        let plain = folded(&word);
+        if !word.is_empty() && stems.iter().any(|term| plain.contains(term.as_str())) {
+            let mut out = String::new();
+            if before.len() > RADIUS {
+                out.push('…');
+            }
+            out.extend(before.iter().skip(before.len().saturating_sub(RADIUS)));
+            let mut after = word.chars().chain(next).chain(chars);
+            out.extend(after.by_ref().take(RADIUS));
+            if after.next().is_some() {
+                out.push('…');
+            }
+            return Some(out.replace('\n', " "));
+        }
+        before.extend(word.drain(..));
+        before.push_back(next?);
+        before.drain(..before.len().saturating_sub(RADIUS + 1));
     }
-    None
 }
 
 // MARK: - Listings
@@ -598,6 +603,18 @@ mod tests {
         let notes = vec![note("AAAA0001", 1, None, &format!("Маяк {}берег", "река ".repeat(60)))];
         let page = search(&notes, "берег маяк", &Window::default(), 0, 10);
         assert!(page.items[0].snippet.starts_with("Маяк"), "{}", page.items[0].snippet);
+    }
+
+    #[test]
+    fn an_excerpt_shows_120_characters_on_each_side() {
+        let stems = query_stems("маяк");
+        let around = |before: usize, after: usize| excerpt(&format!("{}маяк{}", ". ".repeat(before / 2), " .".repeat(after / 2)), &stems).unwrap();
+        // The word counts as part of what follows its start.
+        assert_eq!(around(120, 116), format!("{}маяк{}", ". ".repeat(60), " .".repeat(58)));
+        assert_eq!(around(122, 118), format!("…{}маяк{}…", ". ".repeat(60), " .".repeat(58)));
+        assert_eq!(excerpt("чаи\u{306}\nу МАЯКА", &stems).unwrap(), "чай у МАЯКА");
+        assert_eq!(excerpt(&format!("маяк{}", "а".repeat(200)), &stems).unwrap(), format!("маяк{}…", "а".repeat(116)));
+        assert_eq!((excerpt("", &stems), excerpt("берег", &stems)), (None, None));
     }
 
     #[test]

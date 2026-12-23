@@ -1,4 +1,5 @@
-"""Local stdio contract test. Pass one or more paths to the Rust/Swift CLI."""
+"""Local stdio contract test. Pass one or more paths to wimm or wimm-cli.
+A wimm-cli starts the wimm that WIMM_MCP_RUST names, else the one beside it or installed."""
 import json
 import os
 import subprocess

@@ -743,7 +743,7 @@ public enum NoteRecall {
 /// Building parses every changed sidecar into short-lived dictionaries. In a
 /// long-lived process those pages stay dirty after they are freed — on macOS
 /// 26 `malloc_zone_pressure_relief` hands back nothing — so a full load left
-/// the server at ~300 MB for ~95 MB of text. `wimm-cli mcp` therefore builds
+/// the process at ~300 MB for ~95 MB of text. The secretary therefore builds
 /// in a child process (`.subprocess`) that streams finished notes back and
 /// takes the garbage with it when it exits.
 public actor LibraryRecallSource {
@@ -898,9 +898,8 @@ public actor LibraryRecallSource {
     private var lastUsedAt: Date?
 
     /// Drops the loaded library when nobody has asked for it for `interval`.
-    /// A long-lived server (one per agent session) otherwise keeps ~150–190 MB
-    /// of note text for sessions that stopped using Wimm; the next call
-    /// rebuilds it. Returns whether anything was released.
+    /// A long-lived process otherwise keeps ~150–190 MB of note text; the next
+    /// call rebuilds it. Returns whether anything was released.
     @discardableResult
     public func releaseIfIdle(after interval: TimeInterval) -> Bool {
         guard inFlight == nil, !known.isEmpty,

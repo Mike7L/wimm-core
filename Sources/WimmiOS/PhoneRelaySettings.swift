@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import WimmDomain
 import WimmInfrastructure
 
 @MainActor
@@ -70,8 +71,11 @@ final class PhoneRelayState: ObservableObject {
         guard !PrivateMode.isEnabled, let relay = PhoneRelay.current(), !relay.fixture,
               UIApplication.shared.applicationState == .active else { return }
         guard refresh == nil else { again = true; return }
-        let file = VoiceNoteSearch.directory.appendingPathComponent(LibraryRecallSource.cacheFileName)
-        if FileManager.default.fileExists(atPath: file.path) {
+        guard let notes = PhoneNotes.shared else {
+            status = "Поиск по заметкам работает только на самом iPhone."
+            return
+        }
+        if notes.isReady {
             status = "Обновляю снимок библиотеки…"
         } else {
             status = "Готовлю первый снимок. Оставьте Wimm открытым до появления даты снимка."
@@ -89,21 +93,17 @@ final class PhoneRelayState: ObservableObject {
             }
             do {
                 try Task.checkCancellation()
-                var directory = VoiceNoteSearch.directory
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                var values = URLResourceValues()
-                values.isExcludedFromBackup = true
-                try directory.setResourceValues(values)
-                let source = LibraryRecallSource(includeFingerprints: true, cacheDirectory: directory)
-                try await source.publishForVoiceSearch()
+                let published = try await notes.publish()
+                log("[Notes] phone_publish notes=\(published.notes) read=\(published.read) failed=\(published.failed) written=\(published.written)")
                 guard !Task.isCancelled, PhoneRelay.current() == relay else { return }
                 let docCache = PersonalDocumentSnapshotCache()
                 docCache.ensureReadableAfterFirstUnlock()
-                let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+                let attrs = try FileManager.default.attributesOfItem(atPath: published.path)
                 guard attrs[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication,
                       let date = attrs[.modificationDate] as? Date else { throw URLError(.cannotOpenFile) }
                 let docLabel = docCache.exists ? "заметки и документ" : "заметки; документ ещё не загружен"
                 status = "Снимок готов (\(docLabel)). " + date.formatted(date: .abbreviated, time: .shortened)
+                    + (published.failed == 0 ? "" : ". Не прочитано файлов: \(published.failed)")
             } catch {
                 if !Task.isCancelled {
                     status = "Не удалось подготовить снимок. Нажмите «Обновить поиск» и оставьте Wimm открытым."
