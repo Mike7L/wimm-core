@@ -45,7 +45,11 @@ const STOP_TERMS: [&str; 14] = [
 /// mirror keeps beside `Recordings/`.
 pub fn configured(store: &Store) -> Option<PathBuf> {
     if let Some(raw) = std::env::var_os(DOCUMENT_ENV).filter(|raw| !raw.is_empty()) {
-        return Some(PathBuf::from(raw));
+        let path = PathBuf::from(raw);
+        return Some(match (path.strip_prefix("~"), std::env::var_os("HOME")) {
+            (Ok(rest), Some(home)) => PathBuf::from(home).join(rest),
+            _ => path,
+        });
     }
     let base = store.base_dir();
     if !base.join(".wimm-outbox").exists() {

@@ -47,8 +47,14 @@ with its exact answer in `tests/document_differences.json`.
 
 ## Where stage 7 stands
 
-- Rust reads the retranscription queue (`src/retranscription.rs`). It does not
-  write it yet: ADR 002 lists what comes before that.
+- Rust reads the retranscription queue and adds requests to it
+  (`src/retranscription.rs`). The Swift worker runs them.
+- `get_note_image` finds the pictures of a note in Rust (`src/pictures.rs`).
+  Drawing HEIC and PDF stays with Apple's frameworks in Swift:
+  `wimm-cli mcp-helper` (`src/helper.rs`). It also names the model of Settings
+  and, on each call, the document open in Studio. Without a Swift `wimm-cli`
+  the server offers no pictures and no requests, and knows only `WIMM_DOCUMENT`
+  and a mirror's document.
 - Rust has the page limit (`WIMM_MCP_PAGE_LIMIT`) and writes the receipts of a
   secretary's run (`src/receipts.rs`). It writes them only to the log that the
   run names, never to notes or marks.
@@ -57,15 +63,17 @@ with its exact answer in `tests/document_differences.json`.
 - The check also runs `comments reply` and `secretary registry`, so `wimm-cli`
   stays the command. With `WIMM_MCP_RUST=<absolute path of wimm>` its `mcp`
   becomes the Rust server (`Sources/WimmCLI/Commands/MCPRustServer.swift`), only
-  for a session whose `WIMM_MCP_TOOLS` names nothing but a secretary's tools and
-  only when `wimm mcp --check` agrees: it has the tools and the library has
-  `AgentState`. Otherwise Swift serves and stderr says why. Nothing sets the
-  variable: the receipts are written into `AgentState`, so the first run on the
+  for a session that names its tools in `WIMM_MCP_TOOLS` and only when
+  `wimm mcp --check` agrees: it has the tools and the library has `AgentState`.
+  Otherwise Swift serves and stderr says why. Nothing sets the variable: receipts,
+  marks and requests are written into `AgentState`, so the first session on the
   real library needs the user's consent.
-- Sessions of other agents stay with Swift. They still need
-  `request_retranscription`, `get_note_image` and a decision about writing.
-- Private mode: Swift keeps both queue tools open there, Rust refuses every tool.
-  To be decided with `request_retranscription`.
+- Before the first request through Rust, every program that writes the queue must
+  have the repair of 2026-12-22 (ADR 002). An older Studio could erase it.
+- A session that does not name its tools stays with Swift. Whether it may write
+  through Rust is still to be decided.
+- Private mode: Swift keeps both queue tools open there, for the model on the
+  Mac. Rust refuses every tool. Still to be decided.
 
 ## Constraints found while planning
 

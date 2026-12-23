@@ -10,6 +10,7 @@ pub mod changes;
 pub mod document;
 pub mod evidence;
 pub mod fingerprint;
+pub mod helper;
 pub mod identity;
 mod letters;
 pub mod library;
@@ -21,6 +22,7 @@ pub mod mcp;
 pub mod mirror;
 pub mod ogg;
 pub mod outbox;
+pub mod pictures;
 pub mod privacy;
 pub mod recall;
 #[cfg(any(target_os = "macos", windows))]

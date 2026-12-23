@@ -1,5 +1,6 @@
-"""`wimm-cli mcp` with WIMM_MCP_RUST: the Rust server takes a secretary's session over and answers
-as the Swift one. Pass the paths of wimm-cli and wimm. Uses invented libraries only."""
+"""`wimm-cli mcp` with WIMM_MCP_RUST: the Rust server takes a session over that names its tools and
+answers as the Swift one. Pass the paths of wimm-cli and wimm. Uses invented libraries only."""
+import fcntl
 import json
 import os
 import re
@@ -7,10 +8,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
+import unicodedata
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PASS = "search_notes,get_note,recent_notes,secretary_review_document,changed_notes,marked_notes"
+AGENT = "get_note,get_note_image,request_retranscription,retranscription_queue,mark_notes,document_outline"
 
 
 class Session:
@@ -31,8 +36,12 @@ class Session:
         return json.loads(self.process.stdout.readline())["result"]
 
     def call(self, name, **arguments):
+        failed, content = self.content(name, **arguments)
+        return failed, content[0]["text"]
+
+    def content(self, name, **arguments):
         answer = self.request("tools/call", name=name, arguments=arguments)
-        return answer.get("isError", False), answer["content"][0]["text"]
+        return answer.get("isError", False), answer["content"]
 
     def close(self):
         """Ends the session as a client does and returns what stderr said."""
@@ -84,6 +93,93 @@ def secretary_session(cli, rust, root):
     return [re.sub(r"(as_of: ).*", r"\1NOW", text) for _, text in answers], logs
 
 
+def png(width, height):
+    """A picture whose every corner has another colour."""
+    rows = b"".join(b"\0" + b"".join(bytes([x * 255 // width, y * 255 // height, 90]) for x in range(width)) for y in range(height))
+    def chunk(kind, data):
+        return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+    header = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes([8, 2, 0, 0, 0])
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def pdf():
+    """Two pages with a rectangle in another place."""
+    parts = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>"]
+    parts += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents {number} 0 R>>" for number in [5, 6]]
+    parts += [f"<</Length {len(draw)}>>stream\n{draw}\nendstream" for draw in ["1 0 0 rg 10 10 50 50 re f", "0 0 1 rg 90 20 80 70 re f"]]
+    text, places = "%PDF-1.4\n", []
+    for number, part in enumerate(parts, 1):
+        places.append(len(text))
+        text += f"{number} 0 obj{part}endobj\n"
+    table = "".join(f"{place:010} 00000 n \n" for place in places)
+    return f"{text}xref\n0 7\n0000000000 65535 f \n{table}trailer<</Size 7/Root 1 0 R>>\nstartxref\n{len(text)}\n%%EOF\n".encode()
+
+
+RECORDING, PHOTO, PAPER = [f"Wimm_2026-11-1{number}_10-00-00_BBBBBBB{number}" for number in range(3)]
+
+
+def pictures(root):
+    recordings = root / "Recordings"
+    for name, content in [(f"{RECORDING}.m4a", b"no sound"), (f"{RECORDING}_screen2.png", png(40, 30)),
+                          (f"{RECORDING}_screen1.png", png(1700, 20)), (f"{PHOTO}.png", png(30, 40)), (f"{PAPER}.pdf", pdf())]:
+        (recordings / name).write_bytes(content)
+
+
+def agent_session(cli, rust, root):
+    """Pictures and requests for a new transcription. The caller holds the worker's lock."""
+    state = root / "AgentState"
+    log = state / "SecretaryReads" / ("agent-rust.jsonl" if rust else "agent-swift.jsonl")
+    log.parent.mkdir(exist_ok=True)
+    queue, worker = state / "retranscription-queue.json", state / "retranscription-worker.log"
+    queue.unlink(missing_ok=True)
+    worker.unlink(missing_ok=True)
+    session = Session(cli, root, rust, AGENT, WIMM_SECRETARY_READ_LOG=str(log))
+    assert (session.server == "wimm-rust") == bool(rust), session.server
+    assert set(session.tools) == set(AGENT.split(",")), session.tools
+    drawn = [session.content("get_note_image", id=note, image_index=index, **more) for note, index, more in [
+        (RECORDING, 1, {}), (RECORDING, 2, {}), (PHOTO, 1, dict(crop=dict(x=0, y=0.5, width=0.5, height=0.5))),
+        (PAPER, 1, {}), (PAPER, 1, dict(page=2, crop=dict(x=0.25, y=0, width=0.75, height=1)))]]
+    for failed, content in drawn:
+        assert not failed and [part["type"] for part in content] == ["text", "image"], content
+    assert len({content[1]["data"] for _, content in drawn}) == len(drawn)
+    for wrong in [dict(id=RECORDING, image_index=3), dict(id=PAPER, image_index=1, page=3), dict(id=PHOTO, image_index=1, page=2),
+                  dict(id="Wimm_2026-11-01_10-00-00_AAAAAAA1", image_index=1),
+                  dict(id=PHOTO, image_index=1, crop=dict(x=0.5, y=0, width=0.6, height=1))]:
+        assert session.call("get_note_image", **wrong)[0], wrong
+    # Only Swift knows the document open in Studio, and in a test there is none.
+    failed, document = session.call("document_outline")
+    assert failed and "No personal document" in document and "did not answer" not in document, document
+    asked = [session.call("request_retranscription", ids=[RECORDING, PHOTO, "nope"], reason="Маяк гудел"),
+             session.call("request_retranscription", ids=RECORDING, model="parakeet:ultra", analyze=True),
+             session.call("retranscription_queue")]
+    assert not any(failed for failed, _ in asked), asked
+    assert asked[0][1].startswith("1 of 3 queued with "), asked[0][1]
+    limit = time.monotonic() + 30
+    while not (worker.exists() and "Another retranscription worker is running." in worker.read_text(encoding="utf-8")):
+        assert time.monotonic() < limit, "no worker started"
+        time.sleep(0.1)
+    assert session.close() == ""
+    stored = json.loads(queue.read_text(encoding="utf-8"))
+    for entry in stored["entries"]:
+        # Swift writes a composed letter of a folder as two characters; both read it as the same.
+        entry["file"] = unicodedata.normalize("NFC", entry["file"])
+        assert re.fullmatch(r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ", entry.pop("requestedAt")), stored
+    receipts = [json.loads(line) for line in Path(f"{log}.visual").read_text(encoding="utf-8").splitlines()]
+    assert len(receipts) == len(drawn)
+    return drawn, [re.sub(r"20\d\d-\d\d-\d\dT[\d:+Z-]+", "NOW", text) for _, text in asked], stored, receipts
+
+
+def agent_sessions_agree(cli, rust, root):
+    library(root)
+    pictures(root)
+    with open(root / "AgentState" / ".retranscription-worker.lock", "w") as lock:
+        # Nothing may be transcribed here: a worker that starts finds another one at work.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        swift, own = [agent_session(cli, server, root) for server in [None, rust]]
+    for number, (expected, got) in enumerate(zip(swift, own)):
+        assert expected == got, f"part {number}\nSwift: {str(expected)[:2000]}\nRust:  {str(got)[:2000]}"
+
+
 def swift_serves(cli, rust, tools, reason, root):
     """The Rust server cannot take this session, so Swift answers it and stderr says why."""
     session = Session(cli, root, rust, tools)
@@ -106,6 +202,8 @@ def check(cli, rust):
             assert expected == got, f"answer {number}\nSwift: {expected}\nRust:  {got}"
         assert swift[1] == own[1], f"receipts\nSwift: {swift[1]}\nRust:  {own[1]}"
 
+        agent_sessions_agree(cli, rust, Path(folder).resolve() / "Die Bücher")
+
         stopped = Session(cli, root, rust, PASS)
         stopped.process.send_signal(signal.SIGTERM)
         assert stopped.process.wait(timeout=5) == -signal.SIGTERM
@@ -120,8 +218,7 @@ def check(cli, rust):
         library(stateless)
         (stateless / "AgentState").rmdir()
         cases = [
-            (rust, None, "only the tools", root), (rust, PASS + ",mark_notes", "only the tools", root),
-            (rust, "get_note,get_note_image", "only the tools", root), ("/no/such/wimm", PASS, "", root),
+            (rust, None, "does not name its tools", root), (rust, "get_note,no_such_tool", "no_such_tool", root), ("/no/such/wimm", PASS, "", root),
             ("wimm", PASS, "not absolute", root), ("/usr/bin/false", PASS, "status 1", root),
             (program("slow", "exec sleep 8"), PASS, "within 5 seconds", root),
             # Leaves a process behind that holds the pipe: the session must not wait for it.

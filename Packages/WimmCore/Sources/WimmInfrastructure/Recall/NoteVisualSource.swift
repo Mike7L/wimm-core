@@ -10,6 +10,18 @@ import AppKit
 import UIKit
 #endif
 
+/// One picture for an agent, for the MCP server in Rust, which knows whose file it is.
+public enum NotePicture {
+    /// JPEG, and what was drawn from which version of the file, as JSON.
+    public static func draw(_ file: URL, page: Int, crop: CGRect?) throws -> (jpeg: Data, receipt: String) {
+        // The path as `NoteVisualSource.assets` spells it.
+        let asset = NoteVisualSource.Asset(url: file.standardizedFileURL.resolvingSymlinksInPath(), role: "primary")
+        let drawn = try NoteVisualSource.export(asset, page: page, crop: crop)
+        let receipt = try JSONSerialization.data(withJSONObject: drawn.receipt, options: [.sortedKeys])
+        return (drawn.data, String(decoding: receipt, as: UTF8.self))
+    }
+}
+
 enum NoteVisualSource {
     struct Asset {
         let url: URL

@@ -18,9 +18,11 @@ use serde_json::{json, Map, Value};
 use crate::changes::{self, Cursor};
 use crate::document::{self, DocumentTools};
 use crate::fingerprint::ChangeKind;
+use crate::helper::Helper;
 use crate::library::Library;
 use crate::marking;
 use crate::marks::{self, Marks};
+use crate::pictures;
 use crate::privacy;
 use crate::recall::{self, Window};
 use crate::receipts::{self, QueueReceipt};
@@ -51,14 +53,20 @@ Say so when nothing matches.\n\nWhen the user asks to save the discussion in Wim
 new Markdown note without a model call. It never updates an existing note.\n\nThe secretary marks notes \
 it has processed (applied, pending, noise, failed). marked_notes lists them; a mark also says whether the \
 note's text or analysis changed since.";
-/// They change `AgentState/marks.json`, so they must be named in `WIMM_MCP_TOOLS`: a server
+const PICTURE_TOOL: &str = "get_note_image";
+const REQUEST_TOOL: &str = "request_retranscription";
+/// They change files in `AgentState`, so they must be named in `WIMM_MCP_TOOLS`: a server
 /// registered for reading does not start to write with an update.
-const WRITING_TOOLS: [&str; 2] = ["mark_notes", "set_pass_boundary"];
+const WRITING_TOOLS: [&str; 3] = ["mark_notes", "set_pass_boundary", REQUEST_TOOL];
+/// Offered only where the Swift `wimm-cli` is installed.
+const HELPED_TOOLS: [&str; 2] = [PICTURE_TOOL, REQUEST_TOOL];
 const READS_ONLY: &str = "This server reads marks and never sets them.";
 const MARKS: &str = "mark_notes sets marks with your own source reference. Marks live outside the notes, so \
 marking never counts as a change.";
 const BOUNDARY: &str = "set_pass_boundary remembers where a pass ended (changed_notes since: \"last_pass\" starts \
 there). Saving a note does not mark sources or move the pass boundary.";
+const REQUESTS: &str = "request_retranscription queues a fresh transcription of audio notes; a new transcript then \
+shows up in changed_notes (changes: transcript), and the replaced one stays readable in get_note.";
 
 const DATE_HELP: &str = "YYYY-MM-DD, YYYY-MM-DDTHH:MM[:SS] in local time, or ISO 8601 with a zone";
 const NOTE_REF_HELP: &str = "note id, an unambiguous prefix of it, or the note's file name \
@@ -76,6 +84,7 @@ pub struct McpServer {
     page_limit: Option<usize>,
     read_log: Option<PathBuf>,
     review: Option<review::Context>,
+    helper: Option<Helper>,
     is_private: Box<dyn Fn() -> bool + Send>,
     now: Box<dyn Fn() -> DateTime<Local> + Send>,
 }
@@ -97,6 +106,7 @@ impl McpServer {
             page_limit: std::env::var(PAGE_LIMIT_ENV).ok().and_then(|raw| page_limit(&raw)),
             read_log: std::env::var_os(READ_LOG_ENV).filter(|path| !path.is_empty()).map(PathBuf::from),
             review: std::env::var(REVIEW_ENV).ok().and_then(|raw| review::Context::parse(&raw)),
+            helper: Helper::installed(),
             is_private: Box::new(privacy::is_private),
             now: Box::new(Local::now),
         }
@@ -133,6 +143,11 @@ impl McpServer {
 
     pub fn with_allowed_tools(mut self, tools: Option<HashSet<String>>) -> McpServer {
         self.allowed_tools = tools;
+        self
+    }
+
+    pub fn with_helper(mut self, helper: Option<Helper>) -> McpServer {
+        self.helper = helper;
         self
     }
 
@@ -192,13 +207,17 @@ impl McpServer {
                 "instructions": if self.probe.is_some() {
                     task_probe::HELP.to_string()
                 } else {
-                    let marks = match WRITING_TOOLS.map(|tool| self.allows(tool)) {
+                    let mut writing = match ["mark_notes", "set_pass_boundary"].map(|tool| self.allows(tool)) {
                         [false, false] => READS_ONLY.to_string(),
                         [true, false] => MARKS.to_string(),
                         [false, true] => BOUNDARY.to_string(),
                         [true, true] => format!("{MARKS} {BOUNDARY}"),
                     };
-                    format!("{INSTRUCTIONS} {marks}\n\n{}", document::INSTRUCTIONS)
+                    if self.lists(REQUEST_TOOL) {
+                        writing += "\n\n";
+                        writing += REQUESTS;
+                    }
+                    format!("{INSTRUCTIONS} {writing}\n\n{}", document::INSTRUCTIONS)
                 },
             }),
             "ping" => json!({}),
@@ -210,7 +229,7 @@ impl McpServer {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or("");
                 let arguments = params.get("arguments").and_then(Value::as_object).unwrap_or(&empty);
                 match self.call_tool(name, arguments) {
-                    Ok(text) => json!({"content": [{"type": "text", "text": text}]}),
+                    Ok(content) => json!({"content": content}),
                     Err(ToolError(message)) => {
                         json!({"content": [{"type": "text", "text": message}], "isError": true})
                     }
@@ -237,6 +256,11 @@ impl McpServer {
         if !missing.is_empty() {
             return Some(format!("this server does not have {}", missing.join(", ")));
         }
+        if self.helper.is_none() {
+            if let Some(tool) = self.allowed_tools.iter().flatten().find(|tool| HELPED_TOOLS.contains(&tool.as_str())) {
+                return Some(format!("{tool} needs the Swift wimm-cli, which is not installed"));
+            }
+        }
         // Marks and the run's log live there, and this server never makes the folder.
         self.has_no_state().then(|| "this library has no AgentState folder".into())
     }
@@ -250,10 +274,13 @@ impl McpServer {
 
     /// Outside a secretary's run there are no edits to review, and the tool is not offered.
     fn lists(&self, tool: &str) -> bool {
-        self.allows(tool) && (tool != REVIEW_TOOL || self.review.is_some() || self.allowed_tools.is_some())
+        self.allows(tool)
+            && (tool != REVIEW_TOOL || self.review.is_some() || self.allowed_tools.is_some())
+            && (!HELPED_TOOLS.contains(&tool) || self.helper.is_some())
     }
 
-    fn call_tool(&mut self, name: &str, arguments: &Map<String, Value>) -> Result<String, ToolError> {
+    /// The parts of the answer.
+    fn call_tool(&mut self, name: &str, arguments: &Map<String, Value>) -> Result<Vec<Value>, ToolError> {
         if !self.definitions().iter().any(|tool| tool["name"] == name) || !self.allows(name) {
             return Err(ToolError(format!("Unknown tool: {name}")));
         }
@@ -261,11 +288,21 @@ impl McpServer {
         if (self.is_private)() {
             return Err(ToolError(PRIVATE_MODE_REFUSAL.to_string()));
         }
+        if name == PICTURE_TOOL {
+            return self.picture(arguments);
+        }
+        self.text_tool(name, arguments).map(|text| vec![json!({"type": "text", "text": text})])
+    }
+
+    fn text_tool(&mut self, name: &str, arguments: &Map<String, Value>) -> Result<String, ToolError> {
         if let Some(probe) = &mut self.probe {
             return probe.call(name, arguments);
         }
         if DocumentTools::handles(name) {
-            let path = (self.document)();
+            let path = match (self.document)() {
+                Some(path) => Some(path),
+                None => self.open_document()?,
+            };
             return self.documents.call(path.as_deref(), name, arguments).map_err(ToolError);
         }
         match name {
@@ -399,12 +436,85 @@ impl McpServer {
                 let (store, now) = (self.library.store().clone(), (self.now)());
                 marking::mark_notes(&store, self.notes()?, arguments, now).map_err(ToolError)
             }
+            REQUEST_TOOL => {
+                let (store, now) = (self.library.store().clone(), (self.now)());
+                let analyze = boolean(arguments.get("analyze")).unwrap_or(false);
+                self.library.refresh().map_err(unread)?;
+                let helper = self.helper.as_ref().ok_or_else(no_helper)?;
+                let notes = self.library.notes();
+                let mut asked =
+                    retranscription::request(&store, notes, arguments, analyze, now, || helper.hear_model(&store))
+                        .map_err(ToolError)?;
+                if asked.queued > 0 {
+                    if let Err(error) = helper.start_worker(&store) {
+                        asked.answer += &format!("\n\nThe worker could not be started ({error}): the requests wait for the next one.");
+                    }
+                }
+                Ok(asked.answer)
+            }
             "set_pass_boundary" => {
                 let as_of = date(arguments, "as_of")?;
                 marking::set_pass_boundary(self.library.store(), as_of, arguments, (self.now)()).map_err(ToolError)
             }
             _ => Err(ToolError(format!("Unknown tool: {name}"))),
         }
+    }
+
+    /// The document open in Studio, asked on each call: the user may open another one. A mirror
+    /// carries its own document and is not this Mac's library.
+    fn open_document(&self) -> Result<Option<PathBuf>, ToolError> {
+        let store = self.library.store();
+        match &self.helper {
+            Some(helper) if !store.base_dir().join(".wimm-outbox").exists() => helper
+                .document(store)
+                .map_err(|error| ToolError(format!("No personal document is configured in WIMM_DOCUMENT. {error}"))),
+            _ => Ok(None),
+        }
+    }
+
+    /// One original picture or PDF page of a note, and what it was drawn from.
+    fn picture(&mut self, arguments: &Map<String, Value>) -> Result<Vec<Value>, ToolError> {
+        let refuse = |reason: &str| Err(ToolError(reason.into()));
+        let page = match arguments.get("page") {
+            None | Some(Value::Null) => 1,
+            page => match integer(page) {
+                Some(page) if page > 0 => page,
+                _ => return refuse("page must be an integer, starting at 1"),
+            },
+        };
+        let crop = match arguments.get("crop") {
+            None | Some(Value::Null) => None,
+            Some(crop) => {
+                let sides = ["x", "y", "width", "height"].map(|side| crop.get(side).and_then(Value::as_f64));
+                let [Some(x), Some(y), Some(width), Some(height)] = sides else {
+                    return refuse("crop requires x, y, width and height as numbers");
+                };
+                let is_inside = x >= 0.0 && y >= 0.0 && width > 0.0 && height > 0.0;
+                if !is_inside || x + width > 1.000001 || y + height > 1.000001 {
+                    return refuse("crop must lie within 0 and 1, measured from the bottom left corner");
+                }
+                Some([x, y, width, height])
+            }
+        };
+        let index = integer(arguments.get("image_index")).unwrap_or(0);
+        let reference = arguments.get("id").and_then(Value::as_str).unwrap_or("");
+        let store = self.library.store().clone();
+        let files = pictures::of(recall::resolve(self.notes()?, reference).map_err(ToolError)?);
+        if files.is_empty() {
+            return refuse("This note has no original picture or PDF here.");
+        }
+        let Some(file) = usize::try_from(index).ok().and_then(|index| files.get(index.checked_sub(1)?)) else {
+            return Err(ToolError(format!("image_index must be a number from 1 to {}", files.len())));
+        };
+        let helper = self.helper.as_ref().ok_or_else(no_helper)?;
+        let drawn = helper.picture(&store, file, page, crop).map_err(ToolError)?;
+        let receipt: Value = serde_json::from_str(&drawn.receipt)
+            .map_err(|_| ToolError("The Swift wimm-cli gave no receipt for the picture.".into()))?;
+        self.record(&receipt, ".visual")?;
+        Ok(vec![
+            json!({"type": "text", "text": drawn.receipt}),
+            json!({"type": "image", "mimeType": "image/jpeg", "data": drawn.data}),
+        ])
     }
 
     fn page(&self, arguments: &Map<String, Value>, default: usize, max: usize) -> usize {
@@ -436,8 +546,16 @@ impl McpServer {
 
     /// The library as it is on disk now; only changed notes are rebuilt.
     fn notes(&mut self) -> Result<&[std::sync::Arc<crate::library::Note>], ToolError> {
-        self.library.refresh().map_err(|error| ToolError(format!("Could not read the library: {error:#}")))
+        self.library.refresh().map_err(unread)
     }
+}
+
+fn unread(error: anyhow::Error) -> ToolError {
+    ToolError(format!("Could not read the library: {error:#}"))
+}
+
+fn no_helper() -> ToolError {
+    ToolError("This needs the Swift wimm-cli, which is not installed here.".into())
 }
 
 fn page_limit(raw: &str) -> Option<usize> {
@@ -504,6 +622,29 @@ fn tools(page_limit: Option<usize>) -> Vec<Value> {
             },
         }),
         json!({
+            "name": PICTURE_TOOL,
+            "description": "Supply one original picture or PDF page of a note, optionally a crop: a picture or PDF note has one (image_index 1), a recording has its screenshots in the order of their names. crop uses normalized bottom-left coordinates on the oriented page. This sends image content to the agent; refused in private mode. The receipt attests supplied pixels, not factual accuracy. No file paths accepted.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": NOTE_REF_HELP},
+                    "image_index": {"type": "integer", "minimum": 1, "description": "Which picture of the note, from 1"},
+                    "page": {"type": "integer", "minimum": 1, "description": "1-based PDF page; pictures only accept 1"},
+                    "crop": {
+                        "type": "object",
+                        "properties": {
+                            "x": {"type": "number"}, "y": {"type": "number"},
+                            "width": {"type": "number"}, "height": {"type": "number"},
+                        },
+                        "required": ["x", "y", "width", "height"],
+                        "additionalProperties": false,
+                    },
+                },
+                "required": ["id", "image_index"],
+                "additionalProperties": false,
+            },
+        }),
+        json!({
             "name": "changed_notes",
             "x-wimm-queue-receipts": 1,
             "description": "Notes whose text, transcript, analysis or metadata changed at or after a moment — old notes included — oldest change first. Page with the returned next_cursor until remaining is 0; keep the last cursor (or as_of) as the start of your next pass. Change times come from file and sidecar modification times, so a sync or status write also counts as a change; each note says what changed (changes: transcript / analysis / edited / sync / metadata — read from the timestamps Wimm stores, a hint rather than a diff) and, when the secretary marked it, whether its text or analysis changed since the mark.",
@@ -551,6 +692,20 @@ fn tools(page_limit: Option<usize>) -> Vec<Value> {
                 "type": "object",
                 "properties": {"page": {"type": "integer", "minimum": 0}},
                 "required": ["page"],
+            },
+        }),
+        json!({
+            "name": REQUEST_TOOL,
+            "description": "Queue a fresh transcription of audio notes (empty, failed, looped or no-speech transcripts). Runs in the background on the Mac, one note at a time, and survives this session ending. The new transcript replaces the current one, which stays readable in get_note as an earlier transcript; a no-speech verdict never replaces existing text. When done the note shows up in changed_notes with changes: transcript, and get_note / retranscription_queue show the outcome. Costs a cloud call per note unless model is parakeet:ultra (on-device). Unavailable in private mode.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ids": {"type": "array", "items": {"type": "string"}, "description": format!("Notes to retranscribe (max 200): {NOTE_REF_HELP}")},
+                    "model": {"type": "string", "description": "Transcription model, e.g. gemini-3-flash-preview or parakeet:ultra (default: the model chosen in Wimm Settings)"},
+                    "analyze": {"type": "boolean", "description": "Re-run the note analysis (title, summary, refined text) after a transcript with speech. Default false: it is a paid cloud model call per note, so ask only when the user wants it"},
+                    "reason": {"type": "string", "description": "Why — kept with the request"},
+                },
+                "required": ["ids"],
             },
         }),
         json!({
@@ -668,7 +823,7 @@ mod tests {
         let rec = store.recordings_dir();
         fs::write(rec.join("Wimm_2026-11-01_10-00-00_AAAAAAAA.txt"), "Оплатил подписку на журнал").unwrap();
         fs::write(rec.join("Wimm_2026-11-02_10-00-00_BBBBBBBB.txt"), "Купить молоко и хлеб").unwrap();
-        let server = McpServer::new(store).with_private_mode(|| false).with_allowed_tools(None);
+        let server = McpServer::new(store).with_private_mode(|| false).with_allowed_tools(None).with_helper(None);
         (dir, server)
     }
 
@@ -809,6 +964,106 @@ mod tests {
             assert!(call(&mut private, tool, mark.clone()).0.contains("private mode"));
         }
         assert_eq!(fs::read(dir.path().join("AgentState").join("marks.json")).unwrap(), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_picture_is_drawn_by_the_helper() {
+        let (dir, server) = server();
+        let recordings = server.library.store().recordings_dir();
+        fs::write(recordings.join("Wimm_2026-11-03_10-00-00_CCCCCCCC.png"), "x").unwrap();
+        let ask = |changes: Value| {
+            let mut all = json!({"id": "Wimm_2026-11-03_10-00-00_CCCCCCCC", "image_index": 1});
+            all.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+            all
+        };
+        let mut server = server;
+        assert!(!listed(&mut server).iter().any(|tool| tool["name"] == PICTURE_TOOL));
+        assert!(call(&mut server, PICTURE_TOOL, ask(json!({}))).0.contains("not installed"));
+
+        let log = dir.path().join("run.jsonl");
+        let helper = crate::helper::tests::script(dir.path(), r#"echo '{"receipt":"{\"page\":1}","data":"SlBH"}'"#);
+        let mut server = server.with_helper(Some(helper)).with_read_log(Some(log));
+        assert!(listed(&mut server).iter().any(|tool| tool["name"] == PICTURE_TOOL));
+        let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": PICTURE_TOOL, "arguments": ask(json!({"page": "1"}))}});
+        let reply: Value = serde_json::from_str(&server.handle_line(&request.to_string()).unwrap()).unwrap();
+        assert_eq!(
+            reply["result"]["content"],
+            json!([{"type": "text", "text": "{\"page\":1}"}, {"type": "image", "mimeType": "image/jpeg", "data": "SlBH"}])
+        );
+        let receipts = || fs::read_to_string(dir.path().join("run.jsonl.visual")).unwrap();
+        assert_eq!(receipts(), "{\"page\":1}\n");
+
+        let half = |x: f64, width: f64| json!({"crop": {"x": x, "y": 0, "width": width, "height": 1}});
+        assert!(!call(&mut server, PICTURE_TOOL, ask(half(0.5, 0.5))).1);
+        for (changes, reason) in [
+            (json!({"image_index": 2}), "from 1 to 1"), (json!({"image_index": -1}), "from 1 to 1"),
+            (json!({"page": 0}), "page must"), (json!({"crop": "all"}), "crop requires"),
+            (half(0.6, 0.5), "crop must"), (half(0.5, 0.0), "crop must"),
+            (json!({"id": "Wimm_2026-11-02_10-00-00_BBBBBBBB"}), "no original picture"), (json!({"id": "nope"}), "nope"),
+        ] {
+            let (text, error) = call(&mut server, PICTURE_TOOL, ask(changes));
+            assert!(error && text.contains(reason), "{reason}: {text}");
+        }
+        assert_eq!(receipts().lines().count(), 2, "only what was supplied");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_document_open_in_studio_is_found_on_each_call() {
+        let (dir, mut server) = server();
+        server.document = Box::new(|| None);
+        let helper = crate::helper::tests::script(dir.path(), r#"cat "$WIMM_BASE_DIR/answer""#);
+        let mut server = server.with_helper(Some(helper));
+        for (name, title) in [("one.md", "Маяк"), ("two.md", "Причал")] {
+            let file = dir.path().join(name);
+            fs::write(&file, format!("# {title}\n\nТекст.\n")).unwrap();
+            fs::write(dir.path().join("answer"), json!({"path": file}).to_string()).unwrap();
+            let (text, error) = call(&mut server, "document_outline", json!({}));
+            assert!(!error && text.contains(title), "{text}");
+        }
+        fs::write(dir.path().join("answer"), "{}").unwrap();
+        let (text, error) = call(&mut server, "document_outline", json!({}));
+        assert!(error && text.contains("No personal document"), "{text}");
+        fs::remove_file(dir.path().join("answer")).unwrap();
+        assert!(call(&mut server, "document_outline", json!({})).0.contains("did not answer"));
+        fs::write(dir.path().join(".wimm-outbox"), "").unwrap();
+        assert!(!call(&mut server, "document_outline", json!({})).0.contains("did not answer"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_request_must_be_named_and_starts_the_worker() {
+        let (dir, server) = server();
+        let state = dir.path().join("AgentState");
+        fs::create_dir(&state).unwrap();
+        let recording = "Wimm_2026-11-03_10-00-00_CCCCCCCC";
+        fs::write(server.library.store().recordings_dir().join(format!("{recording}.m4a")), "x").unwrap();
+        let helper = || crate::helper::tests::script(dir.path(), r#"[ "$2" = hear-model ] && echo '{"model":"chosen"}' || echo "$*""#);
+        let named = || Some(HashSet::from([REQUEST_TOOL.to_string()]));
+        let mut server = server.with_helper(Some(helper()));
+        assert!(call(&mut server, REQUEST_TOOL, json!({"ids": [recording]})).0.starts_with("Unknown tool"));
+
+        let mut server = server.with_allowed_tools(named()).with_private_mode(|| true);
+        assert!(call(&mut server, REQUEST_TOOL, json!({"ids": [recording]})).0.contains("private mode"));
+        let mut server = server.with_private_mode(|| false).with_helper(None);
+        assert!(server.obstacle().unwrap().contains("needs the Swift wimm-cli"));
+        assert!(call(&mut server, REQUEST_TOOL, json!({"ids": [recording]})).1);
+        assert_eq!(fs::read_dir(&state).unwrap().count(), 0);
+
+        let mut server = server.with_helper(Some(helper()));
+        assert_eq!(server.obstacle(), None);
+        let (text, error) = call(&mut server, REQUEST_TOOL, json!({"ids": [recording], "analyze": true}));
+        assert!(!error && text.starts_with("1 of 1 queued with chosen, analysis after speech; 1 open"), "{text}");
+        let log = state.join("retranscription-worker.log");
+        for _ in 0..200 {
+            if fs::read_to_string(&log).is_ok_and(|log| log == "transcript drain-queue\n") {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("no worker: {:?}", fs::read_to_string(&log));
     }
 
     /// A folder in place of the file: there, but not readable as one.

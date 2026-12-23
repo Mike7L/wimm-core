@@ -6,7 +6,9 @@ use std::process::{Command, Output, Stdio};
 
 fn wimm(library: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wimm"));
-    command.arg("--library").arg(library).env("WIMM_PRIVATE_MODE", "0").env_remove("WIMM_MCP_TOOLS");
+    command.arg("--library").arg(library).env("WIMM_PRIVATE_MODE", "0").env_remove("WIMM_MCP_TOOLS")
+        // Never the installed one.
+        .env("WIMM_SWIFT_CLI", "/no/such/wimm-cli");
     command
 }
 
@@ -91,9 +93,10 @@ fn mcp_says_what_keeps_it_from_serving() {
     std::fs::create_dir(dir.path().join("AgentState")).unwrap();
     let run = check(run);
     assert!(run.status.success() && run.stdout.is_empty(), "{}", text(&run.stderr));
-    let more = check("get_note,request_retranscription,get_note_image");
-    assert!(!more.status.success());
-    assert!(text(&more.stderr).contains("get_note_image, request_retranscription"), "{}", text(&more.stderr));
+    for (tools, reason) in [("get_note,b_tool,a_tool", "does not have a_tool, b_tool"), ("get_note_image", "needs the Swift wimm-cli")] {
+        let more = check(tools);
+        assert!(!more.status.success() && text(&more.stderr).contains(reason), "{}", text(&more.stderr));
+    }
 }
 
 #[test]

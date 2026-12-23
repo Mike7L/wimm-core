@@ -156,10 +156,15 @@ document tools `document_outline`, `document_section`, `document_find`,
 `document_blocks` and `document_open_items`, a port of the Swift reader with
 the same block IDs and result shapes (`crates/wimm-core/src/document.rs`). They
 read one document and take no path: `WIMM_DOCUMENT`, else the single `.md`
-file a mirror keeps beside `Recordings/`. `WIMM_MCP_TOOLS=a,b` limits the
-tools. Two more exist only when named there, because they write: `mark_notes`
-and `set_pass_boundary` ([ADR 002](docs/adr-002-writes.md)). Do not name them
-for the real library before the user has agreed to that. For a secretary's run
+file a mirror keeps beside `Recordings/`, else the document
+open in Studio, which the Swift `wimm-cli` names on each call. `WIMM_MCP_TOOLS=a,b` limits the
+tools. Three more exist only when named there, because they write: `mark_notes`,
+`set_pass_boundary` and `request_retranscription`
+([ADR 002](docs/adr-002-writes.md)). Do not name them
+for the real library before the user has agreed to that. `get_note_image` and
+`request_retranscription` need the Swift `wimm-cli` (`$WIMM_SWIFT_CLI`, as above),
+which draws the pictures and transcribes
+(`crates/wimm-core/src/helper.rs`). For a secretary's run
 `WIMM_MCP_PAGE_LIMIT` caps every page of notes, and `WIMM_SECRETARY_READ_LOG`
 names the file that records what was read
 (`crates/wimm-core/src/receipts.rs`). `WIMM_SECRETARY_REVIEW` adds

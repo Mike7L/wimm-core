@@ -111,12 +111,12 @@ pub fn set_pass_boundary(
     Ok(format!("Pass boundary stored: {}. changed_notes with since: \"last_pass\" starts there.", pass.describe()))
 }
 
-fn is_only_sidecar(note: &Note) -> bool {
+pub(crate) fn is_only_sidecar(note: &Note) -> bool {
     note.path.file_name().and_then(|name| name.to_str()).is_some_and(is_sidecar_name)
 }
 
 /// Trimmed and cut to `max` characters as Swift counts them; `None` when nothing is left.
-fn limited(value: Option<&Value>, max: usize) -> Option<String> {
+pub(crate) fn limited(value: Option<&Value>, max: usize) -> Option<String> {
     trimmed(value).map(|text| text.graphemes(true).take(max).collect())
 }
 

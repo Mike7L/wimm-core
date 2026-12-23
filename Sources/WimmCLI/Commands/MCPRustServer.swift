@@ -1,13 +1,14 @@
 import Foundation
 import WimmDomain
 import WimmInfrastructure
-import WimmSecretary
 
-/// The Rust server in place of this one, for a secretary's run. Only when `WIMM_MCP_RUST` names
-/// the `wimm` executable: nothing sets it, and a run on the real library needs the user's consent
-/// first (`Rust/docs/adr-002-writes.md`), because the server writes the run's receipts.
+/// The Rust server in place of this one, for a session that names its tools in `WIMM_MCP_TOOLS`.
+/// Only when `WIMM_MCP_RUST` names the `wimm` executable: nothing sets it, and a session on the real
+/// library needs the user's consent first (`Rust/docs/adr-002-writes.md`), because the server writes
+/// receipts, marks and transcription requests.
 ///
-/// `wimm-cli` stays the command an agent starts: a run also needs its `comments` and `secretary`.
+/// `wimm-cli` stays the command an agent starts: a run also needs its `comments` and `secretary`,
+/// and the Rust server its `mcp-helper` and `transcript drain-queue`.
 enum MCPRustServer {
     static let environmentKey = "WIMM_MCP_RUST"
 
@@ -17,6 +18,8 @@ enum MCPRustServer {
         let environment = ProcessInfo.processInfo.environment
         guard let path = environment[environmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { return }
         let arguments = ["--library", StoragePaths.baseDirectory().path, "mcp"]
+        // This very program is the helper of the server, not another copy on PATH.
+        if let own = Bundle.main.executableURL { setenv("WIMM_SWIFT_CLI", own.path, 1) }
         let reason = obstacle(executable: path, arguments: arguments, tools: environment[MCPRecallServer.toolsEnvironmentKey])
             ?? "it could not be started: \(String(cString: strerror(replaceProcess(with: [path] + arguments))))"
         FileHandle.standardError.write(Data("mcp: the Swift server serves, not \(path): \(reason)\n".utf8))
@@ -24,11 +27,8 @@ enum MCPRustServer {
 
     /// Why the Rust server cannot serve these tools; nil when it can.
     private static func obstacle(executable: String, arguments: [String], tools: String?) -> String? {
-        // Every other session may write, or read images, which only Swift does.
-        let known = Set(SecretaryRunKind.pass.wimmTools)
-        guard let tools, Set(tools.split(separator: ",").map(String.init)).isSubset(of: known) else {
-            return "it serves only the tools of a secretary's run"
-        }
+        // Swift gives such a session every tool; Rust offers those that write only by name.
+        guard tools != nil else { return "the session does not name its tools" }
         guard executable.hasPrefix("/") else { return "the path is not absolute" }
         // The program itself says whether it can: an older one does not know the question.
         let check = Process(), errors = Pipe(), ended = DispatchSemaphore(value: 0)

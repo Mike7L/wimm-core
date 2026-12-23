@@ -135,6 +135,11 @@ the server that gave it: Swift's can be a microsecond off.
 of a note by its file name instead of its whole path, refuses the tool in
 private mode, where Swift still answers, and refuses it on a mirror.
 
+`get_note_image` and `request_retranscription` answer as in Swift
+(`scripts/test_mcp_rust_handoff.py`). Differences: wrong arguments are refused in
+other words, private mode refuses requests even for on-device models, and a
+request finds an open one by its file name instead of its whole path.
+
 For a secretary's run the page limit, the capability markers and the log of what
 was read are Swift's as well: `tests/marks_parity.rs` compares the pages and
 their receipts, `tests/evidence_parity.rs` the receipts of `get_note`.
