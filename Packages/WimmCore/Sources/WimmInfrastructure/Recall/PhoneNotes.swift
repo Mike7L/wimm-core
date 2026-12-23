@@ -19,6 +19,37 @@ public struct PhoneNotes: Sendable {
         }
     }
 
+    public struct SearchRequest: Decodable, Sendable {
+        public var query: String
+        public var since: String?
+        public var until: String?
+        public var limit: Int?
+        public init(query: String, since: String? = nil, until: String? = nil, limit: Int? = nil) {
+            self.query = query
+            self.since = since
+            self.until = until
+            self.limit = limit
+        }
+    }
+
+    public struct RecentRequest: Decodable, Sendable {
+        public var days: Int?
+        public var since: String?
+        public var until: String?
+        public var limit: Int?
+        public init(days: Int? = nil, since: String? = nil, until: String? = nil, limit: Int? = nil) {
+            self.days = days
+            self.since = since
+            self.until = until
+            self.limit = limit
+        }
+    }
+
+    public struct NoteRequest: Decodable, Sendable {
+        public var id: String
+        public init(id: String) { self.id = id }
+    }
+
     public struct Published: Decodable, Equatable, Sendable {
         public let path: String
         public let notes: Int
@@ -54,6 +85,10 @@ public struct PhoneNotes: Sendable {
 
     private let core: RustCore
 
+    static var directory: URL {
+        StoragePaths.baseDirectory().appendingPathComponent("Cache/VoiceSearch")
+    }
+
     public init?(functions: RustCore.Functions, base: URL) {
         guard let core = RustCore(functions, base: base) else { return nil }
         self.core = core
@@ -72,7 +107,7 @@ public struct PhoneNotes: Sendable {
     public func publish() async throws -> Published {
         try Self.check()
         // A copy of the notes needs no backup.
-        var directory = VoiceNoteSearch.directory
+        var directory = Self.directory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -82,56 +117,53 @@ public struct PhoneNotes: Sendable {
                 continuation.resume(with: Result { try core.call(Request("phone_publish")) })
             }
         }
-        // The file of the Swift reader, which only stood in until this one was there.
+        // The Swift reader of 1.21 and before left a file as large as this one.
         try? FileManager.default.removeItem(
-            at: VoiceNoteSearch.directory.appendingPathComponent(LibraryRecallSource.cacheFileName))
+            at: directory.appendingPathComponent(LibraryRecallSource.cacheFileName))
         try Self.check()
         return done
     }
 
     // MARK: The extension
 
-    public func search(_ asked: VoiceNoteSearch.Request) throws -> Answer {
+    public func search(_ asked: SearchRequest) throws -> Answer {
         var request = Request("phone_search")
         request.query = asked.query
         request.limit = asked.limit
         (request.since, request.until) = try Self.dates(since: asked.since, until: asked.until)
-        return try read(request) { try Self.list(VoiceNoteSearch.search(asked)) }
+        return try read(request)
     }
 
-    public func recent(_ asked: VoiceNoteSearch.RecentRequest, now: Date = Date()) throws -> Answer {
+    public func recent(_ asked: RecentRequest, now: Date = Date()) throws -> Answer {
         var request = Request("phone_recent")
         request.limit = asked.limit
         (request.since, request.until) = try Self.dates(since: asked.since, until: asked.until)
         if request.since == nil, let days = asked.days {
             request.since = Self.milliseconds(now.addingTimeInterval(-Double(max(1, min(365, days))) * 86_400))
         }
-        return try read(request) { try Self.list(VoiceNoteSearch.recent(asked)) }
+        return try read(request)
     }
 
-    public func note(_ asked: VoiceNoteSearch.NoteRequest) throws -> Answer {
+    public func note(_ asked: NoteRequest) throws -> Answer {
         try Self.check()
         // A note saved through the relay is not in the file until the app is opened.
-        if let saved = VoiceNoteCreate.note(id: asked.id) { return try Self.one(saved) }
+        if let saved = VoiceNoteCreate.note(id: asked.id) {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            return Answer(text: String(decoding: try encoder.encode(saved), as: UTF8.self), count: 1, snippets: [saved.text])
+        }
         var request = Request("phone_note")
         request.id = asked.id
-        return try read(request) { try Self.one(VoiceNoteSearch.note(asked)) }
+        return try read(request)
     }
 
-    /// Until the updated app has run once there is only the Swift reader's file.
-    private func read(_ request: Request, before: () throws -> Answer) throws -> Answer {
+    private func read(_ request: Request) throws -> Answer {
         try Self.check()
-        let answer: Answer
-        do {
-            let found: Found = try core.call(request)
-            if found.stale > 0 { log("[Notes] op=\(request.op) stale=\(found.stale)") }
-            answer = Answer(text: found.text, count: found.count, snippets: found.snippets)
-        } catch let error as NoteReadError where error.code == "phone_snapshot_missing" {
-            answer = try before()
-        }
+        let found: Found = try core.call(request)
+        if found.stale > 0 { log("[Notes] op=\(request.op) stale=\(found.stale)") }
         // Turned on during the call: the answer goes nowhere.
         try Self.check()
-        return answer
+        return Answer(text: found.text, count: found.count, snippets: found.snippets)
     }
 
     private static func check() throws {
@@ -149,28 +181,5 @@ public struct PhoneNotes: Sendable {
 
     private static func milliseconds(_ date: Date) -> Int64 {
         Int64(ceil(date.timeIntervalSince1970 * 1000))
-    }
-
-    // MARK: Answers of the Swift reader
-
-    private static func encoder() -> JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }
-
-    private static func list(_ hits: [VoiceNoteSearch.Fragment]) throws -> Answer {
-        var hits = hits
-        var data = try encoder().encode(hits)
-        while data.count > 23_500 && hits.count > 1 {
-            hits.removeLast()
-            data = try encoder().encode(hits)
-        }
-        return Answer(text: String(decoding: data, as: UTF8.self), count: hits.count, snippets: hits.prefix(2).map(\.text))
-    }
-
-    private static func one(_ note: VoiceNoteSearch.NoteDetail?) throws -> Answer {
-        guard let note else { return Answer(text: nil, count: 0, snippets: []) }
-        return Answer(text: String(decoding: try encoder().encode(note), as: UTF8.self), count: 1, snippets: [note.text])
     }
 }

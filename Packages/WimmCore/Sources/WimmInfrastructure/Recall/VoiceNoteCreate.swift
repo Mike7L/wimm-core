@@ -208,10 +208,18 @@ public enum VoiceNoteCreate {
         }
     }
 
+    /// A saved note in the form in which the relay gives it to the assistant.
+    public struct Saved: Encodable, Sendable, Equatable {
+        public let id: String
+        public let date: Date
+        public let text: String
+        public let truncated: Bool
+    }
+
     /// The saved note by its full id, read from its file: the search snapshot
     /// is rebuilt only when the app is next opened.
     public static func note(id: String, directory: URL = FileStore.recordingsDirectory(),
-                            receipts: URL = VoiceNoteCreate.receipts) -> VoiceNoteSearch.NoteDetail? {
+                            receipts: URL = VoiceNoteCreate.receipts) -> Saved? {
         let target = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard let entry = load(receipts).last(where: { $0.note?.lowercased() == target }),
               let id = entry.note,
@@ -219,9 +227,8 @@ public enum VoiceNoteCreate {
         else { return nil }
         var end = min(data.count, 12_000)
         while end > 0, end < data.count, data[end] & 0xC0 == 0x80 { end -= 1 }
-        return VoiceNoteSearch.NoteDetail(id: id, date: entry.created,
-                                          text: String(decoding: data.prefix(end), as: UTF8.self),
-                                          truncated: end < data.count)
+        return Saved(id: id, date: entry.created, text: String(decoding: data.prefix(end), as: UTF8.self),
+                     truncated: end < data.count)
     }
 
     private static func load(_ file: URL) -> [Entry] {

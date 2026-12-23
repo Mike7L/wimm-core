@@ -23,7 +23,7 @@ final class PhoneRelayTests: XCTestCase {
         let published = try await notes.publish()
         let attrs = try FileManager.default.attributesOfItem(atPath: published.path)
         XCTAssertEqual(attrs[.protectionKey] as? FileProtectionType, .completeUntilFirstUserAuthentication)
-        let request = try JSONDecoder().decode(VoiceNoteSearch.Request.self, from: Data(#"{"query":"калитки","limit":1}"#.utf8))
+        let request = try JSONDecoder().decode(PhoneNotes.SearchRequest.self, from: Data(#"{"query":"калитки","limit":1}"#.utf8))
         XCTAssertTrue(try notes.search(request).snippets.first?.contains("девять ступеней") == true)
     }
 

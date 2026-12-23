@@ -27,7 +27,6 @@ final class PhoneNotesTests: XCTestCase {
     }
 
     private static let found = #"{"ok":{"text":"[1]","count":1,"snippets":["маяк"],"stale":2}}"#
-    private static let missing = #"{"error":{"code":"phone_snapshot_missing","message":""}}"#
     private var root: URL!
     private var saved: [String: String?] = [:]
 
@@ -100,50 +99,33 @@ final class PhoneNotesTests: XCTestCase {
         XCTAssertEqual(Stub.shared.asked.count, 1, "and nothing more is asked")
     }
 
-    /// The Swift reader's file answers until the updated app has run, and only then.
-    func testTheOldFileStandsInOnlyWhileThereIsNoNewOne() async throws {
-        try put("Wimm_2026-10-21_12-00-01.txt", "Корзина у маяка")
-        let source = LibraryRecallSource(includeFingerprints: true, cacheDirectory: VoiceNoteSearch.directory)
-        let old = VoiceNoteSearch.directory.appendingPathComponent(LibraryRecallSource.cacheFileName)
+    func testErrorsKeepTheirCodeAndAPublishRemovesTheOldFile() async throws {
         let notes = try notes()
-
-        Stub.shared.reset(Self.missing)
-        XCTAssertThrowsError(try notes.search(.init(query: "корзина"))) {
-            XCTAssertEqual(($0 as? CocoaError)?.code, .fileReadNoSuchFile, "the notification asks to open Wimm")
-        }
-        try await source.publishForVoiceSearch()
-        let hits = try notes.search(.init(query: "корзина"))
-        XCTAssertEqual(hits.count, 1)
-        XCTAssertEqual(hits.snippets, ["Корзина у маяка"])
-        let items = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(hits.text).utf8)) as? [[String: Any]])
-        XCTAssertEqual(Set(items[0].keys), ["id", "date", "text"])
-        XCTAssertEqual(try notes.recent(.init()).count, 1)
-        let one = try notes.note(.init(id: XCTUnwrap(items[0]["id"] as? String)))
-        XCTAssertTrue(try XCTUnwrap(one.text).contains("Корзина у маяка"))
-        XCTAssertNil(try notes.note(.init(id: "нет")).text)
-
-        for code in ["phone_snapshot_outdated", "phone_snapshot_locked", "internal"] {
+        // The notification tells by the code whether to open Wimm.
+        for code in ["phone_snapshot_missing", "phone_snapshot_outdated", "phone_snapshot_locked", "internal"] {
             Stub.shared.reset(#"{"error":{"code":"\#(code)","message":""}}"#)
-            XCTAssertThrowsError(try notes.search(.init(query: "корзина"))) {
-                XCTAssertEqual($0 as? NoteReadError, NoteReadError(code: code))
+            for read in [{ try notes.search(.init(query: "корзина")) }, { try notes.recent(.init()) }, { try notes.note(.init(id: "A")) }] {
+                XCTAssertThrowsError(try read()) { XCTAssertEqual($0 as? NoteReadError, NoteReadError(code: code)) }
             }
         }
 
+        let old = PhoneNotes.directory.appendingPathComponent(LibraryRecallSource.cacheFileName)
+        try FileManager.default.createDirectory(at: PhoneNotes.directory, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: old)
+        Stub.shared.reset(#"{"ok":{"path":"/x","notes":1,"failed":0,"read":1,"written":true}}"#)
+        let published = try await notes.publish()
+        XCTAssertEqual(published.notes, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertEqual(try PhoneNotes.directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
         Stub.shared.reset(#"{"error":{"code":"phone_snapshot_not_written","message":""}}"#)
         do {
             _ = try await notes.publish()
             XCTFail("must fail")
         } catch { XCTAssertEqual(error as? NoteReadError, NoteReadError(code: "phone_snapshot_not_written")) }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: old.path), "still needed")
-        Stub.shared.reset(#"{"ok":{"path":"/x","notes":1,"failed":0,"read":1,"written":true}}"#)
-        let published = try await notes.publish()
-        XCTAssertEqual(published.notes, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
-        XCTAssertEqual(try VoiceNoteSearch.directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
     }
 
-    /// The real core: the answers have the old form, and differ only as ADR 001 says.
-    func testTheRustCoreAnswersInTheSameForm() async throws {
+    /// The real core, in the form the relay's tools have had since the Swift reader.
+    func testTheRustCoreAnswersTheRelaysTools() async throws {
         guard let path = ProcessInfo.processInfo.environment["WIMM_TEST_SEARCH_DYLIB"] else {
             throw XCTSkip("WIMM_TEST_SEARCH_DYLIB names no library")
         }
@@ -152,40 +134,58 @@ final class PhoneNotesTests: XCTestCase {
         try put("Wimm_2026-10-22_12-00-01.txt", "Две корзины: корзина и корзина", ["title": "Берег"])
         try put("Wimm_2026-10-23_12-00-01.txt", String(repeating: "Привет мир! ", count: 1200))
         try put("Wimm_2026-10-24_12-00-01.txt", "Ёлка в корзине")
-        let source = LibraryRecallSource(includeFingerprints: true, cacheDirectory: VoiceNoteSearch.directory)
-        try await source.publishForVoiceSearch()
 
-        func decoded(_ answer: PhoneNotes.Answer) throws -> NSObject {
-            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(answer.text).utf8)) as? NSObject)
-        }
-        func answers() throws -> [NSObject] {
-            let ids = try identifiers(decoded(notes.recent(.init())))
-            return try [
-                decoded(notes.search(.init(query: "корзина"))), decoded(notes.search(.init(query: "корзина", limit: 1))),
-                decoded(notes.search(.init(query: "нигде"))),
-                decoded(notes.search(.init(query: "корзина", since: "2026-10-22", until: "2026-10-24T00:00"))),
-                decoded(notes.recent(.init())), decoded(notes.recent(.init(since: "2026-10-22", limit: 2))),
-            ] + ids.map { try decoded(notes.note(.init(id: $0))) }
-        }
         XCTAssertFalse(notes.isReady)
-        let before = try answers()
+        XCTAssertThrowsError(try notes.search(.init(query: "корзина"))) {
+            XCTAssertEqual($0 as? NoteReadError, NoteReadError(code: "phone_snapshot_missing"))
+        }
         let published = try await notes.publish()
         XCTAssertEqual([published.notes, published.failed, published.read], [4, 0, 4])
         XCTAssertTrue(notes.isReady)
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: VoiceNoteSearch.directory.appendingPathComponent(LibraryRecallSource.cacheFileName).path))
-        let after = try answers()
-        XCTAssertEqual(before.count, 10)
-        for (index, pair) in zip(before, after).enumerated() { XCTAssertEqual(pair.0, pair.1, "answer \(index)") }
 
+        func items(_ answer: PhoneNotes.Answer) throws -> [[String: Any]] {
+            let items = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(answer.text).utf8)) as? [[String: Any]])
+            XCTAssertEqual(items.count, answer.count)
+            for item in items {
+                XCTAssertEqual(Set(item.keys), ["id", "date", "text"])
+                XCTAssertNotNil(ISO8601DateFormatter().date(from: try XCTUnwrap(item["date"] as? String)))
+            }
+            return items
+        }
+        func texts(_ answer: PhoneNotes.Answer) throws -> [String] { try items(answer).compactMap { $0["text"] as? String } }
+        let basket = #"Корзина у маяка / "в кавычках" вторая строка"#
+
+        // The most hits first, then the newest.
+        XCTAssertEqual(try texts(notes.search(.init(query: "корзина"))),
+                       ["Две корзины: корзина и корзина", "Ёлка в корзине", basket])
+        XCTAssertEqual(try texts(notes.search(.init(query: "корзина", limit: 1))), ["Две корзины: корзина и корзина"])
+        XCTAssertEqual(try texts(notes.search(.init(query: "нигде"))), [])
+        XCTAssertEqual(try texts(notes.search(.init(query: "корзина", since: "2026-10-22", until: "2026-10-24T00:00"))),
+                       ["Две корзины: корзина и корзина"])
         XCTAssertEqual(try notes.search(.init(query: "елка")).count, 1, "ё is е")
         XCTAssertEqual(try notes.search(.init(query: "берег")).snippets, ["Берег · Две корзины: корзина и корзина"], "a title is searched")
         XCTAssertThrowsError(try notes.search(.init(query: "?"))) {
             XCTAssertEqual($0 as? NoteReadError, NoteReadError(code: "invalid_request"))
         }
-    }
 
-    private func identifiers(_ items: NSObject) throws -> [String] {
-        try XCTUnwrap(items as? [[String: Any]]).compactMap { $0["id"] as? String }
+        let recent = try items(notes.recent(.init()))
+        let previews = recent.compactMap { $0["text"] as? String }
+        XCTAssertEqual(previews.count, 4)
+        XCTAssertEqual([previews[0], previews[2], previews[3]], ["Ёлка в корзине", "Две корзины: корзина и корзина", basket])
+        XCTAssertEqual(previews[1].count, 301)
+        XCTAssertTrue(previews[1].hasPrefix("Привет мир! ") && previews[1].hasSuffix("…"))
+        XCTAssertEqual(try texts(notes.recent(.init(since: "2026-10-22", limit: 2))), Array(previews.prefix(2)))
+
+        for (index, item) in recent.enumerated() {
+            let id = try XCTUnwrap(item["id"] as? String)
+            let answer = try notes.note(.init(id: id.lowercased()))
+            let note = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(answer.text).utf8)) as? [String: Any])
+            XCTAssertEqual(Set(note.keys), ["id", "date", "text", "truncated"])
+            XCTAssertEqual(note["id"] as? String, id)
+            XCTAssertEqual(note["date"] as? String, item["date"] as? String)
+            XCTAssertEqual(note["truncated"] as? Bool, index == 1)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(note["text"] as? String).utf8.count, 12_000)
+        }
+        XCTAssertNil(try notes.note(.init(id: "нет")).text)
     }
 }

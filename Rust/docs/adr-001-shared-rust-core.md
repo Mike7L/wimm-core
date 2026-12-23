@@ -159,7 +159,7 @@ folder. The order of the remaining work is in the
 ### The iPhone's notification extension
 
 Since stage 8 the phone relay's note tools answer through Rust. Its answers keep
-their form, and differ from the Swift reader (`VoiceNoteSearch`) as follows:
+their form, and differ from the removed Swift reader (`VoiceNoteSearch`) as follows:
 
 - Hits are ranked as for Alyona: a title counts five times, a summary three
   times. `е` and `ё` are equal, and the text in pictures and the live transcript

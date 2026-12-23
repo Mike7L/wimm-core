@@ -1017,12 +1017,7 @@ public actor LibraryRecallSource {
                 stale.append(i)
             }
         }
-        if stale.isEmpty && previousIndex.count == paths.count {
-            // An empty library also needs a readable first snapshot. Otherwise
-            // the extension cannot tell zero results from a missing cache.
-            if publishEveryChange, publicationError != nil || (!restoredFromDisk && paths.isEmpty) { saveCache() }
-            return library
-        }
+        if stale.isEmpty && previousIndex.count == paths.count { return library }
 
         let keptRaw = kept.reduce(0) { $0 + library.rawByteCount(of: $1.slot) }
         let keptFolded = kept.reduce(0) { $0 + library.foldedByteCount(of: $1.slot) }
@@ -1151,24 +1146,12 @@ public actor LibraryRecallSource {
         return complete ? bytes : nil
     }
 
-    private var publishEveryChange = false
-    private var publicationError: Error?
-
-    /// A separate reader cannot rebuild the changed tail itself.
-    public func publishForVoiceSearch() async throws {
-        try PrivateMode.checkCloudEgress(provider: "voice search")
-        publishEveryChange = true
-        lastLoadAt = nil
-        _ = await load()
-        if let publicationError { throw publicationError }
-    }
-
     private func saveCache() {
         guard let cacheDirectory else { return }
         // Avoid rewriting a large base snapshot on every dictation. A small
         // changed tail is rebuilt canonically until periodic/large compaction.
         let target = cacheDirectory.appendingPathComponent(Self.cacheFileName)
-        if !publishEveryChange, restoredFromDisk, rebuiltNoteCount < max(64, library.count / 20),
+        if restoredFromDisk, rebuiltNoteCount < max(64, library.count / 20),
            let modified = try? target.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
            Date().timeIntervalSince(modified) < 180 { return }
         guard let snapshot else { return }
@@ -1195,21 +1178,14 @@ public actor LibraryRecallSource {
             try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cacheDirectory.path)
-            var options: Data.WritingOptions = .atomic
-            #if os(iOS)
-            if publishEveryChange { options.insert(.completeFileProtectionUntilFirstUserAuthentication) }
-            #endif
-            try data.write(to: target, options: options)
+            try data.write(to: target, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
-            publicationError = nil
             // Superseded layouts; each is a derived copy, never evidence.
             for old in ["recall-v1.stream", "recall-v2.stream"] {
                 try? FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent(old))
             }
         } catch {
-            // Other readers can fall back to the library. The notification
-            // extension has only this file, so don't report an old one as ready.
-            if publishEveryChange { publicationError = error }
+            // Readers fall back to the library.
         }
     }
 

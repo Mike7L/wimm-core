@@ -92,14 +92,15 @@ with its exact answer in `tests/document_differences.json`.
 - There an update and six searches add some 10 MiB to the app's 73–105 MiB. One
   earlier run, beside the work of the app's start and a sync, reached 645 MiB. It
   did not come back, and what took it is not known.
-- Not measured yet: the memory of the extension itself (`[Relay] free_kib` in its
-  log). It needs a TestFlight build: the deployed relay accepts only production
-  push tokens, and a locally signed build has a sandbox one.
+- The extension of the TestFlight build 1.22 answered three searches without a hit
+  on 2026-12-23. The first took 80 KiB, the others nothing, with 61 MiB still free
+  (`[Relay] free_kib` in its log). These are values before and after a call, not
+  the peak. Only a TestFlight build can be measured: the deployed relay accepts
+  production push tokens, and a locally signed build has a sandbox one.
 - Every changed note writes the whole file again, as the Swift reader did.
-- For one build `VoiceNoteSearch` stands in while the app has not written the new
-  file (`PhoneNotes.swift`). After one good TestFlight build it goes, with its
-  tests and `publishForVoiceSearch`. `LibraryRecallSource` stays for the iPhone's
-  secretary until stage 10.
+- The Swift reader `VoiceNoteSearch` is gone, with `publishForVoiceSearch`. Until
+  the app has written the file, the extension asks to open Wimm.
+  `LibraryRecallSource` stays for the iPhone's secretary until stage 10.
 - Left: the document tools of the extension, the share extension, then note
   writes.
 
@@ -110,7 +111,7 @@ with its exact answer in `tests/document_differences.json`.
   `VoiceDocumentSearch`, `SecretaryDocumentReader`, `RecallCacheCoding` and
   the cache writer. The notification extension has a 24 MB memory limit.
 - `MCPRecallServer.swift` also serves the Swift secretary, Alyona's note
-  rendering, `AgentInbox`, `VoiceNoteSearch`, the document tool types and tool
+  rendering, `AgentInbox`, the document tool types and tool
   eval. The file goes with its last user.
 - The attachment-split migrations are live code: sync runs them on every
   installed note and the iPhone at launch. They stay until stage 11.

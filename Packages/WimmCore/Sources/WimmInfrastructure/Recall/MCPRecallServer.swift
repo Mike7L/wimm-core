@@ -4,7 +4,7 @@ import WimmDomain
 
 /// The MCP tools in Swift. Agents get them from the Rust program (`wimm mcp`);
 /// this one serves no process any more. The Swift secretary, Alyona's note
-/// rendering, `AgentInbox`, `VoiceNoteSearch`, tool eval and the parity tests
+/// rendering, `AgentInbox`, tool eval and the parity tests
 /// still call it. Existing note text is never edited through it.
 public struct MCPRecallServer: Sendable {
     public static let serverName = "wimm"

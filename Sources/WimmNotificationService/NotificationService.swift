@@ -14,9 +14,9 @@ final class NotificationService: UNNotificationServiceExtension {
 
     private enum RelayJob: Decodable {
         case probe(VoiceTaskProbe.Request)
-        case searchNotes(VoiceNoteSearch.Request)
-        case recentNotes(VoiceNoteSearch.RecentRequest)
-        case getNote(VoiceNoteSearch.NoteRequest)
+        case searchNotes(PhoneNotes.SearchRequest)
+        case recentNotes(PhoneNotes.RecentRequest)
+        case getNote(PhoneNotes.NoteRequest)
         case createNote(VoiceNoteCreate.Request)
         case createTaskDraft(text: String, client: String?)
         case documentOutline(VoiceDocumentSearch.OutlineRequest)
@@ -43,11 +43,11 @@ final class NotificationService: UNNotificationServiceExtension {
                 else { throw CocoaError(.coderInvalidValue) }
                 self = .probe(.read(id))
             case "search_notes":
-                self = .searchNotes(try container.decode(VoiceNoteSearch.Request.self, forKey: .arguments))
+                self = .searchNotes(try container.decode(PhoneNotes.SearchRequest.self, forKey: .arguments))
             case "recent_notes":
-                self = .recentNotes(try container.decode(VoiceNoteSearch.RecentRequest.self, forKey: .arguments))
+                self = .recentNotes(try container.decode(PhoneNotes.RecentRequest.self, forKey: .arguments))
             case "get_note":
-                self = .getNote(try container.decode(VoiceNoteSearch.NoteRequest.self, forKey: .arguments))
+                self = .getNote(try container.decode(PhoneNotes.NoteRequest.self, forKey: .arguments))
             case "create_note":
                 self = .createNote(try container.decode(VoiceNoteCreate.Request.self, forKey: .arguments))
             case "create_task_draft":
@@ -226,7 +226,7 @@ final class NotificationService: UNNotificationServiceExtension {
             }
             _ = try? await transfer(["error": "search_unavailable"])
             switch (error as? NoteReadError)?.code {
-            case "phone_snapshot_outdated": return "MCP · откройте Wimm и дождитесь снимка библиотеки"
+            case "phone_snapshot_missing", "phone_snapshot_outdated": return "MCP · откройте Wimm и дождитесь снимка библиотеки"
             case "phone_snapshot_locked": return "MCP · нет доступа к снимку. Откройте Wimm"
             default: break
             }
