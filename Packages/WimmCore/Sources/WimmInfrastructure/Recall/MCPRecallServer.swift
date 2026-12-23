@@ -183,6 +183,11 @@ public struct MCPRecallServer: Sendable {
 
     static var tools: [[String: Any]] { tools(pageLimit: nil) }
 
+    /// What a session outside a secretary's run gets when it names no tools.
+    public static var ordinaryTools: [String] {
+        tools.compactMap { $0["name"] as? String }.filter { $0 != "secretary_review_document" }
+    }
+
     /// A listing's `limit` property; under a page cap it says so and carries `maximum`.
     static func limitProperty(default fallback: Int, max upper: Int, pageLimit: Int?) -> [String: Any] {
         guard let pageLimit, pageLimit < upper else {

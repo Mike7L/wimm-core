@@ -63,15 +63,17 @@ with its exact answer in `tests/document_differences.json`.
 - The check also runs `comments reply` and `secretary registry`, so `wimm-cli`
   stays the command. With `WIMM_MCP_RUST=<absolute path of wimm>` its `mcp`
   becomes the Rust server (`Sources/WimmCLI/Commands/MCPRustServer.swift`), only
-  for a session that names its tools in `WIMM_MCP_TOOLS` and only when
-  `wimm mcp --check` agrees: it has the tools and the library has `AgentState`.
+  when `wimm mcp --check` agrees: it has the tools and the library has
+  `AgentState`. A session that names no tools gets all of them, as from Swift.
   Otherwise Swift serves and stderr says why. Nothing sets the variable: receipts,
   marks and requests are written into `AgentState`, so the first session on the
   real library needs the user's consent.
 - Before the first request through Rust, every program that writes the queue must
   have the repair of 2026-12-22 (ADR 002). An older Studio could erase it.
-- A session that does not name its tools stays with Swift. Whether it may write
-  through Rust is still to be decided.
+- A server started as `wimm mcp` offers writing tools only when they are named.
+- After `WIMM_MCP_IDLE_RELEASE_SECONDS` (600) without a request the server drops
+  its notes, some 340 MB for the Mac library on 2026-12-23. The next call reads
+  them again in about a second.
 - Private mode: Swift keeps both queue tools open there, for the model on the
   Mac. Rust refuses every tool. Still to be decided.
 

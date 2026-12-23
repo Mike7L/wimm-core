@@ -10,6 +10,8 @@ mod task_probe;
 use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use serde::Serialize;
@@ -37,6 +39,8 @@ pub const TOOLS_ENV: &str = "WIMM_MCP_TOOLS";
 /// The most notes one page of a listing holds. A secretary's run sets it: a page of 50 notes is
 /// some 9k tokens that every later turn carries along.
 pub const PAGE_LIMIT_ENV: &str = "WIMM_MCP_PAGE_LIMIT";
+/// Seconds without a request after which the notes leave the memory, 600 by default; 0 keeps them.
+pub const IDLE_ENV: &str = "WIMM_MCP_IDLE_RELEASE_SECONDS";
 /// The file that records what a secretary's run has read (`receipts`).
 pub const READ_LOG_ENV: &str = "WIMM_SECRETARY_READ_LOG";
 /// The files of a secretary's run whose edits `secretary_review_document` shows, as JSON.
@@ -168,16 +172,45 @@ impl McpServer {
 
     /// Serves until stdin closes.
     pub fn serve_stdio(&mut self) -> io::Result<()> {
-        let stdin = io::stdin();
-        let mut stdout = io::stdout().lock();
-        for line in stdin.lock().lines() {
+        let idle = idle_release(std::env::var(IDLE_ENV).ok().as_deref());
+        let (send, lines) = mpsc::sync_channel(0);
+        std::thread::spawn(move || {
+            for line in io::stdin().lock().lines() {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        self.serve(&lines, &mut io::stdout().lock(), idle)
+    }
+
+    /// Answers until the client closes. After `idle` without a request the notes are dropped: every
+    /// agent session has a server of its own, and most ask only now and then.
+    fn serve(
+        &mut self, lines: &Receiver<io::Result<String>>, out: &mut impl Write, idle: Option<Duration>,
+    ) -> io::Result<()> {
+        let mut is_warm = false;
+        loop {
+            let line = match idle.filter(|_| is_warm) {
+                Some(idle) => match lines.recv_timeout(idle) {
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.library = Library::new(self.library.store().clone());
+                        self.documents = DocumentTools::default();
+                        is_warm = false;
+                        continue;
+                    }
+                    line => line.ok(),
+                },
+                None => lines.recv().ok(),
+            };
+            let Some(line) = line else { return Ok(()) };
+            is_warm = true;
             if let Some(reply) = self.handle_line(&line?) {
-                stdout.write_all(reply.as_bytes())?;
-                stdout.write_all(b"\n")?;
-                stdout.flush()?;
+                out.write_all(reply.as_bytes())?;
+                out.write_all(b"\n")?;
+                out.flush()?;
             }
         }
-        Ok(())
     }
 
     /// One incoming line → the reply line, or `None` for notifications.
@@ -556,6 +589,11 @@ fn unread(error: anyhow::Error) -> ToolError {
 
 fn no_helper() -> ToolError {
     ToolError("This needs the Swift wimm-cli, which is not installed here.".into())
+}
+
+fn idle_release(raw: Option<&str>) -> Option<Duration> {
+    let seconds = raw.and_then(|raw| raw.trim().parse().ok()).unwrap_or(600.0);
+    Duration::try_from_secs_f64(seconds).ok().filter(|idle| !idle.is_zero())
 }
 
 fn page_limit(raw: &str) -> Option<usize> {
@@ -1089,6 +1127,31 @@ mod tests {
         assert!(!error && text.contains("\nretranscriptions: unknown (") && text.contains("Купить молоко"), "{text}");
         let (text, error) = call(&mut server, "get_note", json!({"id": "Wimm_2026-11-02_10-00-00_BBBBBBBB"}));
         assert!(!error && text.contains("\nretranscription: unknown (") && text.ends_with("Купить молоко и хлеб"), "{text}");
+    }
+
+    #[test]
+    fn an_idle_server_drops_the_notes_and_finds_them_again() {
+        let (_dir, mut server) = server();
+        let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "recent_notes", "arguments": {}}});
+        for (idle, kept) in [(Some(Duration::from_millis(50)), 0), (None, 2)] {
+            let (send, lines) = mpsc::sync_channel(0);
+            let request = ask.to_string();
+            let client = std::thread::spawn(move || {
+                for _ in 0..2 {
+                    send.send(Ok(request.clone())).unwrap();
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            });
+            let mut out = Vec::new();
+            server.serve(&lines, &mut out, idle).unwrap();
+            client.join().unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert_eq!(out.lines().filter(|answer| answer.contains("Купить молоко")).count(), 2, "{out}");
+            assert_eq!(server.library.notes().len(), kept, "{idle:?}");
+        }
+        assert_eq!(idle_release(None), Some(Duration::from_secs(600)));
+        assert_eq!((idle_release(Some("0")), idle_release(Some("x"))), (None, Some(Duration::from_secs(600))));
+        assert_eq!(idle_release(Some("1.5")), Some(Duration::from_millis(1500)));
     }
 
     #[test]

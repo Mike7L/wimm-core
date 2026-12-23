@@ -1,5 +1,5 @@
-"""`wimm-cli mcp` with WIMM_MCP_RUST: the Rust server takes a session over that names its tools and
-answers as the Swift one. Pass the paths of wimm-cli and wimm. Uses invented libraries only."""
+"""`wimm-cli mcp` with WIMM_MCP_RUST: the Rust server takes a session over and answers
+as the Swift one. Pass the paths of wimm-cli and wimm. Uses invented libraries only."""
 import fcntl
 import json
 import os
@@ -169,6 +169,50 @@ def agent_session(cli, rust, root):
     return drawn, [re.sub(r"20\d\d-\d\d-\d\dT[\d:+Z-]+", "NOW", text) for _, text in asked], stored, receipts
 
 
+def shape(tool):
+    """What an agent may pass, without the wording."""
+    schema = tool["inputSchema"]
+    kinds = {name: (value.get("type"), value.get("enum"), value.get("maximum")) for name, value in schema["properties"].items()}
+    return kinds, sorted(schema.get("required", []))
+
+
+def ordinary_session(cli, rust, root):
+    """An agent that names no tools: it gets all of them, also those that write."""
+    library(root)
+    session = Session(cli, root, rust, None, WIMM_MCP_IDLE_RELEASE_SECONDS="0.3")
+    assert (session.server == "wimm-rust") == bool(rust), session.server
+    note = "Wimm_2026-11-02_10-00-00_AAAAAAA2"
+    answers = [session.call("mark_notes", marks=[dict(id=note, status="applied", source="S1", comment="Чай")]),
+               session.call("set_pass_boundary", as_of="2026-11-03T10:00:00Z"), session.call("marked_notes")]
+    before = set((root / "Recordings").iterdir())
+    answers.append(session.call("create_note", title="Маяк", markdown="# Маяк\n\nПокрасить *дверь*.\n"))
+    # Swift reads the library again after 5 seconds; Rust has dropped its notes by then.
+    time.sleep(6)
+    created = re.search(r"^id: (\S+)$", answers[-1][1], re.M).group(1)
+    answers.append(session.call("get_note", id=created))
+    assert not any(failed for failed, _ in answers) and "Покрасить *дверь*." in answers[-1][1], answers
+    assert session.close() == ""
+    files = {file.name.split(".", 1)[1]: file.read_text(encoding="utf-8") for file in set((root / "Recordings").iterdir()) - before}
+    marks = json.loads((root / "AgentState" / "marks.json").read_text(encoding="utf-8"))
+    def same(text):
+        """Without the moment, the new note's id and the place of the library."""
+        text = text.replace(str(root), "ROOT").replace(created, "ID").replace(created[:8], "ID")
+        text = re.sub(r"20\d\d-\d\d-\d\d[T_ ]\d\d[:-]\d\d([:-]\d\d)?(\.\d+)?(Z|[+-]\d\d:\d\d)?", "NOW", text)
+        return re.sub(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}|(?<=NOW_)[0-9A-F]{8,32}", "ID", text)
+    sidecar = json.loads(files.pop("meta.json"))
+    return ({name: shape(tool) for name, tool in session.tools.items()}, [same(text) for _, text in answers],
+            {kind: same(text) for kind, text in files.items()}, same(json.dumps(sidecar, sort_keys=True, ensure_ascii=False)),
+            same(json.dumps(marks, sort_keys=True, ensure_ascii=False)))
+
+
+def ordinary_sessions_agree(cli, rust, folder):
+    # Two libraries of the same name length, so that nothing shortens one path only.
+    with ThreadPoolExecutor(2) as pool:
+        swift, own = pool.map(lambda case: ordinary_session(cli, case[0], folder / case[1]), [(None, "plain-1"), (rust, "plain-2")])
+    for name, expected, got in zip(["tools", "answers", "files", "sidecar", "marks"], swift, own):
+        assert expected == got, f"{name}\nSwift: {expected}\nRust:  {got}"
+
+
 def agent_sessions_agree(cli, rust, root):
     library(root)
     pictures(root)
@@ -204,6 +248,8 @@ def check(cli, rust):
 
         agent_sessions_agree(cli, rust, Path(folder).resolve() / "Die Bücher")
 
+        ordinary_sessions_agree(cli, rust, Path(folder).resolve())
+
         stopped = Session(cli, root, rust, PASS)
         stopped.process.send_signal(signal.SIGTERM)
         assert stopped.process.wait(timeout=5) == -signal.SIGTERM
@@ -218,7 +264,7 @@ def check(cli, rust):
         library(stateless)
         (stateless / "AgentState").rmdir()
         cases = [
-            (rust, None, "does not name its tools", root), (rust, "get_note,no_such_tool", "no_such_tool", root), ("/no/such/wimm", PASS, "", root),
+            (rust, None, "no AgentState", stateless), (rust, "get_note,no_such_tool", "no_such_tool", root), ("/no/such/wimm", PASS, "", root),
             ("wimm", PASS, "not absolute", root), ("/usr/bin/false", PASS, "status 1", root),
             (program("slow", "exec sleep 8"), PASS, "within 5 seconds", root),
             # Leaves a process behind that holds the pipe: the session must not wait for it.

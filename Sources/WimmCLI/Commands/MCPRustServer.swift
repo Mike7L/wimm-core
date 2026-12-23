@@ -1,9 +1,9 @@
 import Foundation
 import WimmDomain
 import WimmInfrastructure
+import WimmSecretary
 
-/// The Rust server in place of this one, for a session that names its tools in `WIMM_MCP_TOOLS`.
-/// Only when `WIMM_MCP_RUST` names the `wimm` executable: nothing sets it, and a session on the real
+/// The Rust server in place of this one. Only when `WIMM_MCP_RUST` names the `wimm` executable: nothing sets it, and a session on the real
 /// library needs the user's consent first (`Rust/docs/adr-002-writes.md`), because the server writes
 /// receipts, marks and transcription requests.
 ///
@@ -20,15 +20,21 @@ enum MCPRustServer {
         let arguments = ["--library", StoragePaths.baseDirectory().path, "mcp"]
         // This very program is the helper of the server, not another copy on PATH.
         if let own = Bundle.main.executableURL { setenv("WIMM_SWIFT_CLI", own.path, 1) }
-        let reason = obstacle(executable: path, arguments: arguments, tools: environment[MCPRecallServer.toolsEnvironmentKey])
+        // Swift gives a session that names no tools all of them. Rust offers those that write only by
+        // name, so here they are named.
+        let isUnnamed = environment[MCPRecallServer.toolsEnvironmentKey] == nil
+        if isUnnamed {
+            let tools = MCPRecallServer.ordinaryTools + SecretaryDocumentTools.mcpTools(document: { nil }).map(\.name)
+            setenv(MCPRecallServer.toolsEnvironmentKey, tools.joined(separator: ","), 1)
+        }
+        let reason = obstacle(executable: path, arguments: arguments)
             ?? "it could not be started: \(String(cString: strerror(replaceProcess(with: [path] + arguments))))"
+        if isUnnamed { unsetenv(MCPRecallServer.toolsEnvironmentKey) }
         FileHandle.standardError.write(Data("mcp: the Swift server serves, not \(path): \(reason)\n".utf8))
     }
 
     /// Why the Rust server cannot serve these tools; nil when it can.
-    private static func obstacle(executable: String, arguments: [String], tools: String?) -> String? {
-        // Swift gives such a session every tool; Rust offers those that write only by name.
-        guard tools != nil else { return "the session does not name its tools" }
+    private static func obstacle(executable: String, arguments: [String]) -> String? {
         guard executable.hasPrefix("/") else { return "the path is not absolute" }
         // The program itself says whether it can: an older one does not know the question.
         let check = Process(), errors = Pipe(), ended = DispatchSemaphore(value: 0)

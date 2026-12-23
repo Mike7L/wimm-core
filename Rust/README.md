@@ -171,7 +171,9 @@ names the file that records what was read
 `secretary_review_document`, which shows the run's edits to the document
 (`crates/wimm-core/src/review.rs`). In private mode (`WIMM_PRIVATE_MODE=1`, or
 Studio's switch in `group.com.wimm.app`; `WIMM_DEFAULTS_SUITE` names another
-settings suite) every tool refuses. `wimm mcp --check` only says whether the
+settings suite) every tool refuses. After ten minutes without a request the
+server drops its notes from memory (`WIMM_MCP_IDLE_RELEASE_SECONDS`, 0 keeps
+them). `wimm mcp --check` only says whether the
 tools named in `WIMM_MCP_TOOLS` can be served from this library. `wimm-cli mcp` asks this before it
 becomes this server (`WIMM_MCP_RUST`, see the
 [migration plan](docs/migration-plan.md)); `scripts/test_mcp_rust_handoff.py`
