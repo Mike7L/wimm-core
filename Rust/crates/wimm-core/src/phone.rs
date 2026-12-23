@@ -260,6 +260,12 @@ impl Snapshot {
         (0..self.len()).map(|index| self.row(index))
     }
 
+    /// The name of the note's file, without a look at its texts.
+    fn name(&self, row: &Row) -> Result<&str, PhoneError> {
+        let [name] = split(&self.map[self.texts.clone()], row.texts_at, &[row.texts[0]]).ok_or(PhoneError::Outdated)?;
+        Ok(name)
+    }
+
     fn texts(&self, row: &Row) -> Result<[&str; TEXTS], PhoneError> {
         split(&self.map[self.texts.clone()], row.texts_at, &row.texts).ok_or(PhoneError::Outdated)
     }
@@ -322,12 +328,11 @@ pub(crate) fn publish(store: &Store) -> Result<Published, PhoneError> {
 
 fn publish_files(store: &Store, files: Vec<(PathBuf, NoteFile)>) -> Result<Published, PhoneError> {
     let old = Snapshot::open(store).ok();
+    // Only the names: the texts are hundreds of megabytes, and the app asks at every opening.
     let mut known: HashMap<&str, Row> = old.as_ref().and_then(|old| {
         old.rows().map(|row| {
             let row = row.ok()?;
-            // Damaged anywhere: read everything again.
-            old.folded(&row).ok()?;
-            Some((old.texts(&row).ok()?[0], row))
+            Some((old.name(&row).ok()?, row))
         }).collect()
     }).unwrap_or_default();
 
@@ -340,6 +345,7 @@ fn publish_files(store: &Store, files: Vec<(PathBuf, NoteFile)>) -> Result<Publi
             failed += usize::from(path.exists());
             continue;
         };
+        file.set_sidecar(stamps.1.is_some().then_some(sidecar));
         match path.file_name().and_then(|name| known.remove(name.to_str()?)) {
             Some(mut row) if row.stamps == stamps => {
                 // The time in a file name is local, and the iPhone travels.
@@ -348,23 +354,28 @@ fn publish_files(store: &Store, files: Vec<(PathBuf, NoteFile)>) -> Result<Publi
                     row.date = date;
                     moved = true;
                 }
-                kept.push(row);
+                kept.push((row, path, file));
             }
-            _ => {
-                file.set_sidecar(stamps.1.is_some().then_some(sidecar));
-                changed.push((path, file, stamps));
-            }
+            _ => changed.push((path, file, stamps)),
         }
     }
     let path = file(store);
     if changed.is_empty() && !moved && old.as_ref().is_some_and(|old| kept.len() == old.len()) {
-        let notes = kept.iter().filter(|row| row.is(LISTED)).count();
+        let notes = kept.iter().filter(|(row, ..)| row.is(LISTED)).count();
         return Ok(Published { notes, failed, read: 0, written: false, path });
+    }
+
+    // Damaged anywhere: read everything again.
+    let sound = old.as_ref().is_some_and(|old| {
+        kept.iter().all(|(row, ..)| old.texts(row).is_ok() && old.folded(row).is_ok())
+    });
+    if !sound {
+        changed.extend(kept.drain(..).map(|(row, path, file)| (path, file, row.stamps)));
     }
 
     let read = changed.len();
     let written = Writer::create(&path).and_then(|mut writer| {
-        for row in kept {
+        for (row, ..) in kept {
             // `kept` is empty without an old file, and its texts were checked above.
             let texts = old.as_ref().and_then(|old| Some((old.texts(&row).ok()?, old.folded(&row).ok()?)));
             let (texts, folded) = texts.ok_or(io::ErrorKind::InvalidData)?;
@@ -1010,7 +1021,10 @@ mod tests {
         bytes[at] = 0xff;
         assert!(answers(&bytes).contains(&Err(PhoneError::Outdated)));
         assert!(!is_ready(&Lib::new().store));
-        // The app reads everything again.
+        // An update without a change does not look at the texts. The next one reads everything again.
+        assert!(!lib.publish().written);
+        // A note without the damaged word, or its new reading alone would repair the file.
+        lib.put_meta(D, json!({"seen":true}));
         let published = lib.publish();
         assert_eq!((published.written, published.read), (true, 6));
         assert_eq!(answers(&fs::read(&path).unwrap()).map(Result::unwrap), good);

@@ -9,7 +9,8 @@ import WimmSecretary
 /// `devicectl device process launch --console … com.micha.wimm --search-check rust|swift|compare|phone <query>…`
 /// Prints times, memory, totals and how far both searches agree, never a note,
 /// an ID or a query. Measure `rust` and `swift` in separate launches. `phone`
-/// writes the notification extension's file, a cache, and searches it.
+/// writes the notification extension's file, a cache, and searches it. It first
+/// waits a minute and prints what the app's own start takes.
 enum IOSSearchCheck {
     private struct Page {
         let ids: [String]
@@ -64,6 +65,10 @@ enum IOSSearchCheck {
     private static func phone(_ queries: [String]) async throws {
         guard let notes = PhoneNotes.shared else { throw CocoaError(.featureUnsupported) }
         say("phone ready=\(notes.isReady)")
+        for second in stride(from: 0, through: 60, by: 5) {
+            say("phone waiting s=\(second) footprint_mib=\(footprint())")
+            try await Task.sleep(for: .seconds(5))
+        }
         for round in 1...2 {
             let started = ProcessInfo.processInfo.systemUptime
             let done = try await notes.publish()

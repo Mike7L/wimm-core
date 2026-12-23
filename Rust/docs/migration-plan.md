@@ -84,8 +84,18 @@ with its exact answer in `tests/document_differences.json`.
   `get_note` through Rust (`src/phone.rs`). The app writes one file,
   `Cache/VoiceSearch/notes-v1.snapshot`. The extension maps it and answers a note
   only while its file and sidecar are the ones it was read from.
-- Not measured yet: memory and time on the iPhone (`--search-check phone`, and
-  `[Relay] free_kib` in the log of the extension).
+- On the iPhone 14 Pro (12,886 notes, a file of 333 MiB, 2026-12-23) a search
+  takes 119–141 ms, the first one 330 ms. An update without changes takes 4.7 s in
+  the background, and 7 s with five changed notes. Before the update read only the
+  names of unchanged notes it took 10–11 s. What is left should be the look at
+  some 26,000 files: on the Mac the same update takes 0.14 s.
+- There an update and six searches add some 10 MiB to the app's 73–105 MiB. One
+  earlier run, beside the work of the app's start and a sync, reached 645 MiB. It
+  did not come back, and what took it is not known.
+- Not measured yet: the memory of the extension itself (`[Relay] free_kib` in its
+  log). It needs a TestFlight build: the deployed relay accepts only production
+  push tokens, and a locally signed build has a sandbox one.
+- Every changed note writes the whole file again, as the Swift reader did.
 - For one build `VoiceNoteSearch` stands in while the app has not written the new
   file (`PhoneNotes.swift`). After one good TestFlight build it goes, with its
   tests and `publishForVoiceSearch`. `LibraryRecallSource` stays for the iPhone's
