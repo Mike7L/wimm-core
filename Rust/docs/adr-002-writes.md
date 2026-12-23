@@ -107,7 +107,7 @@ Faults of today that moving to Rust neither repairs nor makes worse:
   starts the Swift worker (`wimm-cli transcript drain-queue`), always with its own
   library in `WIMM_BASE_DIR`.
 - It adds requests under the lock `.retranscription-queue.lock` and keeps fields
-  it does not know. In private mode it refuses, also for on-device models.
+  it does not know. In private mode it takes only the model on the Mac, as Swift.
 
 **Stage 8, changes to existing notes**
 

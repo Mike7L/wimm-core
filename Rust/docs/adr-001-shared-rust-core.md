@@ -132,13 +132,14 @@ the server that gave it: Swift's can be a microsecond off.
 
 `retranscription_queue` and the lines about a retranscription in `get_note` and
 `changed_notes` are Swift's too (same file). Differences: Rust finds the request
-of a note by its file name instead of its whole path, refuses the tool in
-private mode, where Swift still answers, and refuses it on a mirror.
+of a note by its file name instead of its whole path and refuses the tool on a
+mirror.
 
 `get_note_image` and `request_retranscription` answer as in Swift
 (`scripts/test_mcp_rust_handoff.py`). Differences: wrong arguments are refused in
-other words, private mode refuses requests even for on-device models, and a
-request finds an open one by its file name instead of its whole path.
+other words, and a request finds an open one by its file name instead of its
+whole path. In private mode both servers keep the queue and requests for the
+model on the Mac, whose answers carry no note text.
 
 For a secretary's run the page limit, the capability markers and the log of what
 was read are Swift's as well: `tests/marks_parity.rs` compares the pages and

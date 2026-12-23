@@ -3,9 +3,9 @@ import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 
-/// The Rust server in place of this one. Only when `WIMM_MCP_RUST` names the `wimm` executable: nothing sets it, and a session on the real
-/// library needs the user's consent first (`Rust/docs/adr-002-writes.md`), because the server writes
-/// receipts, marks and transcription requests.
+/// The Rust server in place of this one: the `wimm` that `scripts/make_cli.sh` installs beside this
+/// program, or the one `WIMM_MCP_RUST` names. `WIMM_MCP_RUST=off` keeps Swift, and a development
+/// build has no `wimm` beside it. What the server writes is in `Rust/docs/adr-002-writes.md`.
 ///
 /// `wimm-cli` stays the command an agent starts: a run also needs its `comments` and `secretary`,
 /// and the Rust server its `mcp-helper` and `transcript drain-queue`.
@@ -16,7 +16,7 @@ enum MCPRustServer {
     /// it cannot serve this session; then the Swift server serves it, and stderr says why.
     static func takeOver() {
         let environment = ProcessInfo.processInfo.environment
-        guard let path = environment[environmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { return }
+        guard let path = executable(named: environment[environmentKey], beside: Bundle.main.executableURL) else { return }
         let arguments = ["--library", StoragePaths.baseDirectory().path, "mcp"]
         // This very program is the helper of the server, not another copy on PATH.
         if let own = Bundle.main.executableURL { setenv("WIMM_SWIFT_CLI", own.path, 1) }
@@ -31,6 +31,19 @@ enum MCPRustServer {
             ?? "it could not be started: \(String(cString: strerror(replaceProcess(with: [path] + arguments))))"
         if isUnnamed { unsetenv(MCPRecallServer.toolsEnvironmentKey) }
         FileHandle.standardError.write(Data("mcp: the Swift server serves, not \(path): \(reason)\n".utf8))
+    }
+
+    /// nil: Swift serves, and nothing is wrong.
+    static func executable(named name: String?, beside own: URL?) -> String? {
+        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            return name.isEmpty || name == "off" ? nil : name
+        }
+        // `wimm-cli` on PATH is a link to the installed program.
+        guard let folder = own?.resolvingSymlinksInPath().deletingLastPathComponent(),
+              // By its listed name: in `Wimm.app` the path `wimm` is also `Wimm`, the old Mac app.
+              (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.contains("wimm") == true else { return nil }
+        let path = folder.appendingPathComponent("wimm").path
+        return FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }
 
     /// Why the Rust server cannot serve these tools; nil when it can.

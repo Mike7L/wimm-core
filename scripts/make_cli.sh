@@ -26,6 +26,11 @@ echo "Building $CLI_NAME ($CONFIG)..."
 wimm_swift build --product "$CLI_NAME" -c "$CONFIG" \
   --build-path "$ROOT_DIR/.build" --triple arm64-apple-macosx
 
+# The Rust program that serves `wimm-cli mcp` (Sources/WimmCLI/Commands/MCPRustServer.swift).
+RUST_TARGET="$ROOT_DIR/Rust/target"
+(cd "$ROOT_DIR/Rust" && PATH="$PATH:$HOME/.cargo/bin" CARGO_TARGET_DIR="$RUST_TARGET" \
+  cargo build --locked --release -j 2 -p wimm-cli)
+
 mkdir -p "$CLI_APP_DIR/Contents/MacOS" "$CLI_APP_DIR/Contents/Resources"
 if [[ -f "$CLI_INFO_TEMPLATE" ]]; then
   cp "$CLI_INFO_TEMPLATE" "$CLI_APP_DIR/Contents/Info.plist"
@@ -66,6 +71,8 @@ fi
 # resource bundles go beside it, where a bare executable looks for them.
 INSTALL_DIR="$HOME/.local/share/wimm"
 mkdir -p "$INSTALL_DIR"
+cp "$RUST_TARGET/release/wimm" "$INSTALL_DIR/wimm.installing.$$"
+mv -f "$INSTALL_DIR/wimm.installing.$$" "$INSTALL_DIR/wimm"
 cp "$BIN" "$INSTALL_DIR/$CLI_NAME.installing.$$"
 chmod +x "$INSTALL_DIR/$CLI_NAME.installing.$$"
 mv -f "$INSTALL_DIR/$CLI_NAME.installing.$$" "$INSTALL_DIR/$CLI_NAME"
@@ -73,9 +80,10 @@ for resource in "$(dirname "$BIN")/"*.bundle; do
   [[ -d "$resource" ]] || continue
   rsync -rlpc --delete "$resource/" "$INSTALL_DIR/$(basename "$resource")/"
 done
-# `wimm-cli` on PATH, where the user keeps such links.
+# `wimm-cli` and `wimm` on PATH, where the user keeps such links.
 if [[ -d "$HOME/.local/bin" ]]; then
   ln -sfn "$INSTALL_DIR/$CLI_NAME" "$HOME/.local/bin/wimm-cli"
+  ln -sfn "$INSTALL_DIR/wimm" "$HOME/.local/bin/wimm"
 fi
 
 WIMM_BUILD_SIGNING_IDENTITIES="$(security find-identity -p codesigning -v 2>/dev/null || true)"

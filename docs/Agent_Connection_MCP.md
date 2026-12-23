@@ -213,6 +213,12 @@ Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json
 the Xcode of 2026-12-07). Set `WIMM_BASE_DIR` in the client's
 env block to point it at a scratch library.
 
+The script also installs the Rust `wimm` beside `WimmCLI`, and `WimmCLI mcp`
+becomes that program: it serves the same tools. A dev build has no `wimm`
+beside it, so Swift serves; `WIMM_MCP_RUST` names one by its absolute path.
+`WIMM_MCP_RUST=off` in the client's env block keeps Swift. The next section
+describes the Swift server.
+
 ## How it reads the library
 
 - `LibraryRecallSource` lists notes with the same `FileRepository` +

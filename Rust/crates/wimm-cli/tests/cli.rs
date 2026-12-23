@@ -113,6 +113,32 @@ fn mcp_refuses_in_private_mode() {
     assert!(reply["result"]["content"][0]["text"].as_str().unwrap().contains("private mode"));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn private_mode_closes_a_running_session_at_once() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = tempfile::tempdir().unwrap();
+    // `defaults` takes a path for a suite, so nothing stays in the user's settings.
+    let suite = dir.path().join("switch");
+    let switch = |on: &str| {
+        let set = std::process::Command::new("/usr/bin/defaults").arg("write").arg(&suite).args(["privateMode", "-bool", on]).status();
+        assert!(set.unwrap().success());
+    };
+    let mut mcp = wimm(dir.path());
+    mcp.arg("mcp").env_remove("WIMM_PRIVATE_MODE").env("WIMM_DEFAULTS_SUITE", &suite);
+    let mut server = mcp.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut requests = server.stdin.take().unwrap();
+    let mut answers = BufReader::new(server.stdout.take().unwrap()).lines();
+    for on in ["false", "true", "false"] {
+        switch(on);
+        writeln!(requests, "{}", r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"recent_notes","arguments":{}}}"#).unwrap();
+        let answer = answers.next().unwrap().unwrap();
+        assert_eq!(answer.contains("private mode"), on == "true", "{on}: {answer}");
+    }
+    drop(requests);
+    assert!(server.wait().unwrap().success());
+}
+
 #[test]
 fn info_names_the_library() {
     let dir = tempfile::tempdir().unwrap();

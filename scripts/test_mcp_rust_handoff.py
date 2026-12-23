@@ -1,4 +1,4 @@
-"""`wimm-cli mcp` with WIMM_MCP_RUST: the Rust server takes a session over and answers
+"""`wimm-cli mcp` and the Rust server: it takes a session over and answers
 as the Swift one. Pass the paths of wimm-cli and wimm. Uses invented libraries only."""
 import fcntl
 import json
@@ -20,10 +20,12 @@ AGENT = "get_note,get_note_image,request_retranscription,retranscription_queue,m
 
 class Session:
     def __init__(self, cli, library, rust, tools, **extra):
+        """Without `rust` the Swift server answers. "beside": what the installed pair does unasked."""
         env = {k: v for k, v in os.environ.items() if not k.startswith("WIMM_")}
-        env.update(WIMM_BASE_DIR=str(library), WIMM_TEST_MODE="1", WIMM_PRIVATE_MODE="0", WIMM_MCP_PAGE_LIMIT="20", **extra)
-        if rust:
-            env["WIMM_MCP_RUST"] = str(rust)
+        env.update(WIMM_BASE_DIR=str(library), WIMM_TEST_MODE="1", WIMM_PRIVATE_MODE="0", WIMM_MCP_PAGE_LIMIT="20")
+        env.update(extra)
+        if rust != "beside":
+            env["WIMM_MCP_RUST"] = str(rust or "off")
         if tools:
             env["WIMM_MCP_TOOLS"] = tools
         self.process = subprocess.Popen([cli, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -169,6 +171,43 @@ def agent_session(cli, rust, root):
     return drawn, [re.sub(r"20\d\d-\d\d-\d\dT[\d:+Z-]+", "NOW", text) for _, text in asked], stored, receipts
 
 
+def private_session(cli, rust, root):
+    """Private mode leaves the queue, and requests for the model on the Mac."""
+    session = Session(cli, root, rust, AGENT + ",search_notes", WIMM_PRIVATE_MODE="1")
+    assert (session.server == "wimm-rust") == bool(rust), session.server
+    refused = [session.call(name, **arguments) for name, arguments in [
+        ("search_notes", dict(query="маяк")), ("get_note", dict(id=RECORDING)), ("get_note_image", dict(id=PHOTO, image_index=1)),
+        ("mark_notes", dict(marks=[dict(id=PHOTO, status="noise")])), ("document_outline", {})]]
+    assert all(failed and "private mode" in text for failed, text in refused), refused
+    answers = [session.call("retranscription_queue"), session.call("request_retranscription", ids=[RECORDING], model="gemini-3-flash-preview"),
+               session.call("request_retranscription", ids=[RECORDING, PHOTO], model="parakeet:ultra")]
+    assert [failed for failed, _ in answers] == [False, True, False], answers
+    assert session.close() == ""
+    return [re.sub(r"20\d\d-\d\d-\d\dT[\d:+Z-]+", "NOW", text) for _, text in answers]
+
+
+def installed_pair(cli, rust, folder, root):
+    """`make_cli.sh` puts the two programs side by side: Rust serves unless it is switched off."""
+    pair = folder / "installed"
+    pair.mkdir()
+    own, link = pair / "WimmCLI", folder / "wimm-cli"
+    subprocess.check_call(["cp", "-c", cli, str(own)])
+    for bundle in Path(cli).parent.glob("*.bundle"):
+        (pair / bundle.name).symlink_to(bundle)
+    link.symlink_to(own)
+
+    def serves(program, server):
+        session = Session(str(program), root, server, None)
+        assert session.close() == ""
+        return session.server
+    swift = serves(own, "beside")
+    # The old Mac app is `Wimm`, and most Mac disks take that for `wimm`.
+    subprocess.check_call(["cp", "-c", rust, str(pair / "Wimm")])
+    assert "wimm-rust" != swift == serves(own, "beside")
+    (pair / "Wimm").rename(pair / "wimm")
+    assert [serves(own, "beside"), serves(link, "beside"), serves(own, None)] == ["wimm-rust", "wimm-rust", swift]
+
+
 def shape(tool):
     """What an agent may pass, without the wording."""
     schema = tool["inputSchema"]
@@ -219,7 +258,9 @@ def agent_sessions_agree(cli, rust, root):
     with open(root / "AgentState" / ".retranscription-worker.lock", "w") as lock:
         # Nothing may be transcribed here: a worker that starts finds another one at work.
         fcntl.flock(lock, fcntl.LOCK_EX)
-        swift, own = [agent_session(cli, server, root) for server in [None, rust]]
+        swift, own = [(*agent_session(cli, server, root), private_session(cli, server, root)) for server in [None, rust]]
+        # A session also starts a worker for what is left in the queue, and the last one may come late.
+        (root / "AgentState" / "retranscription-queue.json").unlink()
     for number, (expected, got) in enumerate(zip(swift, own)):
         assert expected == got, f"part {number}\nSwift: {str(expected)[:2000]}\nRust:  {str(got)[:2000]}"
 
@@ -249,6 +290,8 @@ def check(cli, rust):
         agent_sessions_agree(cli, rust, Path(folder).resolve() / "Die Bücher")
 
         ordinary_sessions_agree(cli, rust, Path(folder).resolve())
+
+        installed_pair(cli, rust, Path(folder).resolve(), root)
 
         stopped = Session(cli, root, rust, PASS)
         stopped.process.send_signal(signal.SIGTERM)

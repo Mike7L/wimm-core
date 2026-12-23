@@ -320,6 +320,21 @@ final class SecretaryDispatcherTests: XCTestCase {
         XCTAssertEqual(SecretaryCLICheck.missing(tools: MCPRecallServer.tools(pageLimit: nil), kind: .pass, pageLimit: 20).count, 4)
     }
 
+    /// The real pair, with `WIMM_MCP_RUST` as the caller sets it: a run is refused when anything is missing.
+    func testCLICheckAcceptsABuiltCLI() async throws {
+        guard let path = ProcessInfo.processInfo.environment["WIMM_TEST_SECRETARY_CLI"], !path.isEmpty else {
+            throw XCTSkip("Set WIMM_TEST_SECRETARY_CLI to a WimmCLI.")
+        }
+        for folder in ["Recordings", "AgentState"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        for kind in [SecretaryRunKind.comments, .pass] {
+            let environment = kind.mcpEnvironment.merging(["WIMM_BASE_DIR": root.path, "WIMM_PRIVATE_MODE": "0"]) { $1 }
+            let missing = await SecretaryCLICheck.missing(cli: URL(fileURLWithPath: path), kind: kind, environment: environment)
+            XCTAssertEqual(missing, [])
+        }
+    }
+
     func testCLICheckBoundsUnresponsiveCommands() async throws {
         let cli = root.appendingPathComponent("stuck-cli")
         // No child process holding stdout open; the CLI itself ignores SIGTERM.

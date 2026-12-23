@@ -42,8 +42,7 @@ with its exact answer in `tests/document_differences.json`.
   server, only when `WIMM_MCP_TOOLS` names the two tools. Swift's frozen answers
   and marks files are in `tests/swift_marks.json`. `scripts/check-recall.sh` runs
   Swift and Rust on one invented library at the same time and kills either.
-- Not done: the first write to the real library. ADR 002 lists what comes before
-  it.
+- Agents write to the real library through Rust since stage 7.
 
 ## Where stage 7 stands
 
@@ -59,23 +58,25 @@ with its exact answer in `tests/document_differences.json`.
   secretary's run (`src/receipts.rs`). It writes them only to the log that the
   run names, never to notes or marks.
 - `tools/list` has all that `SecretaryCLICheck` asks for, with
-  `secretary_review_document` (`src/review.rs`). No run has used it yet.
+  `secretary_review_document` (`src/review.rs`). No paid run has used it yet.
 - The check also runs `comments reply` and `secretary registry`, so `wimm-cli`
-  stays the command. With `WIMM_MCP_RUST=<absolute path of wimm>` its `mcp`
-  becomes the Rust server (`Sources/WimmCLI/Commands/MCPRustServer.swift`), only
+  stays the command. `scripts/make_cli.sh` installs `wimm` beside it, and its
+  `mcp` becomes that program (`Sources/WimmCLI/Commands/MCPRustServer.swift`)
   when `wimm mcp --check` agrees: it has the tools and the library has
   `AgentState`. A session that names no tools gets all of them, as from Swift.
-  Otherwise Swift serves and stderr says why. Nothing sets the variable: receipts,
-  marks and requests are written into `AgentState`, so the first session on the
-  real library needs the user's consent.
+  Otherwise Swift serves and stderr says why. `WIMM_MCP_RUST` names another
+  `wimm` or, as `off`, keeps Swift.
+- On 2026-12-23 the user consented to Rust writing marks, the pass boundary,
+  requests and new notes on the real library, for every agent and the
+  secretary's runs.
 - Before the first request through Rust, every program that writes the queue must
   have the repair of 2026-12-22 (ADR 002). An older Studio could erase it.
 - A server started as `wimm mcp` offers writing tools only when they are named.
 - After `WIMM_MCP_IDLE_RELEASE_SECONDS` (600) without a request the server drops
   its notes, some 340 MB for the Mac library on 2026-12-23. The next call reads
   them again in about a second.
-- Private mode: Swift keeps both queue tools open there, for the model on the
-  Mac. Rust refuses every tool. Still to be decided.
+- Left: some days of use, with one pass of the secretary. Then the stdio loop of
+  the Swift server goes, and `MCPRecallServer` keeps what others call.
 
 ## Constraints found while planning
 
@@ -103,8 +104,6 @@ with its exact answer in `tests/document_differences.json`.
 
 ## Decisions left to the user
 
-- Before the first Rust write to the real library: consent to that write, see
-  [ADR 002](adr-002-writes.md).
 - At any time: the date of a note whose file was replaced or copied and got a
   new creation time.
 - Before stage 5 deletes anything: may the finished Voice Memos import go

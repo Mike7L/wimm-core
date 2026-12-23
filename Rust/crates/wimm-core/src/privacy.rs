@@ -2,8 +2,6 @@
 //! suite. While it is on, tools that hand note text to an agent refuse.
 
 use std::process::Command;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 pub const PRIVATE_MODE_ENV: &str = "WIMM_PRIVATE_MODE";
 /// Names another defaults suite, as in Swift (`SharedUserDefaults`).
@@ -11,9 +9,8 @@ pub const SUITE_ENV: &str = "WIMM_DEFAULTS_SUITE";
 const DEFAULTS_SUITE: &str = "group.com.wimm.app";
 const DEFAULTS_KEY: &str = "privateMode";
 
-static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
-
-/// `WIMM_PRIVATE_MODE=1|0` wins; else the stored switch (Studio's menu).
+/// `WIMM_PRIVATE_MODE=1|0` wins; else the stored switch (Studio's menu). Asked anew each time, some
+/// 5 ms: the user turns it on in the middle of an agent's session.
 pub fn is_private() -> bool {
     if let Ok(raw) = std::env::var(PRIVATE_MODE_ENV) {
         let raw = raw.trim().to_lowercase();
@@ -21,15 +18,7 @@ pub fn is_private() -> bool {
             return matches!(raw.as_str(), "1" | "true" | "yes");
         }
     }
-    let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((at, value)) = *cache {
-        if at.elapsed() < Duration::from_secs(5) {
-            return value;
-        }
-    }
-    let value = stored_switch();
-    *cache = Some((Instant::now(), value));
-    value
+    stored_switch()
 }
 
 /// `defaults read <suite> privateMode`. A switch that was never set is off, and one that the

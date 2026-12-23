@@ -75,6 +75,9 @@ shows up in changed_notes (changes: transcript), and the replaced one stays read
 const DATE_HELP: &str = "YYYY-MM-DD, YYYY-MM-DDTHH:MM[:SS] in local time, or ISO 8601 with a zone";
 const NOTE_REF_HELP: &str = "note id, an unambiguous prefix of it, or the note's file name \
 (Wimm_2026-10-13_01-08-40_BD002026.m4a, its .meta.json, or the name without extension)";
+/// These stay in private mode: their answers carry no note text, and a request is refused unless
+/// its model runs on the Mac.
+const PRIVATE_MODE_TOOLS: [&str; 2] = [REQUEST_TOOL, "retranscription_queue"];
 const PRIVATE_MODE_REFUSAL: &str =
     "Wimm is in private mode: notes are not handed to an agent. Nothing was read or saved.";
 
@@ -317,8 +320,8 @@ impl McpServer {
         if !self.definitions().iter().any(|tool| tool["name"] == name) || !self.allows(name) {
             return Err(ToolError(format!("Unknown tool: {name}")));
         }
-        // Every tool here reads or writes note text, so all of them fail closed.
-        if (self.is_private)() {
+        // Every other tool reads or writes note text, so it fails closed.
+        if (self.is_private)() && !PRIVATE_MODE_TOOLS.contains(&name) {
             return Err(ToolError(PRIVATE_MODE_REFUSAL.to_string()));
         }
         if name == PICTURE_TOOL {
@@ -475,9 +478,12 @@ impl McpServer {
                 self.library.refresh().map_err(unread)?;
                 let helper = self.helper.as_ref().ok_or_else(no_helper)?;
                 let notes = self.library.notes();
-                let mut asked =
-                    retranscription::request(&store, notes, arguments, analyze, now, || helper.hear_model(&store))
-                        .map_err(ToolError)?;
+                let choice = retranscription::Choice {
+                    analyze,
+                    is_private: (self.is_private)(),
+                    chosen: || helper.hear_model(&store),
+                };
+                let mut asked = retranscription::request(&store, notes, arguments, now, choice).map_err(ToolError)?;
                 if asked.queued > 0 {
                     if let Err(error) = helper.start_worker(&store) {
                         asked.answer += &format!("\n\nThe worker could not be started ({error}): the requests wait for the next one.");
@@ -734,7 +740,7 @@ fn tools(page_limit: Option<usize>) -> Vec<Value> {
         }),
         json!({
             "name": REQUEST_TOOL,
-            "description": "Queue a fresh transcription of audio notes (empty, failed, looped or no-speech transcripts). Runs in the background on the Mac, one note at a time, and survives this session ending. The new transcript replaces the current one, which stays readable in get_note as an earlier transcript; a no-speech verdict never replaces existing text. When done the note shows up in changed_notes with changes: transcript, and get_note / retranscription_queue show the outcome. Costs a cloud call per note unless model is parakeet:ultra (on-device). Unavailable in private mode.",
+            "description": "Queue a fresh transcription of audio notes (empty, failed, looped or no-speech transcripts). Runs in the background on the Mac, one note at a time, and survives this session ending. The new transcript replaces the current one, which stays readable in get_note as an earlier transcript; a no-speech verdict never replaces existing text. When done the note shows up in changed_notes with changes: transcript, and get_note / retranscription_queue show the outcome. Costs a cloud call per note unless model is parakeet:ultra (on-device); in private mode only parakeet:ultra is accepted.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1084,7 +1090,9 @@ mod tests {
         assert!(call(&mut server, REQUEST_TOOL, json!({"ids": [recording]})).0.starts_with("Unknown tool"));
 
         let mut server = server.with_allowed_tools(named()).with_private_mode(|| true);
-        assert!(call(&mut server, REQUEST_TOOL, json!({"ids": [recording]})).0.contains("private mode"));
+        let (text, error) = call(&mut server, REQUEST_TOOL, json!({"ids": [recording]}));
+        assert!(error && text.contains("chosen would send the audio to the cloud"), "{text}");
+        assert!(!state.join("retranscription-queue.json").exists());
         let mut server = server.with_private_mode(|| false).with_helper(None);
         assert!(server.obstacle().unwrap().contains("needs the Swift wimm-cli"));
         assert!(call(&mut server, REQUEST_TOOL, json!({"ids": [recording]})).1);
@@ -1388,7 +1396,6 @@ mod tests {
             ("get_note", json!({"id": "A"})),
             ("changed_notes", json!({})),
             ("marked_notes", json!({})),
-            ("retranscription_queue", json!({})),
             ("create_note", json!({"title": "t", "markdown": "m"})),
             ("document_outline", json!({})),
         ] {

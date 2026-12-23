@@ -184,11 +184,24 @@ pub struct Requested {
     pub queued: usize,
 }
 
-/// Adds a request for every recording named in `ids` that has no open one. `chosen` gives the model
-/// of Settings and is asked only when the call names none.
+/// How the recordings are to be transcribed.
+pub struct Choice<F> {
+    pub analyze: bool,
+    /// In private mode no audio leaves the Mac.
+    pub is_private: bool,
+    /// The model of Settings, asked only when the call names none.
+    pub chosen: F,
+}
+
+/// Parakeet with its variant, as `ParakeetModel.isParakeet` in Swift: the only model on the Mac.
+fn is_on_device(model: &str) -> bool {
+    model.trim().to_lowercase().strip_prefix("parakeet:").is_some_and(|variant| !variant.is_empty())
+}
+
+/// Adds a request for every recording named in `ids` that has no open one.
 pub fn request(
-    store: &Store, notes: &[Arc<Note>], arguments: &Object, analyze: bool, now: DateTime<Local>,
-    chosen: impl FnOnce() -> Result<String, String>,
+    store: &Store, notes: &[Arc<Note>], arguments: &Object, now: DateTime<Local>,
+    Choice { analyze, is_private, chosen }: Choice<impl FnOnce() -> Result<String, String>>,
 ) -> Result<Requested, String> {
     let references = strings(arguments.get("ids"));
     if references.is_empty() {
@@ -204,6 +217,12 @@ pub fn request(
         Some(model) => model,
         None => chosen()?,
     };
+    if is_private && !is_on_device(&model) {
+        return Err(format!(
+            "Wimm is in private mode: {model} would send the audio to the cloud. Use model parakeet:ultra \
+             (on-device), or turn private mode off in Wimm."
+        ));
+    }
     let reason = limited(arguments.get("reason"), 500);
     let requested_at = iso8601(now.trunc_subsecs(0));
     // Swift does not list a sidecar left without its file, so it cannot make a reference ambiguous.
@@ -330,9 +349,14 @@ mod tests {
     }
 
     fn ask(store: &Store, arguments: Value) -> Result<Requested, String> {
+        ask_in(store, arguments, false)
+    }
+
+    fn ask_in(store: &Store, arguments: Value, is_private: bool) -> Result<Requested, String> {
         let mut library = Library::new(store.clone());
         let now = parse_date("2026-12-05T08:00:00Z").unwrap();
-        request(store, library.refresh().unwrap(), arguments.as_object().unwrap(), false, now, || Ok("chosen".into()))
+        let choice = Choice { analyze: false, is_private, chosen: || Ok("chosen".into()) };
+        request(store, library.refresh().unwrap(), arguments.as_object().unwrap(), now, choice)
     }
 
     fn stored(store: &Store) -> Value {
@@ -361,6 +385,17 @@ mod tests {
         assert_eq!((again.queued, stored(&store)["entries"].as_array().unwrap().len()), (0, 1));
         let queue = Queue::read(&store).unwrap();
         assert!(render(&queue, Some(State::Queued), 10).starts_with("1 request(s) in state queued"));
+    }
+
+    #[test]
+    fn in_private_mode_only_the_mac_transcribes() {
+        let (_dir, store) = library();
+        for model in [json!(null), json!("gemini-3-flash-preview"), json!("parakeet:"), json!("parakeet")] {
+            let refused = ask_in(&store, json!({"ids": [NOTE], "model": model}), true).err().unwrap();
+            assert!(refused.contains("would send the audio to the cloud"), "{refused}");
+        }
+        assert!(!marks::directory(&store).join(FILE).exists());
+        assert_eq!(ask_in(&store, json!({"ids": [NOTE], "model": " Parakeet:Ultra "}), true).unwrap().queued, 1);
     }
 
     #[test]
