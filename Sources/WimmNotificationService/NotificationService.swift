@@ -3,7 +3,6 @@ import os
 import UserNotifications
 import WimmDomain
 import WimmInfrastructure
-import WimmSecretary
 
 final class NotificationService: UNNotificationServiceExtension {
     private let lock = NSLock()
@@ -19,10 +18,10 @@ final class NotificationService: UNNotificationServiceExtension {
         case getNote(PhoneNotes.NoteRequest)
         case createNote(VoiceNoteCreate.Request)
         case createTaskDraft(text: String, client: String?)
-        case documentOutline(VoiceDocumentSearch.OutlineRequest)
-        case documentSection(VoiceDocumentSearch.SectionRequest)
-        case documentFind(VoiceDocumentSearch.FindRequest)
-        case documentOpenItems(VoiceDocumentSearch.OpenItemsRequest)
+        case documentOutline(PhoneNotes.OutlineRequest)
+        case documentSection(PhoneNotes.SectionRequest)
+        case documentFind(PhoneNotes.FindRequest)
+        case documentOpenItems(PhoneNotes.OpenItemsRequest)
 
         enum CodingKeys: String, CodingKey {
             case tool
@@ -57,13 +56,13 @@ final class NotificationService: UNNotificationServiceExtension {
                 else { throw CocoaError(.coderInvalidValue) }
                 self = .createTaskDraft(text: text, client: args["client"])
             case "document_outline":
-                self = .documentOutline(try container.decode(VoiceDocumentSearch.OutlineRequest.self, forKey: .arguments))
+                self = .documentOutline(try container.decode(PhoneNotes.OutlineRequest.self, forKey: .arguments))
             case "document_section":
-                self = .documentSection(try container.decode(VoiceDocumentSearch.SectionRequest.self, forKey: .arguments))
+                self = .documentSection(try container.decode(PhoneNotes.SectionRequest.self, forKey: .arguments))
             case "document_find":
-                self = .documentFind(try container.decode(VoiceDocumentSearch.FindRequest.self, forKey: .arguments))
+                self = .documentFind(try container.decode(PhoneNotes.FindRequest.self, forKey: .arguments))
             case "document_open_items":
-                self = .documentOpenItems(try container.decode(VoiceDocumentSearch.OpenItemsRequest.self, forKey: .arguments))
+                self = .documentOpenItems(try container.decode(PhoneNotes.OpenItemsRequest.self, forKey: .arguments))
             default:
                 throw DecodingError.dataCorruptedError(forKey: .tool, in: container, debugDescription: "Unknown relay tool")
             }
@@ -362,19 +361,15 @@ final class NotificationService: UNNotificationServiceExtension {
                 snippets: found.snippets
             ))
         case .documentOutline(let args):
-            let outcome = try VoiceDocumentSearch.outline(args)
-            return documentResult(outcome, action: "Оглавление документа", summary: "разделов")
+            return documentResult(try notes().outline(args), action: "Оглавление документа", summary: "разделов")
         case .documentSection(let args):
-            let outcome = try VoiceDocumentSearch.section(args)
-            return documentResult(outcome, action: "Чтение разделов",
+            return documentResult(try notes().section(args), action: "Чтение разделов",
                                   request: args.sections.joined(separator: ", "), summary: "фрагментов")
         case .documentFind(let args):
-            let outcome = try VoiceDocumentSearch.find(args)
-            return documentResult(outcome, action: "Поиск по документу",
+            return documentResult(try notes().find(args), action: "Поиск по документу",
                                   request: args.queries.joined(separator: ", "), summary: "фрагментов")
         case .documentOpenItems(let args):
-            let outcome = try VoiceDocumentSearch.openItems(args)
-            return documentResult(outcome, action: "Открытые дела", summary: "дел в ответе")
+            return documentResult(try notes().openItems(args), action: "Открытые дела", summary: "дел в ответе")
         }
     }
 
@@ -402,12 +397,13 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 
     private static func documentResult(
-        _ outcome: VoiceDocumentSearch.Outcome, action: String, request: String? = nil, summary: String
+        _ found: PhoneNotes.Answer, action: String, request: String? = nil, summary: String
     ) -> (text: String, status: String) {
-        let summaryText = outcome.available ? "\(summary): \(outcome.count)" : "нет копии документа на iPhone"
-        return (outcome.text, VoiceRelayNotificationPreview.make(
-            action: action, request: request, outcome: summaryText,
-            snippets: outcome.available ? VoiceRelayNotificationPreview.documentSnippets(outcome.text) : []
+        let missing = "Личный документ на iPhone ещё не синхронизирован. Откройте Wimm на iPhone и дождитесь синхронизации."
+        return (found.text ?? missing, VoiceRelayNotificationPreview.make(
+            action: action, request: request,
+            outcome: found.text == nil ? "нет копии документа на iPhone" : "\(summary): \(found.count)",
+            snippets: found.snippets
         ))
     }
 }

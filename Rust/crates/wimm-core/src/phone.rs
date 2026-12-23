@@ -717,7 +717,7 @@ fn heading(title: &str, summary: &str, text: &str) -> String {
 }
 
 /// The first `bytes` of a text, never half a character.
-fn start(text: &str, bytes: usize) -> &str {
+pub(crate) fn start(text: &str, bytes: usize) -> &str {
     let mut end = text.len().min(bytes);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -725,7 +725,7 @@ fn start(text: &str, bytes: usize) -> &str {
     &text[..end]
 }
 
-fn one_line(text: &str, characters: usize) -> String {
+pub(crate) fn one_line(text: &str, characters: usize) -> String {
     let text = text.trim();
     let end = text.char_indices().nth(characters).map_or(text.len(), |(index, _)| index);
     let mut out = text[..end].replace('\n', " ");

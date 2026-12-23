@@ -84,12 +84,32 @@ final class PhoneNotesTests: XCTestCase {
         XCTAssertThrowsError(try notes.search(.init(query: "маяк", since: "вчера")))
     }
 
+    func testDocumentRequestsArePassedOnAsTheRelaySentThem() throws {
+        let notes = try notes()
+        Stub.shared.reset(#"{"ok":{"text":null,"count":0,"snippets":[]}}"#)
+        func sent<T: Decodable>(_ json: String) throws -> T { try JSONDecoder().decode(T.self, from: Data(json.utf8)) }
+        XCTAssertNil(try notes.outline(sent(#"{"max_depth":2,"offset":5}"#)).text, "no copy on this iPhone")
+        _ = try notes.section(sent(#"{"sections":["Дом"],"offset":3,"limit_bytes":2000}"#))
+        _ = try notes.find(sent(#"{"queries":["маяк","порт"]}"#))
+        _ = try notes.openItems(sent("{}"))
+        XCTAssertEqual(Stub.shared.asked as NSArray, [
+            ["op": "phone_outline", "private": false, "max_depth": 2, "offset": 5],
+            ["op": "phone_section", "private": false, "sections": ["Дом"], "offset": 3, "limit_bytes": 2000],
+            ["op": "phone_find", "private": false, "queries": ["маяк", "порт"]],
+            ["op": "phone_open_items", "private": false],
+        ] as NSArray)
+    }
+
     func testPrivateModeRefusesBeforeAndAfterTheCall() async throws {
         let notes = try notes()
         Stub.shared.reset(Self.found) { setenv("WIMM_PRIVATE_MODE", "1", 1) }
         XCTAssertThrowsError(try notes.search(.init(query: "маяк"))) { XCTAssertTrue(PrivateMode.isRefusal($0)) }
         XCTAssertEqual(Stub.shared.asked.count, 1)
-        for read in [{ try notes.search(.init(query: "маяк")) }, { try notes.recent(.init()) }, { try notes.note(.init(id: "A")) }] {
+        for read in [
+            { try notes.search(.init(query: "маяк")) }, { try notes.recent(.init()) }, { try notes.note(.init(id: "A")) },
+            { try notes.outline(.init()) }, { try notes.section(.init(sections: ["Дом"])) },
+            { try notes.find(.init(queries: ["маяк"])) }, { try notes.openItems(.init()) },
+        ] {
             XCTAssertThrowsError(try read()) { XCTAssertTrue(PrivateMode.isRefusal($0)) }
         }
         do {
@@ -187,5 +207,35 @@ final class PhoneNotesTests: XCTestCase {
             XCTAssertLessThanOrEqual(try XCTUnwrap(note["text"] as? String).utf8.count, 12_000)
         }
         XCTAssertNil(try notes.note(.init(id: "нет")).text)
+    }
+
+    /// The copy as the app's sync stores it, read by the real core.
+    func testTheRustCoreReadsTheSyncedDocument() throws {
+        guard let path = ProcessInfo.processInfo.environment["WIMM_TEST_SEARCH_DYLIB"] else {
+            throw XCTSkip("WIMM_TEST_SEARCH_DYLIB names no library")
+        }
+        let notes = try XCTUnwrap(PhoneNotes(functions: .init(library: URL(fileURLWithPath: path)), base: root))
+        XCTAssertNil(try notes.outline(.init()).text)
+
+        let data = Data("# Личный документ\n\n## Друзья\n\nИван и Мария / \"в кавычках\".\n\n## Дела\n\nПозвонить Борису **[D12]**.\n".utf8)
+        let digest = PersonalDocumentSnapshotInfo.digest(data)
+        try PersonalDocumentSnapshotCache().store(
+            .init(sha256: digest, byteCount: data.count, fileName: "doc.md",
+                  publishedAt: Date(timeIntervalSince1970: 1_765_000_000), originDeviceId: "test-mac"), text: data)
+        let version = digest.prefix(12)
+
+        XCTAssertEqual(try notes.outline(.init(max_depth: 1)), PhoneNotes.Answer(
+            text: ##"{"headings":[{"bytes":\##(data.count),"depth":1,"id":"b0","title":"# Личный документ"}],"total":1,"version":"\##(version)"}"##,
+            count: 1, snippets: ["# Личный документ"]))
+        let section = try notes.section(.init(sections: ["Друзья"]))
+        XCTAssertEqual(section.snippets, ["## Друзья", #"Иван и Мария / "в кавычках"."#])
+        XCTAssertTrue(try XCTUnwrap(section.text).contains(#"Мария / \"в кавычках\""#), "slashes stay as they are")
+        XCTAssertEqual(try notes.find(.init(queries: ["Иван"])).count, 2)
+        XCTAssertEqual(try notes.openItems(.init()), PhoneNotes.Answer(
+            text: ##"{"items":[{"id":"b4","number":12,"path":"# Личный документ › ## Дела","text":"Позвонить Борису **[D12]**."}],"total":1,"version":"\##(version)"}"##,
+            count: 1, snippets: ["Позвонить Борису **[D12]**."]))
+        XCTAssertThrowsError(try notes.find(.init(queries: [" "]))) {
+            XCTAssertEqual($0 as? NoteReadError, NoteReadError(code: "invalid_request"))
+        }
     }
 }

@@ -17,33 +17,6 @@ public enum VoiceRelayNotificationPreview {
         return first + "\n" + second
     }
 
-    /// The personal-document relay already encoded these results. Pick selected
-    /// human-readable fields and never fall back to displaying its raw JSON.
-    public static func documentSnippets(_ text: String) -> [String] {
-        let payload = try? JSONDecoder().decode(DocumentPayload.self, from: Data(text.utf8))
-        guard let payload else { return [] }
-        if let blocks = payload.blocks { return Array(blocks.prefix(2).map(\.text)) }
-        if let items = payload.items { return Array(items.prefix(2).map(\.text)) }
-        if let headings = payload.headings { return Array(headings.prefix(2).map(\.title)) }
-        if let sections = payload.sections {
-            return Array(sections.lazy.flatMap { $0.read.blocks }.prefix(2).map(\.text))
-        }
-        return []
-    }
-
-    private struct DocumentPayload: Decodable {
-        struct Excerpt: Decodable { let text: String }
-        struct Heading: Decodable { let title: String }
-        struct Section: Decodable {
-            struct Read: Decodable { let blocks: [Excerpt] }
-            let read: Read
-        }
-        let blocks: [Excerpt]?
-        let items: [Excerpt]?
-        let headings: [Heading]?
-        let sections: [Section]?
-    }
-
     // Collapse whitespace to keep text from masquerading as UI labels. Cap
     // both visible length and bytes, without breaking composed Unicode characters.
     private static func compact(_ value: String, limit: Int) -> String {

@@ -333,13 +333,13 @@ impl Snapshot {
         (start..end).filter(|index| !self.definitions[*index]).collect()
     }
 
-    fn heading(&self, index: usize) -> Value {
+    pub(crate) fn heading(&self, index: usize) -> Value {
         let found = self.parsed[index].as_ref().expect("a heading block");
         let bytes: usize = self.section_indices(index).iter().map(|i| self.all[*i].text.len()).sum();
         json!({"id": self.all[index].id, "title": found.line, "depth": found.depth, "bytes": bytes})
     }
 
-    fn headings(&self, max_depth: usize) -> Vec<usize> {
+    pub(crate) fn headings(&self, max_depth: usize) -> Vec<usize> {
         (0..self.all.len())
             .filter(|index| self.parsed[*index].as_ref().is_some_and(|found| found.depth <= max_depth))
             .collect()
@@ -398,7 +398,7 @@ impl Snapshot {
         (Value::Object(read), bytes)
     }
 
-    fn sections(&self, queries: &[String], offset: usize, limit: usize) -> Value {
+    pub(crate) fn sections(&self, queries: &[String], offset: usize, limit: usize) -> Value {
         let mut remaining = limit as i64;
         let mut reads = Vec::new();
         let mut not_read = Vec::new();
@@ -427,7 +427,7 @@ impl Snapshot {
     }
 
     /// Paragraphs with a `**[D12]**` marker, one entry per number, in document order.
-    fn open_items(&self) -> Vec<Value> {
+    pub(crate) fn open_items(&self) -> Vec<Value> {
         let mut items = Vec::new();
         for (index, block) in self.all.iter().enumerate() {
             if self.definitions[index] || !block.text.contains("**[D") {
@@ -521,7 +521,7 @@ impl Snapshot {
     /// block is scored by citation, section, literal match and the weighted share
     /// of the words; clauses take turns under one byte budget, and a heading
     /// comes with its first body block.
-    fn find(&self, requests: &[String], limit: usize) -> Value {
+    pub(crate) fn find(&self, requests: &[String], limit: usize) -> Value {
         let index = self.index();
         let count = self.all.len();
         let mut stems: HashMap<String, Arc<HashSet<usize>>> = HashMap::new();
@@ -712,7 +712,7 @@ pub struct DocumentTools {
 
 /// Keys in sorted order whatever `serde_json` was built with, as the Swift
 /// encoder prints them.
-fn sorted(value: &Value) -> String {
+pub(crate) fn sorted(value: &Value) -> String {
     match value {
         Value::Object(map) => {
             let mut keys: Vec<&String> = map.keys().collect();

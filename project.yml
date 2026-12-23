@@ -47,8 +47,8 @@ targets:
       CODE_SIGN_ENTITLEMENTS: Sources/WimmiOS/WimmiOSApp.entitlements
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       PRODUCT_BUNDLE_IDENTIFIER: com.micha.wimm
-      MARKETING_VERSION: "1.22"
-      CURRENT_PROJECT_VERSION: "202612232235"
+      MARKETING_VERSION: "1.23"
+      CURRENT_PROJECT_VERSION: "202612240024"
       TARGETED_DEVICE_FAMILY: 1,2 # iPhone/iPad
       DEVELOPMENT_TEAM: 32KX9D23R9
       CODE_SIGN_STYLE: Automatic
@@ -96,16 +96,14 @@ targets:
       - target: WimmRustCore
       - package: WimmCore
         product: WimmInfrastructure
-      - package: WimmCore
-        product: WimmSecretary
     settings:
       INFOPLIST_FILE: Sources/WimmNotificationService/Info.plist
       SWIFT_OBJC_BRIDGING_HEADER: Sources/WimmiOS/WimmCore-Bridging.h
       "OTHER_LDFLAGS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/Rust/target/aarch64-apple-ios/release/libwimm_core_ios.a
       CODE_SIGN_ENTITLEMENTS: Sources/WimmNotificationService/Notification.entitlements
       PRODUCT_BUNDLE_IDENTIFIER: com.micha.wimm.NotificationService
-      MARKETING_VERSION: "1.22"
-      CURRENT_PROJECT_VERSION: "202612232235"
+      MARKETING_VERSION: "1.23"
+      CURRENT_PROJECT_VERSION: "202612240024"
       TARGETED_DEVICE_FAMILY: 1,2
       DEVELOPMENT_TEAM: 32KX9D23R9
       CODE_SIGN_STYLE: Automatic
@@ -133,8 +131,8 @@ targets:
       INFOPLIST_FILE: Sources/WimmShareExtension/Info.plist
       CODE_SIGN_ENTITLEMENTS: Sources/WimmShareExtension/WimmShareExtension.entitlements
       PRODUCT_BUNDLE_IDENTIFIER: com.micha.wimm.ShareExtension
-      MARKETING_VERSION: "1.22"
-      CURRENT_PROJECT_VERSION: "202612232235"
+      MARKETING_VERSION: "1.23"
+      CURRENT_PROJECT_VERSION: "202612240024"
       TARGETED_DEVICE_FAMILY: 1,2
       DEVELOPMENT_TEAM: 32KX9D23R9
       CODE_SIGN_STYLE: Automatic
@@ -152,8 +150,8 @@ targets:
     settings:
       INFOPLIST_FILE: Sources/WimmWidgets/Info.plist
       PRODUCT_BUNDLE_IDENTIFIER: com.micha.wimm.Widgets
-      MARKETING_VERSION: "1.22"
-      CURRENT_PROJECT_VERSION: "202612232235"
+      MARKETING_VERSION: "1.23"
+      CURRENT_PROJECT_VERSION: "202612240024"
       TARGETED_DEVICE_FAMILY: 1,2
       DEVELOPMENT_TEAM: 32KX9D23R9
       CODE_SIGN_STYLE: Automatic

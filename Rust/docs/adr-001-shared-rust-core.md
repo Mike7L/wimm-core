@@ -173,6 +173,18 @@ their form, and differ from the removed Swift reader (`VoiceNoteSearch`) as foll
   in Swift. Alyona's starts at the first match.
 - The simulator has no Rust library and answers `search_unavailable`.
 
+The document tools (`phone_document.rs`) answer as the removed
+`VoiceDocumentSearch` did, with these differences:
+
+- A search names at most 20 left-out blocks per query. `omitted_total` gives
+  their number when there are more: the relay has no tool that reads a block by
+  its ID, and on a large document the IDs took the room of the text.
+- What is cut to fit the relay is told: `blocks_left_out` for found blocks,
+  `matches_total` for headings of the same title, `not_read` for sections, and
+  `next_offset` after a shortened page. Titles are cut at 600 bytes.
+- The document is parsed for every call, one call at a time, and nothing of it
+  is kept between calls.
+
 ### Running the first comparison
 
 Run `scripts/check-recall.sh` from `Rust/` on macOS with the

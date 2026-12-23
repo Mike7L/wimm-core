@@ -101,15 +101,20 @@ with its exact answer in `tests/document_differences.json`.
 - The Swift reader `VoiceNoteSearch` is gone, with `publishForVoiceSearch`. Until
   the app has written the file, the extension asks to open Wimm.
   `LibraryRecallSource` stays for the iPhone's secretary until stage 10.
-- Left: the document tools of the extension, the share extension, then note
-  writes.
+- The extension's four document tools answer through Rust too
+  (`src/phone_document.rs`, 2026-12-24), from the copy that the app's sync stores
+  in `PersonalDocument/`. On an invented document 254 of 261 answers were equal
+  to the Swift reader's byte for byte, and 7 but for the shorter list of
+  left-out blocks. `VoiceDocumentSearch` is gone. The extension's memory while it
+  reads the real document is still to be measured.
+- Left: the share extension, then note writes.
 
 ## Constraints found while planning
 
-- The notification extension reads the document and saves notes in Swift, and the
-  share extension does not link Rust. Until stage 8 gives them Rust, keep
-  `VoiceDocumentSearch`, `SecretaryDocumentReader`, `RecallCacheCoding` and
-  the cache writer. The notification extension has a 24 MB memory limit.
+- The notification extension saves notes in Swift, and the share extension does
+  not link Rust. Until stage 8 gives them Rust, keep `RecallCacheCoding` and the
+  cache writer. `SecretaryDocumentReader` stays for the secretary, Alyona, Studio
+  and `wimm-cli doc`. The notification extension has a 24 MB memory limit.
 - `MCPRecallServer.swift` also serves the Swift secretary, Alyona's note
   rendering, `AgentInbox`, the document tool types and tool
   eval. The file goes with its last user.

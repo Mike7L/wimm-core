@@ -1,13 +1,15 @@
 import Foundation
 import WimmDomain
 
-/// The iPhone's notes for its notification extension, through the Rust core
-/// (`Rust/crates/wimm-core/src/phone.rs`). The app writes one file, the extension
-/// maps and searches it within its 24 MB.
+/// The iPhone's notes and personal document for its notification extension,
+/// through the Rust core (`phone.rs` and `phone_document.rs` in
+/// `Rust/crates/wimm-core/src`). Of the notes the app writes one file, which the
+/// extension maps and searches within its little memory.
 public struct PhoneNotes: Sendable {
     /// What the relay gets, and what the notification shows of it.
     public struct Answer: Equatable, Sendable {
-        /// JSON for the assistant, nil when no note or several match an ID.
+        /// JSON for the assistant, nil when no note or several match an ID, or
+        /// when the document is not on this iPhone.
         public let text: String?
         public let count: Int
         public let snippets: [String]
@@ -50,6 +52,29 @@ public struct PhoneNotes: Sendable {
         public init(id: String) { self.id = id }
     }
 
+    // The document tools' arguments as the relay sends them. Rust checks them.
+
+    public struct OutlineRequest: Codable, Sendable {
+        var max_depth: Int?
+        var offset: Int?
+    }
+
+    public struct SectionRequest: Codable, Sendable {
+        public var sections: [String]
+        var offset: Int?
+        var limit_bytes: Int?
+    }
+
+    public struct FindRequest: Codable, Sendable {
+        public var queries: [String]
+        var limit_bytes: Int?
+    }
+
+    public struct OpenItemsRequest: Codable, Sendable {
+        var offset: Int?
+        var limit_bytes: Int?
+    }
+
     public struct Published: Decodable, Equatable, Sendable {
         public let path: String
         public let notes: Int
@@ -73,12 +98,26 @@ public struct PhoneNotes: Sendable {
         init(_ op: String) { self.op = op }
     }
 
+    /// The tool's own arguments beside the operation.
+    private struct DocumentRequest<Arguments: Encodable>: RustCoreRequest {
+        enum CodingKeys: String, CodingKey { case op, `private` }
+        let op: String
+        let arguments: Arguments
+
+        func encode(to encoder: Encoder) throws {
+            try arguments.encode(to: encoder)
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(op, forKey: .op)
+            try fields.encode(PrivateMode.isEnabled, forKey: .private)
+        }
+    }
+
     private struct Found: Decodable {
         let text: String?
         let count: Int
         let snippets: [String]
         /// Matching notes left out because they changed after the app last ran.
-        let stale: Int
+        let stale: Int?
     }
 
     private struct State: Decodable { let ready: Bool }
@@ -157,10 +196,26 @@ public struct PhoneNotes: Sendable {
         return try read(request)
     }
 
-    private func read(_ request: Request) throws -> Answer {
+    public func outline(_ asked: OutlineRequest) throws -> Answer {
+        try read(DocumentRequest(op: "phone_outline", arguments: asked))
+    }
+
+    public func section(_ asked: SectionRequest) throws -> Answer {
+        try read(DocumentRequest(op: "phone_section", arguments: asked))
+    }
+
+    public func find(_ asked: FindRequest) throws -> Answer {
+        try read(DocumentRequest(op: "phone_find", arguments: asked))
+    }
+
+    public func openItems(_ asked: OpenItemsRequest) throws -> Answer {
+        try read(DocumentRequest(op: "phone_open_items", arguments: asked))
+    }
+
+    private func read(_ request: some RustCoreRequest) throws -> Answer {
         try Self.check()
         let found: Found = try core.call(request)
-        if found.stale > 0 { log("[Notes] op=\(request.op) stale=\(found.stale)") }
+        if let stale = found.stale, stale > 0 { log("[Notes] op=\(request.op) stale=\(stale)") }
         // Turned on during the call: the answer goes nowhere.
         try Self.check()
         return Answer(text: found.text, count: found.count, snippets: found.snippets)

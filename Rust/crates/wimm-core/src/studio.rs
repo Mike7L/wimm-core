@@ -8,6 +8,7 @@
 //! ID or the request.
 use crate::library::{SnapshotError, StudioLibrary};
 use crate::phone::{self, PhoneError};
+use crate::phone_document;
 use crate::recall::{self, SearchSnapshot};
 use crate::Store;
 use chrono::{DateTime, Local};
@@ -26,6 +27,9 @@ struct Core {
     store: Store,
     library: Mutex<StudioLibrary>,
     snapshots: Mutex<Snapshots>,
+    /// Held while the document is read: several pushes at once would each hold a
+    /// parsed one, and the extension has little memory.
+    document: Mutex<()>,
 }
 
 /// Snapshots stay valid across refreshes until they are released. Numbers are
@@ -167,6 +171,35 @@ struct PhoneNote {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PhoneOutline {
+    max_depth: Option<i64>,
+    offset: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneSection {
+    sections: Vec<String>,
+    offset: Option<i64>,
+    limit_bytes: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneFind {
+    queries: Vec<String>,
+    limit_bytes: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneOpenItems {
+    offset: Option<i64>,
+    limit_bytes: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Nothing {}
 
 fn fields<T: serde::de::DeserializeOwned>(request: Map<String, Value>) -> Result<T, Failure> {
@@ -192,7 +225,7 @@ fn listing(n: &crate::Note, text: &str) -> Value {
 
 impl Core {
     fn new(store: Store) -> Core {
-        Core { store: store.clone(), library: Mutex::new(StudioLibrary::new(store)), snapshots: Mutex::default() }
+        Core { store: store.clone(), library: Mutex::new(StudioLibrary::new(store)), snapshots: Mutex::default(), document: Mutex::default() }
     }
 
     fn answer(&self, request: &[u8]) -> Result<Value, Failure> {
@@ -240,6 +273,26 @@ impl Core {
             "phone_note" => {
                 let q: PhoneNote = fields(request)?;
                 Ok(phone::note(&self.store, &q.id)?)
+            }
+            "phone_outline" => {
+                let q: PhoneOutline = fields(request)?;
+                let _one = lock(&self.document);
+                Ok(phone_document::outline(&self.store, q.max_depth, q.offset))
+            }
+            "phone_section" => {
+                let q: PhoneSection = fields(request)?;
+                let _one = lock(&self.document);
+                Ok(phone_document::section(&self.store, &q.sections, q.offset, q.limit_bytes)?)
+            }
+            "phone_find" => {
+                let q: PhoneFind = fields(request)?;
+                let _one = lock(&self.document);
+                Ok(phone_document::find(&self.store, &q.queries, q.limit_bytes)?)
+            }
+            "phone_open_items" => {
+                let q: PhoneOpenItems = fields(request)?;
+                let _one = lock(&self.document);
+                Ok(phone_document::open_items(&self.store, q.offset, q.limit_bytes))
             }
             _ => Err(Failure::UnknownOp),
         }
@@ -613,6 +666,39 @@ mod tests {
         let reply = client.raw(search("секрет").to_string().as_bytes());
         assert_eq!(code(&reply), "phone_snapshot_outdated");
         assert!(!reply.to_string().contains("секрет"));
+    }
+
+    #[test]
+    fn the_extension_reads_the_document_the_app_synced() {
+        use sha2::{Digest, Sha256};
+        let (dir, _) = library(&[]);
+        let client = Client::open(dir.path());
+        let outline = json!({"op":"phone_outline", "private":false, "max_depth":2});
+        assert_eq!(client.ok(outline.clone()), json!({"text":null, "count":0, "snippets":[]}));
+
+        let folder = dir.path().join("PersonalDocument");
+        fs::create_dir(&folder).unwrap();
+        let document = "# Дела\n\nсекрет у маяка **[D3]**\n";
+        fs::write(folder.join("snapshot.md"), document).unwrap();
+        let digest: String = Sha256::digest(document).iter().map(|byte| format!("{byte:02x}")).collect();
+        fs::write(folder.join("snapshot.json"), json!({"sha256":digest}).to_string()).unwrap();
+
+        let section = |sections: Value| json!({"op":"phone_section", "private":false, "sections":sections, "limit_bytes":2000});
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    assert_eq!(client.ok(outline.clone())["snippets"], json!(["# Дела"]));
+                    assert_eq!(client.ok(section(json!(["Дела"])))["count"], 2);
+                    assert_eq!(client.ok(json!({"op":"phone_find", "private":false, "queries":["маяк"]}))["count"], 2);
+                    assert_eq!(client.ok(json!({"op":"phone_open_items", "private":false, "offset":0}))["count"], 1);
+                });
+            }
+        });
+        assert_eq!(client.code(section(json!([]))), "invalid_request");
+        assert_eq!(client.code(section(json!("Дела"))), "invalid_request");
+        let mut private = outline;
+        private["private"] = json!(true);
+        assert_eq!(client.code(private), "private_mode");
     }
 
     fn client_core(client: &Client) -> &Core {
