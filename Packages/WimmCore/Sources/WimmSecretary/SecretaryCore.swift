@@ -4,7 +4,7 @@ import WimmInfrastructure
 /// The secretary's operations in the Rust core (`Rust/crates/wimm-core/src/studio.rs`).
 public enum SecretaryCore {
     /// What this program needs of the library; `SECRETARY_INTERFACE` there says what it has.
-    static let interface = 2
+    static let interface = 3
 
     private struct Question: RustCoreRequest { let op = "interface" }
     private struct Answer: Decodable { let secretary: Int }

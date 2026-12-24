@@ -4,8 +4,9 @@ import XCTest
 @testable import WimmInfrastructure
 @testable import WimmSecretary
 
-/// `wimm-cli secretary hold`: Wimm sets explicit user holds on existing registry
-/// rows; preparation then reports the source as held and never reads it.
+/// `wimm-cli secretary hold`: the Rust core sets explicit user holds on existing registry
+/// rows; preparation then reports the source as held and never reads it. What the core writes
+/// is compared with Swift's former answers in `Rust/crates/wimm-core/tests/hold_parity.rs`.
 final class SecretaryUserHoldTests: XCTestCase {
     private var root: URL!
     private var document: URL { root.appendingPathComponent("docs/me.md") }
@@ -42,19 +43,23 @@ final class SecretaryUserHoldTests: XCTestCase {
                                                     "batches": [["original": true]]], options: [.prettyPrinted, .sortedKeys]).write(to: registry)
     }
 
+    private func core() throws -> RustCore {
+        try XCTUnwrap(RustCore(builtCoreFunctions(), base: root.appendingPathComponent("library")))
+    }
+
     private func rows() throws -> [String: [String: Any]] {
         let root = try JSONSerialization.jsonObject(with: Data(contentsOf: registry)) as! [String: Any]
         return Dictionary(uniqueKeysWithValues: (root["sources"] as! [[String: Any]]).map { ($0["source_id"] as! String, $0) })
     }
 
     func testDryRunChangesNothingAndApplyHoldsTheExactFile() throws {
-        let before = try Data(contentsOf: registry)
-        let dry = try SecretaryUserHold.hold(document: document, files: ["lost.txt", "missing.txt"], reason: "user said hold", apply: false)
+        let core = try core(), before = try Data(contentsOf: registry)
+        let dry = try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt", "missing.txt"], reason: "user said hold", core: core)
         XCTAssertEqual(dry.held, ["S1": "lost.txt"])
-        XCTAssertEqual(dry.notInRegistry, ["missing.txt"])
+        XCTAssertEqual(dry.missing, ["missing.txt"])
         XCTAssertEqual(try Data(contentsOf: registry), before, "a dry run writes nothing")
 
-        let applied = try SecretaryUserHold.hold(document: document, files: ["lost.txt"], reason: "user said hold", apply: true)
+        let applied = try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt"], reason: "user said hold", apply: true, core: core)
         XCTAssertEqual(applied.held, ["S1": "lost.txt"])
         let row = try rows()["S1"]!
         let hold = row["user_exclusion"] as! [String: Any]
@@ -68,11 +73,11 @@ final class SecretaryUserHoldTests: XCTestCase {
         XCTAssertEqual(row["status"] as? String, "pending", "status untouched")
         XCTAssertEqual(row["wimm_unindexed"] as? String, "2026-10-25: no media", "other flags untouched")
         XCTAssertEqual(try rows()["S2"]!["reason"] as? String, "kept")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(applied.registryBackup!).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(applied.backup!).path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("secretary/runs/.lock").path))
 
-        let again = try SecretaryUserHold.hold(document: document, files: ["lost.txt"], reason: "user said hold", apply: true)
-        XCTAssertEqual(again.alreadyHeld, ["S1"])
+        let again = try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt"], reason: "user said hold", apply: true, core: core)
+        XCTAssertEqual(again.already, ["S1"])
         XCTAssertTrue(again.held.isEmpty)
     }
 
@@ -81,7 +86,7 @@ final class SecretaryUserHoldTests: XCTestCase {
         // Clear the old flag so only the hold can keep the note out.
         try writeRegistry([["source_id": "S1", "path": "../recordings/lost.meta.json", "note_file": "lost.m4a",
                             "status": "pending", "reason": "old"]])
-        _ = try SecretaryUserHold.hold(document: document, files: ["lost.txt"], reason: "user said hold", apply: true)
+        _ = try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt"], reason: "user said hold", apply: true, core: core())
         let task = SecretaryTask(id: "hold-prepare", kind: .pass, workspace: SecretaryWorkspace(document: document)!,
                                  threads: [], wimmCLI: "/usr/bin/true", createdAt: Date(), packetMode: true)
         let library = RecallLibrary([RecallNote(id: "lost", date: Date(), kind: "text", title: nil, summary: nil,
@@ -93,39 +98,24 @@ final class SecretaryUserHoldTests: XCTestCase {
         XCTAssertTrue(try store.marks().isEmpty)
     }
 
-    func testTwoRowsForOneSidecarAreNotGuessed() throws {
-        try writeRegistry([
-            ["source_id": "S1", "path": "../recordings/lost.meta.json", "note_file": "lost.m4a", "status": "pending"],
-            ["source_id": "S3", "path": "../recordings/lost.meta.json", "note_file": "lost_Attach_1.jpg", "status": "pending"],
-        ])
-        let before = try Data(contentsOf: registry)
-        let report = try SecretaryUserHold.hold(document: document, files: ["lost.txt"], reason: "r", apply: true)
-        XCTAssertEqual(report.ambiguous, ["lost.txt"])
+    /// The core and the Swift passes keep out of each other's way, and read each other's files.
+    func testTheCoreSharesTheRunLockAndTheSnapshotWithSwift() throws {
+        let core = try core(), before = try Data(contentsOf: registry), original = try rows()["S1"]!
+        let runs = root.appendingPathComponent("secretary/runs")
+        let lock = try SecretaryRunLock.acquire(in: runs, runID: "pass")
+        XCTAssertThrowsError(try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt"], reason: "r", apply: true, core: core)) {
+            XCTAssertEqual($0.localizedDescription, SecretaryError.busy("pass").localizedDescription)
+        }
         XCTAssertEqual(try Data(contentsOf: registry), before)
-    }
+        lock.release()
 
-    func testUndoRestoresTheExactRowAndLeavesChangedRowsAlone() throws {
-        let before = try rows()["S1"]!
-        let held = try SecretaryUserHold.hold(document: document, files: ["lost.txt"], reason: "r", apply: true)
-        XCTAssertEqual(try SecretaryUserHold.heldFiles(document: document, runID: held.runID), ["lost.txt"])
-
-        let dry = try SecretaryUserHold.undo(document: document, runID: held.runID, files: ["lost.txt", "other.txt"], apply: false)
-        XCTAssertEqual(dry.held, ["S1": "lost.txt"])
-        XCTAssertEqual(dry.notInRegistry, ["other.txt"], "S2 was not held by that run")
-
-        let undone = try SecretaryUserHold.undo(document: document, runID: held.runID, files: ["lost.txt"], apply: true)
+        let held = try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt"], reason: "r", apply: true, core: core)
+        let snapshot = try XCTUnwrap(SecretaryRegistryRevision.originalRegistry(directory: runs.appendingPathComponent(held.run)))
+        XCTAssertTrue(SecretaryRegistryRevision.equal(snapshot.sources["S1"]!, original))
+        XCTAssertEqual(try SecretaryUserHold.perform(.held, document: document, run: held.run, core: core).held, ["S1": "lost.txt"])
+        let undone = try SecretaryUserHold.perform(.undo, document: document, files: ["lost.txt"], run: held.run, apply: true, core: core)
         XCTAssertEqual(undone.held, ["S1": "lost.txt"])
-        XCTAssertTrue(SecretaryRegistryRevision.equal(try rows()["S1"]!, before), "row is back to its pre-hold copy")
-
-        // Held again, then edited by someone: undo refuses that row.
-        let again = try SecretaryUserHold.hold(document: document, files: ["lost.txt"], reason: "r", apply: true)
-        var root = try JSONSerialization.jsonObject(with: Data(contentsOf: registry)) as! [String: Any]
-        var sources = root["sources"] as! [[String: Any]]
-        sources[0]["status"] = "applied"; root["sources"] = sources
-        try JSONSerialization.data(withJSONObject: root).write(to: registry)
-        let refused = try SecretaryUserHold.undo(document: document, runID: again.runID, files: ["lost.txt"], apply: true)
-        XCTAssertEqual(refused.ambiguous, ["lost.txt"])
-        XCTAssertEqual(try rows()["S1"]!["status"] as? String, "applied")
+        XCTAssertTrue(SecretaryRegistryRevision.equal(try rows()["S1"]!, original))
     }
 
     /// A held note is never offered, so it must not pin the pass boundary; releasing it
@@ -133,14 +123,14 @@ final class SecretaryUserHoldTests: XCTestCase {
     func testHeldNoteDoesNotPinTheBoundaryAndReleaseBringsItBack() throws {
         try writeRegistry([["source_id": "S1", "path": "../recordings/lost.meta.json", "note_file": "lost.m4a",
                             "status": "noise", "reason": "old"]])
-        _ = try SecretaryUserHold.hold(document: document, files: ["lost.txt"], reason: "user said hold", apply: true)
+        let core = try core()
+        _ = try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt"], reason: "user said hold", apply: true, core: core)
         let workspace = try XCTUnwrap(SecretaryWorkspace(document: document))
         let held = SecretaryUserHold.heldNotes(workspace: workspace)
         XCTAssertTrue(held(media))
         XCTAssertFalse(held(root.appendingPathComponent("recordings/other.txt")))
 
         let library = root.appendingPathComponent("library")
-        let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: library))
         let store = AgentMarkStore(directory: library.appendingPathComponent("AgentState"))
         let boundary = Date(timeIntervalSince1970: 1_000_000), changed = boundary.addingTimeInterval(10)
         try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
@@ -160,23 +150,10 @@ final class SecretaryUserHoldTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: media.path)
         try FileManager.default.setAttributes([.modificationDate: mtime],
                                               ofItemAtPath: FileStore.metadataURL(forRecordingURL: media).path)
-        let released = try SecretaryUserHold.release(document: document, files: ["lost.txt"], reason: "user resumed",
-                                                     apply: true, marks: store)
+        let released = try SecretaryUserHold.perform(.release, document: document, files: ["lost.txt"], reason: "user resumed", apply: true, core: core)
         XCTAssertEqual(released.held, ["S1": "lost.txt"])
         XCTAssertFalse(SecretaryUserHold.heldNotes(workspace: workspace)(media))
         XCTAssertEqual(try store.pass()?.asOf, LibraryRecallSource.lastChange(of: media))
         XCTAssertLessThan(try XCTUnwrap(store.pass()?.asOf), started)
-    }
-
-    func testUnreadableMarksKeepTheHold() throws {
-        _ = try SecretaryUserHold.hold(document: document, files: ["lost.txt"], reason: "user said hold", apply: true)
-        let state = root.appendingPathComponent("state"), before = try Data(contentsOf: registry)
-        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-        try Data("{\"marks\":".utf8).write(to: state.appendingPathComponent("marks.json"))
-        XCTAssertThrowsError(try SecretaryUserHold.release(document: document, files: ["lost.txt"], reason: "user resumed",
-                                                           apply: true, marks: AgentMarkStore(directory: state))) {
-            XCTAssertTrue($0 is AgentMarkStore.Unreadable, "\($0)")
-        }
-        XCTAssertEqual(try Data(contentsOf: registry), before)
     }
 }

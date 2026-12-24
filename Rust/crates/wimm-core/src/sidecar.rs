@@ -87,7 +87,7 @@ fn store(path: &Path, before: Sidecar, current: Sidecar) -> Result<bool> {
 }
 
 /// `60` and `60.0` are the same value, `1` and `true` are not.
-fn same_value(a: &Value, b: &Value) -> bool {
+pub(crate) fn same_value(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x == y || (x.is_f64() != y.is_f64() && x.as_f64() == y.as_f64()),
         (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same_value(x, y)),

@@ -81,7 +81,7 @@ pub fn scan(store: &Store, document: &Path, from_start: bool) -> Result<Option<W
 }
 
 /// A link's own time, as Swift takes it.
-fn modified(path: &Path) -> Option<DateTime<Utc>> {
+pub(crate) fn modified(path: &Path) -> Option<DateTime<Utc>> {
     fs::symlink_metadata(path).and_then(|meta| meta.modified()).ok().map(DateTime::from)
 }
 

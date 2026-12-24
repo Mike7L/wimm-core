@@ -36,6 +36,9 @@
 - Swift queues the notes of a packet (`NoteFingerprint.needsPass`,
   `SecretaryUserHold.heldNotes`), Rust counts them for the boundary and the offer
   (`Mark::needs_pass`, `Holds`, `src/waiting.rs`). Change both together.
+- Only Rust sets, releases and undoes holds (`src/holds.rs`). The run lock is one
+  file for both languages (`SecretaryRunLock`, `src/workspace.rs`), and both write
+  registry rows in one layout (`SecretaryJSONPatch`, `src/registry_edit.rs`).
 - Treat imported `SessionJournal` chats as notes. A journal rewritten within
   an hour waits but still counts as pending (`isStillChanging`). Never import
   scripted runs under `secretary/runs/` or logs whose first user message is

@@ -6,6 +6,8 @@
 //! Every call answers `{"ok":{…}}` or `{"error":{"code":…,"message":…}}`. An
 //! error's text is fixed by its code, so it never carries note text, a path, an
 //! ID or the request.
+#[cfg(target_os = "macos")]
+use crate::holds;
 use crate::library::{SnapshotError, StudioLibrary};
 use crate::model::{self, ModelError, Models};
 use crate::note_edit;
@@ -30,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Grows with every change that a caller of the secretary's operations must have:
 /// `SecretaryCore.interface` in Swift says what that program needs.
-const SECRETARY_INTERFACE: u32 = 2;
+const SECRETARY_INTERFACE: u32 = 3;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -388,6 +390,17 @@ impl Core {
             return Err(Failure::PrivateMode);
         }
         match op.as_str() {
+            // A refusal names files and rows, so it goes inside `ok`, like the registry's.
+            #[cfg(target_os = "macos")]
+            "secretary_hold" => {
+                let q: holds::Request = fields(request)?;
+                let Moment { now, zone } = moment(q.utc_offset)?;
+                let tag = uuid::Uuid::new_v4().simple().to_string();
+                Ok(match holds::run(&self.store, &q, now.with_timezone(&zone), &tag[..4]) {
+                    Ok(report) => json!({"report":report}),
+                    Err(reason) => json!({"refused":reason}),
+                })
+            }
             "model_start" => {
                 let q: model::Start = fields(request)?;
                 Ok(self.models.start(q)?)
@@ -912,6 +925,29 @@ mod tests {
         fs::create_dir_all(dir.path().join("AgentState")).unwrap();
         fs::write(dir.path().join("AgentState/marks.json"), "{").unwrap();
         assert!(client.ok(ask)["refused"].as_str().unwrap().starts_with("AgentState/marks.json cannot be read ("));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_hold_is_refused_in_private_mode_and_its_refusal_is_an_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::open(dir.path());
+        fs::create_dir(dir.path().join("secretary")).unwrap();
+        let (document, registry) = (dir.path().join("me.md"), dir.path().join("me.sources.json"));
+        let text = r#"{"sources":[{"source_id":"S1","status":"applied","path":"../recordings/a.meta.json","note_file":"a.txt"}]}"#;
+        fs::write(&registry, text).unwrap();
+        let hold = json!({"op":"secretary_hold", "private":false, "document":document, "action":"hold", "files":["a.txt"], "reason":"потом", "apply":true, "utc_offset":3600});
+        for (key, value, code) in [("private", json!(true), "private_mode"), ("utc_offset", json!(90_000), "invalid_request"), ("action", json!("drop"), "invalid_request")] {
+            let mut wrong = hold.clone();
+            wrong[key] = value;
+            assert_eq!(client.code(wrong), code);
+        }
+        let mut wordless = hold.clone();
+        wordless["reason"] = json!(" ");
+        assert_eq!(client.ok(wordless), json!({"refused":"A hold needs a reason."}));
+        assert_eq!(fs::read_to_string(&registry).unwrap(), text);
+        assert_eq!(client.ok(hold)["report"]["held"], json!({"S1":"a.txt"}));
+        assert!(fs::read_to_string(&registry).unwrap().contains("explicit_user_release"));
     }
 
     #[test]

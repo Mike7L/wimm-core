@@ -101,14 +101,33 @@ pub fn set_pass_boundary(
         cursor: (!cursor.is_empty()).then(|| cursor.to_string()),
         set_at: now.trunc_subsecs(0),
     };
+    mutate(store, |file| store_pass(file, &pass))?;
+    Ok(format!("Pass boundary stored: {}. changed_notes with since: \"last_pass\" starts there.", pass.describe()))
+}
+
+fn store_pass(file: &mut Object, pass: &Pass) -> bool {
     let mut stored = json!({"asOf": iso8601(pass.as_of), "setAt": iso8601(pass.set_at)});
     for (key, value) in [("cursor", &pass.cursor), ("comment", &pass.comment)] {
         if let Some(value) = value {
             stored[key] = json!(value);
         }
     }
-    mutate(store, |file| file.insert("pass".into(), stored.clone()) != Some(stored))?;
-    Ok(format!("Pass boundary stored: {}. changed_notes with since: \"last_pass\" starts there.", pass.describe()))
+    file.insert("pass".into(), stored.clone()) != Some(stored)
+}
+
+/// Moves a boundary that is later than `to` back to it. Without a boundary there is nothing to move.
+#[cfg(target_os = "macos")]
+pub(crate) fn move_pass_back(store: &Store, to: DateTime<Local>, comment: &str, now: DateTime<Local>) -> Result<(), String> {
+    let is_later = |pass: &Option<Pass>| pass.as_ref().is_some_and(|pass| to < pass.as_of);
+    if !is_later(&marks::Marks::read(store)?.pass) {
+        return Ok(());
+    }
+    let pass = Pass { as_of: to.trunc_subsecs(0), comment: Some(comment.into()), cursor: None, set_at: now.trunc_subsecs(0) };
+    // Asked again under the lock: another pass may have ended meanwhile.
+    mutate(store, |file| {
+        let now = file.get("pass").and_then(|pass| Pass::deserialize(pass).ok());
+        is_later(&now) && store_pass(file, &pass)
+    })
 }
 
 pub(crate) fn is_only_sidecar(note: &Note) -> bool {

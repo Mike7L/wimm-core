@@ -342,57 +342,44 @@ struct Secretary: AsyncParsableCommand {
 
         func run() throws {
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            if amendReason {
-                guard !file.isEmpty, let reason else { throw ValidationError("--amend-reason needs --file and --reason.") }
-                let report = try SecretaryUserHold.amendReason(document: url, files: file, reason: reason, apply: apply)
-                print(report.applied ? "APPLIED (run \(report.runID))" : "DRY RUN (registry unchanged)")
-                print("Amended: \(report.held.count); not settled: \(report.alreadyHeld.count); not in registry: \(report.notInRegistry.count); ambiguous: \(report.ambiguous.count)")
-                for (source, name) in report.held.sorted(by: { $0.key < $1.key }) { print("  \(source) \(name)") }
-                if let backup = report.registryBackup { print("Backup: \(backup)") }
-                if !report.notInRegistry.isEmpty || !report.ambiguous.isEmpty || !report.alreadyHeld.isEmpty { throw ExitCode(1) }
-                return
-            }
-            if release {
-                guard !file.isEmpty, let reason else { throw ValidationError("--release needs --file and --reason.") }
-                let report = try SecretaryUserHold.release(document: url, files: file, reason: reason, apply: apply)
-                print(report.applied ? "APPLIED (run \(report.runID))" : "DRY RUN (registry unchanged)")
-                print("Released: \(report.held.count); not active: \(report.alreadyHeld.count); not in registry: \(report.notInRegistry.count); ambiguous: \(report.ambiguous.count)")
-                for name in report.notInRegistry { print("  not in registry: \(name)") }
-                for name in report.ambiguous { print("  ambiguous: \(name)") }
-                if let backup = report.registryBackup { print("Backup: \(backup)") }
-                if !report.notInRegistry.isEmpty || !report.ambiguous.isEmpty { throw ExitCode(1) }
+            let core = try RustCoreLibrary.open()
+            if amendReason || release {
+                guard !file.isEmpty, let reason else { throw ValidationError("--\(amendReason ? "amend-reason" : "release") needs --file and --reason.") }
+                let report = try SecretaryUserHold.perform(amendReason ? .reason : .release, document: url, files: file, reason: reason, apply: apply, core: core)
+                try show(report, amendReason ? "Amended" : "Released", already: amendReason ? "not settled" : "not active")
+                if amendReason, !report.already.isEmpty { throw ExitCode(1) }
                 return
             }
             if let undoRun {
                 var files = file
                 if noLongerLost {
                     let current = Set(LostMediaToText.scan().candidates.map { $0.base + ".txt" })
-                    files += try SecretaryUserHold.heldFiles(document: url, runID: undoRun).filter { !current.contains($0) }
+                    let held = try SecretaryUserHold.perform(.held, document: url, run: undoRun, core: core).held.values
+                    files += held.filter { !current.contains($0) }.sorted()
                 }
                 guard !files.isEmpty else { throw ValidationError("Nothing to undo: name files with --file or pass --no-longer-lost.") }
-                let report = try SecretaryUserHold.undo(document: url, runID: undoRun, files: files, apply: apply)
-                print(report.applied ? "APPLIED (run \(report.runID))" : "DRY RUN (registry unchanged)")
-                print("To restore: \(report.held.count); not held by that run: \(report.notInRegistry.count); changed since: \(report.ambiguous.count)")
-                for (source, name) in report.held.sorted(by: { $0.key < $1.key }) { print("  restore \(source) \(name)") }
-                for name in report.notInRegistry { print("  not held by that run: \(name)") }
-                for name in report.ambiguous { print("  changed since, left alone: \(name)") }
-                if let backup = report.registryBackup { print("Backup: \(backup)") }
-                if !report.notInRegistry.isEmpty || !report.ambiguous.isEmpty { throw ExitCode(1) }
-                return
+                let report = try SecretaryUserHold.perform(.undo, document: url, files: files, run: undoRun, apply: apply, core: core)
+                return try show(report, "To restore", missing: "not held by that run", ambiguous: "changed since, left alone")
             }
             var files = file
             if lostToText { files += LostMediaToText.scan().candidates.map { $0.base + ".txt" } }
             guard !files.isEmpty else { throw ValidationError("Name notes with --file or pass --lost-to-text.") }
-            let why = reason ?? (lostToText ? Self.lostToTextReason : nil)
-            guard let why else { throw ValidationError("--reason is required.") }
-            let report = try SecretaryUserHold.hold(document: url, files: files, reason: why, apply: apply)
-            print(report.applied ? "APPLIED (run \(report.runID))" : "DRY RUN (registry unchanged)")
-            print("To hold: \(report.held.count); already held: \(report.alreadyHeld.count); "
-                  + "not in registry: \(report.notInRegistry.count); ambiguous: \(report.ambiguous.count)")
-            for name in report.notInRegistry { print("  not in registry: \(name)") }
-            for name in report.ambiguous { print("  ambiguous: \(name)") }
-            if let backup = report.registryBackup { print("Backup: \(backup)") }
-            if !report.notInRegistry.isEmpty || !report.ambiguous.isEmpty { throw ExitCode(1) }
+            guard let why = reason ?? (lostToText ? Self.lostToTextReason : nil) else { throw ValidationError("--reason is required.") }
+            try show(SecretaryUserHold.perform(.hold, document: url, files: files, reason: why, apply: apply, core: core), "To hold", already: "already held")
+        }
+
+        /// Ends with 1 when a file fits no row or more than one.
+        private func show(_ report: SecretaryUserHold.Report, _ changed: String, already: String? = nil,
+                          missing: String = "not in registry", ambiguous: String = "ambiguous") throws {
+            print(report.applied ? "APPLIED (run \(report.run))" : "DRY RUN (registry unchanged)")
+            let counts = [(changed, report.held.count)] + (already.map { [($0, report.already.count)] } ?? [])
+                + [(missing, report.missing.count), (ambiguous, report.ambiguous.count)]
+            print(counts.map { "\($0): \($1)" }.joined(separator: "; "))
+            for (source, name) in report.held.sorted(by: { $0.key < $1.key }) { print("  \(source) \(name)") }
+            for name in report.missing { print("  \(missing): \(name)") }
+            for name in report.ambiguous { print("  \(ambiguous): \(name)") }
+            if let backup = report.backup { print("Backup: \(backup)") }
+            if !report.missing.isEmpty || !report.ambiguous.isEmpty { throw ExitCode(1) }
         }
 
         static let lostToTextReason = "Решение Михаила 10.11.2026 («Hold for now»): заметки с утраченной аудиозаписью, превращённые в .txt (wimm-cli notes lost-to-text), секретарь не читает до явного возобновления; платный проход не одобрен. Пользовательское исключение, не содержательная оценка."

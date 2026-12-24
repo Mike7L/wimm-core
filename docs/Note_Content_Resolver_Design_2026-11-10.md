@@ -391,7 +391,7 @@ Secretary hold (2026-11-10, built on the user's "Yes, build it"):
   its meaning becomes false after the apply, and a blocked source is
   reported as "manual reconciliation required" on every pass.
 - `wimm-cli secretary hold <document> (--file NAME… | --lost-to-text)
-  [--reason …] [--apply]` (`SecretaryUserHold`). Dry run by default. For
+  [--reason …] [--apply]` (`src/holds.rs` in the Rust core). Dry run by default. For
   each named file it finds the one row whose `path` is that note's sidecar,
   sets `user_exclusion` (`active`, `authority: user`, `scope: source`,
   `resume: explicit_user_release`, reason, `created_at`, `audit`), and

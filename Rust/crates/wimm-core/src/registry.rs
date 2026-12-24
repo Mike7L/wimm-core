@@ -41,17 +41,18 @@ pub fn path(document: &Path) -> PathBuf {
     document.with_extension("sources.json")
 }
 
-struct Registry {
-    root: Map<String, Value>,
+pub(crate) struct Registry {
+    /// Without its `sources`.
+    pub(crate) root: Map<String, Value>,
     /// Every row has its own `S<n>` `source_id`, a known `status` and a text `path`.
-    rows: Vec<Map<String, Value>>,
+    pub(crate) rows: Vec<Map<String, Value>>,
     counts: BTreeMap<String, i64>,
     /// The highest `S<n>` in use, 0 for an empty registry.
     max_number: i64,
 }
 
 impl Registry {
-    fn parse(bytes: &[u8]) -> Result<Registry, String> {
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Registry, String> {
         let text = std::str::from_utf8(bytes).map_err(|_| "registry: not valid JSON (it is not UTF-8)")?;
         let root = serde_json::from_str(without_bom(text)).map_err(|error| format!("registry: not valid JSON ({error})"))?;
         let Value::Object(mut root) = root else { return Err("registry: top level is not an object".into()) };
@@ -96,7 +97,7 @@ impl Registry {
     }
 
     /// `source_count` and `counts` must agree with the rows.
-    fn check_counts(&self) -> Result<(), String> {
+    pub(crate) fn check_counts(&self) -> Result<(), String> {
         let total = self.root.get("source_count").and_then(whole);
         let counts = self.root.get("counts").and_then(Value::as_object).and_then(|counts| {
             counts.iter().map(|(status, count)| Some((status.clone(), whole(count)?))).collect::<Option<BTreeMap<_, _>>>()
@@ -169,7 +170,7 @@ fn number(id: &str) -> Option<i64> {
 }
 
 /// Swift reads 1.0 and `true` as 1 here.
-fn whole(value: &Value) -> Option<i64> {
+pub(crate) fn whole(value: &Value) -> Option<i64> {
     match value {
         Value::Bool(flag) => Some(i64::from(*flag)),
         Value::Number(number) => number.as_i64().or_else(|| {
@@ -276,9 +277,7 @@ struct Reference<'a> {
 impl Reference<'_> {
     fn new(reference: &str) -> Reference<'_> {
         let name = nfc(last_component(reference));
-        // `note.` has no extension to take away.
-        let base = name.rsplit_once('.').filter(|(base, end)| !base.is_empty() && !end.is_empty()).map_or(&*name, |(base, _)| base);
-        let sidecar = format!("{base}.meta.json");
+        let sidecar = format!("{}.meta.json", stem(&name));
         Reference { whole: nfc(reference), name, sidecar }
     }
 
@@ -295,6 +294,11 @@ impl Reference<'_> {
             || file == self.sidecar
             || field("note_file").is_some_and(|note| nfc(note) == self.name)
     }
+}
+
+/// A file's name without its extension; `note.` has none to take away.
+pub(crate) fn stem(name: &str) -> &str {
+    name.rsplit_once('.').filter(|(base, end)| !base.is_empty() && !end.is_empty()).map_or(name, |(base, _)| base)
 }
 
 fn last_component(path: &str) -> &str {

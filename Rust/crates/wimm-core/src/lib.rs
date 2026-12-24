@@ -11,6 +11,8 @@ pub mod document;
 pub mod evidence;
 pub mod fingerprint;
 pub mod helper;
+#[cfg(target_os = "macos")]
+pub mod holds;
 pub mod identity;
 mod letters;
 pub mod library;
@@ -37,6 +39,8 @@ pub mod recall;
 #[cfg(any(target_os = "macos", windows))]
 pub mod recorder;
 pub mod registry;
+#[cfg(target_os = "macos")]
+mod registry_edit;
 pub mod receipts;
 pub mod retranscription;
 pub mod review;
@@ -51,6 +55,8 @@ mod studio;
 pub mod transcribe;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod waiting;
+#[cfg(target_os = "macos")]
+mod workspace;
 
 pub use identity::RecordingIdentity;
 pub use library::{awaits_transcript, load_note, Index, Library, Note, NoteHead, NoteKind};

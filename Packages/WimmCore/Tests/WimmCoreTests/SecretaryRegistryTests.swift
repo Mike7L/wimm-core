@@ -108,17 +108,6 @@ final class SecretaryRegistryTests: XCTestCase {
         }
     }
 
-    func testUserHoldThrowsOnMalformedRegistry() throws {
-        var noID = row(); noID.removeValue(forKey: "source_id")
-        for bad in [try data([row(), row()]), try data([noID])] {
-            try bad.write(to: registryURL)
-            XCTAssertThrowsError(try SecretaryUserHold.hold(document: document, files: ["a.txt"], reason: "user said so", apply: true)) { error in
-                XCTAssertTrue(error.localizedDescription.hasPrefix("registry:"), error.localizedDescription)
-            }
-            XCTAssertEqual(try Data(contentsOf: registryURL), bad)
-        }
-    }
-
     func testAddingSourcesAndCitationRepairThrowOnDuplicate() throws {
         XCTAssertThrowsError(try SecretaryPacket.addingSources([row("S2")], data: data([row(), row()])))
         XCTAssertThrowsError(try SecretaryCitationDefinitions.repair(document: Data("x [S1]\n".utf8), sources: [row(), row()]))
