@@ -25,6 +25,8 @@ pub mod outbox;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod phone;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+mod phone_create;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod phone_document;
 pub mod pictures;
 pub mod privacy;

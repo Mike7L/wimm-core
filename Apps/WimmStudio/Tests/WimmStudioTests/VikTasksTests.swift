@@ -201,12 +201,7 @@ final class VikTasksTests: XCTestCase {
 
     /// One draft the way the phone leaves it: a marked note with its sidecar.
     private func phoneDraft(_ text: String? = nil, at date: Date? = nil) throws -> PhoneTaskDraft.Item {
-        let text = text ?? draftText
-        let recordings = folder.appendingPathComponent("Recordings")
-        _ = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true }, directory: recordings,
-                                              receipts: folder.appendingPathComponent("Cache/receipts.json"),
-                                              now: date ?? drafted)
-        return try XCTUnwrap(PhoneTaskDraft.waiting(in: recordings).first { $0.text == text })
+        try putPhoneDraft(text ?? draftText, at: date ?? drafted, in: folder.appendingPathComponent("Recordings"))
     }
 
     func testPhoneDraftStartsOnceUnderItsNoteID() async throws {

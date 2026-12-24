@@ -108,7 +108,7 @@ port», 17.12.2026). Действующие правила — в `AGENTS.md`; �
 | Путь | Где | Правило |
 |---|---|---|
 | MCP на Маке (Swift) | `MCPRecallServer.swift` → `MarkdownNoteCapture.save` | нет: каждый вызов новая заметка |
-| Реле телефона | `NotificationService.swift` → `VoiceNoteCreate` | тот же текст за 10 минут та же заметка (AGENTS: решение) |
+| Реле телефона | `NotificationService.swift` → `phone_create.rs` (до 2026-12-24 `VoiceNoteCreate`) | тот же текст за 10 минут та же заметка (AGENTS: решение) |
 | Rust напрямую | `outbox::create` → `markdown::save` | нет, порт первого |
 | Rust в зеркале | `outbox::create` → `Outbox/<uuid>.json`, импорт на Маке | один раз на UUID сообщения, квитанция навсегда |
 

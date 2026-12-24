@@ -42,19 +42,7 @@ impl RecordingIdentity {
 
     /// The stamp carries seconds on purpose: the library is ordered by file name.
     pub fn file_name(&self, extension: &str, id_length: usize) -> String {
-        let compact = self.compact_id();
-        let length = id_length.clamp(8, compact.len());
-        let base = format!(
-            "Wimm_{}_{}",
-            self.created_at.format("%Y-%m-%d_%H-%M-%S"),
-            &compact[..length]
-        );
-        let extension = extension.trim_matches('.');
-        if extension.is_empty() {
-            base
-        } else {
-            format!("{base}.{extension}")
-        }
+        file_name(self.id, self.created_at, extension, id_length)
     }
 
     /// A path in `directory` that neither a file nor a sidecar occupies. On a
@@ -90,6 +78,15 @@ impl RecordingIdentity {
         }
         sidecar::upsert(&sidecar_path(file), updates)
     }
+}
+
+/// With the wall clock of `at`'s zone.
+pub(crate) fn file_name<Tz: TimeZone>(id: Uuid, at: DateTime<Tz>, extension: &str, id_length: usize) -> String {
+    let compact = id.simple().to_string().to_uppercase();
+    let length = id_length.clamp(8, compact.len());
+    let base = format!("Wimm_{}_{}", at.naive_local().format("%Y-%m-%d_%H-%M-%S"), &compact[..length]);
+    let extension = extension.trim_matches('.');
+    if extension.is_empty() { base } else { format!("{base}.{extension}") }
 }
 
 impl Default for RecordingIdentity {

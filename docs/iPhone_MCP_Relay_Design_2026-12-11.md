@@ -91,7 +91,9 @@ Mac не участвует в этом пути, его физическое в
   `completeUntilFirstUserAuthentication` для чтения при заблокированном экране.
   Шлюз держит до 6 одновременных запросов (`phone_busy` при превышении),
   принимает ответ до 24 КБ (лимит тела `/req/` увеличен до 48 КБ в `oauth.go`)
-  и логирует безопасный `outcome` и `reply_bytes`. Запись по-прежнему закрыта.
+  и логирует безопасный `outcome` и `reply_bytes`. Запись открыта позже двумя
+  отдельными переключателями ([правила](agents/AGENTS-ACTIONS.MD)); с 2026-12-24
+  заметки и черновики сохраняет Rust (`phone_create.rs`).
 - С 2026-12-23 заметки для расширения готовит и читает Rust: файл
   `Cache/VoiceSearch/notes-v1.snapshot`, `PhoneNotes.swift`,
   [отличия в ответах](../Rust/docs/adr-001-shared-rust-core.md#the-iphones-notification-extension).

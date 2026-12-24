@@ -47,11 +47,11 @@ final class PhoneNotesTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func notes() throws -> PhoneNotes {
+    private func notes(isTest: Bool = false) throws -> PhoneNotes {
         try XCTUnwrap(PhoneNotes(functions: .init(
             open: { _ in OpaquePointer(bitPattern: 1) },
             call: { _, request in Stub.shared.call(String(cString: request)).flatMap { strdup($0) } },
-            free: { free($0) }, close: { _ in }), base: root))
+            free: { free($0) }, close: { _ in }), base: root, isTest: isTest))
     }
 
     private func put(_ name: String, _ text: String, _ fields: [String: Any] = [:]) throws {
@@ -100,6 +100,34 @@ final class PhoneNotesTests: XCTestCase {
         ] as NSArray)
     }
 
+    func testASavedNoteLeavesAHandOffOnce() throws {
+        let notes = try notes(), offset = TimeZone.current.secondsFromGMT()
+        try put("Wimm_1.md", "У калитки семь ступеней.")
+        func reset(fresh: Bool) {
+            Stub.shared.reset(#"{"ok":{"text":"{}","id":"A","file":"Wimm_1.md","repeated":\#(!fresh),"fresh":\#(fresh)}}"#)
+        }
+        reset(fresh: false)
+        let request = try JSONDecoder().decode(PhoneNotes.CreateRequest.self, from: Data(#"{"title":"Т","markdown":"т"}"#.utf8))
+        XCTAssertTrue(try notes.create(request).repeated)
+        XCTAssertEqual(ShareUploadHandoff.pending().count, 0)
+        XCTAssertEqual(Stub.shared.asked as NSArray, [
+            ["op": "phone_create", "private": false, "title": "Т", "markdown": "т", "utc_offset": offset],
+        ] as NSArray)
+
+        reset(fresh: true)
+        let test = try XCTUnwrap(self.notes(isTest: true))
+        _ = try test.createDraft("т", client: nil, allowed: false)
+        XCTAssertEqual(ShareUploadHandoff.pending().count, 0, "a test place sends nothing")
+        let saved = try notes.createDraft("т", client: "claude", allowed: true)
+        XCTAssertEqual(saved.file.lastPathComponent, "Wimm_1.md")
+        XCTAssertEqual(ShareUploadHandoff.pending().map(\.handoff.syncId), [RecordingSyncMetadata.readSyncID(for: saved.file)?.rawValue])
+        XCTAssertNil(RecordingSyncMetadata.readExplicitSyncID(for: saved.file), "the sidecar is not written again")
+        XCTAssertEqual(Stub.shared.asked as NSArray, [
+            ["op": "phone_draft", "private": false, "text": "т", "allowed": false, "test": true, "utc_offset": offset],
+            ["op": "phone_draft", "private": false, "text": "т", "client": "claude", "allowed": true, "test": false, "utc_offset": offset],
+        ] as NSArray)
+    }
+
     func testPrivateModeRefusesBeforeAndAfterTheCall() async throws {
         let notes = try notes()
         Stub.shared.reset(Self.found) { setenv("WIMM_PRIVATE_MODE", "1", 1) }
@@ -111,6 +139,9 @@ final class PhoneNotesTests: XCTestCase {
             { try notes.find(.init(queries: ["маяк"])) }, { try notes.openItems(.init()) },
         ] {
             XCTAssertThrowsError(try read()) { XCTAssertTrue(PrivateMode.isRefusal($0)) }
+        }
+        for save in [{ try notes.create(.init(title: "Т", markdown: "т")) }, { try notes.createDraft("т", client: nil, allowed: true) }] {
+            XCTAssertThrowsError(try save()) { XCTAssertTrue(PrivateMode.isRefusal($0)) }
         }
         do {
             _ = try await notes.publish()
@@ -207,6 +238,38 @@ final class PhoneNotesTests: XCTestCase {
             XCTAssertLessThanOrEqual(try XCTUnwrap(note["text"] as? String).utf8.count, 12_000)
         }
         XCTAssertNil(try notes.note(.init(id: "нет")).text)
+    }
+
+    /// A draft that the real core saves is one that Studio offers, and the note
+    /// has the ID by which the app lists it.
+    func testTheRustCoreSavesNotesAndDrafts() async throws {
+        guard let path = ProcessInfo.processInfo.environment["WIMM_TEST_SEARCH_DYLIB"] else {
+            throw XCTSkip("WIMM_TEST_SEARCH_DYLIB names no library")
+        }
+        let notes = try XCTUnwrap(PhoneNotes(functions: .init(library: URL(fileURLWithPath: path)), base: root))
+        let text = "Сверь расписание парома на субботу.\nРезультат: список рейсов."
+        XCTAssertThrowsError(try notes.createDraft(text, client: "claude", allowed: false)) {
+            XCTAssertEqual($0 as? NoteReadError, NoteReadError(code: "create_disabled"))
+        }
+        let draft = try notes.createDraft(text, client: "claude", allowed: true)
+        let item = try XCTUnwrap(PhoneTaskDraft.waiting().first)
+        XCTAssertEqual(item.text, text)
+        XCTAssertEqual(item.client, "claude")
+        XCTAssertEqual(ShareUploadHandoff.pending().map(\.handoff.syncId), [item.id.uuidString])
+        XCTAssertEqual(ShareUploadHandoff.pending().map(\.handoff.relativePath), [FileStore.relativePath(for: draft.file)])
+        for text in ["шов\u{200B}шов", "первое\n\n\nвторое", "а" + String(repeating: " ", count: 41) + "б"] {
+            XCTAssertThrowsError(try notes.createDraft(text, client: nil, allowed: true))
+        }
+
+        let plain = try notes.create(.init(title: "Калитка", markdown: "У зелёной калитки семь ступеней."))
+        XCTAssertEqual(try notes.create(.init(title: "Калитка", markdown: "У зелёной калитки семь ступеней.")).id, plain.id)
+        XCTAssertEqual(PhoneTaskDraft.waiting().count, 1, "the plain note is no draft")
+        for saved in [draft, plain] {
+            let note = await NoteBuilder.build(file: saved.file, index: 0, metaRepo: MetadataRepository(),
+                                               transcriptRepo: TranscriptRepository())
+            XCTAssertEqual(note.id.uuidString, saved.id)
+        }
+        XCTAssertEqual(try notes.note(.init(id: plain.id)).snippets, ["У зелёной калитки семь ступеней."])
     }
 
     /// The copy as the app's sync stores it, read by the real core.

@@ -73,7 +73,8 @@ func taskDraftCall(ctx context.Context, raw json.RawMessage) (ToolCall, string) 
 // shows all that is started: controls other than line break and tab, every format character
 // (zero-width, direction marks and overrides, language tags) but the emoji joiner, the text
 // variation selectors, the line and paragraph separators, and letters and marks that draw
-// nothing (fillers, the blank braille cell). Keep in step with PhoneTaskDraft.hidden on the phone.
+// nothing (fillers, the blank braille cell). Keep in step with `hidden` in
+// phone_create.rs on the phone and in PhoneTaskDraft in Studio.
 func hiddenRune(r rune) bool {
 	if r == '\n' || r == '\t' || r == 0x200D {
 		return false
@@ -91,7 +92,8 @@ func hiddenRune(r rune) bool {
 
 // Blank space that would push the rest of the text out of the card's view: more than one
 // empty line in a row, or a long run of spaces. The emoji joiner and selector draw nothing
-// by themselves, so they count as blank here. Keep in step with PhoneTaskDraft.padded.
+// by themselves, so they count as blank here. Keep in step with `padded`
+// in the same two places.
 func paddedText(text string) bool {
 	run, breaks := 0, 0
 	for _, r := range text {

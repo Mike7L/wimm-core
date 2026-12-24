@@ -1016,12 +1016,8 @@ final class CloudSyncTests: XCTestCase {
             tearDownBase(base)
         }
 
-        let reply = try VoiceNoteCreate.saveTaskDraft(
-            text: "Сверь расписание парома на субботу.", client: "claude", allowed: { true })
-        XCTAssertEqual(reply.delivery, "phone_uploads_now")
-        let note = try XCTUnwrap(FileManager.default
-            .contentsOfDirectory(at: FileStore.recordingsDirectory(), includingPropertiesForKeys: nil)
-            .first { $0.pathExtension == "md" })
+        let note = try putRelayNote("Сверь расписание парома на субботу.")
+        ShareUploadHandoff.leave(for: note)
         let noteID = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: note))
 
         let state = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))

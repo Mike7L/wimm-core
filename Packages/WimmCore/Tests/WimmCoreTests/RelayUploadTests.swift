@@ -4,7 +4,7 @@ import WimmDomain
 @testable import WimmInfrastructure
 
 /// A note or task draft saved through the phone relay goes to iCloud from
-/// the notification extension itself (`VoiceNoteCreate.upload`); the hand-off
+/// the notification extension itself (`ShareUploadHandoff.uploadSaved`); the hand-off
 /// stays the app's fallback.
 final class RelayUploadTests: XCTestCase {
     private var base: URL!
@@ -26,10 +26,11 @@ final class RelayUploadTests: XCTestCase {
         try? FileManager.default.removeItem(at: base)
     }
 
-    private func notes() throws -> [URL] {
-        try FileManager.default
-            .contentsOfDirectory(at: FileStore.recordingsDirectory(), includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "md" }
+    /// A note as `PhoneNotes` saves it.
+    private func save(_ text: String? = nil, kind: String? = "task-draft") throws -> URL {
+        let note = try putRelayNote(text ?? self.text, kind: kind)
+        ShareUploadHandoff.leave(for: note)
+        return note
     }
 
     private func handoffs() -> [ShareUploadHandoff] {
@@ -37,13 +38,12 @@ final class RelayUploadTests: XCTestCase {
     }
 
     func testDraftGoesUpOnceAndTheAppOnlyAdoptsIt() async throws {
-        let reply = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true })
-        let note = try XCTUnwrap(try notes().first)
+        let note = try save()
         let syncId = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: note))
         let sidecar = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: note))
 
         let transport = RelayFakeTransport()
-        let sent = await VoiceNoteCreate.upload(id: reply.id, transport: transport, within: 5)
+        let sent = await ShareUploadHandoff.uploadSaved(note, transport: transport, within: 5)
         XCTAssertTrue(sent)
         XCTAssertEqual(transport.uploaded, [syncId])
         XCTAssertEqual(handoffs().map(\.syncId), [syncId.rawValue])
@@ -51,12 +51,11 @@ final class RelayUploadTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: FileStore.metadataURL(forRecordingURL: note)), sidecar,
                        "the upload never rewrites the sidecar")
 
-        // The assistant lost the reply and asks again: the same draft, the
-        // mark of the finished upload kept, nothing sent a second time.
-        let again = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true })
-        XCTAssertTrue(again.repeated)
+        // The assistant lost the reply and asks again: the mark of the finished
+        // upload is kept, nothing is sent a second time.
+        ShareUploadHandoff.leave(for: note)
         XCTAssertEqual(handoffs().first?.changeTag, "relay-fake-tag")
-        let repeated = await VoiceNoteCreate.upload(id: again.id, transport: transport, within: 5)
+        let repeated = await ShareUploadHandoff.uploadSaved(note, transport: transport, within: 5)
         XCTAssertTrue(repeated)
         XCTAssertEqual(transport.uploaded, [syncId])
 
@@ -73,10 +72,8 @@ final class RelayUploadTests: XCTestCase {
 
         // A repeat after that: the note is the ledger's, the extension leaves
         // no hand-off and sends nothing.
-        let late = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true })
-        XCTAssertTrue(late.repeated)
         XCTAssertEqual(handoffs().count, 0)
-        let resent = await VoiceNoteCreate.upload(id: late.id, transport: transport, within: 5)
+        let resent = await ShareUploadHandoff.uploadSaved(note, transport: transport, within: 5)
         XCTAssertFalse(resent)
         XCTAssertEqual(transport.uploaded, [syncId])
     }
@@ -84,12 +81,12 @@ final class RelayUploadTests: XCTestCase {
     /// The deadline passed, the upload ended later: its result is still noted
     /// and the app sends nothing.
     func testAnUploadThatEndsAfterTheDeadlineStillMarksTheHandOff() async throws {
-        let reply = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true })
-        let syncId = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: try XCTUnwrap(try notes().first)))
+        let note = try save()
+        let syncId = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: note))
         let transport = RelayFakeTransport()
         transport.slow = true
 
-        let sent = await VoiceNoteCreate.upload(id: reply.id, transport: transport, within: 0.2)
+        let sent = await ShareUploadHandoff.uploadSaved(note, transport: transport, within: 0.2)
         XCTAssertFalse(sent)
         XCTAssertNil(handoffs().first?.changeTag)
 
@@ -110,12 +107,11 @@ final class RelayUploadTests: XCTestCase {
     /// The upload was refused, the hand-off has no tag: iCloud may still hold
     /// the note, so trashing it sends the tombstone.
     func testTrashingARelayNoteWhoseUploadFailedStillTellsTheCloud() async throws {
-        let reply = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true })
-        let note = try XCTUnwrap(try notes().first)
+        let note = try save()
         let syncId = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: note))
         let transport = RelayFakeTransport()
         transport.uploadError = CocoaError(.userCancelled)
-        let sent = await VoiceNoteCreate.upload(id: reply.id, transport: transport, within: 5)
+        let sent = await ShareUploadHandoff.uploadSaved(note, transport: transport, within: 5)
         XCTAssertFalse(sent)
         transport.uploadError = nil
 
@@ -133,34 +129,33 @@ final class RelayUploadTests: XCTestCase {
     }
 
     func testPlainNoteLeavesAHandOffAndGoesUpToo() async throws {
-        let receipt = try VoiceNoteCreate.save(.init(title: "Калитка", markdown: "У зелёной калитки семь ступеней."))
-        let note = try XCTUnwrap(try notes().first)
+        let note = try save("У зелёной калитки семь ступеней.", kind: nil)
         let syncId = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: note))
         XCTAssertEqual(handoffs().map(\.syncId), [syncId.rawValue])
         XCTAssertNil(handoffs().first?.changeTag)
         XCTAssertNil(RecordingSyncMetadata.readExplicitSyncID(for: note))
 
         let transport = RelayFakeTransport()
-        let sent = await VoiceNoteCreate.upload(id: receipt.id, transport: transport, within: 5)
+        let sent = await ShareUploadHandoff.uploadSaved(note, transport: transport, within: 5)
         XCTAssertTrue(sent)
         XCTAssertEqual(transport.uploaded, [syncId])
         XCTAssertNotNil(handoffs().first?.changeTag)
     }
 
     func testNothingIsSentForAnUnknownNoteOrInPrivateMode() async throws {
-        let reply = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true })
+        let note = try save()
         let transport = RelayFakeTransport()
 
-        let unknown = await VoiceNoteCreate.upload(id: UUID().uuidString, transport: transport, within: 5)
+        let unknown = await ShareUploadHandoff.uploadSaved(note.appendingPathExtension("md"), transport: transport, within: 5)
         XCTAssertFalse(unknown)
 
         setenv("WIMM_PRIVATE_MODE", "1", 1)
-        let hidden = await VoiceNoteCreate.upload(id: reply.id, transport: transport, within: 5)
+        let hidden = await ShareUploadHandoff.uploadSaved(note, transport: transport, within: 5)
         XCTAssertFalse(hidden)
         setenv("WIMM_PRIVATE_MODE", "0", 1)
 
-        try FileManager.default.removeItem(at: try XCTUnwrap(try notes().first))
-        let gone = await VoiceNoteCreate.upload(id: reply.id, transport: transport, within: 5)
+        try FileManager.default.removeItem(at: note)
+        let gone = await ShareUploadHandoff.uploadSaved(note, transport: transport, within: 5)
         XCTAssertFalse(gone)
 
         XCTAssertEqual(transport.uploaded, [])
@@ -168,12 +163,12 @@ final class RelayUploadTests: XCTestCase {
     }
 
     func testAStuckUploadGivesUpAtTheDeadlineAndKeepsTheHandOff() async throws {
-        let reply = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true })
+        let note = try save()
         let transport = RelayFakeTransport()
         transport.stuck = true
 
         let started = Date()
-        let sent = await VoiceNoteCreate.upload(id: reply.id, transport: transport, within: 0.3)
+        let sent = await ShareUploadHandoff.uploadSaved(note, transport: transport, within: 0.3)
         XCTAssertFalse(sent)
         XCTAssertLessThan(Date().timeIntervalSince(started), 3)
         XCTAssertEqual(handoffs().count, 1)
@@ -185,11 +180,11 @@ final class RelayUploadTests: XCTestCase {
     }
 
     func testRetryAfterStopsTheNextExtensionUpload() async throws {
-        let first = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true })
+        let first = try save()
         let transport = RelayFakeTransport()
         transport.uploadError = CKError(.requestRateLimited, userInfo: [CKErrorRetryAfterKey: NSNumber(value: 120.0)])
 
-        let refused = await VoiceNoteCreate.upload(id: first.id, transport: transport, within: 5)
+        let refused = await ShareUploadHandoff.uploadSaved(first, transport: transport, within: 5)
         XCTAssertFalse(refused)
         XCTAssertEqual(transport.attempts, 1)
         let until = try XCTUnwrap(ShareUploadHandoff.throttledUntil())
@@ -197,8 +192,8 @@ final class RelayUploadTests: XCTestCase {
 
         // Another relay write inside that time is saved and left to the app.
         transport.uploadError = nil
-        let second = try VoiceNoteCreate.save(.init(title: "Калитка", markdown: "У зелёной калитки семь ступеней."))
-        let waiting = await VoiceNoteCreate.upload(id: second.id, transport: transport, within: 5)
+        let second = try save("У зелёной калитки семь ступеней.", kind: nil)
+        let waiting = await ShareUploadHandoff.uploadSaved(second, transport: transport, within: 5)
         XCTAssertFalse(waiting)
         XCTAssertEqual(transport.attempts, 1)
         XCTAssertEqual(handoffs().count, 2)
@@ -216,19 +211,18 @@ final class RelayUploadTests: XCTestCase {
         XCTAssertNil(ShareUploadHandoff.throttledUntil())
         ShareUploadHandoff.noteThrottle(until: Date().addingTimeInterval(7200))
         XCTAssertNil(ShareUploadHandoff.throttledUntil())
-        let third = try VoiceNoteCreate.save(.init(title: "Фикус", markdown: "Полить фикус в четверг."))
-        let sent = await VoiceNoteCreate.upload(id: third.id, transport: transport, within: 5)
+        let third = try save("Полить фикус в четверг.", kind: nil)
+        let sent = await ShareUploadHandoff.uploadSaved(third, transport: transport, within: 5)
         XCTAssertTrue(sent)
     }
 
     /// Trashed on the phone before the app adopted the hand-off: the Mac may
     /// already have the note, so the tombstone goes out.
     func testTrashingARelayNoteBeforeAdoptionStillTellsTheCloud() async throws {
-        let reply = try VoiceNoteCreate.saveTaskDraft(text: text, client: "claude", allowed: { true })
-        let note = try XCTUnwrap(try notes().first)
+        let note = try save()
         let syncId = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: note))
         let transport = RelayFakeTransport()
-        let sent = await VoiceNoteCreate.upload(id: reply.id, transport: transport, within: 5)
+        let sent = await ShareUploadHandoff.uploadSaved(note, transport: transport, within: 5)
         XCTAssertTrue(sent)
 
         let state = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))

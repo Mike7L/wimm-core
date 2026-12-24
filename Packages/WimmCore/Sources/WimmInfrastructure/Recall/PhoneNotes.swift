@@ -2,8 +2,8 @@ import Foundation
 import WimmDomain
 
 /// The iPhone's notes and personal document for its notification extension,
-/// through the Rust core (`phone.rs` and `phone_document.rs` in
-/// `Rust/crates/wimm-core/src`). Of the notes the app writes one file, which the
+/// through the Rust core (`phone.rs`, `phone_document.rs` and `phone_create.rs`
+/// in `Rust/crates/wimm-core/src`). Of the notes the app writes one file, which the
 /// extension maps and searches within its little memory.
 public struct PhoneNotes: Sendable {
     /// What the relay gets, and what the notification shows of it.
@@ -52,6 +52,32 @@ public struct PhoneNotes: Sendable {
         public init(id: String) { self.id = id }
     }
 
+    /// A note that the assistant asks to save.
+    public struct CreateRequest: Codable, Sendable {
+        public var title: String
+        var markdown: String
+        public init(title: String, markdown: String) {
+            self.title = title
+            self.markdown = markdown
+        }
+    }
+
+    /// A saved note or task draft.
+    public struct Saved: Decodable, Equatable, Sendable {
+        /// JSON for the assistant.
+        public let text: String
+        public let id: String
+        /// An earlier call saved the note or began to.
+        public let repeated: Bool
+        /// This call finished it.
+        let fresh: Bool
+        private let name: String
+
+        public var file: URL { FileStore.recordingsDirectory().appendingPathComponent(name) }
+
+        private enum CodingKeys: String, CodingKey { case text, id, repeated, fresh, name = "file" }
+    }
+
     // The document tools' arguments as the relay sends them. Rust checks them.
 
     public struct OutlineRequest: Codable, Sendable {
@@ -98,8 +124,23 @@ public struct PhoneNotes: Sendable {
         init(_ op: String) { self.op = op }
     }
 
+    private struct CreateNote: Encodable {
+        let title: String
+        let markdown: String
+        /// Rust may not find the time zone inside the extension.
+        var utc_offset = TimeZone.current.secondsFromGMT()
+    }
+
+    private struct CreateDraft: Encodable {
+        let text: String
+        let client: String?
+        let allowed: Bool
+        let test: Bool
+        var utc_offset = TimeZone.current.secondsFromGMT()
+    }
+
     /// The tool's own arguments beside the operation.
-    private struct DocumentRequest<Arguments: Encodable>: RustCoreRequest {
+    private struct ToolRequest<Arguments: Encodable>: RustCoreRequest {
         enum CodingKeys: String, CodingKey { case op, `private` }
         let op: String
         let arguments: Arguments
@@ -123,14 +164,17 @@ public struct PhoneNotes: Sendable {
     private struct State: Decodable { let ready: Bool }
 
     private let core: RustCore
+    private let isTest: Bool
 
     static var directory: URL {
         StoragePaths.baseDirectory().appendingPathComponent("Cache/VoiceSearch")
     }
 
-    public init?(functions: RustCore.Functions, base: URL) {
+    /// `isTest`: a place outside the library, from which nothing goes to iCloud.
+    public init?(functions: RustCore.Functions, base: URL, isTest: Bool = false) {
         guard let core = RustCore(functions, base: base) else { return nil }
         self.core = core
+        self.isTest = isTest
     }
 
     // MARK: The app
@@ -184,32 +228,43 @@ public struct PhoneNotes: Sendable {
     }
 
     public func note(_ asked: NoteRequest) throws -> Answer {
-        try Self.check()
-        // A note saved through the relay is not in the file until the app is opened.
-        if let saved = VoiceNoteCreate.note(id: asked.id) {
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            return Answer(text: String(decoding: try encoder.encode(saved), as: UTF8.self), count: 1, snippets: [saved.text])
-        }
         var request = Request("phone_note")
         request.id = asked.id
         return try read(request)
     }
 
     public func outline(_ asked: OutlineRequest) throws -> Answer {
-        try read(DocumentRequest(op: "phone_outline", arguments: asked))
+        try read(ToolRequest(op: "phone_outline", arguments: asked))
     }
 
     public func section(_ asked: SectionRequest) throws -> Answer {
-        try read(DocumentRequest(op: "phone_section", arguments: asked))
+        try read(ToolRequest(op: "phone_section", arguments: asked))
     }
 
     public func find(_ asked: FindRequest) throws -> Answer {
-        try read(DocumentRequest(op: "phone_find", arguments: asked))
+        try read(ToolRequest(op: "phone_find", arguments: asked))
     }
 
     public func openItems(_ asked: OpenItemsRequest) throws -> Answer {
-        try read(DocumentRequest(op: "phone_open_items", arguments: asked))
+        try read(ToolRequest(op: "phone_open_items", arguments: asked))
+    }
+
+    public func create(_ asked: CreateRequest) throws -> Saved {
+        try save(ToolRequest(op: "phone_create", arguments: CreateNote(title: asked.title, markdown: asked.markdown)))
+    }
+
+    /// A task that Studio offers to start (`PhoneTaskDraft`). `allowed` is the phone's own switch.
+    public func createDraft(_ text: String, client: String?, allowed: Bool) throws -> Saved {
+        try save(ToolRequest(op: "phone_draft", arguments: CreateDraft(
+            text: text, client: client, allowed: allowed, test: isTest)))
+    }
+
+    private func save(_ request: some RustCoreRequest) throws -> Saved {
+        try Self.check()
+        let saved: Saved = try core.call(request)
+        // The app's next sync pass sends the note if the extension does not.
+        if saved.fresh, !isTest { ShareUploadHandoff.leave(for: saved.file) }
+        return saved
     }
 
     private func read(_ request: some RustCoreRequest) throws -> Answer {

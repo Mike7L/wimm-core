@@ -210,11 +210,15 @@ fn mutate(store: &Store, change: impl FnOnce(&mut Object) -> bool) -> Result<(),
 /// Swift's `AgentStateLock`: `flock` on `.<name>.lock`, held until the file is dropped. Whoever
 /// cannot take it does not write.
 pub(crate) fn lock(dir: &Path, name: &str) -> io::Result<File> {
+    lock_file(&dir.join(format!(".{name}.lock")))
+}
+
+pub(crate) fn lock_file(path: &Path) -> io::Result<File> {
     let mut options = File::options();
     options.create(true).truncate(false).read(true).write(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let file = options.open(dir.join(format!(".{name}.lock")))?;
+    let file = options.open(path)?;
     loop {
         match file.lock() {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}

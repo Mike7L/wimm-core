@@ -28,8 +28,8 @@ phone switch too, each off by default.
 | `create_note` | `notes:create` | `PhoneRelay.canCreate` | `saved` |
 | `create_task_draft` | `tasks:draft` | `PhoneRelay.canDraftTasks` | `draft_saved` |
 
-- Both create one `.md` note via `VoiceNoteCreate` / `MarkdownNoteCapture`
-  with `origin.channel: phone-relay`. Report success only after file and
+- Both create one `.md` note in Rust (`phone_create.rs`, called through
+  `PhoneNotes`) with `origin.channel: phone-relay`. Report success only after file and
   sidecar are durable. Keep relay text in memory only, never logs. No edits,
   deletes, run control, run reads or extra writes without a new decision.
   `Sources/WimmNotificationService` leaves an [upload handoff](AGENTS-SYNC.MD)
@@ -39,6 +39,8 @@ phone switch too, each off by default.
   No operation key, queue or deferred save.
 - Drafts also carry `origin.kind: task-draft` and the client name. Use
   `PhoneTaskDraft` and `VikTasks.phoneDrafts` to recognize the sidecar.
+  The relay (Go), `phone_create.rs` and `PhoneTaskDraft` refuse the same
+  hidden and padded texts: change all three together.
   Never offer trashed drafts or show them in light mode. Expiry hides
   the offer and leaves the note intact. Start in Studio's own task folder
   and `VikTasks` queue with the note's `recordingId` as run ID.

@@ -629,11 +629,8 @@ final class VikAssistantTests: XCTestCase {
         await waitUntil { store.ready }
         let recordings = folder.appendingPathComponent("Recordings")
         // A minute ago: the note's date has whole seconds and is never ahead of the clock.
-        _ = try VoiceNoteCreate.saveTaskDraft(text: "Сверь расписание парома на субботу с афишей у причала.",
-                                              client: "claude", allowed: { true }, directory: recordings,
-                                              receipts: folder.appendingPathComponent("Cache/receipts.json"),
-                                              now: Date().addingTimeInterval(-60))
-        let item = try XCTUnwrap(PhoneTaskDraft.waiting(in: recordings).first)
+        let item = try putPhoneDraft("Сверь расписание парома на субботу с афишей у причала.",
+                                     at: Date().addingTimeInterval(-60), in: recordings)
         return (store, folder, item)
     }
 

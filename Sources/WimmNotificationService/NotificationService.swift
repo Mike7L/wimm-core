@@ -16,7 +16,7 @@ final class NotificationService: UNNotificationServiceExtension {
         case searchNotes(PhoneNotes.SearchRequest)
         case recentNotes(PhoneNotes.RecentRequest)
         case getNote(PhoneNotes.NoteRequest)
-        case createNote(VoiceNoteCreate.Request)
+        case createNote(PhoneNotes.CreateRequest)
         case createTaskDraft(text: String, client: String?)
         case documentOutline(PhoneNotes.OutlineRequest)
         case documentSection(PhoneNotes.SectionRequest)
@@ -48,7 +48,7 @@ final class NotificationService: UNNotificationServiceExtension {
             case "get_note":
                 self = .getNote(try container.decode(PhoneNotes.NoteRequest.self, forKey: .arguments))
             case "create_note":
-                self = .createNote(try container.decode(VoiceNoteCreate.Request.self, forKey: .arguments))
+                self = .createNote(try container.decode(PhoneNotes.CreateRequest.self, forKey: .arguments))
             case "create_task_draft":
                 // `client` is the relay's word for the OAuth client, never the model's.
                 let args = try container.decode([String: String].self, forKey: .arguments)
@@ -177,11 +177,11 @@ final class NotificationService: UNNotificationServiceExtension {
                     _ = try? await transfer(["error": "create_disabled"])
                     return "MCP · сохранение заметок выключено"
                 }
-            // Its switch is read under the save's lock (`DraftDisabled` below).
+            // Rust refuses it when its switch is off (`create_disabled` below).
             case .createTaskDraft: writing = .draft
             default: break
             }
-            var upload: (id: String, sent: String)?
+            var upload: (note: URL, sent: String)?
             let before = os_proc_available_memory()
             let (text, status) = try execute(job, fixture: relay.fixture) { upload = ($0, $1) }
             log("[Relay] free_kib before=\(before / 1024) after=\(os_proc_available_memory() / 1024)")
@@ -202,8 +202,8 @@ final class NotificationService: UNNotificationServiceExtension {
                 stage(banner)
                 let left = min(uploadWait, uploadEnd - Date().timeIntervalSince(started))
                 if left >= 2 {
-                    let sent = await VoiceNoteCreate.upload(id: upload.id, transport: CloudKitRecordingSyncTransport(),
-                                                            within: left)
+                    let sent = await ShareUploadHandoff.uploadSaved(
+                        upload.note, transport: CloudKitRecordingSyncTransport(), within: left)
                     if sent, confirmed { banner = upload.sent }
                 }
             }
@@ -215,7 +215,7 @@ final class NotificationService: UNNotificationServiceExtension {
             return banner
         } catch {
             if PrivateMode.isEnabled || PrivateMode.isRefusal(error) { return "MCP · приватный режим" }
-            if error is VoiceNoteCreate.DraftDisabled {
+            if (error as? NoteReadError)?.code == "create_disabled" {
                 _ = try? await transfer(["error": "create_disabled"])
                 return "MCP · черновики поручений выключены"
             }
@@ -242,52 +242,38 @@ final class NotificationService: UNNotificationServiceExtension {
         }
     }
 
-    /// `saved` is told the id of a note written to the library and the banner
+    /// `saved` is told the file of a note written to the library and the banner
     /// to show once it has reached iCloud.
     private static func execute(_ job: RelayJob, fixture: Bool,
-                                saved: (_ id: String, _ sent: String) -> Void) throws -> (text: String, status: String) {
+                                saved: (_ note: URL, _ sent: String) -> Void) throws -> (text: String, status: String) {
         func probe(_ request: VoiceTaskProbe.Request) throws -> (String, String) {
             let cache = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
                                                      appropriateFor: nil, create: true)
             let file = cache.appendingPathComponent("wimm-test-receipts.json")
             return (try VoiceTaskProbe.execute(request, in: file), "MCP · тест поручения")
         }
-        /// Without a test place the note goes to the library.
-        func create(_ request: VoiceNoteCreate.Request, test: (notes: URL, receipts: URL)? = nil) throws -> (String, String) {
-            let receipt = try test.map {
-                try VoiceNoteCreate.save(request, directory: $0.notes, receipts: $0.receipts,
-                                         isPrivate: { PrivateMode.isEnabled })
-            } ?? VoiceNoteCreate.save(request)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
+        func create(_ request: PhoneNotes.CreateRequest, in notes: PhoneNotes) throws -> (String, String) {
+            let note = try notes.create(request)
             let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)
-            if test == nil {
-                saved(receipt.id, (receipt.repeated ? "MCP · заметка уже сохранена, отправлена в iCloud: "
-                                                    : "MCP · заметка сохранена и отправлена в iCloud: ") + title)
+            if !fixture {
+                saved(note.file, (note.repeated ? "MCP · заметка уже сохранена, отправлена в iCloud: "
+                                                : "MCP · заметка сохранена и отправлена в iCloud: ") + title)
             }
             // In the library this banner stays only when the note did not reach iCloud.
-            let kept = (receipt.repeated ? "MCP · заметка уже сохранена" : "MCP · сохранена заметка")
-                + (test == nil ? " · откройте Wimm: " : ": ")
-            return (String(decoding: try encoder.encode(receipt), as: UTF8.self), kept + title)
+            let kept = (note.repeated ? "MCP · заметка уже сохранена" : "MCP · сохранена заметка")
+                + (fixture ? ": " : " · откройте Wimm: ")
+            return (note.text, kept + title)
         }
-        /// Without a test place the draft goes to the library; `process` then sends it to iCloud.
-        func draft(_ text: String, client: String?, test: (notes: URL, receipts: URL)? = nil) throws -> (String, String) {
-            let allowed = { PhoneRelay.canDraftTasks }
-            let reply = try test.map {
-                try VoiceNoteCreate.saveTaskDraft(text: text, client: client, allowed: allowed,
-                                                  directory: $0.notes, receipts: $0.receipts,
-                                                  isPrivate: { PrivateMode.isEnabled })
-            } ?? VoiceNoteCreate.saveTaskDraft(text: text, client: client, allowed: allowed)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            let kept = reply.repeated ? "уже сохранён" : "сохранён"
+        /// `process` then sends a draft in the library to iCloud.
+        func draft(_ text: String, client: String?, in notes: PhoneNotes) throws -> (String, String) {
+            let note = try notes.createDraft(text, client: client, allowed: PhoneRelay.canDraftTasks)
+            let kept = note.repeated ? "уже сохранён" : "сохранён"
             func preview(_ delivery: String) -> String {
                 VoiceRelayNotificationPreview.make(action: "Черновик поручения",
                                                    outcome: kept + ", не запущен · " + delivery, snippets: [text])
             }
-            if test == nil { saved(reply.id, preview("отправлен в iCloud")) }
-            return (String(decoding: try encoder.encode(reply), as: UTF8.self),
-                    preview(test == nil ? "откройте Wimm" : "тест, вне библиотеки"))
+            if !fixture { saved(note.file, preview("отправлен в iCloud")) }
+            return (note.text, preview(fixture ? "тест, вне библиотеки" : "откройте Wimm"))
         }
         /// Without the shared container a note would land where the app never looks.
         func requireLibrary() throws {
@@ -299,20 +285,18 @@ final class NotificationService: UNNotificationServiceExtension {
             // Invented notes stay in the extension's own cache, outside the library.
             let cache = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
                                                      appropriateFor: nil, create: true)
-            let notes = cache.appendingPathComponent("wimm-test-notes", isDirectory: true)
-            let receipts = cache.appendingPathComponent("wimm-test-notes.json")
+            func test() throws -> PhoneNotes {
+                try available(.at(cache.appendingPathComponent("wimm-test-library", isDirectory: true), isTest: true))
+            }
             switch job {
             case .probe(let request): return try probe(request)
             case .createNote(let request):
-                return try create(request, test: (notes, receipts))
+                return try create(request, in: test())
             case .createTaskDraft(let text, let client):
-                return try draft(text, client: client, test: (notes, receipts))
+                return try draft(text, client: client, in: test())
             case .getNote(let args):
-                if let saved = VoiceNoteCreate.note(id: args.id, directory: notes, receipts: receipts) {
-                    let encoder = JSONEncoder()
-                    encoder.dateEncodingStrategy = .iso8601
-                    return (String(decoding: try encoder.encode(saved), as: UTF8.self), "MCP · тест iPhone")
-                }
+                // Only what was saved in the test place: no file of all notes is written there.
+                if let saved = try? test().note(args).text { return (saved, "MCP · тест iPhone") }
                 return ("[PHONE-TEST] Полный текст выдуманной заметки: у зелёной калитки семь ступеней.", "MCP · тест iPhone")
             case .searchNotes:
                 return ("[PHONE-TEST] Выдуманная заметка. У зелёной калитки семь ступеней.", "MCP · тест iPhone")
@@ -333,10 +317,10 @@ final class NotificationService: UNNotificationServiceExtension {
         case .probe(let request): return try probe(request)
         case .createNote(let request):
             try requireLibrary()
-            return try create(request)
+            return try create(request, in: notes())
         case .createTaskDraft(let text, let client):
             try requireLibrary()
-            return try draft(text, client: client)
+            return try draft(text, client: client, in: notes())
         case .searchNotes(let args):
             let found = try notes().search(args)
             return noteList(
@@ -374,7 +358,11 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 
     private static func notes() throws -> PhoneNotes {
-        guard let notes = PhoneNotes.shared else { throw NoteReadError(code: "unavailable") }
+        try available(.shared)
+    }
+
+    private static func available(_ notes: PhoneNotes?) throws -> PhoneNotes {
+        guard let notes else { throw NoteReadError(code: "unavailable") }
         return notes
     }
 

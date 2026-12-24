@@ -8,10 +8,11 @@
 //! ID or the request.
 use crate::library::{SnapshotError, StudioLibrary};
 use crate::phone::{self, PhoneError};
+use crate::phone_create::{self, Moment};
 use crate::phone_document;
 use crate::recall::{self, SearchSnapshot};
 use crate::Store;
-use chrono::{DateTime, Local};
+use chrono::{DateTime, FixedOffset, Local, Utc};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -52,6 +53,8 @@ enum Failure {
     PhoneSnapshotLocked,
     PhoneSnapshotOutdated,
     PhoneSnapshotNotWritten,
+    CreateDisabled,
+    NoteNotSaved,
     Internal,
 }
 
@@ -65,6 +68,8 @@ impl From<PhoneError> for Failure {
             PhoneError::InvalidRequest => Failure::InvalidRequest,
             PhoneError::LibraryMissing => Failure::LibraryMissing,
             PhoneError::LibraryUnreadable => Failure::LibraryUnreadable,
+            PhoneError::CreateDisabled => Failure::CreateDisabled,
+            PhoneError::NotSaved => Failure::NoteNotSaved,
         }
     }
 }
@@ -82,6 +87,8 @@ impl Failure {
             Failure::PhoneSnapshotLocked => "phone_snapshot_locked",
             Failure::PhoneSnapshotOutdated => "phone_snapshot_outdated",
             Failure::PhoneSnapshotNotWritten => "phone_snapshot_not_written",
+            Failure::CreateDisabled => "create_disabled",
+            Failure::NoteNotSaved => "note_not_saved",
             Failure::Internal => "internal",
         }
     }
@@ -98,6 +105,8 @@ impl Failure {
             Failure::PhoneSnapshotLocked => "the notes for the extension may not be opened now",
             Failure::PhoneSnapshotOutdated => "the notes for the extension must be written again",
             Failure::PhoneSnapshotNotWritten => "the notes for the extension could not be written",
+            Failure::CreateDisabled => "saving is switched off on the phone",
+            Failure::NoteNotSaved => "the note could not be saved",
             Failure::Internal => "the operation failed",
         }
     }
@@ -200,6 +209,25 @@ struct PhoneOpenItems {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PhoneCreate {
+    title: String,
+    markdown: String,
+    /// Seconds east of UTC, for the time in the file's name.
+    utc_offset: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneDraft {
+    text: String,
+    client: Option<String>,
+    allowed: bool,
+    test: bool,
+    utc_offset: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Nothing {}
 
 fn fields<T: serde::de::DeserializeOwned>(request: Map<String, Value>) -> Result<T, Failure> {
@@ -212,6 +240,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn date(ms: i64) -> Result<DateTime<Local>, Failure> {
     DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&Local)).ok_or(Failure::InvalidRequest)
+}
+
+fn moment(utc_offset: i32) -> Result<Moment, Failure> {
+    let zone = FixedOffset::east_opt(utc_offset).ok_or(Failure::InvalidRequest)?;
+    Ok(Moment { now: Utc::now(), zone })
 }
 
 fn window(since: Option<i64>, until: i64) -> Result<recall::Window, Failure> {
@@ -293,6 +326,15 @@ impl Core {
                 let q: PhoneOpenItems = fields(request)?;
                 let _one = lock(&self.document);
                 Ok(phone_document::open_items(&self.store, q.offset, q.limit_bytes))
+            }
+            "phone_create" => {
+                let q: PhoneCreate = fields(request)?;
+                Ok(phone_create::create(&self.store, &q.title, &q.markdown, moment(q.utc_offset)?)?)
+            }
+            "phone_draft" => {
+                let q: PhoneDraft = fields(request)?;
+                let moment = moment(q.utc_offset)?;
+                Ok(phone_create::draft(&self.store, &q.text, q.client.as_deref(), q.allowed, q.test, moment)?)
             }
             _ => Err(Failure::UnknownOp),
         }
@@ -699,6 +741,30 @@ mod tests {
         let mut private = outline;
         private["private"] = json!(true);
         assert_eq!(client.code(private), "private_mode");
+    }
+
+    #[test]
+    fn the_extension_saves_notes_and_drafts() {
+        let (dir, folder) = library(&[]);
+        let client = Client::open(dir.path());
+        let create = json!({"op":"phone_create", "private":false, "title":"Т", "markdown":"секрет", "utc_offset":3600});
+        let saved = client.ok(create.clone());
+        assert_eq!(fs::read_to_string(folder.join(saved["file"].as_str().unwrap())).unwrap(), "секрет");
+        // Read before the app has written its file.
+        let read = client.ok(json!({"op":"phone_note", "private":false, "id":saved["id"]}));
+        assert_eq!((&read["count"], &read["snippets"]), (&json!(1), &json!(["секрет"])));
+        let with = |mut request: Value, key: &str, value: Value| {
+            request[key] = value;
+            request
+        };
+        let draft = json!({"op":"phone_draft", "private":false, "text":"секрет", "client":null, "allowed":true, "test":true, "utc_offset":0});
+        assert_eq!(client.ok(draft.clone())["repeated"], false);
+        for (request, wanted) in [
+            (with(draft.clone(), "allowed", json!(false)), "create_disabled"), (with(draft, "text", json!(" ")), "invalid_request"),
+            (with(create.clone(), "utc_offset", json!(90_000)), "invalid_request"), (with(create, "private", json!(true)), "private_mode"),
+        ] {
+            assert_eq!(client.code(request), wanted);
+        }
     }
 
     fn client_core(client: &Client) -> &Core {

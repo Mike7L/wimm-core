@@ -5,7 +5,7 @@ import WimmDomain
 /// A note an iPhone extension made and sent to iCloud itself, so the Mac has
 /// it within seconds instead of on the app's next foreground: the share
 /// extension for a shared item, the notification extension for a note or task
-/// draft saved through the phone relay (`VoiceNoteCreate.upload`).
+/// draft saved through the phone relay (`uploadSaved`).
 ///
 /// An extension never touches the sync ledger (`SyncStateStore` lives in the
 /// app's memory and journal; a second writer would lose entries). It leaves
@@ -52,6 +52,33 @@ public struct ShareUploadHandoff: Codable, Equatable, Sendable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(self).write(to: Self.url(for: syncId), options: .atomic)
+    }
+
+    /// "Queue it" for the app's sync pass, once per note: a repeated save finds
+    /// the hand-off still waiting, or the app has taken the note over and it
+    /// is the ledger's.
+    static func leave(for file: URL) {
+        // `recordingId` is already the sync id; `ensureSyncID` would rewrite the sidecar.
+        guard let id = RecordingSyncMetadata.readSyncID(for: file), !waiting(for: id.rawValue).exists else { return }
+        try? ShareUploadHandoff(syncId: id.rawValue, relativePath: FileStore.relativePath(for: file)).write()
+    }
+
+    /// Sends a note saved through the relay to iCloud now, so the Mac has it
+    /// without the app being opened. For the notification extension, after its
+    /// reply to the relay: false in private mode or when iCloud did not take
+    /// the note within `seconds`; the hand-off then stays for the app. Only a
+    /// note whose hand-off still waits without a change tag is sent: one
+    /// already sent answers true, one the app has taken over answers false,
+    /// and neither is sent again.
+    public static func uploadSaved(_ file: URL, transport: any CloudRecordingSyncTransport,
+                                   within seconds: TimeInterval) async -> Bool {
+        guard FileManager.default.fileExists(atPath: file.path),
+              (try? PrivateMode.checkCloudEgress(provider: "iCloud")) != nil,
+              let syncId = RecordingSyncMetadata.readSyncID(for: file) else { return false }
+        let waiting = Self.waiting(for: syncId.rawValue)
+        if waiting.uploaded { return true }
+        guard waiting.exists else { return false }
+        return await upload(noteURL: file, transport: transport, from: "relay", within: seconds)
     }
 
     /// Every handoff waiting, with its file. An unreadable one is removed.

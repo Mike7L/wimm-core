@@ -23,8 +23,10 @@ use std::sync::{Mutex, PoisonError};
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 
+use crate::document::sorted;
 use crate::identity::date_from_file_name;
 use crate::library::{awaits_transcript, files_with_media, listed_note, NoteFile, SnapshotError};
+use crate::phone_create;
 use crate::recall::{excerpt, query_stems, score_folded, FoldedText};
 use crate::store::sidecar_path;
 use crate::{Note, Store};
@@ -45,7 +47,7 @@ const AWAITS_TRANSCRIPT: u32 = 4;
 const HAS_SIDECAR: u32 = 8;
 
 const MAX_LIST_BYTES: usize = 23_500;
-const MAX_NOTE_BYTES: usize = 12_000;
+pub(crate) const MAX_NOTE_BYTES: usize = 12_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PhoneError {
@@ -59,6 +61,10 @@ pub(crate) enum PhoneError {
     InvalidRequest,
     LibraryMissing,
     LibraryUnreadable,
+    /// Drafts are switched off on the phone.
+    CreateDisabled,
+    /// A new note could not be written whole.
+    NotSaved,
 }
 
 fn file(store: &Store) -> PathBuf {
@@ -649,6 +655,9 @@ pub(crate) fn note(store: &Store, id: &str) -> Result<Value, PhoneError> {
     let wanted = id.trim().to_uppercase();
     if wanted.is_empty() || wanted.len() > 128 {
         return Err(PhoneError::InvalidRequest);
+    }
+    if let Some(note) = phone_create::saved_note(store, &wanted) {
+        return Ok(json!({"text":sorted(&note), "count":1, "snippets":[one_line(note["text"].as_str().unwrap_or(""), 300)], "stale":0}));
     }
     let reader = Reader::open(store)?;
     let mut matching = Vec::new();

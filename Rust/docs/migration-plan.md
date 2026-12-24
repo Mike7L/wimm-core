@@ -107,13 +107,22 @@ with its exact answer in `tests/document_differences.json`.
   to the Swift reader's byte for byte, and 7 but for the shorter list of
   left-out blocks. `VoiceDocumentSearch` is gone. The extension's memory while it
   reads the real document is still to be measured.
-- Left: the share extension, then note writes.
+- The extension saves notes and task drafts through Rust too
+  (`src/phone_create.rs`, 2026-12-24), with the receipts file of the Swift
+  writer. For 92 invented requests both wrote the same note, sidecar and reply,
+  each knew the other's receipts, and one finished what the other had begun. They
+  refused the same characters in a draft, tried one by one over all of Unicode.
+  The comparison also found a flaw of both: of two requests at once the
+  one that began first could get the lock last, take the other's receipt for one
+  from the future, and save a second note. Rust now accepts either order.
+  `VoiceNoteCreate` is gone. Sending the note to iCloud and its hand-off stay in
+  Swift (`ShareUploadHandoff`) until stage 11, and `PhoneTaskDraft` reads drafts
+  for Studio.
+- Left: the share extension, then changes to existing notes.
 
 ## Constraints found while planning
 
-- The notification extension saves notes in Swift, and the share extension does
-  not link Rust. Until stage 8 gives them Rust, keep `RecallCacheCoding` and the
-  cache writer. `SecretaryDocumentReader` stays for the secretary, Alyona, Studio
+- The share extension does not link Rust. `SecretaryDocumentReader` stays for the secretary, Alyona, Studio
   and `wimm-cli doc`. The notification extension has a 24 MB memory limit.
 - `MCPRecallServer.swift` also serves the Swift secretary, Alyona's note
   rendering, `AgentInbox`, the document tool types and tool
