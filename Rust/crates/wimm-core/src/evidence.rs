@@ -189,12 +189,37 @@ impl Source {
             let typed = Some(note.text.clone());
             return Source { meta: Object::new(), sidecar: None, typed, queued_from: Some(source) };
         }
-        let typed = (note.kind == NoteKind::Text)
-            .then(|| fs::read(&note.path).ok().and_then(|bytes| String::from_utf8(bytes).ok()))
+        Source::of_file(&note.path, note.kind)
+    }
+
+    /// The note whose own file is `path`.
+    pub fn of_file(path: &Path, kind: NoteKind) -> Source {
+        let typed = (kind == NoteKind::Text)
+            .then(|| fs::read(path).ok().and_then(|bytes| String::from_utf8(bytes).ok()))
             .flatten()
             .map(|text| without_bom(&text).to_string());
-        let (meta, sidecar) = read_object(&sidecar_path(&note.path));
+        let (meta, sidecar) = read_object(&sidecar_path(path));
         Source { meta, sidecar, typed, queued_from: None }
+    }
+
+    /// The bytes of the note's body, by the rules of Swift's `NoteContent`: a text note is its
+    /// file, and its sidecar's copy only stands in for one that cannot be read. A recording
+    /// without a transcript counts its live text.
+    pub fn body_bytes(&self, kind: NoteKind) -> usize {
+        let transcription = object(&self.meta, "transcription");
+        let transcript = || text(transcription, "transcript").or(trimmed(self.meta.get("transcription")));
+        let document = || text(object(&self.meta, "document"), "text");
+        let body = match kind {
+            NoteKind::Text => self.typed.as_deref().map(swift_trim).or_else(document),
+            NoteKind::Audio => transcript().or_else(|| text(transcription, "localTranscript")),
+            _ => transcript().or_else(document),
+        };
+        body.map_or(0, str::len)
+    }
+
+    /// A canceled recording is no note. Swift reads the number 1 as true.
+    pub fn is_canceled(&self) -> bool {
+        number(self.meta.get("isCanceled")) == Some(1.0)
     }
 
     fn is_agent_discussion(&self) -> bool {

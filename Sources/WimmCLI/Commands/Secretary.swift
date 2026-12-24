@@ -204,6 +204,7 @@ struct Secretary: AsyncParsableCommand {
             var dispatcher = SecretaryDispatcher(executor: StoredExecutionAgent(execution: execution),
                                                  wimmCLI: wimmCLI, budgetUSD: 10)
             dispatcher.packetMode = true
+            dispatcher.core = try RustCoreLibrary.open()
             let task = SecretaryTask(id: id, kind: .pass, workspace: workspace, threads: [], wimmCLI: wimmCLI.path, createdAt: Date(), packetMode: true)
             let record = try await dispatcher.run(task)
             print("Replay finished! Outcome: \(record.outcome?.rawValue ?? "unknown")")
@@ -540,6 +541,7 @@ struct Secretary: AsyncParsableCommand {
             }
             dispatcher.packetSourceKB = packetKB
         }
+        if kind == .pass { dispatcher.core = try RustCoreLibrary.open() }
         let task: SecretaryTask
         do { task = kind == .pass ? try await dispatcher.preparePass(document: url, force: force) : try await dispatcher.prepareComments(document: url) }
         catch SecretaryError.nothingToDo { print(SecretaryError.nothingToDo.errorDescription ?? ""); return }
@@ -550,7 +552,7 @@ struct Secretary: AsyncParsableCommand {
                 print("Packet workflow: Claude or ChatGPT without tools, at most two requests. Pass --apply to run, or --workflow agent for the secretary with tools.")
                 return
             }
-            if kind == .pass, let scan = await SecretaryPassPlanner.scan() {
+            if kind == .pass, let core = dispatcher.core, let scan = try SecretaryPassPlanner.scan(document: task.workspace.document, core: core) {
                 print("Pending notes since \(scan.boundary): \(scan.pending) (\(scan.unmarked) unmarked, \(scan.pending - scan.unmarked) text changed since mark)"
                       + (scan.oldestPending.map { ", oldest change \($0)" } ?? ""))
             }
@@ -569,7 +571,6 @@ struct Secretary: AsyncParsableCommand {
             return
         }
 
-        if kind == .pass, !task.packetMode { dispatcher.core = try RustCoreLibrary.open() }
         let record = try await dispatcher.run(task) { event in
             let mark = switch event.kind { case .info: "·"; case .text: "›"; case .tool: "⚙"; case .error: "!" }
             print("\(mark) \(event.message)")

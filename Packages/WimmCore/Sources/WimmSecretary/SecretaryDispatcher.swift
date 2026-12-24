@@ -20,8 +20,13 @@ public struct SecretaryDispatcher: Sendable {
     /// What a packet request sends (`SecretaryPacketFormat`); validation always uses the JSON packet.
     public var packetFormat: SecretaryPacketFormat = SecretaryPacketFormat.preferred()
     private var packetSourceBytes: Int { SecretaryPacketSettings.normalize(packetSourceKB) * 1000 }
-    /// The Rust core, for a pass of the secretary with tools; a packet does without.
+    /// The Rust core. A pass does not start without it.
     public var core: RustCore? = nil
+    /// What waits for a pass over a document, `true` for counting without a boundary too; tests replace it.
+    var waiting: @Sendable (URL, Bool, RustCore?) throws -> SecretaryPassScan? = { document, fromStart, core in
+        guard let core else { throw SecretaryCore.Failure.missing }
+        return try SecretaryPassPlanner.scan(document: document, fromStart: fromStart, core: core)
+    }
     /// Prices for the estimate before each packet request (`SecretaryPacketCostEstimate`); tests replace it.
     public var priceTable: @Sendable () -> PriceTable? = { ModelPricing.loadTable() }
     /// What the CLI lacks for a run of a kind (`SecretaryCLICheck`); tests replace it.
@@ -78,16 +83,12 @@ public struct SecretaryDispatcher: Sendable {
     /// notes. With no open thread and no pending note (`SecretaryPassPlanner`)
     /// it throws `nothingToDo` instead of paying a model to find that out;
     /// `force` runs it anyway.
-    public func preparePass(document: URL, now: Date = Date(), force: Bool = false,
-                            scan: (@Sendable () async -> SecretaryPassScan?)? = nil) async throws -> SecretaryTask {
+    public func preparePass(document: URL, now: Date = Date(), force: Bool = false) async throws -> SecretaryTask {
         guard let workspace = SecretaryWorkspace(document: document) else { throw SecretaryError.notAWorkspace(document.path) }
         let snapshot = try await DocumentCommentStore(document: workspace.document).load()
-        if !force, !snapshot.threads.contains(where: { $0.status == .open }) {
-            let found: SecretaryPassScan?
-            if let scan { found = await scan() } else {
-                found = await SecretaryPassPlanner.scan(held: SecretaryUserHold.heldNotes(workspace: workspace))
-            }
-            if let found, found.pending == 0 { throw SecretaryError.nothingToDo }
+        if !force, !snapshot.threads.contains(where: { $0.status == .open }),
+           let found = try waiting(workspace.document, false, core), found.pending == 0 {
+            throw SecretaryError.nothingToDo
         }
         let open = snapshot.threads.filter { $0.status == .open }
         if !open.isEmpty, executor.name == "gemini" {
@@ -118,8 +119,9 @@ public struct SecretaryDispatcher: Sendable {
     public func run(_ task: SecretaryTask,
                     onEvent: @escaping @Sendable (SecretaryEvent) -> Void = { _ in }) async throws -> SecretaryRunRecord {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
-        // A pass ends in marks: refuse before the agent costs anything.
-        if task.kind == .pass { _ = try AgentMarkStore().marks() }
+        // A pass ends in marks and a new boundary: what makes either impossible is refused before
+        // the agent costs anything.
+        if task.kind == .pass { _ = try waiting(task.workspace.document, true, core) }
         let clock = SecretaryStageClock()
         let missing = await cliCheck(wimmCLI, task.kind)
         clock.mark("cli_check")
@@ -217,14 +219,17 @@ public struct SecretaryDispatcher: Sendable {
             record.hostQueues = try? JSONDecoder().decode(SecretaryHostQueues.self, from: data)
         }
         if task.kind == .pass, record.outcome == .succeeded, record.findings.isEmpty {
-            record.remainingNotes = await Self.advanceBoundary(startedAt: task.createdAt, workspace: workspace)
-            clock.mark("boundary_scan")
-            if record.remainingNotes == nil {
-                record.findings.append("Cannot determine remaining queue coverage after the pass.")
-            } else if let remaining = record.remainingNotes, remaining > 0 {
-                record.outcome = .incomplete
-                onEvent(.init(.info, "Pass applied a batch; \(remaining) notes remain pending."))
+            do {
+                let remaining = try advanceBoundary(startedAt: task.createdAt, document: workspace.document)
+                record.remainingNotes = remaining
+                if remaining > 0 {
+                    record.outcome = .incomplete
+                    onEvent(.init(.info, "Pass applied a batch; \(remaining) notes remain pending."))
+                }
+            } catch {
+                record.findings.append("Cannot determine remaining queue coverage after the pass: \(error.localizedDescription)")
             }
+            clock.mark("boundary_scan")
         }
         if record.outcome == .succeeded, !record.findings.isEmpty { record.outcome = .failed }
         record.finishedAt = SecretaryClock.stamp(Date())
@@ -597,13 +602,11 @@ public struct SecretaryDispatcher: Sendable {
 
     /// After a clean pass the boundary moves up to where the pass started, but
     /// never past a note that is still pending (the agent may have left some).
-    @discardableResult
-    static func advanceBoundary(startedAt: Date, workspace: SecretaryWorkspace? = nil, marks: AgentMarkStore = AgentMarkStore()) async -> Int? {
-        let held = workspace.map(SecretaryUserHold.heldNotes) ?? { _ in false }
-        guard let scan = await SecretaryPassPlanner.scan(marks: marks, initialBoundary: .distantPast, held: held) else { return nil }
+    /// Returns how many are.
+    private func advanceBoundary(startedAt: Date, document: URL) throws -> Int {
+        guard let scan = try waiting(document, true, core) else { throw NoteReadError(code: "bad_reply") }
         if let next = SecretaryPassPlanner.advancedBoundary(after: scan, started: startedAt) {
-            do { try marks.setPass(.init(asOf: next, cursor: nil, comment: "advanced by Wimm after a verified secretary batch", setAt: Date())) }
-            catch { return nil }
+            try AgentMarkStore().setPass(.init(asOf: next, cursor: nil, comment: "advanced by Wimm after a verified secretary batch", setAt: Date()))
         }
         return scan.pending
     }

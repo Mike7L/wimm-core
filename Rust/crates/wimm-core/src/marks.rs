@@ -86,6 +86,15 @@ impl Mark {
         }
     }
 
+    /// Whether a pass has to look at the note again. A note that was settled stays settled when a
+    /// new run or a new title left its words as they were: only its punctuation may have moved.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+    pub(crate) fn needs_pass(&self, now: &Fingerprint) -> bool {
+        let settled = matches!(self.status, Status::Applied | Status::Noise);
+        (self.text != now.text || self.analysis != now.analysis)
+            && !(settled && self.wording.as_ref().is_some_and(|wording| *wording == now.wording()))
+    }
+
     /// `mark: applied · source S1157 · marked … · since mark: unchanged`
     pub fn line(&self, note: &Note) -> String {
         let mut line = self.head();
@@ -160,7 +169,11 @@ impl Marks {
     }
 
     pub fn of(&self, note: &Note) -> Option<&Mark> {
-        self.by_file.get(nfc(&note.file_name).as_ref())
+        self.of_file(&note.file_name)
+    }
+
+    pub(crate) fn of_file(&self, name: &str) -> Option<&Mark> {
+        self.by_file.get(nfc(name).as_ref())
     }
 }
 

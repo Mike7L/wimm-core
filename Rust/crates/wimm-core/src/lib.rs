@@ -49,6 +49,8 @@ pub mod trash;
 mod studio;
 #[cfg(any(target_os = "macos", windows))]
 pub mod transcribe;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod waiting;
 
 pub use identity::RecordingIdentity;
 pub use library::{awaits_transcript, load_note, Index, Library, Note, NoteHead, NoteKind};

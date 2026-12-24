@@ -1370,6 +1370,7 @@
 "ios.secretary.need_key" = "An Anthropic API key is needed: Settings → Secretary.";
 "ios.secretary.nothing_waiting" = "No new notes for the secretary.";
 "ios.secretary.marks_unreadable" = "The secretary's marks on this iPhone cannot be read. They will be replaced with the next copy from your Mac.";
+"ios.secretary.waiting_unknown" = "The waiting notes could not be counted.";
 "ios.secretary.state_lost" = "The record of passes on this iPhone could not be read, so your Mac's copy replaced the one here. Passes not yet sent may be missing from the document; the earlier document is kept on the iPhone.";
 "ios.secretary.run" = "Run a pass";
 "ios.secretary.running" = "The secretary is reading the notes. Keep the app open.";

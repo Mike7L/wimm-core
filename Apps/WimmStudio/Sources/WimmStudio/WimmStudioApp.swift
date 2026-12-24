@@ -480,9 +480,11 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private func checkSecretaryBacklog() async {
         let model = documentModel
         guard vik.enabled, !PrivateMode.isEnabled, model.hasSecretaryWorkspace,
-              !model.secretary.isRunning, !model.isEditing else { return }
+              !model.secretary.isRunning, !model.isEditing,
+              let document = model.fileURL, let core = StudioNoteWriter.core else { return }
         if secretaryOfferedAfterRun != model.secretary.startedAt { secretaryOfferedBytes = nil }
-        guard let scan = await SecretaryPassPlanner.scan() else { return }
+        let counted = await Task.detached(priority: .utility) { try? SecretaryPassPlanner.scan(document: document, core: core) }.value
+        guard let scan = counted else { return }
         let packetBytes = SecretaryPacketSettings.normalize(model.secretary.packetSourceKB) * 1000
         if scan.pendingBytes < packetBytes { secretaryOfferedBytes = nil }
         guard VikSecretaryOffer.shouldOffer(bytes: scan.pendingBytes, packetBytes: packetBytes,

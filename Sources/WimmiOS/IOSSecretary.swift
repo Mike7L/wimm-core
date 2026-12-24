@@ -57,8 +57,8 @@ final class IOSSecretaryModel: ObservableObject {
 
     @Published private(set) var status: SecretaryPhoneWorkspace.Status?
     @Published private(set) var pending: SecretaryPassScan?
-    /// The marks on this phone cannot be read, so what waits is unknown.
-    @Published private(set) var marksUnreadable = false
+    /// Why it is unknown what waits: the marks or the notes on this phone cannot be read.
+    @Published private(set) var pendingProblem: String?
     @Published private(set) var estimateUSD: Double?
     @Published private(set) var hasKey = false
     @Published private(set) var isRunning = false
@@ -102,14 +102,18 @@ final class IOSSecretaryModel: ObservableObject {
 
     private func readState() async {
         let workspace = Self.workspace, model = IOSSecretarySettings.model
-        let read = await Task.detached(priority: .utility) { () -> (SecretaryPhoneWorkspace.Status?, SecretaryPassScan?, Bool, Double?, Bool) in
+        let read = await Task.detached(priority: .utility) { () -> (SecretaryPhoneWorkspace.Status?, SecretaryPassScan?, String?, Double?, Bool) in
             let status = workspace.status()
-            var pending: SecretaryPassScan?, unreadable = false
-            if status != nil { do { pending = try await workspace.pending() } catch { unreadable = true } }
+            var pending: SecretaryPassScan?, problem: String?
+            if status != nil {
+                do { pending = try workspace.pending(core: RustCore.shared) } catch is AgentMarkStore.Unreadable {
+                    problem = L10n.iOS.Secretary.marksUnreadable
+                } catch { problem = L10n.iOS.Secretary.waitingUnknown }
+            }
             let estimate = pending.flatMap { $0.pending > 0 ? workspace.estimate(pendingBytes: $0.pendingBytes, model: model) : nil }
-            return (status, pending, unreadable, estimate, AnthropicKey.current() != nil)
+            return (status, pending, problem, estimate, AnthropicKey.current() != nil)
         }.value
-        (status, pending, marksUnreadable, estimateUSD, hasKey) = read
+        (status, pending, pendingProblem, estimateUSD, hasKey) = read
     }
 
     /// One packet. Only a tap starts it; nothing here runs by itself.
@@ -256,7 +260,7 @@ struct SecretaryCard: View {
         guard let status = model.status else { return L10n.iOS.Secretary.noWorkspace }
         if !model.hasKey { return L10n.iOS.Secretary.needKey }
         if status.openThreads > 0 { return L10n.iOS.Secretary.openThreads(status.openThreads) }
-        if model.marksUnreadable { return L10n.iOS.Secretary.marksUnreadable }
+        if let problem = model.pendingProblem { return problem }
         guard let pending = model.pending, pending.pending > 0 else { return L10n.iOS.Secretary.nothingWaiting }
         return L10n.iOS.Secretary.waiting(pending.pending, max(1, pending.pendingBytes / 1000))
     }

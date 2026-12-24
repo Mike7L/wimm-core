@@ -219,8 +219,8 @@ one, or the one `WIMM_MCP_RUST` names by its absolute path. When it cannot
 serve, the session ends and stderr says why: there is no Swift server since
 2026-12-23. How Rust reads the library is in `Rust/README.md`.
 
-`WimmCLI` itself loads `libwimm_core.dylib`, so far for `secretary registry`. It
-looks for it in the same places (`WIMM_CORE_LIBRARY` names another).
+`WimmCLI` itself loads `libwimm_core.dylib`, so far for `secretary registry` and
+every `secretary pass`, the dry run included. It looks for it in the same places (`WIMM_CORE_LIBRARY` names another).
 `WimmCLI secretary core-check` says whether it loads and is new enough.
 
 ## How the Swift loader reads the library

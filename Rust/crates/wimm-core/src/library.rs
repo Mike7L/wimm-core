@@ -4,6 +4,7 @@
 //! `RecallNote`): derived files fold into their note, a text note's body is its
 //! file, any other note's body comes from the sidecar.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use chrono::{DateTime, Local};
 use md5::{Digest, Md5};
 
 use crate::identity::date_from_file_name;
+use crate::letters::nfc;
 use crate::store::{
     extension_lowercased, file_base, is_listed_extension, is_sidecar_name, preview_image_session_base,
     session_base, sidecar_base, strip_derived_audio_suffix, Store, AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, TEXT_EXTENSIONS,
@@ -949,6 +951,11 @@ impl NoteFile {
         self.sidecar = sidecar;
     }
 
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub(crate) fn sidecar(&self) -> Option<&Path> {
+        self.sidecar.as_deref()
+    }
+
     /// Whether what a note is built from can be opened: the sidecar, and a text
     /// note's own file. A file that is gone by now is no failure.
     pub(crate) fn is_readable(&self) -> bool {
@@ -1005,7 +1012,7 @@ fn list_note_files(dir: &Path) -> std::io::Result<Vec<NoteFile>> {
         }
         let entry_path = entry.path();
         if is_sidecar_name(&name) {
-            if let Some(base) = sidecar_base(&entry_path) {
+            if let Some(base) = sidecar_base(&entry_path).map(composed) {
                 let replace = match sidecars.get(&base) {
                     None => true,
                     Some(existing) => {
@@ -1022,7 +1029,7 @@ fn list_note_files(dir: &Path) -> std::io::Result<Vec<NoteFile>> {
             }
             continue;
         }
-        let base = file_base(&entry_path);
+        let base = composed(file_base(&entry_path));
         if !is_listed_extension(&extension_lowercased(&entry_path)) {
             unlisted.insert(base);
         } else if is_hidden_in_finder(&entry) {
@@ -1044,21 +1051,21 @@ fn list_note_files(dir: &Path) -> std::io::Result<Vec<NoteFile>> {
     let mut primary_bases: HashSet<String> = HashSet::new();
     let mut files = Vec::with_capacity(groups.len() + derived_audio.len() + sidecars.len());
     for (base, mut group) in groups {
-        group.sort();
-        let is_preview = |path: &PathBuf| preview_image_session_base(path).as_deref() == Some(base.as_str());
+        group.sort_by_cached_key(|path| path.file_name().map(|name| composed(name.to_string_lossy().into_owned())));
+        let is_preview = |path: &PathBuf| preview_image_session_base(path).map(composed).as_deref() == Some(base.as_str());
         let anchor = group
             .iter()
             .position(|path| extension_lowercased(path) == "m4a")
             .or_else(|| group.iter().position(|path| !is_preview(path)))
             .unwrap_or(0);
-        primary_bases.extend(group.iter().filter(|path| !is_preview(path)).map(|path| file_base(path)));
+        primary_bases.extend(group.iter().filter(|path| !is_preview(path)).map(|path| composed(file_base(path))));
         let path = group.swap_remove(anchor);
-        let sidecar = sidecars.remove(&file_base(&path));
+        let sidecar = sidecars.remove(&composed(file_base(&path)));
         files.push(NoteFile { path: Some(path), sidecar, beside_unlisted: false });
         folded.append(&mut group);
     }
     for path in derived_audio {
-        let base = file_base(&path);
+        let base = composed(file_base(&path));
         // Old `_micro` files remain and some are a note's only audio: fold one
         // only while its original is there.
         if primary_bases.contains(strip_derived_audio_suffix(&base)) {
@@ -1069,7 +1076,7 @@ fn list_note_files(dir: &Path) -> std::io::Result<Vec<NoteFile>> {
     }
     // The sidecar of a file that is here but not listed is no note either.
     for path in folded {
-        sidecars.remove(&file_base(&path));
+        sidecars.remove(&composed(file_base(&path)));
     }
     for (base, sidecar_path) in sidecars {
         let stripped = strip_derived_audio_suffix(&base);
@@ -1082,6 +1089,19 @@ fn list_note_files(dir: &Path) -> std::io::Result<Vec<NoteFile>> {
         files.push(NoteFile { path: None, sidecar: Some(sidecar_path), beside_unlisted });
     }
     Ok(files)
+}
+
+/// The files of one note can spell `й` as one character and as two. A Mac finds either by the
+/// other name, and so do Swift's names. Elsewhere they are two names, and a sidecar paired by the
+/// other one could not be found again from its note.
+fn composed(name: String) -> String {
+    if !cfg!(any(target_os = "macos", target_os = "ios")) {
+        return name;
+    }
+    match nfc(&name) {
+        Cow::Owned(composed) => composed,
+        Cow::Borrowed(_) => name,
+    }
 }
 
 /// The Finder's hidden flag, which Swift's listing honors too.
@@ -1277,6 +1297,27 @@ mod tests {
         let (_dir, mut library) = library();
         write(&library.store().recordings_dir(), "Wimm_2026-11-01_10-00-00_AAAAAAAA.md", " чаи\u{306}\r\nда\n");
         assert_eq!(library.refresh().unwrap()[0].chars(), 8);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[test]
+    fn files_of_one_note_are_found_in_either_form_of_a_letter() {
+        let (_dir, mut library) = library();
+        let rec = library.store().recordings_dir();
+        write(&rec, "чай.m4a", "audio");
+        write(&rec, "чаи\u{306}_micro.m4a", "derived");
+        write(&rec, "чаи\u{306}_screen1.heic", "screen");
+        write(&rec, "чаи\u{306}.meta.json", r#"{"transcription":{"transcript":"Заварить чай"}}"#);
+        let notes = library.refresh().unwrap();
+        assert_eq!(notes.iter().map(|note| (note.file_name.as_str(), note.text.as_str())).collect::<Vec<_>>(), [("чай.m4a", "Заварить чай")]);
+
+        // By bytes the second would come first.
+        let (_dir, mut library) = self::library();
+        let rec = library.store().recordings_dir();
+        write(&rec, "чай.docx", "a");
+        write(&rec, "чаи\u{306}.pdf", "b");
+        let notes = library.refresh().unwrap();
+        assert_eq!(notes.iter().map(|note| note.file_name.as_str()).collect::<Vec<_>>(), ["чай.docx"]);
     }
 
     #[test]

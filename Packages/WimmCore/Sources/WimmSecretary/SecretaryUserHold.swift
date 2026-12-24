@@ -21,8 +21,9 @@ public enum SecretaryUserHold {
     }
 
     /// Notes preparation skips as held (`held_sources`): the exact media file is named by exactly
-    /// one active hold whose row points at that note's sidecar. The pass planner uses this so a hold
-    /// does not pin the pass boundary; an unreadable registry holds nothing (the boundary waits).
+    /// one active hold whose row points at that note's sidecar. The Rust core counts what waits by the
+    /// same rule (`Holds` in `src/registry.rs`), so a hold does not pin the pass boundary; an unreadable
+    /// registry holds nothing (the boundary waits).
     static func heldNotes(workspace: SecretaryWorkspace) -> (URL) -> Bool {
         guard let data = try? Data(contentsOf: SecretaryRegistry.url(document: workspace.document)),
               let registry = try? SecretaryRegistry.parse(data) else { return { _ in false } }

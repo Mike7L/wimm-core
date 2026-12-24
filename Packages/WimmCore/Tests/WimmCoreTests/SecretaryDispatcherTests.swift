@@ -135,7 +135,8 @@ final class SecretaryDispatcherTests: XCTestCase {
             try #"{"summary":"Done","threads":[],"reviewed_sources":[],"source_decisions":[]}"#
                 .write(to: request.runDirectory.appendingPathComponent("result.json"), atomically: true, encoding: .utf8)
         }
-        let dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), cliCheck: { _, _ in [] })
+        var dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), cliCheck: { _, _ in [] })
+        dispatcher.waiting = { _, _, _ in SecretaryPassScan(boundary: Date(), pending: 1, oldestPending: Date()) }
         let task = SecretaryTask(id: UUID().uuidString, kind: .pass, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)),
                                  threads: [], wimmCLI: "/usr/bin/true", createdAt: Date())
         let record = try await dispatcher.run(task)
@@ -147,23 +148,40 @@ final class SecretaryDispatcherTests: XCTestCase {
     }
 
     func testPassSkipsTheAgentWhenNothingIsPending() async throws {
-        let dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
+        var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
                                              cliCheck: { _, _ in [] })
-        let idle = SecretaryPassScan(boundary: Date(), pending: 0, oldestPending: nil)
-        do { _ = try await dispatcher.preparePass(document: document, scan: { idle }); XCTFail("should skip") }
+        dispatcher.waiting = { _, _, _ in SecretaryPassScan(boundary: Date(), pending: 0, oldestPending: nil) }
+        do { _ = try await dispatcher.preparePass(document: document); XCTFail("should skip") }
         catch SecretaryError.nothingToDo {}
-        _ = try await dispatcher.preparePass(document: document, force: true, scan: { idle })
-        _ = try await dispatcher.preparePass(document: document, scan: { SecretaryPassScan(boundary: Date(), pending: 3, oldestPending: Date()) })
+        _ = try await dispatcher.preparePass(document: document, force: true)
+        dispatcher.waiting = { _, _, _ in SecretaryPassScan(boundary: Date(), pending: 3, oldestPending: Date()) }
+        _ = try await dispatcher.preparePass(document: document)
+        dispatcher.waiting = { _, _, _ in SecretaryPassScan(boundary: Date(), pending: 0, oldestPending: nil) }
         _ = try await addComment("Какие именно?")
-        _ = try await dispatcher.preparePass(document: document, scan: { idle })
+        _ = try await dispatcher.preparePass(document: document)
+    }
+
+    /// Its marks and boundary could not be settled, and the agent would be paid for nothing.
+    func testAPassThatCannotCountWhatWaitsNeverStartsTheAgent() async throws {
+        let started = LockedFlag()
+        var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in started.set() }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
+                                             cliCheck: { _, _ in [] })
+        do { _ = try await dispatcher.preparePass(document: document); XCTFail("a pass needs the Rust core") }
+        catch { XCTAssertEqual(error as? SecretaryCore.Failure, .missing) }
+        dispatcher.waiting = { _, _, _ in throw SecretaryCore.Failure.refused("marks") }
+        let task = try await dispatcher.preparePass(document: document, force: true)
+        do { _ = try await dispatcher.run(task); XCTFail("expected a refusal") }
+        catch { XCTAssertEqual(error as? SecretaryCore.Failure, .refused("marks")) }
+        XCTAssertFalse(started.value)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).path))
     }
 
     func testPassRunsWithoutThreadsAndListsThemWhenOpen() async throws {
-        let dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
+        var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
                                              cliCheck: { _, _ in [] })
-        // Other app tests may already have advanced the isolated process's
-        // pass boundary. Exercise the intended unknown-scan case explicitly.
-        let empty = try await dispatcher.preparePass(document: document, scan: { nil })
+        // No pass has ended yet.
+        dispatcher.waiting = { _, _, _ in nil }
+        let empty = try await dispatcher.preparePass(document: document)
         XCTAssertEqual(empty.kind, .pass)
         XCTAssertEqual(empty.threads, [])
         XCTAssertTrue(empty.markdown().contains("секретарский проход"))

@@ -32,8 +32,10 @@
   pass boundaries. Never re-mark backlog from current files. Apply
   `user_exclusion` per exact source. Held and punctuation-only notes cannot
   pin the boundary. Applied/noise re-runs with only punctuation changes stay
-  settled (`NoteFingerprint.wording`). Align `needsPass` with preparation and
-  [bump affected caches](AGENTS-NOTES.MD).
+  settled (`NoteFingerprint.wording`).
+- Swift queues the notes of a packet (`NoteFingerprint.needsPass`,
+  `SecretaryUserHold.heldNotes`), Rust counts them for the boundary and the offer
+  (`Mark::needs_pass`, `Holds`, `src/waiting.rs`). Change both together.
 - Treat imported `SessionJournal` chats as notes. A journal rewritten within
   an hour waits but still counts as pending (`isStillChanging`). Never import
   scripted runs under `secretary/runs/` or logs whose first user message is

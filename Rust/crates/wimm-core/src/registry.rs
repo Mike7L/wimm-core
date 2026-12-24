@@ -5,13 +5,14 @@
 //! A refusal's text goes to the agent and into reports. Its words are those of Swift's
 //! `SecretaryRegistry`, which reads the same file until the last slice of stage 10.
 use crate::document::sorted;
-use crate::letters::{nfc, without_bom};
+use crate::letters::{nfc, swift_trim, without_bom};
+use crate::store::resolve;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 const STATUSES: [&str; 5] = ["applied", "duplicate", "noise", "pending", "failed"];
@@ -105,6 +106,57 @@ impl Registry {
         }
         Ok(())
     }
+}
+
+/// Notes the user put on hold: their media file's name and their sidecar. A pass never offers one.
+#[derive(Default)]
+pub(crate) struct Holds(HashMap<String, String>);
+
+impl Holds {
+    /// A registry that cannot be read holds nothing: the note then counts and the boundary waits.
+    pub(crate) fn read(document: &Path) -> Holds {
+        let registry = fs::read(path(document)).ok().and_then(|bytes| Registry::parse(&bytes).ok());
+        let Some((registry, folder)) = registry.zip(document.parent()) else { return Holds::default() };
+        let mut rows: HashMap<Cow<str>, Vec<&Map<String, Value>>> = HashMap::new();
+        for row in registry.rows.iter().filter(|row| is_held(row)) {
+            rows.entry(nfc(row.get("note_file").and_then(Value::as_str).unwrap_or_default())).or_default().push(row);
+        }
+        // Two rows for one file and neither says which note is meant.
+        let held = rows.into_iter().filter(|(file, rows)| !file.is_empty() && rows.len() == 1);
+        Holds(held.filter_map(|(file, rows)| {
+            let sidecar = percent_decoded(rows[0].get("path")?.as_str()?)?;
+            Some((file.into_owned(), spelled(&without_dots(&folder.join(sidecar.trim_start_matches('/'))))))
+        }).collect())
+    }
+
+    pub(crate) fn has(&self, file: &str, sidecar: &Path) -> bool {
+        self.0.get(nfc(file).as_ref()).is_some_and(|held| *held == spelled(sidecar))
+    }
+}
+
+/// Only what the user asked for in so many words, as `SecretaryUserHold` writes it.
+fn is_held(row: &Map<String, Value>) -> bool {
+    let Some(hold) = row.get("user_exclusion").and_then(Value::as_object) else { return false };
+    let text = |key: &str| hold.get(key).and_then(Value::as_str).unwrap_or_default();
+    hold.get("active").and_then(whole) == Some(1)
+        && (text("authority"), text("scope"), text("resume")) == ("user", "source", "explicit_user_release")
+        && !swift_trim(text("reason")).is_empty()
+}
+
+/// `..` goes before links are followed, as in Foundation: the folder may itself be a link.
+fn without_dots(path: &Path) -> PathBuf {
+    path.components().fold(PathBuf::new(), |mut clean, part| {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => drop(clean.pop()),
+            part => clean.push(part),
+        }
+        clean
+    })
+}
+
+fn spelled(path: &Path) -> String {
+    nfc(&resolve(path).to_string_lossy()).into_owned()
 }
 
 /// `S<n>` → n, below the largest number so that the next one still fits.

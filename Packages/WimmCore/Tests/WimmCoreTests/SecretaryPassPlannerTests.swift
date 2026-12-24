@@ -3,6 +3,9 @@ import WimmDomain
 @testable import WimmInfrastructure
 @testable import WimmSecretary
 
+/// What is left of a saved queue and where the boundary goes. The scan of the library is Rust's
+/// (`src/waiting.rs`, `tests/waiting_parity.rs`); here only that its answer arrives whole and that
+/// it counts the notes a packet queues.
 final class SecretaryPassPlannerTests: XCTestCase {
     private var directory: URL!
     private var store: AgentMarkStore!
@@ -10,72 +13,14 @@ final class SecretaryPassPlannerTests: XCTestCase {
 
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("planner-\(UUID().uuidString)")
-        store = AgentMarkStore(directory: directory)
+        store = AgentMarkStore(directory: directory.appendingPathComponent("AgentState"))
     }
 
     override func tearDown() { try? FileManager.default.removeItem(at: directory) }
 
-    private func note(_ name: String) -> URL { URL(fileURLWithPath: "/tmp/\(name).m4a") }
-
     private func mark(_ name: String, text: String = "t", analysis: String = "a") -> (String, AgentMarkStore.Mark?) {
         (name + ".m4a", AgentMarkStore.Mark(status: .applied, source: nil, comment: nil, markedAt: boundary,
                                             noteId: name, sidecarSHA256: nil, text: text, analysis: analysis))
-    }
-
-    private func scan(changes: [String: TimeInterval], fingerprints: [String: NoteFingerprint] = [:],
-                      kinds: [String: [NoteChangeKind]] = [:]) async -> SecretaryPassScan? {
-        await SecretaryPassPlanner.scan(
-            marks: store, recordings: { changes.keys.sorted().map(self.note) },
-            lastChange: { changes[$0.deletingPathExtension().lastPathComponent].map { Date(timeIntervalSince1970: $0) } },
-            fingerprint: { fingerprints[$0.deletingPathExtension().lastPathComponent] ?? NoteFingerprint(text: "t", analysis: "a") },
-            kinds: { url, _ in kinds[url.deletingPathExtension().lastPathComponent] ?? [.metadata] })
-    }
-
-    /// The library builds no note for a canceled recording, so no packet ever offers it: unmarked,
-    /// it pinned the real boundary at 2026-10-25 for three weeks.
-    func testCanceledRecordingIsNotPendingAndDoesNotPinTheBoundary() async throws {
-        try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
-        let found = await SecretaryPassPlanner.scan(
-            marks: store, recordings: { [self.note("canceled"), self.note("fresh")] },
-            lastChange: { Date(timeIntervalSince1970: $0.lastPathComponent == "canceled.m4a" ? 1_500_000 : 2_000_000) },
-            canceled: { $0.lastPathComponent == "canceled.m4a" })
-        let scan = try XCTUnwrap(found)
-        XCTAssertEqual(scan.pending, 1)
-        XCTAssertEqual(scan.unmarked, 1)
-        XCTAssertEqual(scan.oldestPending, Date(timeIntervalSince1970: 2_000_000))
-    }
-
-    func testPendingBytesSumOnlyPendingNotesAndFallBackToLiveText() async throws {
-        try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
-        let found = await SecretaryPassPlanner.scan(
-            marks: store, recordings: { [self.note("old"), self.note("a"), self.note("b")] },
-            lastChange: { Date(timeIntervalSince1970: $0.lastPathComponent == "old.m4a" ? 1 : 2_000_000) },
-            canceled: { _ in false },
-            textBytes: { $0.lastPathComponent == "a.m4a" ? 300 : 700 })
-        XCTAssertEqual(try XCTUnwrap(found).pendingBytes, 1_000)
-
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let run = directory.appendingPathComponent("run.m4a"), live = directory.appendingPathComponent("live.m4a")
-        let text = directory.appendingPathComponent("typed.md")
-        try Data(#"{"transcription":{"transcript":"Привет","localTranscript":"длинный живой текст"}}"#.utf8)
-            .write(to: FileStore.metadataURL(forRecordingURL: run))
-        try Data(#"{"transcription":{"localTranscript":" живой "}}"#.utf8)
-            .write(to: FileStore.metadataURL(forRecordingURL: live))
-        try Data("abc\n".utf8).write(to: text)
-        XCTAssertEqual(SecretaryPassPlanner.textBytes(run), "Привет".utf8.count)
-        XCTAssertEqual(SecretaryPassPlanner.textBytes(live), "живой".utf8.count)
-        XCTAssertEqual(SecretaryPassPlanner.textBytes(text), 3)
-        XCTAssertEqual(SecretaryPassPlanner.textBytes(directory.appendingPathComponent("none.m4a")), 0)
-    }
-
-    func testCanceledFlagIsReadFromTheSidecar() throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let canceled = directory.appendingPathComponent("canceled.m4a"), kept = directory.appendingPathComponent("kept.m4a")
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: canceled)) { $0["isCanceled"] = true; return true }
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: kept)) { $0["recordingId"] = "kept"; return true }
-        XCTAssertTrue(SecretaryPassPlanner.isCanceled(canceled))
-        XCTAssertFalse(SecretaryPassPlanner.isCanceled(kept))
-        XCTAssertFalse(SecretaryPassPlanner.isCanceled(directory.appendingPathComponent("no-sidecar.m4a")))
     }
 
     /// `apply` reads what is left from the queue `prepare` saved and the marks, with no library listing.
@@ -99,113 +44,79 @@ final class SecretaryPassPlannerTests: XCTestCase {
         XCTAssertEqual(SecretaryPassPlanner.remaining(of: queue, afterPortion: []), 4)
     }
 
-    func testNoBoundaryMeansUnknown() async {
-        let none = await scan(changes: ["a": 2_000_000])
-        XCTAssertNil(none)
-    }
-
-    /// Otherwise the whole library would count as waiting.
-    func testUnreadableMarksMeanUnknown() async throws {
+    func testUnreadableMarksAreNoEmptyQueue() throws {
         try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
         try Data("{\"marks\":".utf8).write(to: store.directory.appendingPathComponent("marks.json"), options: .atomic)
-        let found = await SecretaryPassPlanner.scan(marks: store, initialBoundary: .distantPast,
-            recordings: { [self.note("unreviewed")] }, lastChange: { _ in self.boundary })
-        XCTAssertNil(found)
         XCTAssertThrowsError(try SecretaryPassPlanner.remaining(of: [], marks: store))
-    }
-
-    func testHostCanPlanTheFirstBoundaryWithoutSkippingUnreviewedNotes() async throws {
-        let found = await SecretaryPassPlanner.scan(marks: store, initialBoundary: .distantPast,
-            recordings: { [self.note("unreviewed")] }, lastChange: { _ in self.boundary })
-        let scan = try XCTUnwrap(found)
-        XCTAssertEqual(scan.pending, 1)
-        XCTAssertEqual(SecretaryPassPlanner.advancedBoundary(after: scan, started: boundary.addingTimeInterval(100)), boundary)
-        XCTAssertNil(try store.pass(), "planning itself never writes a boundary")
-    }
-
-    func testMarkedUnchangedNotesAreNotPendingButUnmarkedAndEditedAre() async throws {
-        try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
-        try store.update(Dictionary(uniqueKeysWithValues: [mark("done"), mark("edited"), mark("reanalyzed"), mark("ocr")]))
-        let found = await scan(
-            changes: ["old": 500_000, "done": 2_000_000, "edited": 2_100_000, "fresh": 2_200_000, "reanalyzed": 2_300_000, "ocr": 2_400_000],
-            fingerprints: ["edited": NoteFingerprint(text: "other", analysis: "a"),
-                           "reanalyzed": NoteFingerprint(text: "t", analysis: "new"),
-                           "ocr": NoteFingerprint(text: "ocr text", analysis: "a")],
-            kinds: ["edited": [.edited], "ocr": [.metadata], "reanalyzed": [.analysis]])
-        let result = try XCTUnwrap(found)
-        XCTAssertEqual(result.pending, 2, "old is before the boundary; done is unchanged; reanalyzed and ocr moved no transcript and no edit")
-        XCTAssertEqual(result.oldestPending, Date(timeIntervalSince1970: 2_100_000))
-    }
-
-    /// The planner counts what preparation would offer: a settled note whose re-run only moved
-    /// punctuation stays settled (it pinned the real boundary for weeks), a pending or failed one does not.
-    func testPunctuationOnlyRerunOfSettledNoteDoesNotPinTheBoundary() async throws {
-        try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
-        func marked(_ name: String, _ status: AgentMarkStore.Mark.Status) -> (String, AgentMarkStore.Mark?) {
-            (name + ".m4a", .init(status: status, source: nil, markedAt: boundary, noteId: name,
-                                  text: "t", analysis: "a", wording: "w"))
+        let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: directory))
+        XCTAssertThrowsError(try SecretaryPassPlanner.scan(document: directory.appendingPathComponent("docs/me.md"), fromStart: true, core: core)) {
+            guard case SecretaryCore.Failure.refused(let reason)? = $0 as? SecretaryCore.Failure else { return XCTFail("\($0)") }
+            XCTAssertTrue(reason.contains("AgentState/marks.json cannot be read"), reason)
         }
-        try store.update(Dictionary(uniqueKeysWithValues: [marked("noise", .noise), marked("applied", .applied),
-                                                           marked("pending", .pending), marked("reworded", .applied)]))
-        let punctuated = NoteFingerprint(text: "t2", analysis: "a", wording: "w")
-        let found = await scan(
-            changes: ["noise": 2_000_000, "applied": 2_100_000, "pending": 2_300_000, "reworded": 2_400_000, "fresh": 2_500_000],
-            fingerprints: ["noise": punctuated, "applied": punctuated, "pending": punctuated,
-                           "reworded": NoteFingerprint(text: "t3", analysis: "a", wording: "other words")],
-            kinds: ["noise": [.transcript], "applied": [.transcript], "pending": [.transcript], "reworded": [.transcript]])
-        let result = try XCTUnwrap(found)
-        XCTAssertEqual(result.pending, 3, "pending, reworded and fresh; the punctuation-only settled notes are not")
-        XCTAssertEqual(result.oldestPending, Date(timeIntervalSince1970: 2_300_000))
     }
 
-    func testNothingPendingWhenEverythingIsMarked() async throws {
-        try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
-        try store.update(Dictionary(uniqueKeysWithValues: [mark("done")]))
-        let found = await scan(changes: ["done": 2_000_000])
-        let result = try XCTUnwrap(found)
-        XCTAssertEqual(result.pending, 0)
-        XCTAssertNil(result.oldestPending)
-    }
+    /// The boundary moves by the scan and the packet by its own queue: a note that one of them counts
+    /// and the other does not would be skipped or would hold the boundary for good.
+    func testTheScanCountsTheNotesAPacketQueues() throws {
+        let recordings = directory.appendingPathComponent("Recordings"), document = directory.appendingPathComponent("docs/me.md")
+        for name in ["Recordings", "docs", "secretary/protocol", "secretary/runs"] {
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        try "# Документ\n\nСводка [S1].\n\n[S1]: ../Recordings/new.meta.json\n".write(to: document, atomically: true, encoding: .utf8)
+        for path in ["secretary/protocol/packet.md", SecretaryPacket.editsPolicyPath] {
+            try "Пиши только сказанное.".write(to: directory.appendingPathComponent(path), atomically: true, encoding: .utf8)
+        }
+        try "## Открытые вопросы\n\nНет.\n".write(to: directory.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
 
-    func testDiskScanChecksTypedEditsAndTranscriptChangesBeforeAdvancingBoundary() async throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
-        let start = boundary.addingTimeInterval(100)
-        let media = ["sync.m4a", "transcript.m4a", "typed.txt", "unchanged.m4a", "unmarked.m4a"]
-            .map { directory.appendingPathComponent($0) }
-        var marks: [String: AgentMarkStore.Mark?] = [:]
-        for url in media {
-            try Data("original".utf8).write(to: url)
-            let fp = NoteFingerprint.read(forRecordingURL: url)
-            if url.lastPathComponent != "unmarked.m4a" {
-                marks[url.lastPathComponent] = .init(status: .applied, source: nil, markedAt: boundary,
-                    noteId: url.lastPathComponent, text: fp.text, analysis: fp.analysis)
+        // Seconds after the boundary; `then` is the text the mark was set on.
+        let notes: [(name: String, text: String, changed: Double, then: String?, status: AgentMarkStore.Mark.Status)] = [
+            ("new", "Маяк покрасили.", 500, nil, .applied), ("old", "До границы.", -500, nil, .applied),
+            ("read", "Прочитано.", 600, "Прочитано.", .applied), ("edited", "Стало иначе.", 400, "Было так.", .applied),
+            ("comma", "Маяк, лодка.", 300, "Маяк лодка", .noise), ("waits", "Маяк, лодка.", 700, "Маяк лодка", .pending),
+            ("held", "Удержано.", 200, nil, .applied),
+        ]
+        var rows: [[String: Any]] = [], marks: [String: AgentMarkStore.Mark?] = [:], library: [RecallNote] = []
+        for (index, note) in notes.enumerated() {
+            let file = recordings.appendingPathComponent(note.name + ".md"), sidecar = FileStore.metadataURL(forRecordingURL: file)
+            try Data(#"{"recordingId":"\#(note.name)"}"#.utf8).write(to: sidecar)
+            if let then = note.then {
+                try Data(then.utf8).write(to: file)
+                let now = NoteFingerprint.read(forRecordingURL: file)
+                marks[file.lastPathComponent] = .init(status: note.status, source: nil, markedAt: boundary, noteId: note.name,
+                                                      text: now.text, analysis: now.analysis, wording: now.wording)
             }
+            try Data(note.text.utf8).write(to: file)
+            let changed = boundary.addingTimeInterval(note.changed)
+            for url in [file, sidecar] { try FileManager.default.setAttributes([.modificationDate: changed], ofItemAtPath: url.path) }
+            var row: [String: Any] = ["source_id": "S\(index + 1)", "path": "../Recordings/\(note.name).meta.json",
+                                      "note_file": file.lastPathComponent, "status": "pending", "reason": "unread"]
+            if note.name == "held" {
+                row["user_exclusion"] = ["active": true, "authority": "user", "scope": "source", "resume": "explicit_user_release", "reason": "не сейчас"]
+            }
+            rows.append(row)
+            library.append(RecallNote(id: note.name, date: changed, kind: "text", title: nil, summary: nil, text: note.text, filePath: file.path, updated: changed))
         }
+        try JSONSerialization.data(withJSONObject: ["sources": rows, "source_count": rows.count, "counts": ["pending": rows.count], "batches": []])
+            .write(to: SecretaryRegistry.url(document: document))
         try store.update(marks)
-        FileStore.upsertMetadata(for: media[0], updates: ["transcription": "legacy text with no run timestamp"])
-        FileStore.upsertMetadata(for: media[1], updates: [
-            "transcription": ["transcript": "new transcript", "startedAt": ISO8601.string(from: boundary)]
-        ])
-        try Data("edited".utf8).write(to: media[2])
-        FileStore.upsertMetadata(for: media[3], updates: [
-            "transcription": ["startedAt": ISO8601.string(from: boundary)]
-        ])
-        for (index, url) in media.enumerated() {
-            let date = boundary.addingTimeInterval(Double(index))
-            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
-            let sidecar = FileStore.metadataURL(forRecordingURL: url)
-            if FileManager.default.fileExists(atPath: sidecar.path) {
-                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: sidecar.path)
-            }
-        }
 
-        let result = await SecretaryPassPlanner.scan(marks: store, recordings: { media })
-        let scan = try XCTUnwrap(result)
-        XCTAssertEqual(scan.pending, 3)
-        XCTAssertEqual(scan.unmarked, 1)
-        XCTAssertEqual(scan.oldestPending, boundary.addingTimeInterval(1))
-        XCTAssertEqual(SecretaryPassPlanner.advancedBoundary(after: scan, started: start), scan.oldestPending)
+        let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: directory))
+        XCTAssertNil(try SecretaryPassPlanner.scan(document: document, core: core), "no pass has ended yet")
+        let first = try XCTUnwrap(try SecretaryPassPlanner.scan(document: document, fromStart: true, core: core))
+        XCTAssertEqual(first.boundary, .distantPast)
+        XCTAssertEqual(first.unmarked, 2, "new and old; a note on hold waits for its release")
+
+        try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
+        let scan = try XCTUnwrap(try SecretaryPassPlanner.scan(document: document, core: core))
+        let expected = ["new", "edited", "waits"]
+        XCTAssertEqual(scan, .init(boundary: boundary, pending: 3, unmarked: 1, oldestPending: boundary.addingTimeInterval(400),
+                                   pendingBytes: notes.filter { expected.contains($0.name) }.reduce(0) { $0 + $1.text.utf8.count }))
+        let task = SecretaryTask(id: UUID().uuidString, kind: .pass, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)),
+                                 threads: [], wimmCLI: "", createdAt: Date())
+        let packet = try SecretaryPacket.prepare(task: task, library: RecallLibrary(library), marks: store)
+        let queued = try XCTUnwrap(packet.waiting)
+        XCTAssertEqual(Set(queued.map(\.file)), Set(expected.map { $0 + ".md" }))
+        XCTAssertEqual(queued.map(\.changed).min(), scan.oldestPending)
     }
 
     func testBoundaryAdvancesToStartButNeverPastAPendingNote() {

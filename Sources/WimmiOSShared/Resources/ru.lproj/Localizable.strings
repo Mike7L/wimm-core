@@ -1368,6 +1368,7 @@
 "ios.secretary.need_key" = "Нужен ключ Anthropic API: Настройки → Секретарь.";
 "ios.secretary.nothing_waiting" = "Новых заметок для секретаря нет.";
 "ios.secretary.marks_unreadable" = "Отметки секретаря на этом iPhone не читаются. Их заменит следующая копия с Mac.";
+"ios.secretary.waiting_unknown" = "Не удалось посчитать, сколько заметок ждёт.";
 "ios.secretary.state_lost" = "Данные о проходах на этом iPhone не читались, поэтому копию заменила версия с Mac. Неотправленные проходы могли не попасть в документ; прежний документ сохранён на iPhone.";
 "ios.secretary.run" = "Запустить проход";
 "ios.secretary.running" = "Секретарь читает заметки. Не закрывайте приложение.";

@@ -187,7 +187,7 @@ pub fn preview_image_session_base(path: &Path) -> Option<String> {
 /// `path` with symlinks resolved. A library that does not exist yet resolves
 /// through its nearest existing ancestor, so its notes get the same ids before
 /// and after the directory is created.
-fn resolve(path: &Path) -> PathBuf {
+pub(crate) fn resolve(path: &Path) -> PathBuf {
     let mut missing: Vec<&std::ffi::OsStr> = Vec::new();
     let mut existing = path;
     loop {

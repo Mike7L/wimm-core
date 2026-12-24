@@ -95,7 +95,7 @@ public struct AgentMarkStore: Sendable {
         let nanoseconds: Int
     }
 
-    public func fileStamp() -> FileStamp? { Self.stamp(url.path) }
+    func fileStamp() -> FileStamp? { Self.stamp(url.path) }
 
     /// The marks file is there but could not be read as marks. An empty answer instead made
     /// the next change write that emptiness over every mark, so whoever writes, trashes or
@@ -317,24 +317,11 @@ public struct NoteFingerprint: Sendable, Equatable, Codable {
         make(RecallSidecar(sidecar), typed: nil)
     }
 
-    /// Raise it with any change that gives an unchanged note different pass facts
-    /// (`NotePassFacts`, `needsPass`): the pass planner saves its per-note answers under
-    /// this. The library builder's version is part of it because that one is already
-    /// raised for `NoteFingerprint` and `NoteContent`, which those answers are made of.
-    public static let passFactsVersion = "1.\(LibraryRecallSource.cacheBuilderVersion)"
-
-    /// `needsPass` for the note on disk, from a sidecar the caller already parsed
-    /// (`[:]` when there is none). The pass queue only compares text and analysis,
-    /// so the wording is hashed only for a mark that can use it.
-    public static func needsPass(_ mediaURL: URL, sidecar: [String: Any], mark: AgentMarkStore.Mark) -> Bool {
-        let now = make(RecallSidecar(sidecar), typed: typedText(at: mediaURL), includeWording: settled(mark))
-        return needsPass(mark: mark, now: now)
-    }
-
     /// Whether a marked note's content differs from its mark the way the pass
     /// packet counts it: a settled (noise/applied) note whose re-run only moved
-    /// punctuation stays settled. The packet and the pass planner share this,
-    /// so the boundary never waits for a note no packet will offer.
+    /// punctuation stays settled. The Rust core counts what waits by the same rule
+    /// (`Mark::needs_pass` in `src/marks.rs`): change both together, or the boundary
+    /// waits for a note no packet will offer, or passes one nobody read.
     public static func needsPass(mark: AgentMarkStore.Mark, now: NoteFingerprint) -> Bool {
         if settled(mark), sameWording(mark, now) { return false }
         return mark.text != now.text || mark.analysis != now.analysis
@@ -349,7 +336,7 @@ public struct NoteFingerprint: Sendable, Equatable, Codable {
         NoteContent.load(anchor: mediaURL, sidecar: [:]).fileText
     }
 
-    static func make(_ meta: RecallSidecar, typed: String?, includeWording: Bool = true) -> NoteFingerprint {
+    static func make(_ meta: RecallSidecar, typed: String?) -> NoteFingerprint {
         let edited = meta.refinedEditedAt != nil
         var text: [String?] = [meta.transcript, meta.localTranscript, typed, meta.documentText, meta.ocrText]
         text += meta.previousRuns.map(\.transcript)
@@ -360,12 +347,8 @@ public struct NoteFingerprint: Sendable, Equatable, Codable {
         let analysis: [String?] = [
             meta.cardTitle, meta.cardSummary, edited ? nil : meta.refined, meta.processedAt,
         ]
-        var wording: String?
-        if includeWording {
-            let words = Set(text.compactMap { $0.map(normalized) }.filter { !$0.isEmpty }).sorted()
-            wording = hash(words)
-        }
-        return NoteFingerprint(text: hash(text), analysis: hash(analysis), wording: wording)
+        let words = Set(text.compactMap { $0.map(normalized) }.filter { !$0.isEmpty }).sorted()
+        return NoteFingerprint(text: hash(text), analysis: hash(analysis), wording: hash(words))
     }
 
     public static func normalized(_ text: String) -> String {
@@ -433,40 +416,6 @@ public enum NoteChangeKind: String, Sendable, CaseIterable {
         return stamps
     }
 
-    /// The newest transcript or human-edit stamp in the sidecar: `kinds` reports
-    /// `.transcript` or `.edited` from the sidecar exactly when this is at or after `since`.
-    fileprivate static func newestContentStamp(_ meta: RecallSidecar) -> Date? {
-        (transcriptStamps(meta) + [meta.refinedEditedAt]).compactMap { $0.flatMap(ISO8601.parseEither) }.max()
-    }
-}
-
-/// What the pass planner needs from one parsed sidecar besides the fingerprint. Two small
-/// values a note, so a scan can keep them and leave an unchanged sidecar unread
-/// (`SecretaryPassPlanner.scan`); the boundary they are compared with may move freely.
-public struct NotePassFacts: Sendable, Equatable {
-    /// The newest transcript-run or human-edit stamp the sidecar holds.
-    public var contentStamp: Date?
-    /// A canceled recording: the library builds no note for it.
-    public var isCanceled: Bool
-
-    public init(contentStamp: Date?, isCanceled: Bool) {
-        self.contentStamp = contentStamp
-        self.isCanceled = isCanceled
-    }
-
-    /// `sidecar` is the note's parsed `.meta.json`, `[:]` when it has none.
-    public init(sidecar: [String: Any]) {
-        let meta = RecallSidecar(sidecar)
-        contentStamp = NoteChangeKind.newestContentStamp(meta)
-        isCanceled = meta.isCanceled
-    }
-
-    /// Whether `NoteChangeKind.kinds` since `since` holds `.transcript` or `.edited`,
-    /// the two changes that bring a marked note back into a pass.
-    public func hasContentChange(_ mediaURL: URL, since: Date) -> Bool {
-        if let contentStamp, contentStamp >= since { return true }
-        return NoteChangeKind.typedFileChanged(mediaURL, since: since)
-    }
 }
 
 /// Small, rebuildable evidence carried through the build subprocess. Never retains

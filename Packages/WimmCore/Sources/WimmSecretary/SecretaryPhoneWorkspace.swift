@@ -154,12 +154,13 @@ public struct SecretaryPhoneWorkspace: Sendable {
     }
 
     /// What waits for a pass in this library, by the marks this copy holds. No model call.
-    /// Throws when those marks cannot be read: "nothing waits" would be a wrong answer.
-    public func pending(recordings listing: (() async -> [URL])? = nil) async throws -> SecretaryPassScan? {
+    /// Throws when those marks or the library cannot be read: "nothing waits" would be a wrong
+    /// answer. `core` must be open on the library that holds the same marks.
+    public func pending(core: RustCore?) throws -> SecretaryPassScan? {
         guard let state = loadState(), let workspace = workspace(state) else { return nil }
         _ = try marks.marks()
-        return await SecretaryPassPlanner.scan(marks: marks, initialBoundary: .distantPast, recordings: listing,
-                                               held: SecretaryUserHold.heldNotes(workspace: workspace))
+        guard let core else { throw SecretaryCore.Failure.missing }
+        return try SecretaryPassPlanner.scan(document: workspace.document, fromStart: true, core: core)
     }
 
     // MARK: - From the Mac

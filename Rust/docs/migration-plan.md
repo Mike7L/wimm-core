@@ -186,7 +186,7 @@ dispatcher's packet in memory (Studio, `secretary run`) and the file session
 |---|---|---|
 | 1 | `wimm-cli` loads the core; `secretary registry` | Done: `src/registry.rs`, Swift's answers in `tests/swift_registry.json` |
 | 2 | Swift only: delete dead code, make every order of output fixed | Done: the first response format's tasks and requeue are gone; every record is written with sorted keys; sums that rank blocks add in a fixed order, in Rust too |
-| 3 | What waits for a pass | Also returns the bytes of text, on which Studio's offer and the price on the iPhone depend. Measure a repeated scan |
+| 3 | What waits for a pass | Done: `src/waiting.rs`, Swift's answers in `tests/swift_waiting.json`. It also returns the bytes of text, on which Studio's offer and the price on the iPhone depend. Nothing is kept between scans: on the Mac library (204 notes wait, as Swift counted) the first takes 2.5 s, a repeated one 0.9 s; 13,000 invented notes, all changed since the boundary, take 4.8 s and 48 MiB. Not measured on the iPhone |
 | 4 | Registry writer, with `hold`, `release`, `reason`, `undo` | First settle who holds the run lock: the dispatcher has it for the whole run. Two merge commands write the registry without it. `release` also moves the pass boundary. The snapshot is LZFSE |
 | 5 | Preparing a packet | Both kinds, with a mode that writes nothing. `brief` asks for a reply `apply` refuses, so first decide whether it stays |
 | 6 | Reading inside a session | |

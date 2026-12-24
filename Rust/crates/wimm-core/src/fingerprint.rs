@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 use chrono::{DateTime, DurationRound, TimeDelta, Utc};
 use serde_json::Value;
@@ -136,7 +137,10 @@ impl ChangeKind {
 
     /// The kinds behind a change at or after `since`, in the order above.
     pub fn since(note: &Note, since: DateTime<Utc>) -> Vec<ChangeKind> {
-        let source = Source::of(note);
+        ChangeKind::of_source(&Source::of(note), &note.path, note.kind, since)
+    }
+
+    pub(crate) fn of_source(source: &Source, path: &Path, kind: NoteKind, since: DateTime<Utc>) -> Vec<ChangeKind> {
         let meta = &source.meta;
         let (transcription, card) = (object(meta, "transcription"), object(meta, "noteCard"));
         let recent = |date: Option<&str>| date.and_then(moment).is_some_and(|date| date >= since);
@@ -152,7 +156,7 @@ impl ChangeKind {
         let kinds = [
             (ChangeKind::Transcript, transcript),
             (ChangeKind::Analysis, recent(text(card, "processed_at"))),
-            (ChangeKind::Edited, recent(text(card, "refined_edited_at")) || typed_file_changed(note, since)),
+            (ChangeKind::Edited, recent(text(card, "refined_edited_at")) || typed_file_changed(path, kind, since)),
             (ChangeKind::Sync, recent(text(Some(meta), "syncUpdatedAt"))),
         ];
         let kinds: Vec<ChangeKind> = kinds.into_iter().filter(|(_, holds)| *holds).map(|(kind, _)| kind).collect();
@@ -166,11 +170,12 @@ fn moment(raw: &str) -> Option<DateTime<Utc>> {
     date.duration_trunc(TimeDelta::milliseconds(1)).ok()
 }
 
-fn typed_file_changed(note: &Note, since: DateTime<Utc>) -> bool {
+fn typed_file_changed(path: &Path, kind: NoteKind, since: DateTime<Utc>) -> bool {
     // Without the file here `path` is the sidecar, whose time says nothing about the text.
-    let is_file = !note.path.file_name().and_then(|name| name.to_str()).is_some_and(is_sidecar_name);
-    let modified = || fs::metadata(&note.path).and_then(|file| file.modified()).ok();
-    note.kind == NoteKind::Text && is_file && modified().is_some_and(|time| DateTime::<Utc>::from(time) >= since)
+    let is_file = !path.file_name().and_then(|name| name.to_str()).is_some_and(is_sidecar_name);
+    // A link's own time, as Swift reads it.
+    let modified = || fs::symlink_metadata(path).and_then(|file| file.modified()).ok();
+    kind == NoteKind::Text && is_file && modified().is_some_and(|time| DateTime::<Utc>::from(time) >= since)
 }
 
 /// When pictures and document pages were read.

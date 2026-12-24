@@ -195,12 +195,14 @@ PATH and the usual install places, then the Claude desktop app's managed copy.
 - **Empty passes are skipped (2026-10-26).** Four passes on 26.10 cost $1.12 and
   decided nothing. `SecretaryDispatcher.preparePass` now asks
   `SecretaryPassPlanner.scan` first (file times + `AgentState` marks + the pass
-  boundary, no model): no open thread and no pending note → `nothingToDo`;
+  boundary, no model; since 2026-12-24 the Rust core counts, `src/waiting.rs`,
+  and leaves out notes on hold): no open thread and no pending note → `nothingToDo`;
   `wimm-cli secretary pass <doc> --force` overrides, and the dry run prints
   `Pending notes since …`. "Pending" is exactly what the pass prompt asks
   `changed_notes` for (unmarked, or content differs from the mark and a
   transcript/edit landed since the boundary). With no stored boundary the pass
-  always runs. After a clean pass Wimm moves the boundary up to the run's start,
+  always runs. When the marks or the library cannot be read, or the core is
+  missing, no pass starts. After a clean pass Wimm moves the boundary up to the run's start,
   never past a note still pending. Caveat found while testing: on 26.10 1694
   marked-`pending` notes had new transcripts, so that backlog is real and the
   skip would not have fired; passes read 50 of them and stopped. Also, the MCP
@@ -308,7 +310,7 @@ overage (`rate_limit_event`: `seven_day` utilization 1, `isUsingOverage`).
    current run ≠ that of the newest `previousRuns` entry) is **not pending**
    when the new text and the replaced one agree — word-set similarity ≥ τ and
    identical multisets of numbers (amounts, dates) — and no human edit landed.
-   Both `SecretaryPassPlanner.scan` and the `changed_notes` filter
+   Both the count of waiting notes (`src/waiting.rs`) and the `changed_notes` filter
    (`marked_changes`) would read it as a new change kind `engine` instead of
    `transcript`, so the mark stays valid and nothing is re-written. τ = 0.5 is
    loose for a document that quotes people; check the distribution at 0.7/0.8

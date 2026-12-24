@@ -16,6 +16,7 @@ use crate::recall::{self, SearchSnapshot};
 use crate::registry;
 use crate::share_import;
 use crate::sidecar::Refusal;
+use crate::waiting;
 use crate::Store;
 use chrono::{DateTime, FixedOffset, Local, Utc};
 use serde::Deserialize;
@@ -29,7 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Grows with every change that a caller of the secretary's operations must have:
 /// `SecretaryCore.interface` in Swift says what that program needs.
-const SECRETARY_INTERFACE: u32 = 1;
+const SECRETARY_INTERFACE: u32 = 2;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -196,6 +197,16 @@ struct Session {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SecretaryWaiting {
+    /// The personal document, whose registry names the notes on hold.
+    document: String,
+    /// Count from the first note on when no pass has ended yet.
+    #[serde(default)]
+    from_start: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Release {
     snapshot: u64,
 }
@@ -346,6 +357,21 @@ impl Core {
                 Ok(text) => json!({"text":text}),
                 Err(reason) => json!({"refused":reason}),
             });
+        }
+        // Counts, two times and no note: whether a pass may run is the caller's question. Marks that
+        // cannot be read are refused in words, so they never look like an empty queue.
+        if op == "secretary_waiting" {
+            let q: SecretaryWaiting = fields(request)?;
+            return match waiting::scan(&self.store, Path::new(&q.document), q.from_start) {
+                Ok(found) => Ok(json!({"scan":found.map(|found| json!({
+                    "boundary":found.boundary.map(|date| date.timestamp_millis()), "pending":found.pending, "unmarked":found.unmarked,
+                    // Cut, not rounded: a boundary later than the note would skip it.
+                    "oldest":found.oldest.map(|date| date.timestamp_millis()), "bytes":found.bytes,
+                }))})),
+                Err(waiting::Refusal::Marks(reason)) => Ok(json!({"refused":reason})),
+                Err(waiting::Refusal::LibraryMissing) => Err(Failure::LibraryMissing),
+                Err(waiting::Refusal::LibraryUnreadable) => Err(Failure::LibraryUnreadable),
+            };
         }
         // What a model has already answered is read in any case; `feed` asks about private
         // mode itself before it gives out another request.
@@ -870,6 +896,22 @@ mod tests {
         unknown["page"] = json!(1);
         assert_eq!(client.code(unknown), "invalid_request");
         assert_eq!(client.ok(json!({"op":"interface"})), json!({"secretary":SECRETARY_INTERFACE}));
+    }
+
+    #[test]
+    fn what_waits_is_counted_and_unreadable_marks_are_refused_in_words() {
+        let (dir, _folder) = library(&[("a.md", "раз"), ("b.md", "два!")]);
+        let client = Client::open(dir.path());
+        let ask = json!({"op":"secretary_waiting", "document":dir.path().join("me.md")});
+        assert_eq!(client.ok(ask.clone()), json!({"scan":null}));
+        let mut all = ask.clone();
+        all["from_start"] = json!(true);
+        let scan = client.ok(all)["scan"].clone();
+        assert_eq!((&scan["boundary"], &scan["pending"], &scan["unmarked"], &scan["bytes"]), (&Value::Null, &json!(2), &json!(2), &json!(13)));
+        assert!(scan["oldest"].is_i64());
+        fs::create_dir_all(dir.path().join("AgentState")).unwrap();
+        fs::write(dir.path().join("AgentState/marks.json"), "{").unwrap();
+        assert!(client.ok(ask)["refused"].as_str().unwrap().starts_with("AgentState/marks.json cannot be read ("));
     }
 
     #[test]

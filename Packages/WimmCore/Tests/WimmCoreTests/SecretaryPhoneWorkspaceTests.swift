@@ -46,7 +46,9 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: phone, withIntermediateDirectories: true)
         macMarks = AgentMarkStore(directory: mac.appendingPathComponent("state"))
-        phoneMarks = AgentMarkStore(directory: phone.appendingPathComponent("state"))
+        phoneMarks = AgentMarkStore(directory: phone.appendingPathComponent("AgentState"))
+        // The Rust core counts in one library: this phone's marks and the notes both devices have.
+        try FileManager.default.createSymbolicLink(at: phone.appendingPathComponent("Recordings"), withDestinationURL: mac.appendingPathComponent("recordings"))
         workspaceCloud = MemoryTransport(); resultCloud = MemoryTransport()
         session = ClaudeFixtureProtocol.session()
         ClaudeFixtureProtocol.reset()
@@ -134,8 +136,8 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: phoneDocument), try Data(contentsOf: document))
         XCTAssertEqual(copy.status()?.unsentPasses, 0)
         XCTAssertEqual(try phoneMarks.pass()?.comment, "mac", "the copy starts from the Mac's marks")
-        let listed = files
-        let waiting = try await copy.pending(recordings: { listed })
+        let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: phone))
+        let waiting = try copy.pending(core: core)
         XCTAssertEqual(waiting?.pending, 2)
         XCTAssertNotNil(copy.estimate(pendingBytes: 1_000, model: "claude-haiku-5-5"), "the price table came with the workspace")
 
@@ -187,7 +189,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         XCTAssertNil(copy.aheadTexts())
         let resent = await resultCloud.publishes
         XCTAssertEqual(resent, 1)
-        let left = try await copy.pending(recordings: { listed })
+        let left = try copy.pending(core: core)
         XCTAssertEqual(left?.pending, 0)
     }
 
@@ -432,10 +434,9 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
             XCTFail("expected the unsent pass to be reported")
         } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
         XCTAssertEqual(copy.status()?.unsentPasses, 1, "nothing is dropped while the Mac could still take it")
-        do {
-            _ = try await copy.pending(recordings: { [] })
-            XCTFail("expected pending to say that the marks cannot be read")
-        } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
+        XCTAssertThrowsError(try copy.pending(core: nil), "it must say that the marks cannot be read") {
+            XCTAssertTrue($0 is AgentMarkStore.Unreadable, "\($0)")
+        }
 
         let own = try String(contentsOf: document, encoding: .utf8).replacingOccurrences(of: "Старый факт", with: "Проверенный факт")
         try own.write(to: document, atomically: true, encoding: .utf8)

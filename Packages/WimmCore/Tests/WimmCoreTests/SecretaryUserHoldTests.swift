@@ -14,9 +14,12 @@ final class SecretaryUserHoldTests: XCTestCase {
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("hold-test-\(UUID().uuidString)")
-        for name in ["recordings", "docs", "secretary/protocol", "secretary/runs"] {
+        for name in ["library/Recordings", "docs", "secretary/protocol", "secretary/runs"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
+        // As on the Mac: the workspace reaches the library's notes through a link.
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("recordings"),
+                                                   withDestinationURL: root.appendingPathComponent("library/Recordings"))
         // What lost-to-text leaves: an old sidecar, now beside a new .txt.
         try "[Расшифровка утраченной аудиозаписи · 1 мин · записано 2026-01-14 09:12]\n\nтекст".write(to: media, atomically: true, encoding: .utf8)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: media)) { $0["recordingId"] = "lost"; return true }
@@ -127,7 +130,7 @@ final class SecretaryUserHoldTests: XCTestCase {
 
     /// A held note is never offered, so it must not pin the pass boundary; releasing it
     /// moves a boundary that passed it back, so the next pass offers it again.
-    func testHeldNoteDoesNotPinTheBoundaryAndReleaseBringsItBack() async throws {
+    func testHeldNoteDoesNotPinTheBoundaryAndReleaseBringsItBack() throws {
         try writeRegistry([["source_id": "S1", "path": "../recordings/lost.meta.json", "note_file": "lost.m4a",
                             "status": "noise", "reason": "old"]])
         _ = try SecretaryUserHold.hold(document: document, files: ["lost.txt"], reason: "user said hold", apply: true)
@@ -136,16 +139,18 @@ final class SecretaryUserHoldTests: XCTestCase {
         XCTAssertTrue(held(media))
         XCTAssertFalse(held(root.appendingPathComponent("recordings/other.txt")))
 
-        let store = AgentMarkStore(directory: root.appendingPathComponent("state"))
+        let library = root.appendingPathComponent("library")
+        let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: library))
+        let store = AgentMarkStore(directory: library.appendingPathComponent("AgentState"))
         let boundary = Date(timeIntervalSince1970: 1_000_000), changed = boundary.addingTimeInterval(10)
         try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
-        let recordings: () async -> [URL] = { [media] in [media] }
-        let pinnedScan = await SecretaryPassPlanner.scan(marks: store, recordings: recordings, lastChange: { _ in changed })
-        let pinned = try XCTUnwrap(pinnedScan)
+        for url in [media, FileStore.metadataURL(forRecordingURL: media)] {
+            try FileManager.default.setAttributes([.modificationDate: changed], ofItemAtPath: url.path)
+        }
+        let free = root.appendingPathComponent("docs/other.md")
+        let pinned = try XCTUnwrap(try SecretaryPassPlanner.scan(document: free, core: core))
         XCTAssertEqual(pinned.oldestPending, changed, "without the hold the unmarked note waits")
-        let heldScan = await SecretaryPassPlanner.scan(marks: store, recordings: recordings,
-                                                       lastChange: { _ in changed }, held: held)
-        let scan = try XCTUnwrap(heldScan)
+        let scan = try XCTUnwrap(try SecretaryPassPlanner.scan(document: document, core: core))
         XCTAssertEqual(scan.pending, 0)
         let started = changed.addingTimeInterval(100)
         XCTAssertEqual(SecretaryPassPlanner.advancedBoundary(after: scan, started: started), started)

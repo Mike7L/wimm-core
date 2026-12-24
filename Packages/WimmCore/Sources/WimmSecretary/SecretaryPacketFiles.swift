@@ -109,7 +109,7 @@ public enum SecretaryPacketFiles {
         /// Format-2 triage previews (source id → partial-view receipt); never admitted as read.
         var previewReceipts: [String: SecretaryReadReceipt]? = nil
         var packetOnly: Bool? = nil
-        /// The pass queue as `prepare` computed it; nil in sessions of older builds.
+        /// The pass queue as `prepare` computed it; nil in sessions of older builds, which `apply` refuses.
         var waiting: [SecretaryWaitingNote]? = nil
 
         func packet() throws -> SecretaryPacket {
@@ -392,6 +392,7 @@ public enum SecretaryPacketFiles {
             timing.replayed(); return report
         }
         guard state.phase == "prepared" else { throw SecretaryPacket.Failure("Session is \(state.phase); cannot replay a different or interrupted apply.") }
+        try requireQueue(state)
         try validateWorkspace(state, packet: packet)
         timing.checkpoint("workspace_validation")
         if let expectedInput {
@@ -771,29 +772,16 @@ extension SecretaryPacketFiles {
             record.result = result
             record.findings = SecretaryVerification.findings(task: task, before: before, after: .take(task.workspace), result: result, resultError: nil)
             timing.checkpoint("verification", subtotal: "bookkeeping")
-            // One library listing serves bookkeeping and the queue scan. Neither creates or
-            // removes a recording, and a note captured in between changed after this pass
-            // started, so the boundary (never past the start) still leaves it for the next one.
-            var listed: [URL]?
             if record.findings.isEmpty {
-                let files = await (recordings ?? { await FileRepository().recordings() })()
-                listed = files
-                let permittedFiles = await bookkeepingFiles(resolution.packet, recordings: { files })
+                let permittedFiles = await bookkeepingFiles(resolution.packet, recordings: recordings)
                 let book = await SecretaryBookkeeping.finish(task: task, result: result, store: marks, recordings: { permittedFiles }, timing: timing)
                 record.bookkeeping = book; record.findings += book.findings
                 timing.checkpoint("bookkeeping_finalize", subtotal: "bookkeeping")
             }
             if record.findings.isEmpty {
-                let files = listed
-                // The queue was computed by `prepare`; only a session of an older build is listed again.
-                let scan: SecretaryPassScan?
-                if let waiting = state.waiting { scan = try? SecretaryPassPlanner.remaining(of: waiting, marks: marks) }
-                else {
-                    scan = await SecretaryPassPlanner.scan(marks: marks, initialBoundary: .distantPast,
-                                                           recordings: files.map { files in { files } } ?? recordings,
-                                                           held: SecretaryUserHold.heldNotes(workspace: task.workspace))
-                }
-                if let scan {
+                // The queue was computed by `prepare`. A note captured since changed after this pass
+                // started, so the boundary (never past the start) leaves it for the next one.
+                if let waiting = state.waiting, let scan = try? SecretaryPassPlanner.remaining(of: waiting, marks: marks) {
                     record.remainingNotes = scan.pending
                     if let boundary = SecretaryPassPlanner.advancedBoundary(after: scan, started: task.createdAt) {
                         try marks.setPass(.init(asOf: boundary, cursor: nil, comment: "verified secretary file packet", setAt: Date()))
@@ -1029,6 +1017,11 @@ extension SecretaryPacketFiles {
         """
     }
 
+    private static func requireQueue(_ state: State) throws {
+        guard state.waiting == nil else { return }
+        throw SecretaryPacket.Failure("An older version of Wimm prepared this session and did not save its queue; run prepare again.")
+    }
+
     static func executePacket(runID: String, executor: (any SecretaryExecutor)?, commit: Bool,
                                       model: String?, effort: String?, marks: AgentMarkStore,
                                       priceTable: PriceTable? = ModelPricing.loadTable(),
@@ -1049,8 +1042,11 @@ extension SecretaryPacketFiles {
         }
         try validateWorkspace(state)
         try requireCurrentCodexSources(packet)
-        // Applying ends in marks: refuse before the model costs anything.
-        if executor != nil { _ = try marks.marks() }
+        // Applying needs the queue and ends in marks: refuse before the model costs anything.
+        if executor != nil {
+            try requireQueue(state)
+            _ = try marks.marks()
+        }
         let policy = SecretaryPacket.editsResponseContract + "\n\nWorkspace semantic policy:\n"
             + String(decoding: state.workspacePolicy, as: UTF8.self)
         let feedback = priorValidationFeedback(directory: workspace.runDirectory(runID), sourceIDs: Set(packet.selected)) ?? ""
