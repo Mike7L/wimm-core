@@ -36,7 +36,8 @@ final class ShouldersChat {
         let id = "shoulders_\(formatter.string(from: Date()))"
         self.conversationId = id
         self.conversationRelativeFile = "Conversation/shoulders/\(id).md"
-        chat = GeminiChatStream(model: ModelSelection.conversationModel, operation: .conversation, origin: "ShouldersChat")
+        chat = GeminiChatStream(model: ModelSelection.conversationModel, operation: .conversation, origin: "ShouldersChat",
+                                core: StudioNoteWriter.core)
     }
 
     var isPrepared: Bool { dossier != nil }

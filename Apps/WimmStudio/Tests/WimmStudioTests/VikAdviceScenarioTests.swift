@@ -184,13 +184,14 @@ final class VikAdviceScenarioTests: XCTestCase {
                                            recent: try await tools.recentExchanges(), now: asked)
         let model = Self.model
         let transport = LLMTransport(geminiRotator: APIKeyRotator())
+        let core = try builtCore()
         let messages = [GeminiChatStream.Message(role: .user, text: message)]
         // The same branch as `VikAssistant`: the model id picks the provider.
         let reply = ModelSelection.isClaudeModel(model)
-            ? ClaudeChatStream(model: model, operation: .conversation, origin: "VikAdviceScenarioTests", transport: transport)
+            ? ClaudeChatStream(model: model, operation: .conversation, origin: "VikAdviceScenarioTests", core: core, transport: transport)
                 .stream(system: VikModelRequest.prompt, messages: messages, timeout: 90,
                         effort: ChatThinking.low.claudeEffort, tools: tools.tools)
-            : GeminiChatStream(model: model, operation: .conversation, origin: "VikAdviceScenarioTests", transport: transport)
+            : GeminiChatStream(model: model, operation: .conversation, origin: "VikAdviceScenarioTests", core: core, transport: transport)
                 .stream(system: VikModelRequest.prompt, messages: messages, timeout: 90,
                         thinking: ChatThinking.low.config, tools: tools.tools)
         var answer = ""

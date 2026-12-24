@@ -144,8 +144,8 @@ with its exact answer in `tests/document_differences.json`.
 ## Where stage 9 stands
 
 Decided 2026-12-24: Rust owns what is said to a model and Swift owns the
-connection. For each round of a chat Rust will build the body, read the
-provider's lines, keep the history, decide on repeats and count usage. Swift
+connection. For each round of a chat Rust builds the body, reads the
+provider's lines, keeps the history, decides on repeats and counts usage. Swift
 keeps `URLSession`, the key, the clock, cancellation, the tools and the event
 log. A key never crosses the C ABI. A Rust HTTP client would bring TLS into the
 extensions and cannot be cancelled through a synchronous ABI, and no program on
@@ -155,10 +155,15 @@ Linux or Windows asks a model yet.
   asked right before each connection. Until then it was asked when a request was
   built: a recording could still go to Google in the second step, or to OpenRouter
   in another form, after private mode had been switched on.
-- Done: what both Swift chats do with 102 invented exchanges is frozen
-  (`tests/model_streams.json` and `tests/swift_model.json`); `check-recall.sh`
-  compares it with the live Swift code. No stream of a real provider is in it.
-- Next: Claude's chat, then Gemini's (`src/model.rs`).
+- Done: what both Swift chats did with 102 invented exchanges is frozen
+  (`tests/model_streams.json` and `tests/swift_model.json`, recorded at
+  `e80549d`). No stream of a real provider is in it.
+- Done: both chats go through `src/model.rs` (operations `model_start`,
+  `model_feed`, `model_close`); `ModelExchange.swift` is the app's loop around
+  them. The frozen exchanges run against Rust alone (`tests/model_parity.rs`,
+  which lists three corrected defects) and through the app's loop
+  (`RustModelParityTests`). A chat without the core, as in the iOS simulator,
+  answers with an error.
 - Cards, OCR, cloud audio and packets stay in Swift until the stages of their
   callers: `wimm-cli` uses them and has no Rust library.
 

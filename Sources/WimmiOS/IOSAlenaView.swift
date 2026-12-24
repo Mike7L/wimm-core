@@ -437,10 +437,10 @@ final class IOSAlenaSession: ObservableObject {
         let messages = history + [Message(role: .user, text: message)]
         let pieces: AsyncThrowingStream<String, Error>
         if ModelSelection.isClaudeModel(model) {
-            pieces = ClaudeChatStream(model: model, operation: .conversation, origin: "IOSAlena")
+            pieces = ClaudeChatStream(model: model, operation: .conversation, origin: "IOSAlena", core: RustCore.shared)
                 .stream(system: prompt, messages: messages, timeout: 90, tools: reader.tools)
         } else {
-            pieces = GeminiChatStream(model: model, operation: .conversation, origin: "IOSAlena")
+            pieces = GeminiChatStream(model: model, operation: .conversation, origin: "IOSAlena", core: RustCore.shared)
                 .stream(system: prompt, messages: messages, timeout: 90, tools: reader.tools)
         }
         var reply = ""

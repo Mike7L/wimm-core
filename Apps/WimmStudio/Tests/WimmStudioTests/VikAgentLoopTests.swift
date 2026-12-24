@@ -12,9 +12,10 @@ import WimmInfrastructure
 final class VikAgentLoopTests: XCTestCase {
     private var saved: [String: String?] = [:]
     private var session: URLSession!
+    private var core: RustCore!
 
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
+        core = try builtCore()
         for key in ["GEMINI_API_KEY", "GEMINI_API_KEYS", "WIMM_PRIVATE_MODE"] { saved[key] = ProcessInfo.processInfo.environment[key] }
         setenv("GEMINI_API_KEY", "fixture-key-never-sent-to-network", 1)
         setenv("GEMINI_API_KEYS", "fixture-key-never-sent-to-network", 1)
@@ -25,7 +26,8 @@ final class VikAgentLoopTests: XCTestCase {
     }
 
     override func tearDown() {
-        session.invalidateAndCancel(); session = nil
+        session?.invalidateAndCancel(); session = nil
+        core = nil
         ScriptedGemini.handler = nil
         for (key, value) in saved { if let value { setenv(key, value, 1) } else { unsetenv(key) } }
         super.tearDown()
@@ -68,7 +70,7 @@ final class VikAgentLoopTests: XCTestCase {
                 return try ScriptedGemini.sse([["text": "В Киль, весной [N:old-kiel]."]])
             }
         }
-        let chat = GeminiChatStream(model: "gemini-3.8-flash", operation: .conversation, origin: "VikAgentLoopTests",
+        let chat = GeminiChatStream(model: "gemini-3.8-flash", operation: .conversation, origin: "VikAgentLoopTests", core: core,
                                     transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
         var answer = ""
         for try await piece in chat.stream(system: VikModelRequest.prompt, messages: [.init(role: .user, text: message)],
@@ -112,7 +114,7 @@ extension VikAgentLoopTests {
             return try ScriptedGemini.sse([["text": "В интернете пишут, что приложение экономичнее."]])
         }
         let queries = OSAllocatedUnfairLock(initialState: [String]())
-        let chat = GeminiChatStream(model: "gemini-3.8-flash-search-ok", operation: .conversation, origin: "VikAgentLoopTests",
+        let chat = GeminiChatStream(model: "gemini-3.8-flash-search-ok", operation: .conversation, origin: "VikAgentLoopTests", core: core,
                                     transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
         var answer = ""
         for try await piece in chat.stream(system: VikModelRequest.prompt, messages: [.init(role: .user, text: "что экономичнее?")],
@@ -134,7 +136,7 @@ extension VikAgentLoopTests {
             XCTAssertNil(body["toolConfig"])
             return try ScriptedGemini.sse([["text": "Отвечаю без поиска."]])
         }
-        let chat = GeminiChatStream(model: "gemini-3.8-flash-search-refused", operation: .conversation, origin: "VikAgentLoopTests",
+        let chat = GeminiChatStream(model: "gemini-3.8-flash-search-refused", operation: .conversation, origin: "VikAgentLoopTests", core: core,
                                     transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
         for _ in 0..<2 {
             var answer = ""
@@ -148,7 +150,7 @@ extension VikAgentLoopTests {
     func testWebSearchIsRefusedInPrivateModeBeforeAnyRequest() async {
         setenv("WIMM_PRIVATE_MODE", "1", 1)
         ScriptedGemini.handler = { _ in XCTFail("No request in private mode"); throw ScriptedGemini.Refusal() }
-        let chat = GeminiChatStream(model: "gemini-3.8-flash", operation: .conversation, origin: "VikAgentLoopTests",
+        let chat = GeminiChatStream(model: "gemini-3.8-flash", operation: .conversation, origin: "VikAgentLoopTests", core: core,
                                     transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
         do {
             for try await _ in chat.stream(system: "s", messages: [.init(role: .user, text: "q")], webSearch: .init()) {}

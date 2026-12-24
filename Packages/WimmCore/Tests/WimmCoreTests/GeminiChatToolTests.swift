@@ -7,9 +7,9 @@ final class GeminiChatToolTests: XCTestCase {
     private var oldKeys: String?
     private var oldPrivate: String?
     private var session: URLSession!
+    private var core: RustCore!
 
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
         oldKey = ProcessInfo.processInfo.environment["GEMINI_API_KEY"]
         oldKeys = ProcessInfo.processInfo.environment["GEMINI_API_KEYS"]
         oldPrivate = ProcessInfo.processInfo.environment["WIMM_PRIVATE_MODE"]
@@ -19,10 +19,13 @@ final class GeminiChatToolTests: XCTestCase {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ChatFixtureProtocol.self]
         session = URLSession(configuration: config)
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        core = try XCTUnwrap(RustCore(try builtCoreFunctions(), base: base))
     }
 
     override func tearDown() {
-        session.invalidateAndCancel(); session = nil
+        session?.invalidateAndCancel(); session = nil
+        core = nil
         ChatFixtureProtocol.handler = nil
         restore("GEMINI_API_KEY", oldKey); restore("GEMINI_API_KEYS", oldKeys); restore("WIMM_PRIVATE_MODE", oldPrivate)
         super.tearDown()
@@ -77,18 +80,6 @@ final class GeminiChatToolTests: XCTestCase {
         let tool = GeminiChatStream.Tool(name: "previous_note", description: "Read", parametersJSON: "{\"type\":\"object\"}") { _ in "ok" }
         let output = try await Self.collect(chat(model: "gemini-3.8-flash").stream(system: "s", messages: [.init(role: .user, text: "q")], temperature: nil, thinking: .mediumLevel, tools: [tool]))
         XCTAssertEqual(output, "Открываю черновик. Черновик открыт.")
-    }
-
-    func testRoundTextAddsNoSpaceWithinARoundOrAfterWhitespace() {
-        var text = GeminiChatStream.RoundText()
-        text.startRound()
-        XCTAssertEqual(text.piece("Один"), "Один")
-        XCTAssertEqual(text.piece("два."), "два.")
-        text.startRound()
-        XCTAssertEqual(text.piece(""), "")
-        XCTAssertEqual(text.piece("Три"), " Три")
-        text.startRound()
-        XCTAssertEqual(text.piece("\nЧетыре"), "\nЧетыре")
     }
 
     func testExplicitTemperatureRemainsAvailableToOtherCallers() async throws {
@@ -201,8 +192,16 @@ final class GeminiChatToolTests: XCTestCase {
         XCTAssertEqual(requests.withLock { $0 }, 1)
     }
 
+    func testWithoutTheCoreNothingIsSentAndTheMessageIsAboutTheModel() async {
+        ChatFixtureProtocol.handler = { _ in XCTFail("no request may leave"); return Data() }
+        let chat = GeminiChatStream(model: "gemini-tools-fixture", operation: .conversation, origin: "GeminiChatToolTests", core: nil,
+                                    transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
+        do { _ = try await Self.collect(chat.stream(system: "", messages: [])); XCTFail("must fail") }
+        catch { XCTAssertEqual(error.localizedDescription, "Модель сейчас недоступна (no_core)") }
+    }
+
     private func chat(model: String = "gemini-tools-fixture") -> GeminiChatStream {
-        GeminiChatStream(model: model, operation: .conversation, origin: "GeminiChatToolTests",
+        GeminiChatStream(model: model, operation: .conversation, origin: "GeminiChatToolTests", core: core,
                          transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
     }
     private static func collect(_ stream: AsyncThrowingStream<String, Error>) async throws -> String {

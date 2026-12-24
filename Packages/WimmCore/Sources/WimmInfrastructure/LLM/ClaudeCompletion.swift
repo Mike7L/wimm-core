@@ -58,7 +58,7 @@ public struct ClaudeCompletion: Sendable {
         let cid = LLMLogger.shared.logRequest(model: model, provider: "anthropic", origin: origin, attributes: attributes,
                                               system: nil, user: logged, isStreaming: true)
         let started = Date()
-        var parser = ClaudeChatStream.Parser()
+        var parser = Reply()
         var answer = "", events = Data()
         do {
             let (lines, response) = try await LLMTransport.stream(request, provider: "anthropic", session: session)
@@ -66,14 +66,14 @@ public struct ClaudeCompletion: Sendable {
                 var text = ""
                 for try await line in lines { text += line + "\n" }
                 throw NSError(domain: ErrorDomain.badStatus, code: http.statusCode,
-                              userInfo: [NSLocalizedDescriptionKey: "Claude HTTP \(http.statusCode): \(ClaudeChatStream.errorMessage(in: text).prefix(400))"])
+                              userInfo: [NSLocalizedDescriptionKey: "Claude HTTP \(http.statusCode): \(Self.errorMessage(in: text).prefix(400))"])
             }
             for try await line in lines {
                 guard line.hasPrefix("data:") else { continue }
                 try Task.checkCancellation()
                 events.append(Data((line + "\n").utf8))
                 guard let event = (try? JSONSerialization.jsonObject(with: Data(line.dropFirst(5).utf8))) as? [String: Any] else { continue }
-                if let piece = try parser.consume(event) { answer += piece }
+                answer += try parser.consume(event)
             }
         } catch {
             // A cut request was still paid for up to here; its usage is unknown, not zero.
@@ -90,5 +90,63 @@ public struct ClaudeCompletion: Sendable {
                                      system: nil, user: logged, response: "\(answer.utf8.count) bytes",
                                      isStreaming: true, correlationId: cid)
         return Result(text: answer, stopReason: parser.stopReason, usage: parser.usage, request: payload, events: events)
+    }
+
+    /// `{"type":"error","error":{"type":…,"message":…}}`, else the raw body.
+    private static func errorMessage(in body: String) -> String {
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any],
+              let error = object["error"] as? [String: Any], let message = error["message"] as? String else {
+            return body.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return message
+    }
+
+    /// What one packet needs of the event stream; chats are read in the Rust core.
+    private struct Reply {
+        private(set) var stopReason = ""
+        private var input: Int?
+        private var cacheRead: Int?
+        private var cacheWrite: Int?
+        private var output: Int?
+
+        /// The text the event carries, "" for none.
+        mutating func consume(_ event: [String: Any]) throws -> String {
+            switch event["type"] as? String {
+            case "message_start":
+                meter((event["message"] as? [String: Any])?["usage"] as? [String: Any])
+            case "content_block_delta":
+                guard let delta = event["delta"] as? [String: Any], delta["type"] as? String == "text_delta" else { break }
+                return delta["text"] as? String ?? ""
+            case "message_delta":
+                if let reason = (event["delta"] as? [String: Any])?["stop_reason"] as? String { stopReason = reason }
+                meter(event["usage"] as? [String: Any])
+            case "error":
+                let error = event["error"] as? [String: Any]
+                let kind = error?["type"] as? String ?? "error"
+                throw NSError(domain: ErrorDomain.badStatus, code: kind == "overloaded_error" ? 529 : 500,
+                              userInfo: [NSLocalizedDescriptionKey: "Claude: \(error?["message"] as? String ?? kind)"])
+            default: break
+            }
+            return ""
+        }
+
+        private mutating func meter(_ usage: [String: Any]?) {
+            guard let usage else { return }
+            if let value = usage["input_tokens"] as? Int { input = value }
+            if let value = usage["cache_read_input_tokens"] as? Int { cacheRead = value }
+            if let value = usage["cache_creation_input_tokens"] as? Int { cacheWrite = value }
+            if let value = usage["output_tokens"] as? Int { output = value }
+        }
+
+        /// Anthropic counts cached input beside `input_tokens`; the log keeps it
+        /// inside the prompt count, as for the other providers. Thinking is part
+        /// of `output_tokens` here, so there is no separate thoughts counter.
+        var usage: TokenUsage? {
+            guard input != nil || output != nil else { return nil }
+            let prompt = input.map { $0 + (cacheRead ?? 0) + (cacheWrite ?? 0) }
+            return TokenUsage(inputTokens: prompt, outputTokens: output,
+                              totalTokens: prompt.flatMap { p in output.map { p + $0 } },
+                              cachedInputTokens: cacheRead)
+        }
     }
 }

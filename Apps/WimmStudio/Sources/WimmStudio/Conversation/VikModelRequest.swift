@@ -36,11 +36,11 @@ struct VikModelRequest {
         let level = ChatThinking.current(for: .vik)
         let messages = [GeminiChatStream.Message(role: .user, text: message)]
         if ModelSelection.isClaudeModel(model) {
-            return ClaudeChatStream(model: model, operation: .conversation, origin: "VikAssistant")
+            return ClaudeChatStream(model: model, operation: .conversation, origin: "VikAssistant", core: StudioNoteWriter.core)
                 .stream(system: prompt, messages: messages, timeout: 90, effort: level.claudeEffort,
                         tools: tools, webSearch: search)
         }
-        return GeminiChatStream(model: model, operation: .conversation, origin: "VikAssistant")
+        return GeminiChatStream(model: model, operation: .conversation, origin: "VikAssistant", core: StudioNoteWriter.core)
             .stream(system: prompt, messages: messages, timeout: 90, thinking: level.config,
                     tools: tools, webSearch: search)
     }

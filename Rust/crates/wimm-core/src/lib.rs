@@ -18,6 +18,7 @@ pub mod markdown;
 pub mod marking;
 pub mod marks;
 pub mod mcp;
+pub mod model;
 #[cfg(target_os = "macos")]
 pub mod mirror;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

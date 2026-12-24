@@ -3,12 +3,11 @@ import os
 import XCTest
 @testable import WimmInfrastructure
 
-/// The export runs via Rust/scripts/check-recall.sh. Invented exchanges only, no network.
+/// Invented exchanges only, no network.
 ///
-/// Answers `Rust/crates/wimm-core/tests/model_streams.json` with both chat streams: what they send,
-/// pass on, call, search for, log and fail with. The Rust port reads the frozen copy
-/// (`swift_model.json`). What a model refused is remembered per process, so every case about a
-/// refusal has a model name of its own.
+/// Runs `Rust/crates/wimm-core/tests/model_streams.json` through both chat streams and the Rust core:
+/// what they send, pass on, call, search for, log and fail with has to be what the Swift chats did
+/// before the core decided it (`swift_model.json`; corrections are listed in `model_parity.rs`).
 final class RustModelParityTests: XCTestCase {
     private struct Cases: Decodable { let cases: [Case] }
 
@@ -29,10 +28,8 @@ final class RustModelParityTests: XCTestCase {
 
     private static let origin = "RustModelParityTests"
 
-    func testExport() async throws {
-        guard let output = ProcessInfo.processInfo.environment["WIMM_MODEL_PARITY_OUTPUT"] else {
-            throw XCTSkip("Run Rust/scripts/check-recall.sh")
-        }
+    func testEveryExchangeGoesAsItWentBeforeTheCore() async throws {
+        let functions = try builtCoreFunctions()
         let fixture = ["GEMINI_API_KEY", "GEMINI_API_KEYS", "ANTHROPIC_API_KEY"].map { ($0, "fixture-key-never-sent-to-network") }
             + [("WIMM_PRIVATE_MODE", "0")]
         let saved = fixture.map { ($0.0, ProcessInfo.processInfo.environment[$0.0]) }
@@ -49,17 +46,25 @@ final class RustModelParityTests: XCTestCase {
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
 
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../Rust/crates/wimm-core/tests/model_streams.json").standardizedFileURL
-        var answers: [String: Any] = [:]
-        for item in try JSONDecoder().decode(Cases.self, from: Data(contentsOf: file)).cases {
-            answers[item.name] = try await Self.answer(item, session: session)
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../Rust/crates/wimm-core/tests").standardizedFileURL
+        let cases = try JSONDecoder().decode(Cases.self, from: Data(contentsOf: folder.appendingPathComponent("model_streams.json"))).cases
+        let frozen = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("swift_model.json"))) as? [String: Any]
+        let expected = try XCTUnwrap(frozen?["cases"] as? [String: [String: Any]])
+        XCTAssertEqual(cases.count, expected.count)
+        for item in cases {
+            // A core of its own: what a model refused is remembered there.
+            let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let core = try XCTUnwrap(RustCore(functions, base: base))
+            let answer = try await Self.answer(item, core: core, session: session)
+            let before = try XCTUnwrap(expected[item.name], item.name)
+            for part in ["requests", "runs", "log"] {
+                XCTAssertEqual(answer[part] as? NSArray, before[part] as? NSArray, "\(item.name): \(part)")
+            }
         }
-        try JSONSerialization.data(withJSONObject: ["cases": answers], options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            .write(to: URL(fileURLWithPath: output))
     }
 
-    private static func answer(_ item: Case, session: URLSession) async throws -> [String: Any] {
+    private static func answer(_ item: Case, core: RustCore, session: URLSession) async throws -> [String: Any] {
         ScriptedModel.state.withLock { $0 = .init(replies: item.replies) }
         let logs = OSAllocatedUnfairLock(initialState: [LLMLog]())
         let watching = LLMLogger.shared.logSubject.filter { $0.origin == origin }.sink { log in logs.withLock { $0.append(log) } }
@@ -71,7 +76,7 @@ final class RustModelParityTests: XCTestCase {
             var pieces: [String] = []
             var run: [String: Any] = [:]
             do {
-                for try await piece in try stream(item, session: session, calls: calls, queries: queries) { pieces.append(piece) }
+                for try await piece in try stream(item, core: core, session: session, calls: calls, queries: queries) { pieces.append(piece) }
             } catch {
                 let error = error as NSError
                 run["error"] = ["domain": error.domain, "code": error.code, "message": error.localizedDescription] as [String: Any]
@@ -87,7 +92,7 @@ final class RustModelParityTests: XCTestCase {
                 "log": try made.map { try logged($0, ids: ids, isHistory: !item.tools.isEmpty) }]
     }
 
-    private static func stream(_ item: Case, session: URLSession, calls: OSAllocatedUnfairLock<[[String]]>,
+    private static func stream(_ item: Case, core: RustCore, session: URLSession, calls: OSAllocatedUnfairLock<[[String]]>,
                                queries: OSAllocatedUnfairLock<[[String]]>) throws -> AsyncThrowingStream<String, Error> {
         let messages = try item.messages.map {
             GeminiChatStream.Message(role: try XCTUnwrap(GeminiChatStream.Message.Role(rawValue: $0[0])), text: $0[1])
@@ -101,13 +106,13 @@ final class RustModelParityTests: XCTestCase {
         let search = item.search ? GeminiChatStream.WebSearch { found in queries.withLock { $0.append(found) } } : nil
         if item.provider == "claude" {
             let depths: [String: ClaudeChatStream.Effort] = ["least": .least, "low": .low, "medium": .medium, "default": .modelDefault]
-            return ClaudeChatStream(model: item.model, operation: .conversation, origin: origin, session: session)
+            return ClaudeChatStream(model: item.model, operation: .conversation, origin: origin, core: core, session: session)
                 .stream(system: item.system, messages: messages, effort: try item.depth.map { try XCTUnwrap(depths[$0]) } ?? .least,
                         tools: tools, webSearch: search)
         }
         let depths: [String: GeminiChatStream.Thinking] = ["minimal": .minimalLevel, "zero": .zeroBudget, "low": .lowLevel,
                                                            "medium": .mediumLevel, "default": .modelDefault]
-        return GeminiChatStream(model: item.model, operation: .conversation, origin: origin,
+        return GeminiChatStream(model: item.model, operation: .conversation, origin: origin, core: core,
                                 transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
             .stream(system: item.system, messages: messages, temperature: item.temperature,
                     thinking: try item.depth.map { try XCTUnwrap(depths[$0]) }, tools: tools, webSearch: search)

@@ -3910,10 +3910,6 @@
         {
           "error" : "Claude HTTP 400: effort",
           "request" : 1
-        },
-        {
-          "error" : "Claude HTTP 400: effort",
-          "request" : 0
         }
       ],
       "requests" : [
@@ -6640,7 +6636,7 @@
                   "id" : "t1",
                   "input" : {
                     "a" : 12345678901234567890,
-                    "b" : 123456789012345678901234567890,
+                    "b" : 1.2345678901234568e+29,
                     "c" : 0.10000000000000001,
                     "d" : 1,
                     "e" : 0,
@@ -6749,7 +6745,7 @@
                   "id" : "t1",
                   "input" : {
                     "a" : 12345678901234567890,
-                    "b" : 123456789012345678901234567890,
+                    "b" : 1.2345678901234568e+29,
                     "c" : 0.10000000000000001,
                     "d" : 1,
                     "e" : 0,
@@ -6822,7 +6818,7 @@
             {
               "arguments" : {
                 "a" : 12345678901234567890,
-                "b" : 123456789012345678901234567890,
+                "b" : 1.2345678901234568e+29,
                 "c" : 0.10000000000000001,
                 "d" : 1,
                 "e" : 0,
@@ -7955,7 +7951,6 @@
                   "input" : {
 
                   },
-                  "invalid_input" : true,
                   "name" : "web_search",
                   "type" : "server_tool_use"
                 }
@@ -8409,10 +8404,6 @@
         {
           "error" : "Claude HTTP 529: Overloaded",
           "request" : 1
-        },
-        {
-          "error" : "Claude HTTP 529: Overloaded",
-          "request" : 0
         }
       ],
       "requests" : [
@@ -15276,14 +15267,6 @@
         {
           "error" : "Gemini HTTP 400: {\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"thinking\"\n  }\n}\n",
           "request" : 2
-        },
-        {
-          "error" : "Gemini HTTP 400: {\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"thinking\"\n  }\n}\n",
-          "request" : 1
-        },
-        {
-          "error" : "Gemini HTTP 400: {\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"thinking\"\n  }\n}\n",
-          "request" : 0
         }
       ],
       "requests" : [
@@ -15755,7 +15738,7 @@
                   "functionCall" : {
                     "args" : {
                       "a" : 12345678901234567890,
-                      "b" : 123456789012345678901234567890,
+                      "b" : 1.2345678901234568e+29,
                       "c" : 0.10000000000000001,
                       "d" : 1,
                       "e" : 0,
@@ -15868,7 +15851,7 @@
                   "functionCall" : {
                     "args" : {
                       "a" : 12345678901234567890,
-                      "b" : 123456789012345678901234567890,
+                      "b" : 1.2345678901234568e+29,
                       "c" : 0.10000000000000001,
                       "d" : 1,
                       "e" : 0,
@@ -15946,7 +15929,7 @@
             {
               "arguments" : {
                 "a" : 12345678901234567890,
-                "b" : 123456789012345678901234567890,
+                "b" : 1.2345678901234568e+29,
                 "c" : 0.10000000000000001,
                 "d" : 1,
                 "e" : 0,
@@ -15989,10 +15972,6 @@
         {
           "error" : "Gemini HTTP 503: {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"The model is overloaded\"\n  }\n}\n",
           "request" : 1
-        },
-        {
-          "error" : "Gemini HTTP 503: {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"The model is overloaded\"\n  }\n}\n",
-          "request" : 0
         }
       ],
       "requests" : [

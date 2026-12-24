@@ -7,6 +7,7 @@
 //! error's text is fixed by its code, so it never carries note text, a path, an
 //! ID or the request.
 use crate::library::{SnapshotError, StudioLibrary};
+use crate::model::{self, ModelError, Models};
 use crate::note_edit;
 use crate::phone::{self, PhoneError};
 use crate::phone_create::{self, Moment};
@@ -34,6 +35,7 @@ struct Core {
     /// Held while the document is read: several pushes at once would each hold a
     /// parsed one, and the extension has little memory.
     document: Mutex<()>,
+    models: Models,
 }
 
 /// Snapshots stay valid across refreshes until they are released. Numbers are
@@ -62,7 +64,17 @@ enum Failure {
     NoteLocked,
     NoteUnreadable,
     NoteChanged,
+    UnknownExchange,
     Internal,
+}
+
+impl From<ModelError> for Failure {
+    fn from(error: ModelError) -> Failure {
+        match error {
+            ModelError::Invalid => Failure::InvalidRequest,
+            ModelError::UnknownExchange => Failure::UnknownExchange,
+        }
+    }
 }
 
 impl From<PhoneError> for Failure {
@@ -112,6 +124,7 @@ impl Failure {
             Failure::NoteLocked => "note_locked",
             Failure::NoteUnreadable => "note_unreadable",
             Failure::NoteChanged => "note_changed",
+            Failure::UnknownExchange => "unknown_exchange",
             Failure::Internal => "internal",
         }
     }
@@ -134,6 +147,7 @@ impl Failure {
             Failure::NoteLocked => "the note cannot be locked for a change",
             Failure::NoteUnreadable => "the note could not be read, so it was not changed",
             Failure::NoteChanged => "the note changed meanwhile",
+            Failure::UnknownExchange => "the exchange with the model is not open",
             Failure::Internal => "the operation failed",
         }
     }
@@ -255,6 +269,12 @@ struct PhoneDraft {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ModelClose {
+    exchange: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Nothing {}
 
 fn fields<T: serde::de::DeserializeOwned>(request: Map<String, Value>) -> Result<T, Failure> {
@@ -285,7 +305,8 @@ fn listing(n: &crate::Note, text: &str) -> Value {
 
 impl Core {
     fn new(store: Store) -> Core {
-        Core { store: store.clone(), library: Mutex::new(StudioLibrary::new(store)), snapshots: Mutex::default(), document: Mutex::default() }
+        Core { store: store.clone(), library: Mutex::new(StudioLibrary::new(store)), snapshots: Mutex::default(), document: Mutex::default(),
+               models: Models::default() }
     }
 
     fn answer(&self, request: &[u8]) -> Result<Value, Failure> {
@@ -308,11 +329,25 @@ impl Core {
         if op == "note_edit" {
             return Ok(note_edit::edit(&self.store, fields(request)?)?);
         }
+        // What a model has already answered is read in any case; `feed` asks about private
+        // mode itself before it gives out another request.
+        if op == "model_feed" {
+            return Ok(self.models.feed(fields(request)?)?);
+        }
+        if op == "model_close" {
+            let q: ModelClose = fields(request)?;
+            self.models.close(q.exchange);
+            return Ok(json!({}));
+        }
         // Before the library is touched: only a stated `false` lets a read through.
         if request.remove("private") != Some(Value::Bool(false)) {
             return Err(Failure::PrivateMode);
         }
         match op.as_str() {
+            "model_start" => {
+                let q: model::Start = fields(request)?;
+                Ok(self.models.start(q)?)
+            }
             "snapshot" => self.open_snapshot(fields(request)?),
             "search" => self.search(fields(request)?),
             "read" => self.read(fields(request)?),

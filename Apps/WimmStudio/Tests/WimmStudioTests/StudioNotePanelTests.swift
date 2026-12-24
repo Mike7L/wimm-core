@@ -156,17 +156,9 @@ final class StudioNotePanelTests: XCTestCase {
         XCTAssertEqual(content.tabs.first?.id, content.initialTabID)
     }
 
-    /// Edits are saved by the Rust core; the release gate names a built one.
-    private func core(at base: URL) throws -> RustCore {
-        guard let path = ProcessInfo.processInfo.environment["WIMM_TEST_SEARCH_DYLIB"] else {
-            throw XCTSkip("WIMM_TEST_SEARCH_DYLIB names no library")
-        }
-        return try XCTUnwrap(RustCore(.init(library: URL(fileURLWithPath: path)), base: base))
-    }
-
     func testSaveMergesOnlyEditedFieldsAndKeepsUndoableHistory() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let core = try core(at: dir)
+        let core = try builtCore(at: dir)
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("Recordings"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("Recordings/note.txt")
@@ -206,7 +198,7 @@ final class StudioNotePanelTests: XCTestCase {
     /// and the pauses of one edit fold into a single version after the baseline.
     func testAutosavesContinueFromTheirOwnSnapshotAndFoldIntoOneVersion() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let core = try core(at: dir)
+        let core = try builtCore(at: dir)
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("Recordings"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("Recordings/note.txt")

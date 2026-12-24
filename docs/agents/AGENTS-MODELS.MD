@@ -24,6 +24,12 @@ Apply the [private-mode rules](../../AGENTS.md) to all providers.
   request. `scripts/tests/test_model_requests.py` fails on any other sender.
   When a request has several forms or a fallback, pass
   `PrivateMode.isRefusal` errors on instead of trying the next one.
+- What a chat says to a model is decided in `Rust/crates/wimm-core/src/model.rs`
+  and `model/`: bodies, reading the reply, history, repeats, limits, usage.
+  `ModelExchange.swift` owns the connection, key, clock, cancellation, tools and
+  event log. After a change run `cargo test --test model_parity` and
+  `RustModelParityTests`; change `swift_model.json` only for an intended
+  difference and list it in `model_parity.rs`.
 - Use `ModelSampling`. Omit `temperature`, `topP` and `topK` for Gemini 3.x
   even through OpenRouter. Preserve earlier models' settings. Keep explicit
   thinking levels across tool continuations. Avoid `minimal` on Gemini 3.8.

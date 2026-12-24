@@ -13,9 +13,10 @@ import WimmInfrastructure
 final class VikClaudeLoopTests: XCTestCase {
     private var saved: [String: String?] = [:]
     private var session: URLSession!
+    private var core: RustCore!
 
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
+        core = try builtCore()
         for key in ["ANTHROPIC_API_KEY", "CLAUDE_KEY", "WIMM_PRIVATE_MODE"] { saved[key] = ProcessInfo.processInfo.environment[key] }
         setenv("ANTHROPIC_API_KEY", "fixture-key-never-sent-to-network", 1)
         unsetenv("CLAUDE_KEY")
@@ -26,14 +27,16 @@ final class VikClaudeLoopTests: XCTestCase {
     }
 
     override func tearDown() {
-        session.invalidateAndCancel(); session = nil
+        session?.invalidateAndCancel(); session = nil
+        core = nil
         ScriptedClaude.handler = nil
         for (key, value) in saved { if let value { setenv(key, value, 1) } else { unsetenv(key) } }
         super.tearDown()
     }
 
+    /// What a model refused is remembered per core, so one core serves a whole test.
     private func chat(_ model: String) -> ClaudeChatStream {
-        ClaudeChatStream(model: model, operation: .conversation, origin: "VikClaudeLoopTests",
+        ClaudeChatStream(model: model, operation: .conversation, origin: "VikClaudeLoopTests", core: core,
                          transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
     }
 
@@ -131,7 +134,7 @@ final class VikClaudeLoopTests: XCTestCase {
             let declared = try XCTUnwrap(try ScriptedClaude.body(request)["tools"] as? [[String: Any]])
             let search = try XCTUnwrap(declared.first { $0["name"] as? String == "web_search" })
             XCTAssertEqual(search["type"] as? String, "web_search_20250305")
-            XCTAssertEqual(search["max_uses"] as? Int, ClaudeChatStream.maxSearches)
+            XCTAssertEqual(search["max_uses"] as? Int, 3)
             return ScriptedClaude.ok(try ScriptedClaude.sse([
                 ["type": "content_block_start", "index": 0,
                  "content_block": ["type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": [String: Any]()]],
@@ -258,10 +261,6 @@ final class VikClaudeLoopTests: XCTestCase {
         XCTAssertEqual(ChatModelName.display("claude-haiku-4-5-20251001"), "Claude Haiku 4.5")
         XCTAssertTrue(ChatModelName.quickList(current: "gemini-flash-latest", claude: true).contains("claude-haiku-5-5"))
         XCTAssertFalse(ChatModelName.quickList(current: "gemini-flash-latest").contains { ModelSelection.isClaudeModel($0) })
-        // Least thinking per model: Sonnet 5.5 rejects `disabled`, Opus 5.5 cannot switch thinking off.
-        XCTAssertEqual(ClaudeChatStream.depth(.least, model: "claude-haiku-5-5").thinking?["type"] as? String, "disabled")
-        XCTAssertNil(ClaudeChatStream.depth(.least, model: "claude-opus-5-5").thinking)
-        XCTAssertNil(ClaudeChatStream.depth(.modelDefault, model: "claude-sonnet-5-5").effort)
     }
 }
 
