@@ -49,6 +49,21 @@ final class TranscriptionLogTests: XCTestCase {
         )
     }
 
+    /// A result that was not saved is an error, and what cannot be read stays as it is.
+    func testRunSuccessRefusesDamagedStateAndChangesNothing() throws {
+        let file = tempDir.appendingPathComponent("damaged.m4a")
+        try Data().write(to: file)
+        let sidecar = FileStore.metadataURL(forRecordingURL: file)
+        for damaged in [#"{"transcription":{"previousRuns":"lost?","provider":"gemini","transcript":"good text"}}"#,
+                        "not json"] {
+            try Data(damaged.utf8).write(to: sidecar)
+            XCTAssertThrowsError(try recordRunSuccess(
+                file: file, provider: "gemini", model: "m", audioDuration: nil, startedAt: Date(),
+                elapsedSeconds: 1, transcript: "new text", speechStatus: .speech, rawResponse: nil))
+            XCTAssertEqual(try String(contentsOf: sidecar, encoding: .utf8), damaged)
+        }
+    }
+
     func testRunSuccessPreservesDurableAndUnknownFieldsButResetsOldRun() throws {
         let file = tempDir.appendingPathComponent("classified.m4a")
         try Data().write(to: file)
@@ -70,7 +85,7 @@ final class TranscriptionLogTests: XCTestCase {
             ]
         )
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "gemini", model: "new model",
             audioDuration: nil, startedAt: Date(), elapsedSeconds: 0.25,
             transcript: "new transcript", speechStatus: .speech, rawResponse: nil
@@ -102,7 +117,7 @@ final class TranscriptionLogTests: XCTestCase {
             ]
         )
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "vision", model: "PDFKit",
             audioDuration: 42.75, startedAt: Date(), elapsedSeconds: 0.1,
             transcript: "document text", speechStatus: .speech, rawResponse: nil
@@ -126,7 +141,7 @@ final class TranscriptionLogTests: XCTestCase {
             ]
         )
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "gemini", model: "model",
             audioDuration: 4, startedAt: Date(), elapsedSeconds: 0.1,
             transcript: "  \n", speechStatus: .noSpeech, rawResponse: nil
@@ -158,7 +173,7 @@ final class TranscriptionLogTests: XCTestCase {
         let file = tempDir.appendingPathComponent("note.m4a")
         try Data(repeating: 1, count: 16).write(to: file)
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "gemini", model: "gemini-2.5-flash",
             audioDuration: 30, startedAt: Date(), elapsedSeconds: 2,
             transcript: "It's so early. I am very tired.",
@@ -167,7 +182,7 @@ final class TranscriptionLogTests: XCTestCase {
         XCTAssertEqual(storedTranscript(for: file), "It's so early. I am very tired.")
 
         // A later empty re-run (NO_SPEECH → "") must be ignored.
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "gemini", model: "gemini-2.5-flash",
             audioDuration: 30, startedAt: Date(), elapsedSeconds: 1,
             transcript: "", speechStatus: .noSpeech, rawResponse: nil
@@ -176,7 +191,7 @@ final class TranscriptionLogTests: XCTestCase {
                        "empty re-transcription overwrote a non-empty transcript")
 
         // Whitespace-only is treated as empty too.
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "gemini", model: "gemini-2.5-flash",
             audioDuration: 30, startedAt: Date(), elapsedSeconds: 1,
             transcript: "   \n ", speechStatus: .noSpeech, rawResponse: nil
@@ -197,7 +212,7 @@ final class TranscriptionLogTests: XCTestCase {
             return true
         }
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "parakeet", model: "parakeet:ultra",
             audioDuration: 24, startedAt: Date(), elapsedSeconds: 0.2,
             transcript: "", speechStatus: .noSpeech, rawResponse: nil
@@ -226,7 +241,7 @@ final class TranscriptionLogTests: XCTestCase {
         FileStore.storeLiveText("", for: file)
         XCTAssertEqual(storedTranscription(for: file)["localTranscript"] as? String, "hello there")
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "parakeet", model: "parakeet:ultra",
             audioDuration: 5, startedAt: Date(), elapsedSeconds: 1,
             transcript: "Hello, there.", speechStatus: .speech, rawResponse: nil
@@ -246,12 +261,12 @@ final class TranscriptionLogTests: XCTestCase {
             t["localTranscript"] = "hello there"
             return true
         }
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "parakeet", model: "parakeet:ultra",
             audioDuration: 5, startedAt: Date(), elapsedSeconds: 1,
             transcript: "hello there", speechStatus: .speech, rawResponse: nil
         )
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "gemini", model: "gemini-2.5-flash",
             audioDuration: 5, startedAt: Date(), elapsedSeconds: 1,
             transcript: "", speechStatus: .noSpeech, rawResponse: nil
@@ -266,7 +281,7 @@ final class TranscriptionLogTests: XCTestCase {
         let file = tempDir.appendingPathComponent("silent.m4a")
         try Data(repeating: 1, count: 16).write(to: file)
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "gemini", model: "gemini-2.5-flash",
             audioDuration: 5, startedAt: Date(), elapsedSeconds: 1,
             transcript: "", speechStatus: .noSpeech, rawResponse: nil
@@ -282,12 +297,12 @@ final class TranscriptionLogTests: XCTestCase {
         let file = tempDir.appendingPathComponent("corrected.m4a")
         try Data(repeating: 1, count: 16).write(to: file)
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "gemini", model: "gemini-2.5-flash",
             audioDuration: 10, startedAt: Date(), elapsedSeconds: 1,
             transcript: "first pass", speechStatus: .speech, rawResponse: nil
         )
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "gemini", model: "gemini-2.5-flash",
             audioDuration: 10, startedAt: Date(), elapsedSeconds: 1,
             transcript: "second, better pass", speechStatus: .speech, rawResponse: nil
@@ -304,12 +319,12 @@ final class TranscriptionLogTests: XCTestCase {
         try Data().write(to: note)
         try Data().write(to: attachment)
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: note, provider: "test", model: "m", audioDuration: 1,
             startedAt: Date(), elapsedSeconds: 0, transcript: "main note text",
             speechStatus: .speech, rawResponse: nil
         )
-        recordRunSuccess(
+        try recordRunSuccess(
             file: attachment, provider: "test", model: "m", audioDuration: 1,
             startedAt: Date(), elapsedSeconds: 0, transcript: "attachment text",
             speechStatus: .speech, rawResponse: nil
@@ -328,7 +343,7 @@ final class TranscriptionLogTests: XCTestCase {
             SpeakerTurns.Word(text: "слово\(i)", start: Double(i), end: Double(i) + 0.5, confidence: i < 4 ? 0.45 : 0.90)
         }
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "parakeet", model: "ultra",
             audioDuration: 20, startedAt: Date(), elapsedSeconds: 0.3,
             transcript: timed.map(\.text).joined(separator: " "),
@@ -346,7 +361,7 @@ final class TranscriptionLogTests: XCTestCase {
 
         // A cloud re-run archives the Parakeet confidence & quality in `previousRuns`
         // and replaces the current `quality` with the cloud run's own report.
-        recordRunSuccess(
+        try recordRunSuccess(
             file: file, provider: "gemini", model: "gemini-3-flash-preview",
             audioDuration: 20, startedAt: Date(), elapsedSeconds: 1.2,
             transcript: "чистый облачный транскрипт без повторов",

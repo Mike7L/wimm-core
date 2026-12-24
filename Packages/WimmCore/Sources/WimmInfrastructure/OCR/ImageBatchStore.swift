@@ -9,7 +9,7 @@ public enum ImageBatchStore {
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) { meta in
             var screenshots = (meta["ocr"] as? [String: Any])?["images"] as? [[String: Any]] ?? []
             var rootRecord: ImageBatchRecord?
-            let previousOCR = (meta["ocr"] as? [String:Any])?["text"] as? String ?? ""
+            let previousOCR = ocrDictionary(in: meta)["text"] as? String ?? ""
             let previousDocument = (meta["document"] as? [String:Any])?["text"] as? String ?? ""
             let oldSource = (meta["ocr"] as? [String:Any])?["source"] as? String
             let stem = note.deletingPathExtension()
@@ -40,7 +40,7 @@ public enum ImageBatchStore {
                         else {
                             var container = screenshots[i]
                             // Screenshot rows are records themselves, so retain earlier full rows.
-                            var history = container["previousImageAnalyses"] as? [[String:Any]] ?? []
+                            var history = try storedHistory("previousImageAnalyses", in: container)
                             container.removeValue(forKey:"previousImageAnalyses")
                             if !NSDictionary(dictionary:container).isEqual(to:json) { history.append(container) }
                             json["previousImageAnalyses"] = history
@@ -51,10 +51,10 @@ public enum ImageBatchStore {
                 }
             }
             if let record = rootRecord {
-                var ocr = meta["ocr"] as? [String: Any] ?? [:]
+                var ocr = ocrDictionary(in: meta)
                 let old = ocr["text"] as? String ?? ""
                 if !record.text.isEmpty || old.isEmpty {
-                    archivePreviousExtractionRun(in: &ocr, replacingWith: record.text)
+                    try archivePreviousExtractionRun(in: &ocr, replacingWith: record.text)
                     ocr["text"] = record.text; ocr["provider"] = record.provider; ocr["model"] = record.model
                     ocr["source"] = oldSource ?? "image"
                     ocr["startedAt"] = record.completedAt ?? ISO8601.string(from: Date())
@@ -64,7 +64,7 @@ public enum ImageBatchStore {
                 meta["ocr"] = ocr
                 if !record.text.isEmpty {
                     var doc = meta["document"] as? [String: Any] ?? [:]
-                    archivePreviousExtractionRun(in: &doc, replacingWith: record.text, providerKey: "textProvider", modelKey: "textModel")
+                    try archivePreviousExtractionRun(in: &doc, replacingWith: record.text, providerKey: "textProvider", modelKey: "textModel")
                     doc["text"] = record.text; doc["textProvider"] = record.provider; doc["textModel"] = record.model
                     meta["document"] = doc
                     // A screenshot can become the anchor after its original audio was
@@ -73,7 +73,7 @@ public enum ImageBatchStore {
                     let prior = transcription["transcript"] as? String ?? ""
                     let knownImageOCR = !audioEvidence && (prior.isEmpty || prior == previousOCR || prior == previousDocument)
                     if knownImageOCR {
-                        archivePreviousRun(in: &transcription, replacingWith: record.text)
+                        try archivePreviousRun(in: &transcription, replacingWith: record.text)
                         for key in transcriptionRunScopedKeys.union(transcriptionContentKeys).union(transcriptionDerivedKeys) { transcription.removeValue(forKey:key) }
                         transcription["transcript"] = record.text; transcription["provider"] = record.provider
                         transcription["model"] = record.model; transcription["speechStatus"] = "speech"
@@ -83,7 +83,7 @@ public enum ImageBatchStore {
                 }
             }
             if !screenshots.isEmpty {
-                var ocr = meta["ocr"] as? [String: Any] ?? [:]
+                var ocr = ocrDictionary(in: meta)
                 let combined = screenshots.compactMap { value -> String? in
                     guard let raw = try? JSONSerialization.data(withJSONObject: value),
                           let record = try? JSONDecoder().decode(ImageBatchRecord.self, from: raw), !record.text.isEmpty else { return nil }
@@ -91,7 +91,7 @@ public enum ImageBatchStore {
                 }.joined(separator: "\n\n")
                 let old = ocr["text"] as? String ?? ""
                 if !combined.isEmpty || old.isEmpty {
-                    archivePreviousExtractionRun(in: &ocr, replacingWith: combined)
+                    try archivePreviousExtractionRun(in: &ocr, replacingWith: combined)
                     ocr["text"] = combined; ocr["provider"] = screenshots.contains { $0["caption"] != nil } ? "on-device" : "vision"
                     ocr["model"] = "Vision image batch"
                     ocr["startedAt"] = ISO8601.string(from: Date())

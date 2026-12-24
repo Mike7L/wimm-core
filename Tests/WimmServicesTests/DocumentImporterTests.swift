@@ -1,5 +1,4 @@
 import PDFKit
-import WimmTestSupport
 import XCTest
 import AppKit
 
@@ -7,22 +6,13 @@ import WimmDomain
 import WimmInfrastructure
 
 final class DocumentImporterTests: XCTestCase {
-    var fileRepo: MockFileRepository!
-    var metaRepo: MockMetadataRepository!
-    var transcriptRepo: MockTranscriptRepository!
     var importer: DocumentImporter!
 
     override func setUp() async throws {
         try await super.setUp()
-        fileRepo = MockFileRepository()
-        metaRepo = MockMetadataRepository()
-        transcriptRepo = MockTranscriptRepository()
 
         importer = DocumentImporter(
-            ocrEngine: .vision,  // Use Vision for testing (local, no API key needed)
-            fileRepository: fileRepo,
-            transcriptRepository: transcriptRepo,
-            metadataRepository: metaRepo
+            ocrEngine: .vision  // Use Vision for testing (local, no API key needed)
         )
     }
 
@@ -73,10 +63,7 @@ final class DocumentImporterTests: XCTestCase {
         let ocrProvider = CountingOCRProvider()
         let deterministicImporter = DocumentImporter(
             ocrEngine: .vision,
-            ocrProvider: ocrProvider,
-            fileRepository: fileRepo,
-            transcriptRepository: transcriptRepo,
-            metadataRepository: metaRepo
+            ocrProvider: ocrProvider
         )
 
         _ = try await deterministicImporter.extractText(
@@ -90,10 +77,7 @@ final class DocumentImporterTests: XCTestCase {
         let clampedProvider = CountingOCRProvider()
         let clampedImporter = DocumentImporter(
             ocrEngine: .vision,
-            ocrProvider: clampedProvider,
-            fileRepository: fileRepo,
-            transcriptRepository: transcriptRepo,
-            metadataRepository: metaRepo
+            ocrProvider: clampedProvider
         )
 
         _ = try await clampedImporter.extractText(

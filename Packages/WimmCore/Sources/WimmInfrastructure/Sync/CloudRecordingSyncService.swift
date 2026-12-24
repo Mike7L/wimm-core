@@ -1322,9 +1322,9 @@ public actor CloudRecordingSyncService {
             current.merge(incoming) { _, remote in remote }
             if let record = mine["transcription"] as? [String: Any] {
                 if let phoneText = incoming["transcription"] as? String {
-                    current["transcription"] = Self.mergedTranscription(record, phoneText: phoneText)
+                    current["transcription"] = try Self.mergedTranscription(record, phoneText: phoneText)
                 } else if let remote = incoming["transcription"] as? [String: Any] {
-                    current["transcription"] = Self.mergedTranscription(record, remote: remote)
+                    current["transcription"] = try Self.mergedTranscription(record, remote: remote)
                 }
             }
             if let typed {
@@ -1573,7 +1573,7 @@ public actor CloudRecordingSyncService {
     /// the user's own edit of a text note. Text this Mac already holds is an
     /// echo and changes nothing; new text is the phone's edit and becomes the
     /// transcript, with the replaced run kept in `previousRuns`.
-    static func mergedTranscription(_ record: [String: Any], phoneText: String) -> [String: Any] {
+    static func mergedTranscription(_ record: [String: Any], phoneText: String) throws -> [String: Any] {
         let text = phoneText.trimmingCharacters(in: .whitespacesAndNewlines)
         // Archived runs count too: a phone still holding an edit this Mac
         // already took and since re-transcribed must not bring it back.
@@ -1583,7 +1583,7 @@ public actor CloudRecordingSyncService {
         }
         guard !text.isEmpty, !known.contains(text) else { return record }
         var merged = record
-        archivePreviousRun(in: &merged, replacingWith: text)
+        try archivePreviousRun(in: &merged, replacingWith: text)
         merged["transcript"] = text
         // Not a model's run any more: the old provider/model would mislabel it.
         merged.removeValue(forKey: "provider")
@@ -1595,7 +1595,7 @@ public actor CloudRecordingSyncService {
     /// different local transcript joins its `previousRuns` instead of being
     /// dropped, and an empty remote transcript (no speech, not yet run) never
     /// replaces local text.
-    static func mergedTranscription(_ local: [String: Any], remote: [String: Any]) -> [String: Any] {
+    static func mergedTranscription(_ local: [String: Any], remote: [String: Any]) throws -> [String: Any] {
         func text(_ value: Any?) -> String {
             (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
@@ -1609,10 +1609,10 @@ public actor CloudRecordingSyncService {
             return merged
         }
         var archive = local
-        archivePreviousRun(in: &archive, replacingWith: remoteText)
-        var runs = remote[transcriptionPreviousRunsKey] as? [[String: Any]] ?? []
+        try archivePreviousRun(in: &archive, replacingWith: remoteText)
+        var runs = try storedHistory(transcriptionPreviousRunsKey, in: remote)
         var seen = Set(runs.map { text($0["transcript"]) } + [remoteText])
-        for run in archive[transcriptionPreviousRunsKey] as? [[String: Any]] ?? []
+        for run in try storedHistory(transcriptionPreviousRunsKey, in: archive)
         where seen.insert(text(run["transcript"])).inserted {
             runs.append(run)
         }

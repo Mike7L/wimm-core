@@ -43,7 +43,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
                               text: String? = nil, seconds: Double = 45) throws -> URL {
         let file = tempDir.appendingPathComponent(name)
         try Data().write(to: file)
-        recordRunSuccess(file: file, provider: "parakeet", model: "ultra", audioDuration: seconds,
+        try recordRunSuccess(file: file, provider: "parakeet", model: "ultra", audioDuration: seconds,
                          startedAt: Date(), elapsedSeconds: 0.5, transcript: text ?? self.text,
                          speechStatus: .speech, rawResponse: nil)
         return file
@@ -85,7 +85,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
             candidate, languages: ["ru"], apply: true, transcribe: reads(text),
             diarize: { file, _ in
                 // A new transcription lands while the diarizer runs.
-                recordRunSuccess(file: file, provider: "gemini", model: "gemini-3-flash", audioDuration: 45,
+                try recordRunSuccess(file: file, provider: "gemini", model: "gemini-3-flash", audioDuration: 45,
                                  startedAt: Date(), elapsedSeconds: 1, transcript: "Совсем другой текст",
                                  speechStatus: .speech, rawResponse: nil)
                 return record
@@ -98,7 +98,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
 
     func testLiveSplitOfAnOldTranscriptIsDropped() throws {
         let file = try parakeetNote()
-        recordRunSuccess(file: file, provider: "parakeet", model: "ultra", audioDuration: 45,
+        try recordRunSuccess(file: file, provider: "parakeet", model: "ultra", audioDuration: 45,
                          startedAt: Date(), elapsedSeconds: 0.5, transcript: "Новый прогон",
                          speechStatus: .speech, rawResponse: nil)
         XCTAssertFalse(SpeakerTurnsBackfill.store(twoSpeakers, for: file, ifTranscriptIs: text))
@@ -116,7 +116,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         XCTAssertNil(transcription(file)[SpeakerTurnsRecord.sidecarKey])
         XCTAssertNil(SpeakerTurnsBackfill.candidate(for: file), "the same text is not re-read on every pass")
 
-        recordRunSuccess(file: file, provider: "parakeet", model: "ultra", audioDuration: 45,
+        try recordRunSuccess(file: file, provider: "parakeet", model: "ultra", audioDuration: 45,
                          startedAt: Date(), elapsedSeconds: 0.5, transcript: "Привет бабушка",
                          speechStatus: .speech, rawResponse: nil)
         XCTAssertNotNil(SpeakerTurnsBackfill.candidate(for: file), "a new transcript is a candidate again")
@@ -256,7 +256,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         _ = try parakeetNote("short.m4a", seconds: 10)
         let cloud = tempDir.appendingPathComponent("cloud.m4a")
         try Data().write(to: cloud)
-        recordRunSuccess(file: cloud, provider: "gemini", model: "gemini-3-flash", audioDuration: 60,
+        try recordRunSuccess(file: cloud, provider: "gemini", model: "gemini-3-flash", audioDuration: 60,
                          startedAt: Date(), elapsedSeconds: 1, transcript: text, speechStatus: .speech, rawResponse: nil)
         let silent = try parakeetNote("silent.m4a")
         FileStore.upsertTranscriptionFields(for: silent, updates: ["speechStatus": TranscriptionSpeechStatus.noSpeech.rawValue])

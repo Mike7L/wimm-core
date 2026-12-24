@@ -133,7 +133,7 @@ final class StudioImageTextCatchUp {
         do {
             let extraction = try await DocumentImporter(ocrEngine: .vision).extractDocumentText(for: file)
             let text = (extraction?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            await NoteOCRStore.saveDocumentOCR(
+            try NoteOCRStore.saveDocumentOCR(
                 for: file, text: text,
                 provider: extraction?.provider ?? TextExtractionProvider.vision,
                 model: extraction?.model ?? "VNRecognizeText",

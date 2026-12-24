@@ -495,13 +495,22 @@ extension FileStore {
         for recordingURL: URL,
         _ mutation: (inout [String: Any]) -> Bool
     ) {
+        try? tryMutateMetadata(for: recordingURL, mutation)
+    }
+
+    /// `mutateMetadata` for a result that must not get lost unseen (a paid
+    /// transcript, recognized text): logs a failure and throws it.
+    public static func tryMutateMetadata(
+        for recordingURL: URL,
+        _ mutation: (inout [String: Any]) throws -> Bool
+    ) throws {
         let sidecarURL = metadataURL(forRecordingURL: recordingURL)
         let ext = recordingURL.pathExtension
             .trimmingCharacters(in: CharacterSet(charactersIn: "."))
             .lowercased()
         do {
             try mutateSidecar(at: sidecarURL) { current in
-                guard mutation(&current) else { return false }
+                guard try mutation(&current) else { return false }
                 if !ext.isEmpty, ext != "json", current[RecordingIdentity.fileExtensionMetadataKey] == nil {
                     current[RecordingIdentity.fileExtensionMetadataKey] = ext
                 }
@@ -519,6 +528,7 @@ extension FileStore {
                 error: String(describing: error),
                 source: "FileStore"
             )
+            throw error
         }
     }
 
@@ -556,9 +566,18 @@ extension FileStore {
         removingMetadataKeys keys: Set<String> = [],
         _ mutation: (inout [String: Any]) -> Bool
     ) {
-        mutateMetadata(for: recordingURL) { metadata in
+        try? tryMutateTranscription(for: recordingURL, removingMetadataKeys: keys, mutation)
+    }
+
+    /// `mutateTranscription` that throws, as `tryMutateMetadata` does.
+    public static func tryMutateTranscription(
+        for recordingURL: URL,
+        removingMetadataKeys keys: Set<String> = [],
+        _ mutation: (inout [String: Any]) throws -> Bool
+    ) throws {
+        try tryMutateMetadata(for: recordingURL) { metadata in
             var transcription = transcriptionDictionary(from: metadata["transcription"]) ?? [:]
-            guard mutation(&transcription) else { return false }
+            guard try mutation(&transcription) else { return false }
             metadata["transcription"] = transcription
             for key in keys {
                 metadata.removeValue(forKey: key)

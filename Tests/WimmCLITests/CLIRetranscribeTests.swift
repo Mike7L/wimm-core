@@ -69,6 +69,18 @@ final class CLIRetranscribeTests: XCTestCase {
         return try XCTUnwrap(meta?["transcription"] as? [String: Any])
     }
 
+    /// Before this, the command said "saved" and the paid text was gone.
+    func testATranscriptThatCannotBeSavedIsAFailure() throws {
+        var damaged = try transcription()
+        damaged["previousRuns"] = "lost?"
+        try JSONSerialization.data(withJSONObject: ["transcription": damaged], options: [.sortedKeys]).write(to: sidecar)
+        let before = try Data(contentsOf: sidecar)
+        let (out, status) = try runWimm(["transcript", "retry", audio.path, "--model", "gemini-test-model"])
+        XCTAssertNotEqual(status, 0, out)
+        XCTAssertFalse(out.contains("Transcript saved"), out)
+        XCTAssertEqual(try Data(contentsOf: sidecar), before)
+    }
+
     func testDryRunResolvesFileNameAndWritesNothing() throws {
         let before = try Data(contentsOf: sidecar)
         let (out, status) = try runWimm(["transcript", "retranscribe", "Wimm_2026-10-13_01-08-40_BD002026",

@@ -54,7 +54,7 @@ public enum ImageAnalysisHistory {
         value["source"] = FileStore.relativePath(for:URL(fileURLWithPath:record.source))
         if let previous = container["imageAnalysis"] as? [String:Any],
            !NSDictionary(dictionary:previous).isEqual(to:value) {
-            var history = container["previousImageAnalyses"] as? [[String:Any]] ?? []
+            var history = try storedHistory("previousImageAnalyses", in: container)
             if !history.contains(where:{ NSDictionary(dictionary:$0).isEqual(to:previous) }) { history.append(previous) }
             container["previousImageAnalyses"] = history
         }

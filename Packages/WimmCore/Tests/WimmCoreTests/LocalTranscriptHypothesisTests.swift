@@ -71,7 +71,7 @@ final class LocalTranscriptHypothesisTests: XCTestCase {
         FileStore.upsertTranscriptionFields(
             for: recording, updates: ["localTranscript": "в хад нужна кнопка записи"])
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: recording,
             provider: "gemini",
             model: "gemini-2.5-flash",
@@ -97,7 +97,7 @@ final class LocalTranscriptHypothesisTests: XCTestCase {
         FileStore.upsertTranscriptionFields(
             for: recording, updates: ["raw": "old raw payload", "localTranscript": "local"])
 
-        recordRunSuccess(
+        try recordRunSuccess(
             file: recording, provider: "gemini", model: "m", audioDuration: 1,
             startedAt: Date(), elapsedSeconds: 0.1, transcript: "fresh",
             speechStatus: .speech, rawResponse: nil)

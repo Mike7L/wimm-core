@@ -37,7 +37,7 @@ final class NoteBuilderDocumentNoteTests: XCTestCase {
             "document": ["text": "Old body"],
             "title": "Keep title",
         ])
-        await NoteOCRStore.saveDocumentOCR(for: file, text: " New OCR ", provider: "vision",
+        try NoteOCRStore.saveDocumentOCR(for: file, text: " New OCR ", provider: "vision",
                                          model: "VNRecognizeText", startedAt: Date())
         let note = await buildNote(for: file)
         XCTAssertEqual(note.text, "New OCR")
@@ -48,17 +48,43 @@ final class NoteBuilderDocumentNoteTests: XCTestCase {
         XCTAssertEqual((metadata["document"] as? [String: Any])?["text"] as? String, "New OCR")
         XCTAssertEqual(metadata["title"] as? String, "Keep title")
 
-        await NoteOCRStore.saveDocumentOCR(for: file, text: "  ", provider: "vision",
+        try NoteOCRStore.saveDocumentOCR(for: file, text: "  ", provider: "vision",
                                          model: "VNRecognizeText", startedAt: Date())
         let afterEmpty = await buildNote(for: file)
         XCTAssertEqual(afterEmpty.text, "New OCR")
+    }
+
+    /// Both texts are saved in one step: when one cannot be, neither is.
+    func testOCRRefusesUnreadableEarlierTextsAndChangesNothing() throws {
+        let file = tempDir.appendingPathComponent("scan.pdf")
+        try Data([1]).write(to: file)
+        let sidecar = FileStore.metadataURL(forRecordingURL: file)
+        let damaged = #"{"document":{"previousRuns":"lost?","text":"Old body"},"ocr":{"text":"Old OCR"}}"#
+        try Data(damaged.utf8).write(to: sidecar)
+        XCTAssertThrowsError(try NoteOCRStore.saveDocumentOCR(for: file, text: "New OCR", provider: "vision",
+                                                              model: "VNRecognizeText", startedAt: Date()))
+        XCTAssertEqual(try String(contentsOf: sidecar, encoding: .utf8), damaged)
+    }
+
+    /// Old imports keep `ocr` as a bare string.
+    func testOCRKeepsTheTextOfAnOldPlainRecord() throws {
+        let file = tempDir.appendingPathComponent("recording.m4a")
+        try Data([1]).write(to: file)
+        FileStore.upsertMetadata(for: file, updates: ["ocr": "Old screen text"])
+        try NoteOCRStore.saveOCR(for: file, text: "New screen text", provider: "vision",
+                                 model: "VNRecognizeText", startedAt: Date())
+        let meta = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: FileStore.metadataURL(forRecordingURL: file))) as? [String: Any]
+        let ocr = try XCTUnwrap(meta?["ocr"] as? [String: Any])
+        XCTAssertEqual(ocr["text"] as? String, "New screen text")
+        XCTAssertEqual((ocr["previousRuns"] as? [[String: Any]])?.first?["text"] as? String, "Old screen text")
     }
 
     func testScreenshotOCRDoesNotReplaceTheAudioTranscript() async throws {
         let file = tempDir.appendingPathComponent("recording.m4a")
         try Data([1]).write(to: file)
         FileStore.upsertMetadata(for: file, updates: ["transcription": ["transcript": "Spoken text"]])
-        await NoteOCRStore.saveDocumentOCR(for: file, text: "Screen text", provider: "vision",
+        try NoteOCRStore.saveDocumentOCR(for: file, text: "Screen text", provider: "vision",
                                          model: "VNRecognizeText", startedAt: Date())
         let note = await buildNote(for: file)
         XCTAssertEqual(note.text, "Spoken text")

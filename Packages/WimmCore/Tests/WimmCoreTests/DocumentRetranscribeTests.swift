@@ -51,7 +51,7 @@ final class DocumentRetranscribeTests: XCTestCase {
         XCTAssertTrue(CGImageDestinationFinalize(destination))
     }
 
-    func testRetranscribeImageNoteKeepsFileAndMetadata() async throws {
+    func testReadingAnImageNoteAgainKeepsFileAndMetadata() async throws {
         let base = try makeEnvIsolatedBase()
         defer { tearDownBase(base) }
 
@@ -63,9 +63,9 @@ final class DocumentRetranscribeTests: XCTestCase {
         try RecordingSyncMetadata.setSyncID(syncId, for: note, now: Date())
 
         let importer = DocumentImporter(ocrProvider: StubOCRProvider(text: "recognized text"))
-        let ok = await importer.retranscribeDocument(at: note, processor: nil)
+        let extraction = try await importer.backfillDocumentText(for: note)
 
-        XCTAssertTrue(ok, "OCR of an image note should succeed")
+        XCTAssertEqual(extraction?.text, "recognized text")
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: note.path),
             "re-processing must not delete the note file")
@@ -81,5 +81,21 @@ final class DocumentRetranscribeTests: XCTestCase {
         XCTAssertEqual(
             RecordingSyncMetadata.readSyncID(for: note), syncId,
             "sync identity must survive re-processing")
+    }
+
+    /// Text and transcript are one write: a refused one leaves the note for the next backfill.
+    func testAReadingThatCannotBeSavedIsAnErrorAndChangesNothing() async throws {
+        let base = try makeEnvIsolatedBase()
+        defer { tearDownBase(base) }
+        let note = FileStore.recordingsDirectory().appendingPathComponent("Wimm_2026-07-24_18-13-06_D8FC8B.png")
+        try writePNG(to: note)
+        let sidecar = FileStore.metadataURL(forRecordingURL: note)
+        let damaged = #"{"transcription":{"previousRuns":"lost?","transcript":"No text recognized"}}"#
+        try Data(damaged.utf8).write(to: sidecar)
+        do {
+            _ = try await DocumentImporter(ocrProvider: StubOCRProvider(text: "recognized text")).backfillDocumentText(for: note)
+            XCTFail("the text was not saved, so this must throw")
+        } catch {}
+        XCTAssertEqual(try String(contentsOf: sidecar, encoding: .utf8), damaged)
     }
 }

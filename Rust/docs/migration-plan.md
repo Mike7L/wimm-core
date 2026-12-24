@@ -105,8 +105,9 @@ with its exact answer in `tests/document_differences.json`.
   (`src/phone_document.rs`, 2026-12-24), from the copy that the app's sync stores
   in `PersonalDocument/`. On an invented document 254 of 261 answers were equal
   to the Swift reader's byte for byte, and 7 but for the shorter list of
-  left-out blocks. `VoiceDocumentSearch` is gone. The extension's memory while it
-  reads the real document is still to be measured.
+  left-out blocks. `VoiceDocumentSearch` is gone. On the iPhone (1.24, 2026-12-24)
+  each of six requests in one extension process, saves and document reads, took
+  at most 64 KiB. After the last one 62,206 KiB were still free.
 - The extension saves notes and task drafts through Rust too
   (`src/phone_create.rs`, 2026-12-24), with the receipts file of the Swift
   writer. For 92 invented requests both wrote the same note, sidecar and reply,

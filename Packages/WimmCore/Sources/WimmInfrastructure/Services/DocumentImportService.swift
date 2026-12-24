@@ -19,9 +19,6 @@ public struct DocumentImporter: @unchecked Sendable {
     private let ocrEngine: DocumentOCREngine
     private let provider: OCRProvider
     private let transport: LLMTransport
-    private let fileRepository: any FileRepositoryProtocol
-    private let transcriptRepository: any TranscriptRepositoryProtocol
-    private let metadataRepository: any MetadataRepositoryProtocol
 
     public static let imageExtensions: Set<String> = AttachmentTypeHelper.imageExtensions
     public static let textExtensions: Set<String> = AttachmentTypeHelper.textExtensions
@@ -30,16 +27,10 @@ public struct DocumentImporter: @unchecked Sendable {
     public init(
         ocrEngine: DocumentOCREngine = DocumentOCRConfig.engine,
         ocrProvider: OCRProvider? = nil,
-        transport: LLMTransport = .shared,
-        fileRepository: any FileRepositoryProtocol = FileRepository(),
-        transcriptRepository: any TranscriptRepositoryProtocol = TranscriptRepository(),
-        metadataRepository: any MetadataRepositoryProtocol = MetadataRepository()
+        transport: LLMTransport = .shared
     ) {
         self.ocrEngine = ocrEngine
         self.transport = transport
-        self.fileRepository = fileRepository
-        self.transcriptRepository = transcriptRepository
-        self.metadataRepository = metadataRepository
 
         if let ocrProvider {
             self.provider = ocrProvider
@@ -74,23 +65,6 @@ public struct DocumentImporter: @unchecked Sendable {
         #endif
 
         return try await provider.performOCR(on: cgImage)
-    }
-
-    /// Re-runs text extraction for a document note (PDF, image, office, text).
-    ///
-    /// Only the *derived* first-page preview is discarded so it gets rebuilt;
-    /// the note file, its metadata (sync ID, NoteCard, attachments) and its
-    /// screenshots must survive a retry. For an image note the "preview" URL
-    /// resolves to the note file itself, so nothing is deleted there.
-    public func retranscribeDocument(at fileURL: URL, processor: NoteProcessor? = .shared) async -> Bool {
-        let preview = FileStore.screenshotURL(forRecordingURL: fileURL)
-        if preview.standardizedFileURL != fileURL.standardizedFileURL,
-            !Self.imageExtensions.contains(fileURL.pathExtension.lowercased())
-        {
-            try? fileManager.removeItem(at: preview)
-            await fileRepository.invalidateCache()
-        }
-        return await transcribeDocument(at: fileURL, sourceURL: nil, processor: processor)
     }
 
     /// `generatesPreview: false` for a PDF that is not a note of its own (an
@@ -188,43 +162,36 @@ public struct DocumentImporter: @unchecked Sendable {
         }
         guard !normalized.isEmpty else { return nil }
 
-        var docMeta =
-            (await metadataRepository.metadata(for: fileURL))[MetadataKey.document.rawValue]
-            as? [String: Any] ?? [:]
-        if let pages = extraction.pages { try DocumentPageEvidence.store(pages,sourceSHA256:extraction.sourceSHA256,in:&docMeta) }
-        archivePreviousExtractionRun(
-            in: &docMeta,
-            replacingWith: normalized,
-            textKey: MetadataKey.text.rawValue,
-            providerKey: MetadataKey.textProvider.rawValue,
-            modelKey: MetadataKey.textModel.rawValue
-        )
-        docMeta[MetadataKey.text.rawValue] = normalized
-        docMeta[MetadataKey.textProvider.rawValue] = extraction.provider
-        if let image = extraction.imageAnalysis { try ImageAnalysisHistory.store(image,in:&docMeta) }
-        if let model = extraction.model, !model.isEmpty {
-            docMeta[MetadataKey.textModel.rawValue] = model
-        }
-        if let pageCount = extraction.pageCount {
-            docMeta[MetadataKey.pageCount.rawValue] = pageCount
-        }
-        if let sourceURL {
-            docMeta[MetadataKey.sourcePath.rawValue] = sourceURL.path
-        }
-        await metadataRepository.upsertMetadata(
-            for: fileURL,
-            updates: [
-                MetadataKey.document.rawValue: docMeta
-            ])
-
-        do {
-            try await transcriptRepository.updateTranscriptText(
-                text: normalized,
-                duration: estimateDuration(for: normalized),
-                to: fileURL
+        try FileStore.tryMutateMetadata(for: fileURL) { meta in
+            var docMeta = meta[MetadataKey.document.rawValue] as? [String: Any] ?? [:]
+            if let pages = extraction.pages { try DocumentPageEvidence.store(pages,sourceSHA256:extraction.sourceSHA256,in:&docMeta) }
+            try archivePreviousExtractionRun(
+                in: &docMeta,
+                replacingWith: normalized,
+                textKey: MetadataKey.text.rawValue,
+                providerKey: MetadataKey.textProvider.rawValue,
+                modelKey: MetadataKey.textModel.rawValue
             )
-        } catch {
-            // Metadata backfill remains useful even if transcript write fails.
+            docMeta[MetadataKey.text.rawValue] = normalized
+            docMeta[MetadataKey.textProvider.rawValue] = extraction.provider
+            if let image = extraction.imageAnalysis { try ImageAnalysisHistory.store(image,in:&docMeta) }
+            if let model = extraction.model, !model.isEmpty {
+                docMeta[MetadataKey.textModel.rawValue] = model
+            }
+            if let pageCount = extraction.pageCount {
+                docMeta[MetadataKey.pageCount.rawValue] = pageCount
+            }
+            if let sourceURL {
+                docMeta[MetadataKey.sourcePath.rawValue] = sourceURL.path
+            }
+            meta[MetadataKey.document.rawValue] = docMeta
+            // In the same write: with `document.text` alone the next backfill would
+            // take the note as done while the reader still shows the old transcript.
+            var transcription = FileStore.transcriptionDictionary(from: meta["transcription"]) ?? [:]
+            try TranscriptRepository.store(normalized, duration: estimateDuration(for: normalized), in: &transcription)
+            meta["transcription"] = transcription
+            for key in TranscriptRepository.failureKeys { meta.removeValue(forKey: key) }
+            return true
         }
 
         return TextExtractionResult(
@@ -331,113 +298,6 @@ public struct DocumentImporter: @unchecked Sendable {
             userInfo: [NSLocalizedDescriptionKey: "Office text extraction is not supported on this platform"]
         )
         #endif
-    }
-
-    /// Extracts text from any supported document note and persists it.
-    /// Routing is by file type — PDFs go through PDFKit/OCR, images through
-    /// OCR, office/text files through their own readers.
-    private func transcribeDocument(at fileURL: URL, sourceURL: URL?, processor: NoteProcessor?)
-        async -> Bool
-    {
-        let startedAt = Date()
-        let extraction: DocumentExtraction
-        do {
-            guard
-                let extracted = try await extractDocumentText(
-                    for: fileURL, allowOCR: ProcessingCfg.ocrEnabled)
-            else {
-                let label = await transcriptRepository.recordTranscriptionFailure(
-                    for: fileURL, reason: .decoding,
-                    underlying: NSError(
-                        domain: "WimmDocumentImport", code: 3,
-                        userInfo: [
-                            NSLocalizedDescriptionKey:
-                                "Unsupported document type: .\(fileURL.pathExtension.lowercased())"
-                        ]))
-                await transcriptRepository.writeFailurePlaceholder(
-                    duration: 1, file: fileURL, reasonLabel: label,
-                    baseMessage: "Import transcription failed")
-                return false
-            }
-            extraction = extracted
-        } catch {
-            let ns = error as NSError
-            let reason: CoreTranscriptionFailureReason
-            if ns.domain == NSURLErrorDomain {
-                reason = .network
-            } else if ns.domain == ErrorDomain.badStatus {
-                reason = .badStatus
-            } else {
-                reason = .decoding
-            }
-            let label = await transcriptRepository.recordTranscriptionFailure(
-                for: fileURL, reason: reason, underlying: error)
-            await transcriptRepository.writeFailurePlaceholder(
-                duration: 1, file: fileURL, reasonLabel: label,
-                baseMessage: "Import transcription failed")
-            return false
-        }
-
-        let existingMeta = await metadataRepository.metadata(for: fileURL)
-        var docMeta = existingMeta[MetadataKey.document.rawValue] as? [String: Any] ?? [:]
-        if let image = extraction.imageAnalysis { try? ImageAnalysisHistory.store(image,in:&docMeta) }
-        if let pages = extraction.pages { try? DocumentPageEvidence.store(pages,sourceSHA256:extraction.sourceSHA256,in:&docMeta) }
-        if let pageCount = extraction.pageCount {
-            docMeta[MetadataKey.pageCount.rawValue] = pageCount
-        }
-        if let sourceURL {
-            docMeta[MetadataKey.sourcePath.rawValue] = sourceURL.path
-        }
-        if !docMeta.isEmpty {
-            FileStore.upsertMetadata(for: fileURL, updates: [MetadataKey.document.rawValue: docMeta])
-        }
-
-        let trimmed = extraction.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            let existingText = (docMeta[MetadataKey.text.rawValue] as? String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if existingText.isEmpty && !TranscriptRuns.hasSuccessfulRun(forNoteFile: fileURL) {
-                let label = await transcriptRepository.recordTranscriptionFailure(
-                    for: fileURL, reason: .empty, underlying: nil)
-                await transcriptRepository.writeFailurePlaceholder(
-                    duration: 1, file: fileURL, reasonLabel: label, baseMessage: "No text recognized")
-            }
-            return false
-        }
-
-        var docMetaWithText = docMeta
-        archivePreviousExtractionRun(
-            in: &docMetaWithText,
-            replacingWith: trimmed,
-            textKey: MetadataKey.text.rawValue,
-            providerKey: MetadataKey.textProvider.rawValue,
-            modelKey: MetadataKey.textModel.rawValue
-        )
-        docMetaWithText[MetadataKey.text.rawValue] = trimmed
-        docMetaWithText[MetadataKey.textProvider.rawValue] = extraction.provider
-        docMetaWithText[MetadataKey.textModel.rawValue] = extraction.model
-        docMetaWithText["startedAt"] = ISO8601.string(from: startedAt)
-        FileStore.upsertMetadata(
-            for: fileURL, updates: [MetadataKey.document.rawValue: docMetaWithText])
-
-        let duration = estimateDuration(for: trimmed)
-        recordRunSuccess(
-            file: fileURL,
-            provider: extraction.provider,
-            model: extraction.model ?? "unknown",
-            audioDuration: duration,
-            startedAt: startedAt,
-            elapsedSeconds: Date().timeIntervalSince(startedAt),
-            transcript: trimmed,
-            speechStatus: .speech,
-            rawResponse: nil
-        )
-
-        if let processor {
-            _ = try? await processor.makeNoteCard(file: fileURL, transcript: trimmed, lang: nil)
-        }
-
-        return true
     }
 
     private func performOCR(on doc: PDFDocument, maxPages: Int?) async -> String {

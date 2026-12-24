@@ -77,7 +77,7 @@ struct OCR: AsyncParsableCommand {
             let text = extraction.text.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if apply, !text.isEmpty {
-                await NoteOCRStore.saveDocumentOCR(
+                try NoteOCRStore.saveDocumentOCR(
                     for: fileURL,
                     text: text,
                     provider: extraction.provider,
@@ -205,6 +205,28 @@ struct OCR: AsyncParsableCommand {
                     }
                     let text = try await importer.extractTextFromImage(at: target.imageURL)
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if apply {
+                        switch target.kind {
+                        case .standaloneNote:
+                            try NoteOCRStore.saveDocumentOCR(
+                                for: candidate.noteURL,
+                                text: trimmed,
+                                provider: TextExtractionProvider.vision,
+                                model: "VNRecognizeText",
+                                startedAt: startedAt
+                            )
+                        case .screenshotOfAudio:
+                            try NoteOCRStore.saveOCR(
+                                for: candidate.noteURL,
+                                text: trimmed,
+                                provider: TextExtractionProvider.vision,
+                                model: "VNRecognizeText",
+                                startedAt: startedAt
+                            )
+                        }
+                    }
+
+                    // Counted once saved: a save that fails is one of the failures below.
                     if trimmed.isEmpty {
                         empty += 1
                     } else {
@@ -213,27 +235,6 @@ struct OCR: AsyncParsableCommand {
                             sceneCount += 1
                         } else {
                             docCount += 1
-                        }
-                    }
-
-                    if apply {
-                        switch target.kind {
-                        case .standaloneNote:
-                            await NoteOCRStore.saveDocumentOCR(
-                                for: candidate.noteURL,
-                                text: trimmed,
-                                provider: TextExtractionProvider.vision,
-                                model: "VNRecognizeText",
-                                startedAt: startedAt
-                            )
-                        case .screenshotOfAudio:
-                            await NoteOCRStore.saveOCR(
-                                for: candidate.noteURL,
-                                text: trimmed,
-                                provider: TextExtractionProvider.vision,
-                                model: "VNRecognizeText",
-                                startedAt: startedAt
-                            )
                         }
                     }
 

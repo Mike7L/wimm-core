@@ -21,6 +21,7 @@ let transcriptionFieldsWrittenByRunSuccess: Set<String> = [
 ]
 
 // Persist successful transcription metadata for a given recording file.
+// Throws when the sidecar was not written: the text is then nowhere on disk.
 // Stores provider/model, timestamps, elapsed, transcript text, and a trimmed raw response payload (if available).
 public func recordRunSuccess(
     file: URL,
@@ -36,7 +37,7 @@ public func recordRunSuccess(
     agentReason: String? = nil,
     confidence: Float? = nil,
     timedWords: [SpeakerTurns.Word] = []
-) {
+) throws {
     let normalizedTranscript: String
     switch speechStatus {
     case .speech:
@@ -78,7 +79,7 @@ public func recordRunSuccess(
         ? TranscriptHealth.profile(of: file)
         : nil
 
-    FileStore.mutateTranscription(
+    try FileStore.tryMutateTranscription(
         for: file,
         removingMetadataKeys: ["transcriptionFailure", "transcriptionFailureDetails"]
     ) { existing in
@@ -97,7 +98,7 @@ public func recordRunSuccess(
             return false
         }
 
-        archivePreviousRun(in: &existing, replacingWith: normalizedTranscript)
+        try archivePreviousRun(in: &existing, replacingWith: normalizedTranscript)
 
         let localWords = (existing["localTranscript"] as? String).map {
             TranscriptHealth.words($0).count
@@ -133,12 +134,30 @@ let transcriptionPreviousRunsKey = "previousRuns"
 /// that is re-run in a loop grow its sidecar without bound.
 let transcriptionPreviousRunsLimit = 8
 
+/// The list of earlier texts under `key`, to be extended. A value that is not
+/// such a list is refused: replacing it would drop every text in it.
+func storedHistory(_ key: String, in dictionary: [String: Any]) throws -> [[String: Any]] {
+    guard let value = dictionary[key], !(value is NSNull) else { return [] }
+    guard let runs = value as? [[String: Any]] else {
+        throw CocoaError(.fileReadCorruptFile, userInfo: [
+            NSLocalizedDescriptionKey: "\(key) is not a list of earlier texts"
+        ])
+    }
+    return runs
+}
+
+/// A sidecar's `ocr`. Old imports stored the recognized text alone, as a string.
+func ocrDictionary(in metadata: [String: Any]) -> [String: Any] {
+    if let text = metadata["ocr"] as? String { return ["text": text] }
+    return metadata["ocr"] as? [String: Any] ?? [:]
+}
+
 /// Moves the transcript a new run is about to replace into
 /// `transcription.previousRuns`, so re-transcribing with another model never
 /// destroys the earlier text. A run that reproduces the stored text, an empty
 /// stored transcript, or one that is only the realtime text promoted from the
 /// iPhone's plain string (it stays in `localTranscript`) archives nothing.
-func archivePreviousRun(in transcription: inout [String: Any], replacingWith newTranscript: String) {
+func archivePreviousRun(in transcription: inout [String: Any], replacingWith newTranscript: String) throws {
     guard let prior = (transcription["transcript"] as? String)?
         .trimmingCharacters(in: .whitespacesAndNewlines),
           !prior.isEmpty,
@@ -159,7 +178,7 @@ func archivePreviousRun(in transcription: inout [String: Any], replacingWith new
         entry["quality"] = quality
     }
 
-    var runs = transcription[transcriptionPreviousRunsKey] as? [[String: Any]] ?? []
+    var runs = try storedHistory(transcriptionPreviousRunsKey, in: transcription)
     runs.append(entry)
     trimPreviousRuns(&runs)
     transcription[transcriptionPreviousRunsKey] = runs
@@ -179,7 +198,7 @@ public func archivePreviousExtractionRun(
     modelKey: String = "model",
     legacyModelKey: String? = nil,
     ignoreValue: String? = nil
-) {
+) throws {
     let rawPrior = (dictionary[textKey] as? String)
         ?? (legacyTextKey.flatMap { dictionary[$0] as? String })
     guard let prior = rawPrior?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -210,7 +229,7 @@ public func archivePreviousExtractionRun(
         entry["startedAt"] = startedAt
     }
 
-    var runs = dictionary[transcriptionPreviousRunsKey] as? [[String: Any]] ?? []
+    var runs = try storedHistory(transcriptionPreviousRunsKey, in: dictionary)
     runs.append(entry)
     trimPreviousRuns(&runs)
     dictionary[transcriptionPreviousRunsKey] = runs

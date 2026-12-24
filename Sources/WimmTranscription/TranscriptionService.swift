@@ -387,6 +387,19 @@ public struct TranscriptionService: Sendable {
         }
     }
 
+    /// Saves a finished run and answers with its text. A save that fails is an
+    /// answer too, never an error for the caller's `catch`: that would send the
+    /// audio, and pay for it, again.
+    private func saved(_ text: String, _ save: () throws -> Void) -> TranscriptionResult {
+        do {
+            try save()
+            return .success(text)
+        } catch {
+            log("transcript not saved: \(error)")
+            return .failure(.unknown, underlying: error)
+        }
+    }
+
     private func toCore(_ r: TranscriptionFailureReason) -> CoreTranscriptionFailureReason {
         switch r {
         case .network: return .network
@@ -467,18 +480,19 @@ public struct TranscriptionService: Sendable {
                 .map(CMTimeGetSeconds)
             progress?(0.1, 1.0, 0.1)
             progress?(1.0, 1.0, 1.0)
-            recordRunSuccess(
-                file: file,
-                provider: "test",
-                model: model,
-                audioDuration: duration,
-                startedAt: started,
-                elapsedSeconds: Date().timeIntervalSince(started),
-                transcript: text,
-                speechStatus: .speech,
-                rawResponse: nil
-            )
-            return .success(text)
+            return saved(text) {
+                try recordRunSuccess(
+                    file: file,
+                    provider: "test",
+                    model: model,
+                    audioDuration: duration,
+                    startedAt: started,
+                    elapsedSeconds: Date().timeIntervalSince(started),
+                    transcript: text,
+                    speechStatus: .speech,
+                    rawResponse: nil
+                )
+            }
         }
         
         if Task.isCancelled { return .failure(.cancelled, underlying: nil) }
@@ -512,21 +526,22 @@ public struct TranscriptionService: Sendable {
                 let text = try await whisper.transcribeFile(at: uploadFile)
                 progress?(1.0, 0, Date().timeIntervalSince(started))
                 let parsed = TranscriptionSupport.splitAgentRecommendation(from: text)
-                recordRunSuccess(
-                    file: originalFile,
-                    provider: "whisperkit",
-                    model: whisperModel,
-                    audioDuration: durationSeconds,
-                    startedAt: started,
-                    elapsedSeconds: Date().timeIntervalSince(started),
-                    transcript: parsed.text,
-                    speechStatus: TranscriptionSupport.isNoSpeechSentinel(text)
-                        ? .noSpeech : .speech,
-                    rawResponse: nil,
-                    agentRecommendation: parsed.agent,
-                    agentReason: parsed.reason
-                )
-                return .success(parsed.text)
+                return saved(parsed.text) {
+                    try recordRunSuccess(
+                        file: originalFile,
+                        provider: "whisperkit",
+                        model: whisperModel,
+                        audioDuration: durationSeconds,
+                        startedAt: started,
+                        elapsedSeconds: Date().timeIntervalSince(started),
+                        transcript: parsed.text,
+                        speechStatus: TranscriptionSupport.isNoSpeechSentinel(text)
+                            ? .noSpeech : .speech,
+                        rawResponse: nil,
+                        agentRecommendation: parsed.agent,
+                        agentReason: parsed.reason
+                    )
+                }
             } catch {
                 return .failure(classifyTranscriptionError(error), underlying: error)
             }
@@ -548,22 +563,24 @@ public struct TranscriptionService: Sendable {
                 // A low-confidence, nearly wordless result is noSpeech: the note is not
                 // analyzed as if it were real, and recordRunSuccess never lets it replace
                 // text the note already has. What Parakeet "heard" stays in `raw` for review.
-                recordRunSuccess(
-                    file: originalFile,
-                    provider: "parakeet",
-                    model: ParakeetModel.variant(from: model) ?? model,
-                    audioDuration: durationSeconds,
-                    startedAt: started,
-                    elapsedSeconds: Date().timeIntervalSince(started),
-                    transcript: result.text,
-                    speechStatus: result.looksLikeSilence ? .noSpeech : .speech,
-                    rawResponse: result.looksLikeSilence
-                        ? String(format: "confidence=%.3f words=%d: %@", result.confidence, result.words, result.text)
-                        : nil,
-                    confidence: result.confidence,
-                    timedWords: result.timedWords
-                )
-                if !result.looksLikeSilence {
+                let outcome = saved(result.looksLikeSilence ? "" : result.text) {
+                    try recordRunSuccess(
+                        file: originalFile,
+                        provider: "parakeet",
+                        model: ParakeetModel.variant(from: model) ?? model,
+                        audioDuration: durationSeconds,
+                        startedAt: started,
+                        elapsedSeconds: Date().timeIntervalSince(started),
+                        transcript: result.text,
+                        speechStatus: result.looksLikeSilence ? .noSpeech : .speech,
+                        rawResponse: result.looksLikeSilence
+                            ? String(format: "confidence=%.3f words=%d: %@", result.confidence, result.words, result.text)
+                            : nil,
+                        confidence: result.confidence,
+                        timedWords: result.timedWords
+                    )
+                }
+                if case .success = outcome, !result.looksLikeSilence {
                     // Detached: the note already has its text, and the split (a second model,
                     // tens of seconds on a first load) must not hold the job or its analysis.
                     // On iOS it holds background time, so a split already computing is written
@@ -580,7 +597,7 @@ public struct TranscriptionService: Sendable {
                         }
                     }
                 }
-                return .success(result.looksLikeSilence ? "" : result.text)
+                return outcome
             } catch is CancellationError {
                 // iOS ends a backgrounded job this way (seen during the first-run model download);
                 // .cancelled lets the queue requeue it instead of marking the note failed.
@@ -600,21 +617,22 @@ public struct TranscriptionService: Sendable {
                 let text = try await native.transcribeFile(at: uploadFile)
                 let parsed = TranscriptionSupport.splitAgentRecommendation(from: text)
                 logDebug("transcribe engine=native outcome=success file=\(file.lastPathComponent)")
-                recordRunSuccess(
-                    file: originalFile,
-                    provider: "native",
-                    model: "native",
-                    audioDuration: durationSeconds,
-                    startedAt: tStartNative,
-                    elapsedSeconds: Date().timeIntervalSince(tStartNative),
-                    transcript: parsed.text,
-                    speechStatus: TranscriptionSupport.isNoSpeechSentinel(text)
-                        ? .noSpeech : .speech,
-                    rawResponse: nil,
-                    agentRecommendation: parsed.agent,
-                    agentReason: parsed.reason
-                )
-                return .success(parsed.text)
+                return saved(parsed.text) {
+                    try recordRunSuccess(
+                        file: originalFile,
+                        provider: "native",
+                        model: "native",
+                        audioDuration: durationSeconds,
+                        startedAt: tStartNative,
+                        elapsedSeconds: Date().timeIntervalSince(tStartNative),
+                        transcript: parsed.text,
+                        speechStatus: TranscriptionSupport.isNoSpeechSentinel(text)
+                            ? .noSpeech : .speech,
+                        rawResponse: nil,
+                        agentRecommendation: parsed.agent,
+                        agentReason: parsed.reason
+                    )
+                }
             } catch {
                 let reason = classifyTranscriptionError(error)
                 let underlying: Error? = error
@@ -674,21 +692,22 @@ public struct TranscriptionService: Sendable {
                 logDebug(String(format: "transcribe attempt%u ok %.2fs", attempt + 1, Date().timeIntervalSince(started)))
                 let parsed = TranscriptionSupport.splitAgentRecommendation(from: out.text)
                 // Persist success metadata
-                recordRunSuccess(
-                    file: originalFile,
-                    provider: effProvider.rawValue,
-                    model: cloudModel,
-                    audioDuration: durationSeconds,
-                    startedAt: started,
-                    elapsedSeconds: Date().timeIntervalSince(started),
-                    transcript: parsed.text,
-                    speechStatus: TranscriptionSupport.isNoSpeechSentinel(out.text)
-                        ? .noSpeech : .speech,
-                    rawResponse: out.raw,
-                    agentRecommendation: parsed.agent,
-                    agentReason: parsed.reason
-                )
-                return .success(parsed.text)
+                return saved(parsed.text) {
+                    try recordRunSuccess(
+                        file: originalFile,
+                        provider: effProvider.rawValue,
+                        model: cloudModel,
+                        audioDuration: durationSeconds,
+                        startedAt: started,
+                        elapsedSeconds: Date().timeIntervalSince(started),
+                        transcript: parsed.text,
+                        speechStatus: TranscriptionSupport.isNoSpeechSentinel(out.text)
+                            ? .noSpeech : .speech,
+                        rawResponse: out.raw,
+                        agentRecommendation: parsed.agent,
+                        agentReason: parsed.reason
+                    )
+                }
             } catch {
                 lastError = error
                 if Task.isCancelled { return .failure(.cancelled, underlying: error) }
@@ -723,42 +742,44 @@ public struct TranscriptionService: Sendable {
                             let text = try await adapter.transcribeFile(at: uploadFile)
                             let out = RawText(text: text, raw: nil)
                             let parsed = TranscriptionSupport.splitAgentRecommendation(from: out.text)
-                            recordRunSuccess(
-                                file: originalFile,
-                                provider: LLMCfg.Provider.gemini.rawValue,
-                                model: gemModel,
-                                audioDuration: durationSeconds,
-                                startedAt: gemStarted,
-                                elapsedSeconds: Date().timeIntervalSince(gemStarted),
-                                transcript: parsed.text,
-                                speechStatus: TranscriptionSupport.isNoSpeechSentinel(out.text)
-                                    ? .noSpeech : .speech,
-                                rawResponse: out.raw,
-                                agentRecommendation: parsed.agent,
-                                agentReason: parsed.reason
-                            )
-                            return .success(parsed.text)
+                            return saved(parsed.text) {
+                                try recordRunSuccess(
+                                    file: originalFile,
+                                    provider: LLMCfg.Provider.gemini.rawValue,
+                                    model: gemModel,
+                                    audioDuration: durationSeconds,
+                                    startedAt: gemStarted,
+                                    elapsedSeconds: Date().timeIntervalSince(gemStarted),
+                                    transcript: parsed.text,
+                                    speechStatus: TranscriptionSupport.isNoSpeechSentinel(out.text)
+                                        ? .noSpeech : .speech,
+                                    rawResponse: out.raw,
+                                    agentRecommendation: parsed.agent,
+                                    agentReason: parsed.reason
+                                )
+                            }
                         } catch {
                             if gemKeys.count > 1 {
                                 let gKey2 = gemKeys[1]
                                 if let text2 = try? await GeminiTranscriptionAdapter(apiKey: gKey2, modelName: gemModel).transcribeFile(at: uploadFile) {
                                     let out = RawText(text: text2, raw: nil)
                                     let parsed = TranscriptionSupport.splitAgentRecommendation(from: out.text)
-                                    recordRunSuccess(
-                                        file: originalFile,
-                                        provider: LLMCfg.Provider.gemini.rawValue,
-                                        model: gemModel,
-                                        audioDuration: durationSeconds,
-                                        startedAt: gemStarted,
-                                        elapsedSeconds: Date().timeIntervalSince(gemStarted),
-                                        transcript: parsed.text,
-                                        speechStatus: TranscriptionSupport.isNoSpeechSentinel(out.text)
-                                            ? .noSpeech : .speech,
-                                        rawResponse: out.raw,
-                                        agentRecommendation: parsed.agent,
-                                        agentReason: parsed.reason
-                                    )
-                                    return .success(parsed.text)
+                                    return saved(parsed.text) {
+                                        try recordRunSuccess(
+                                            file: originalFile,
+                                            provider: LLMCfg.Provider.gemini.rawValue,
+                                            model: gemModel,
+                                            audioDuration: durationSeconds,
+                                            startedAt: gemStarted,
+                                            elapsedSeconds: Date().timeIntervalSince(gemStarted),
+                                            transcript: parsed.text,
+                                            speechStatus: TranscriptionSupport.isNoSpeechSentinel(out.text)
+                                                ? .noSpeech : .speech,
+                                            rawResponse: out.raw,
+                                            agentRecommendation: parsed.agent,
+                                            agentReason: parsed.reason
+                                        )
+                                    }
                                 }
                             }
                             // fallthrough to regular rotation logic

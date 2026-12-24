@@ -54,7 +54,8 @@
 - Keep `provider: parakeet` for local runs in `transcription.transcript` and
   `previousRuns`. Derive run kinds by provider (`TranscriptKinds.swift`). Accept legacy iPhone
   string `transcription`. `recordRunSuccess` moves old text to
-  `transcription.previousRuns`. A failed manual run or `[[NO_SPEECH]]` must
+  `transcription.previousRuns` and throws when the text was not saved. Report
+  that as a failure and never retry the audio within that run. A failed manual run or `[[NO_SPEECH]]` must
   preserve good run text. Record no-speech over a promoted live copy
   (`TranscriptRuns.isRealtimeCopy`). Clearing a hallucination requires explicit
   `wimm-cli transcript clear-no-speech --apply`.

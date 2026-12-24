@@ -46,7 +46,6 @@ public protocol TranscriptRepositoryProtocol: Sendable {
     func transcriptText(for file: URL) async -> String?
     func localTranscriptText(for file: URL) async -> String?
     func updateTranscriptText(text: String, duration: Double, to file: URL) async throws
-    func writeFailurePlaceholder(duration: Double, file: URL, reasonLabel: String?, baseMessage: String) async
     @discardableResult func recordTranscriptionFailure(for file: URL, reason: CoreTranscriptionFailureReason, underlying: Error?) async -> String
 }
 

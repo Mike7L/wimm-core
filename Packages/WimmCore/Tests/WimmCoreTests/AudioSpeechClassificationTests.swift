@@ -53,7 +53,7 @@ final class AudioSpeechClassificationTests: XCTestCase {
         let file = directory.appendingPathComponent("note.m4a")
         FileStore.upsertMetadata(for: file, updates: ["audioSpeechLabelOverride": "owner", "transcription": [
             "transcript": "old", "speechClassification": ["label": "one_person"]]])
-        recordRunSuccess(file: file, provider: "test", model: "test", audioDuration: nil,
+        try recordRunSuccess(file: file, provider: "test", model: "test", audioDuration: nil,
                          startedAt: Date(), elapsedSeconds: 0, transcript: "new", speechStatus: .speech, rawResponse: nil)
         let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: FileStore.metadataURL(forRecordingURL: file))) as? [String: Any])
         XCTAssertEqual(metadata["audioSpeechLabelOverride"] as? String, "owner")

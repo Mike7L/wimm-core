@@ -66,7 +66,7 @@ final class NoteBuilderSidecarReadTests: XCTestCase {
         }
 
         let ocr = try file("menu.heic", sidecar: ["title": "Screenshot"])
-        await NoteOCRStore.saveDocumentOCR(for: ocr, text: "Меню дня", provider: "vision",
+        try NoteOCRStore.saveDocumentOCR(for: ocr, text: "Меню дня", provider: "vision",
                                          model: "VNRecognizeText", startedAt: Date())
         let ocrReference = await referenceBuild(ocr)
         let ocrFast = await fastBuild(ocr)

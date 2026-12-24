@@ -72,9 +72,6 @@ public actor MockTranscriptRepository: TranscriptRepositoryProtocol {
     public func updateTranscriptText(text: String, duration: Double, to file: URL) async throws {
         textsToReturn[file] = text
     }
-    public func writeFailurePlaceholder(duration: Double, file: URL, reasonLabel: String?, baseMessage: String) async {
-        textsToReturn[file] = "\(baseMessage) (\(reasonLabel ?? "unknown"))"
-    }
     public func recordTranscriptionFailure(for file: URL, reason: CoreTranscriptionFailureReason, underlying: Error?) async -> String {
         let msg = "Failure: \(reason)"
         recordedFailures[file] = msg

@@ -22,8 +22,8 @@ final class TranscriptKindsTests: XCTestCase {
 
     private var noteFile: URL { tempDir.appendingPathComponent("Wimm_2026-10-24_10-00-00_KIND.m4a") }
 
-    private func run(_ provider: String, _ model: String, _ text: String) {
-        recordRunSuccess(file: noteFile, provider: provider, model: model, audioDuration: 4,
+    private func run(_ provider: String, _ model: String, _ text: String) throws {
+        try recordRunSuccess(file: noteFile, provider: provider, model: model, audioDuration: 4,
                          startedAt: Date(), elapsedSeconds: 1, transcript: text,
                          speechStatus: .speech, rawResponse: nil)
     }
@@ -62,8 +62,8 @@ final class TranscriptKindsTests: XCTestCase {
     func testLatestLocalAndCloudRunsAreBothAddressable() throws {
         try Data().write(to: noteFile)
         FileStore.upsertTranscriptionFields(for: noteFile, updates: ["localTranscript": "live"])
-        run("parakeet", "ultra", "parakeet text")
-        run("gemini", "gemini-3-flash-preview", "cloud text")
+        try run("parakeet", "ultra", "parakeet text")
+        try run("gemini", "gemini-3-flash-preview", "cloud text")
 
         let transcription = try XCTUnwrap(TranscriptRuns.transcription(fromSidecar: try sidecar()))
         XCTAssertEqual(TranscriptRuns.realtime(in: transcription), "live")
@@ -86,9 +86,9 @@ final class TranscriptKindsTests: XCTestCase {
 
     func testManyCloudRerunsNeverEvictTheOnlyLocalRun() throws {
         try Data().write(to: noteFile)
-        run("parakeet", "ultra", "the only parakeet text")
+        try run("parakeet", "ultra", "the only parakeet text")
         for i in 0..<(transcriptionPreviousRunsLimit + 4) {
-            run("gemini", "flash", "cloud take \(i)")
+            try run("gemini", "flash", "cloud take \(i)")
         }
         let transcription = try XCTUnwrap(TranscriptRuns.transcription(fromSidecar: try sidecar()))
         let archived = transcription[transcriptionPreviousRunsKey] as? [[String: Any]] ?? []
@@ -115,7 +115,7 @@ final class TranscriptKindsTests: XCTestCase {
         XCTAssertNil(before)
         XCTAssertEqual(NoteTranscriptVariant.variants(forNoteFile: noteFile).map(\.kind), [.realtime])
 
-        run("gemini", "gemini-3-flash-preview", "облачный текст")
+        try run("gemini", "gemini-3-flash-preview", "облачный текст")
 
         let transcription = try XCTUnwrap(try sidecar()["transcription"] as? [String: Any])
         XCTAssertEqual(transcription["transcript"] as? String, "облачный текст")
@@ -133,7 +133,7 @@ final class TranscriptKindsTests: XCTestCase {
         var metadata = RecordingMetadata(recordingURL: noteFile, transcription: "live", duration: 4,
                                          timestamp: Date(), isComplete: false, lastSaved: Date())
         try metadata.save()
-        run("parakeet", "ultra", "parakeet text")
+        try run("parakeet", "ultra", "parakeet text")
 
         metadata.isComplete = true
         try metadata.save()
@@ -150,12 +150,18 @@ final class TranscriptKindsTests: XCTestCase {
     func testSuccessfulRunIsRecognizedSoAFailedRerunKeepsTheText() async throws {
         try Data().write(to: noteFile)
         XCTAssertFalse(TranscriptRuns.hasSuccessfulRun(forNoteFile: noteFile))
-        run("gemini", "flash", "good text")
+        try run("gemini", "flash", "good text")
         XCTAssertTrue(TranscriptRuns.hasSuccessfulRun(forNoteFile: noteFile))
 
         let repo = TranscriptRepository()
         _ = await repo.recordTranscriptionFailure(for: noteFile, reason: .network, underlying: nil)
-        await repo.writeFailurePlaceholder(duration: 4, file: noteFile, reasonLabel: "network")
+        XCTAssertTrue(TranscriptRuns.hasSuccessfulRun(forNoteFile: noteFile), "a failure keeps the text")
+        // Builds before 1.28 wrote this in place of the text; such notes are still in the library.
+        FileStore.mutateTranscription(for: noteFile) {
+            $0["transcript"] = "Transcription failed (network)"
+            $0.removeValue(forKey: "speechStatus")
+            return true
+        }
         XCTAssertFalse(TranscriptRuns.hasSuccessfulRun(forNoteFile: noteFile),
                        "a placeholder is not a run")
     }

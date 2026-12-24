@@ -70,14 +70,14 @@ final class NoteVersionStoreTests: XCTestCase {
 
     func testReTranscriptionArchivesThePreviousRun() throws {
         try Data().write(to: noteFile)
-        recordRunSuccess(file: noteFile, provider: "gemini", model: "flash-lite", audioDuration: 4,
+        try recordRunSuccess(file: noteFile, provider: "gemini", model: "flash-lite", audioDuration: 4,
                          startedAt: Date(), elapsedSeconds: 1, transcript: "first take",
                          speechStatus: .speech, rawResponse: nil)
-        recordRunSuccess(file: noteFile, provider: "gemini", model: "3-flash", audioDuration: 4,
+        try recordRunSuccess(file: noteFile, provider: "gemini", model: "3-flash", audioDuration: 4,
                          startedAt: Date(), elapsedSeconds: 1, transcript: "second take",
                          speechStatus: .speech, rawResponse: nil)
         // Same text again: nothing new to keep.
-        recordRunSuccess(file: noteFile, provider: "gemini", model: "3-flash", audioDuration: 4,
+        try recordRunSuccess(file: noteFile, provider: "gemini", model: "3-flash", audioDuration: 4,
                          startedAt: Date(), elapsedSeconds: 1, transcript: "second take",
                          speechStatus: .speech, rawResponse: nil)
         FileStore.upsertTranscriptionFields(for: noteFile, updates: ["localTranscript": "live take"])
@@ -89,11 +89,11 @@ final class NoteVersionStoreTests: XCTestCase {
         XCTAssertEqual(variants.last?.model, "flash-lite")
     }
 
-    func testPreviousRunsAreCapped() {
+    func testPreviousRunsAreCapped() throws {
         var transcription: [String: Any] = [:]
         for i in 0..<(transcriptionPreviousRunsLimit + 3) {
             transcription["transcript"] = "take \(i)"
-            archivePreviousRun(in: &transcription, replacingWith: "take \(i + 1)")
+            try archivePreviousRun(in: &transcription, replacingWith: "take \(i + 1)")
         }
         let runs = transcription[transcriptionPreviousRunsKey] as? [[String: Any]] ?? []
         XCTAssertEqual(runs.count, transcriptionPreviousRunsLimit)

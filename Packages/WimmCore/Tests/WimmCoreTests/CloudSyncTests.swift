@@ -334,12 +334,12 @@ final class CloudSyncTests: XCTestCase {
 
     /// A phone still holding an edit this Mac took and then re-transcribed
     /// must not bring the old edit back.
-    func testPhoneEchoOfArchivedEditKeepsNewerRun() {
+    func testPhoneEchoOfArchivedEditKeepsNewerRun() throws {
         let record: [String: Any] = [
             "transcript": "mac re-run", "localTranscript": "live", "provider": "gemini",
             "previousRuns": [["transcript": "edited on the phone"]],
         ]
-        let merged = CloudRecordingSyncService.mergedTranscription(record, phoneText: "edited on the phone")
+        let merged = try CloudRecordingSyncService.mergedTranscription(record, phoneText: "edited on the phone")
         XCTAssertEqual(merged["transcript"] as? String, "mac re-run")
     }
 
@@ -351,31 +351,37 @@ final class CloudSyncTests: XCTestCase {
             "previousRuns": [["transcript": "older"]],
         ]
         let remote: [String: Any] = ["transcript": "phone run", "provider": "gemini"]
-        let merged = CloudRecordingSyncService.mergedTranscription(local, remote: remote)
+        let merged = try CloudRecordingSyncService.mergedTranscription(local, remote: remote)
         XCTAssertEqual(merged["transcript"] as? String, "phone run")
         let runs = try XCTUnwrap(merged["previousRuns"] as? [[String: Any]])
         XCTAssertEqual(Set(runs.compactMap { $0["transcript"] as? String }), ["older", "mac run"])
 
-        let same = CloudRecordingSyncService.mergedTranscription(["transcript": "phone run"], remote: remote)
+        let same = try CloudRecordingSyncService.mergedTranscription(["transcript": "phone run"], remote: remote)
         XCTAssertNil(same["previousRuns"])
 
-        let silent = CloudRecordingSyncService.mergedTranscription(local, remote: ["transcript": "", "speechStatus": "noSpeech"])
+        let silent = try CloudRecordingSyncService.mergedTranscription(local, remote: ["transcript": "", "speechStatus": "noSpeech"])
         XCTAssertEqual(silent["transcript"] as? String, "mac run")
+
+        // Earlier texts that cannot be read are not replaced, on either side.
+        XCTAssertThrowsError(try CloudRecordingSyncService.mergedTranscription(
+            ["transcript": "mac run", "previousRuns": "lost?"], remote: remote))
+        XCTAssertThrowsError(try CloudRecordingSyncService.mergedTranscription(
+            local, remote: ["transcript": "phone run", "previousRuns": "lost?"]))
     }
 
     /// A phone's live-text record (no file run yet) never replaces a file run
     /// this Mac already has; it only refreshes the live text.
-    func testRemoteLiveTextKeepsLocalFileRun() {
+    func testRemoteLiveTextKeepsLocalFileRun() throws {
         let local: [String: Any] = ["transcript": "mac run", "localTranscript": "live", "provider": "parakeet"]
         let remote: [String: Any] = ["transcript": "live, longer", "localTranscript": "live, longer", "speechStatus": "speech"]
-        let merged = CloudRecordingSyncService.mergedTranscription(local, remote: remote)
+        let merged = try CloudRecordingSyncService.mergedTranscription(local, remote: remote)
         XCTAssertEqual(merged["transcript"] as? String, "mac run")
         XCTAssertEqual(merged["provider"] as? String, "parakeet")
         XCTAssertEqual(merged["localTranscript"] as? String, "live, longer")
         XCTAssertNil(merged["previousRuns"])
 
         // Without a local run the phone's live record lands as is.
-        let fresh = CloudRecordingSyncService.mergedTranscription(["transcript": "live"], remote: remote)
+        let fresh = try CloudRecordingSyncService.mergedTranscription(["transcript": "live"], remote: remote)
         XCTAssertEqual(fresh["transcript"] as? String, "live, longer")
     }
 

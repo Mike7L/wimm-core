@@ -63,26 +63,31 @@ public actor TranscriptRepository: TranscriptRepositoryProtocol {
     // MARK: - Mutations
 
     public func updateTranscriptText(text: String, duration: Double, to file: URL) throws {
-        let normalized = normalizeTranscript(text)
-        upsertTranscript(
-            normalized,
-            duration: duration,
-            to: file,
-            clearsFailure: true,
-            speechStatus: normalized.isEmpty ? nil : .speech
-        )
+        try FileStore.tryMutateTranscription(
+            for: file,
+            removingMetadataKeys: Self.failureKeys
+        ) { transcription in
+            try Self.store(text, duration: duration, in: &transcription)
+            return true
+        }
     }
 
-    public func writeFailurePlaceholder(duration: Double, file: URL, reasonLabel: String? = nil, baseMessage: String = "Transcription failed") {
-        let suffix = reasonLabel.map { " (" + $0 + ")" } ?? ""
-        let placeholder = normalizeTranscript(baseMessage + suffix)
-        upsertTranscript(
-            placeholder,
-            duration: duration,
-            to: file,
-            clearsFailure: false,
-            speechStatus: nil
-        )
+    /// Sidecar keys of a failed run, removed once a text is stored.
+    static let failureKeys: Set<String> = ["transcriptionFailure", "transcriptionFailureDetails"]
+
+    /// Makes `text` the transcript; the one it replaces moves to `previousRuns`.
+    static func store(_ text: String, duration: Double, in transcription: inout [String: Any]) throws {
+        let transcript = normalizeTranscript(text)
+        try archivePreviousRun(in: &transcription, replacingWith: transcript)
+        transcription["transcript"] = transcript
+        if transcript.isEmpty {
+            transcription.removeValue(forKey: "speechStatus")
+        } else {
+            transcription["speechStatus"] = TranscriptionSpeechStatus.speech.rawValue
+        }
+        if duration.isFinite, duration > 0 {
+            transcription["audioDurationSec"] = duration
+        }
     }
 
     public func recordTranscriptionFailure(for file: URL, reason: CoreTranscriptionFailureReason, underlying: Error?) -> String {
@@ -103,33 +108,7 @@ public actor TranscriptRepository: TranscriptRepositoryProtocol {
         return obj
     }
 
-    private func upsertTranscript(
-        _ transcript: String,
-        duration: Double,
-        to file: URL,
-        clearsFailure: Bool,
-        speechStatus: TranscriptionSpeechStatus?
-    ) {
-        FileStore.mutateTranscription(
-            for: file,
-            removingMetadataKeys: clearsFailure
-                ? ["transcriptionFailure", "transcriptionFailureDetails"] : []
-        ) { transcription in
-            if clearsFailure { archivePreviousRun(in: &transcription, replacingWith: transcript) }
-            transcription["transcript"] = transcript
-            if let speechStatus {
-                transcription["speechStatus"] = speechStatus.rawValue
-            } else {
-                transcription.removeValue(forKey: "speechStatus")
-            }
-            if duration.isFinite, duration > 0 {
-                transcription["audioDurationSec"] = duration
-            }
-            return true
-        }
-    }
-
-    private func normalizeTranscript(_ raw: String) -> String {
+    private static func normalizeTranscript(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while s.contains("  ") { s = s.replacingOccurrences(of: "  ", with: " ") }
         s = s.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)

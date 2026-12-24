@@ -62,7 +62,7 @@ public struct DocumentPageEvidence: Codable, Sendable {
     public static func store(_ pages: [DocumentPageEvidence], sourceSHA256: String?, in document: inout [String:Any]) throws {
         let value = try JSONSerialization.jsonObject(with:JSONEncoder().encode(pages)) as! [[String:Any]]
         if let old = document["pages"] as? [[String:Any]], !NSArray(array:old).isEqual(to:value) {
-            var history = document["previousPageRuns"] as? [[String:Any]] ?? []
+            var history = try storedHistory("previousPageRuns", in: document)
             history.append(["pages":old,"sourceSHA256":document["sourceSHA256"] ?? NSNull(),"replacedAt":ISO8601.string(from:Date())])
             document["previousPageRuns"] = history
         }

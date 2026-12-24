@@ -91,11 +91,7 @@ public struct DocumentTextBackfillService {
         self.fileRepository = fileRepository
         self.metadataRepository = metadataRepository
         self.transcriptRepository = transcriptRepository
-        self.importer = importer ?? DocumentImporter(
-            fileRepository: fileRepository,
-            transcriptRepository: transcriptRepository,
-            metadataRepository: metadataRepository
-        )
+        self.importer = importer ?? DocumentImporter()
     }
 
     public func run(_ request: DocumentTextBackfillRequest) async -> DocumentTextBackfillReport {
