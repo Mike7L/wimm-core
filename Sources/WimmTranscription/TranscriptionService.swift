@@ -56,12 +56,6 @@ public struct TranscriptionService: Sendable {
                 return (.gemini, configuredModel)
             }
             return (.gemini, geminiFallbackModel())
-        case .native:
-            let provider = ModelRouter.provider(for: configuredModel)
-            if provider == .openrouter || provider == .gemini {
-                return (provider, configuredModel)
-            }
-            return (.gemini, geminiFallbackModel())
         }
     }
 
@@ -349,10 +343,6 @@ public struct TranscriptionService: Sendable {
             if ns.code == 415 { return .notSupported }
             if ns.code == 429 { return .rateLimited }
             if (500...599).contains(ns.code) { return .temporaryUnavailable }
-        case "NativeSpeechAdapter":
-            if ns.code == 1004 || ns.code == 1005 { return .permissionDenied }
-            if ns.code == 1000 { return .notSupported }
-            if ns.code == 1006 { return .temporaryUnavailable }
         case "WhisperKitTranscriptionAdapter":
             if ns.code == 2 || ns.code == 3 { return .notSupported }
             if ns.code == 4 { return .empty }
@@ -609,44 +599,8 @@ public struct TranscriptionService: Sendable {
                 return .failure(classifyTranscriptionError(error), underlying: error)
             }
         }
-        // Every path below sends a reduced copy (native speech, cloud upload).
+        // Every path below sends a reduced copy to the cloud.
         prepareUpload()
-        // Attempt native path if selected; on any failure fall back to Gemini transparently (except cancellation / notSupported / permission issues which are surfaced).
-        if engine == .native {
-            let tStartNative = Date()
-            do {
-                let native = NativeSpeechAdapter()
-                let text = try await native.transcribeFile(at: uploadFile)
-                let parsed = TranscriptionSupport.splitAgentRecommendation(from: text)
-                logDebug("transcribe engine=native outcome=success file=\(file.lastPathComponent)")
-                return saved(parsed.text) {
-                    try recordRunSuccess(
-                        file: originalFile,
-                        provider: "native",
-                        model: "native",
-                        audioDuration: durationSeconds,
-                        startedAt: tStartNative,
-                        elapsedSeconds: Date().timeIntervalSince(tStartNative),
-                        transcript: parsed.text,
-                        speechStatus: TranscriptionSupport.isNoSpeechSentinel(text)
-                            ? .noSpeech : .speech,
-                        rawResponse: nil,
-                        agentRecommendation: parsed.agent,
-                        agentReason: parsed.reason
-                    )
-                }
-            } catch {
-                let reason = classifyTranscriptionError(error)
-                let underlying: Error? = error
-                if reason == .permissionDenied || reason == .notSupported {
-                    return .failure(reason, underlying: underlying)
-                }
-                log("[NativeSpeech] fallback reason=\(failureReasonLabel(toCore(reason), underlying: underlying)) file=\(file.lastPathComponent)")
-                // continue with cloud engines below
-            }
-        }
-
-
 
         // Private mode: audio never goes to a cloud engine. Say so explicitly instead of a generic failure.
         if PrivateMode.isEnabled {
@@ -720,11 +674,6 @@ public struct TranscriptionService: Sendable {
                     if message.contains("api key not valid") {
                         await rotator.quarantine(key)
                     }
-                }
-                // Handle backoff for 429 when specified.
-                if let ns = error as NSError?, ns.domain == ErrorDomain.badStatus, ns.code == 429, let ra = ns.userInfo["GRetryAfter"] as? Int, ra > 0 {
-                    let delay = min(ra, 8)
-                    try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
                 }
                 // Rotate only for key/auth/rate/server issues; keep same key for network flukes to avoid burning keys.
                 let reason = classifyTranscriptionError(error)

@@ -37,7 +37,7 @@ struct TranscriptRetry: AsyncParsableCommand {
         guard FileManager.default.fileExists(atPath: file.path) else {
             throw ValidationError("File not found: \(file.path)")
         }
-        guard let engineID = EngineID(rawValue: engine.lowercased()), engineID != .native else {
+        guard let engineID = EngineID(rawValue: engine.lowercased()) else {
             throw ValidationError("Engine must be gemini or openrouter")
         }
 

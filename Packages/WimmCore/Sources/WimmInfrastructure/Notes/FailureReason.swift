@@ -20,7 +20,6 @@ public func persistTranscriptionFailure(file: URL, reason: CoreTranscriptionFail
         if let msg = ns.userInfo[NSLocalizedDescriptionKey] as? String { details["message"] = msg }
         if let st = ns.userInfo["GStatus"] as? String { details["status"] = st }
         if let body = ns.userInfo["GBody"] as? String { details["body"] = body }
-        if let ra = ns.userInfo["GRetryAfter"] as? Int { details["retryAfterSec"] = ra }
         meta["transcriptionFailureDetails"] = details
     }
     FileStore.upsertMetadata(for: file, updates: meta)
@@ -39,7 +38,6 @@ public func failureReasonLabel(_ reason: CoreTranscriptionFailureReason, underly
                 let trimmed = msg.count > 80 ? String(msg.prefix(77)) + "…" : msg
                 parts.append(trimmed)
             }
-            if let ra = ns.userInfo["GRetryAfter"] as? Int, ra > 0 { parts.append("retry: \(ra)s") }
             return parts.joined(separator: " · ")
         } else if let msg = ns.userInfo[NSLocalizedDescriptionKey] as? String, !msg.isEmpty {
             // Show custom message from script for special domains
