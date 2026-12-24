@@ -136,6 +136,12 @@ public actor NoteProcessor {
             card.markProcessed()
             glossaryWasApplied = transcriptionGlossary != nil
         } else {
+            // Neither a cancelled request nor a refused one is a failure of the model:
+            // the card there is stays.
+            try Task.checkCancellation()
+            if existingCard != nil, PrivateMode.isEnabled {
+                throw PrivateModeError.cloudRequestRefused("the note analysis")
+            }
             log("NoteProcessor: LLM failed, using naive fallback for \(file.lastPathComponent)")
             let fallbackText = await transcriptRepository.textOfRecord(for: file) ?? context
             if let fallback = await metadataRepository.naiveNoteCard(for: file, transcript: fallbackText)

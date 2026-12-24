@@ -48,11 +48,11 @@ public actor OpenRouterModelsAPI {
         // Try to include Authorization if configured to avoid rate limits on the public endpoint
         let rawKey = await OpenRouterKeyRotator.shared.currentKey()
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty && !trimmed.lowercased().contains("replace_with_openrouter_key") {
+        if !trimmed.isEmpty && !isPlaceholderAPIKey(trimmed) {
             req.setValue("Bearer \(trimmed)", forHTTPHeaderField: "Authorization")
         }
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await LLMTransport.send(req, provider: "openrouter")
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
             let body = String(data: data, encoding: .utf8) ?? "<non-utf8>"

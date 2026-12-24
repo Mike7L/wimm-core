@@ -1,8 +1,8 @@
 import Foundation
 
-/// Shared factory for provider-specific URLRequests used by LLM calls.
-/// Centralizes API key handling, sanitization, and common headers so callers
-/// can focus on payload construction and response parsing.
+/// Every request to a model provider: how it is built (address, key, common
+/// headers) and, in `LLMTransport+Sending.swift`, the only way it is sent.
+/// Callers write the payload and read the reply.
 open class LLMTransport {
     public static let shared = LLMTransport()
 
@@ -27,7 +27,7 @@ open class LLMTransport {
             rawKey = await geminiRotator.currentKey()
         }
         let trimmedKey = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
+        guard !trimmedKey.isEmpty, !isPlaceholderAPIKey(trimmedKey) else {
             throw NSError(domain: ErrorDomain.badStatus, code: 401, userInfo: [NSLocalizedDescriptionKey: "No Gemini API key configured", "Provider": "gemini"])
         }
 
@@ -82,7 +82,7 @@ open class LLMTransport {
         }
         let sanitized = sanitizeOpenRouterKey(rawKey)
 
-        guard !sanitized.isEmpty else {
+        guard !sanitized.isEmpty, !isPlaceholderAPIKey(sanitized) else {
             throw NSError(domain: ErrorDomain.badStatus, code: 401, userInfo: [NSLocalizedDescriptionKey: "No OpenRouter API key configured", "Provider": "openrouter"])
         }
 

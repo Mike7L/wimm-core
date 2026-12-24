@@ -44,7 +44,7 @@ public struct GeminiModelProvider: ModelProvider {
                 )
                 httpRequest.httpBody = try JSONEncoder().encode(body)
 
-                let (data, resp) = try await URLSession.shared.dataSafe(for: httpRequest)
+                let (data, resp) = try await LLMTransport.send(httpRequest, provider: provider.rawValue)
                 if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     let bodyText = String(data: data, encoding: .utf8) ?? "<non-utf8 body>"
                     if let tracer { await MainActor.run { tracer("HTTP \(http.statusCode) error body:\n\(bodyText)") } }
@@ -125,7 +125,7 @@ public struct OpenRouterModelProvider: ModelProvider {
                 )
                 httpRequest.httpBody = try JSONEncoder().encode(body)
 
-                let (data, resp) = try await URLSession.shared.dataSafe(for: httpRequest)
+                let (data, resp) = try await LLMTransport.send(httpRequest, provider: provider.rawValue)
                 if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     let bodyText = String(data: data, encoding: .utf8) ?? "<non-utf8 body>"
                     if let tracer { await MainActor.run { tracer("HTTP \(http.statusCode) error body:\n\(bodyText)") } }

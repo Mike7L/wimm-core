@@ -24,7 +24,7 @@ public struct TranscriptionService: Sendable {
     }
 
     // Container for decoded text and raw response body (when available)
-    private struct RawText { let text: String; let raw: String? }
+    struct RawText { let text: String; let raw: String? }
 
     private func currentModel() -> String {
         modelProvider().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -117,7 +117,7 @@ public struct TranscriptionService: Sendable {
         OpenRouterResponseDecoder.decodeResponsesText(data)
     }
 
-    private func networkCallOpenRouter(model: String, key: String, fileURL: URL, durationSeconds: Double?, language: String = "Auto", progress: (@Sendable (Double, Double?, TimeInterval) -> Void)?) async throws -> RawText {
+    func networkCallOpenRouter(model: String, key: String, fileURL: URL, durationSeconds: Double?, language: String = "Auto", progress: (@Sendable (Double, Double?, TimeInterval) -> Void)?) async throws -> RawText {
         if Task.isCancelled { throw CancellationError() }
         let audioData = try Data(contentsOf: fileURL)
         let b64 = audioData.base64EncodedString()
@@ -130,6 +130,7 @@ public struct TranscriptionService: Sendable {
                 let s = try await networkCallOpenRouterUpload(model: model, key: key, fileURL: fileURL, data: audioData, durationSeconds: durationSeconds)
                 return RawText(text: s, raw: nil)
             } catch {
+                if PrivateMode.isRefusal(error) || Task.isCancelled { throw error }
                 logDebug("[TranscriptionService] OpenRouter upload fallback error: \(error)")
                 // If server rejects (404/400) or other error, fall back to /responses JSON path below
             }
@@ -172,7 +173,7 @@ public struct TranscriptionService: Sendable {
         let t0 = Date()
         let totalEstimate = max(5.0, (durationSeconds ?? 0) * 0.9 + 4.0)
         progress?(0.02, totalEstimate, Date().timeIntervalSince(t0))
-    var (data, resp) = try await URLSession.shared.dataSafe(for: req)
+    var (data, resp) = try await LLMTransport.send(req, provider: "openrouter")
         if Task.isCancelled { throw CancellationError() }
         guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if !(200..<300).contains(http.statusCode) {
@@ -202,11 +203,11 @@ public struct TranscriptionService: Sendable {
                     extra_headers: attribution.isEmpty ? nil : attribution
                 )
                 chatReq.httpBody = try JSONEncoder().encode(bodyChatA)
-                (data, resp) = try await URLSession.shared.dataSafe(for: chatReq)
+                (data, resp) = try await LLMTransport.send(chatReq, provider: "openrouter")
                 if let http2 = resp as? HTTPURLResponse, !(200..<300).contains(http2.statusCode) {
                     if http2.statusCode == 400 {
                         chatReq.httpBody = try JSONEncoder().encode(bodyChatB)
-                        (data, resp) = try await URLSession.shared.dataSafe(for: chatReq)
+                        (data, resp) = try await LLMTransport.send(chatReq, provider: "openrouter")
                     }
                 }
                 if let http3 = resp as? HTTPURLResponse, !(200..<300).contains(http3.statusCode) {
@@ -253,10 +254,10 @@ public struct TranscriptionService: Sendable {
                     extra_headers: attribution.isEmpty ? nil : attribution
                 )
                 chatReq.httpBody = try JSONEncoder().encode(bodyChatA)
-                var (d2, r2) = try await URLSession.shared.dataSafe(for: chatReq)
+                var (d2, r2) = try await LLMTransport.send(chatReq, provider: "openrouter")
                 if let http2 = r2 as? HTTPURLResponse, !(200..<300).contains(http2.statusCode) || (decodeORText(d2)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
                     chatReq.httpBody = try JSONEncoder().encode(bodyChatB)
-                    (d2, r2) = try await URLSession.shared.dataSafe(for: chatReq)
+                    (d2, r2) = try await LLMTransport.send(chatReq, provider: "openrouter")
                 }
                 if let http3 = r2 as? HTTPURLResponse, (200..<300).contains(http3.statusCode) {
                     if let tChat = decodeORText(d2)?.trimmingCharacters(in: .whitespacesAndNewlines), !tChat.isEmpty {
@@ -264,7 +265,8 @@ public struct TranscriptionService: Sendable {
                     }
                 }
             } catch {
-                // Ignore and proceed to error mapping below
+                if PrivateMode.isRefusal(error) || Task.isCancelled { throw error }
+                // Anything else: the error mapping below.
             }
             let raw = String(data: data, encoding: .utf8) ?? "<non-utf8>"
             let snippet = raw.count > 240 ? String(raw.prefix(237)) + "…" : raw
@@ -310,7 +312,7 @@ public struct TranscriptionService: Sendable {
             fileData: data
         )
         req.httpBody = body
-        let (respData, resp) = try await URLSession.shared.dataSafe(for: req)
+        let (respData, resp) = try await LLMTransport.send(req, provider: "openrouter")
         guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if !(200..<300).contains(http.statusCode) {
             let bodyText = String(data: respData, encoding: .utf8) ?? "<non-utf8 body>"
@@ -664,7 +666,8 @@ public struct TranscriptionService: Sendable {
         }
         logDebug("transcribe engine=cloud(\(effProvider.rawValue)) model=\(cloudModel) requested_engine=\(engine.rawValue) configured_model=\(model) file=\(file.lastPathComponent)")
         // Try with all available keys for the chosen provider, rotating on relevant failures.
-        let providerKeys = (effProvider == .gemini) ? await rotator.allKeys() : await orRotator.allKeys()
+        let providerKeys = ((effProvider == .gemini) ? await rotator.allKeys() : await orRotator.allKeys())
+            .filter { !isPlaceholderAPIKey($0) }
         let maxKeys = providerKeys.count
         if maxKeys == 0 {
             let message = (effProvider == .gemini) ? "No Gemini API key configured" : "No OpenRouter API key configured"
@@ -733,7 +736,7 @@ public struct TranscriptionService: Sendable {
                     let gemEnv = (env["GEMINI_TRANSCRIBE_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
                         ?? (env["GEMINI_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
                     let gemModel = gemEnv ?? ModelSelection.defaultGeminiModel
-                    let gemKeys = await rotator.allKeys()
+                    let gemKeys = await rotator.allKeys().filter { !isPlaceholderAPIKey($0) }
                     if !gemKeys.isEmpty {
                         let gemStarted = Date()
                         let gKey1 = gemKeys[0]
@@ -781,6 +784,11 @@ public struct TranscriptionService: Sendable {
                                         )
                                     }
                                 }
+                            }
+                            // Neither is OpenRouter's "not supported".
+                            if Task.isCancelled { return .failure(.cancelled, underlying: error) }
+                            if PrivateMode.isEnabled {
+                                return .failure(.privateMode, underlying: PrivateModeError.cloudRequestRefused("audio"))
                             }
                             // fallthrough to regular rotation logic
                         }

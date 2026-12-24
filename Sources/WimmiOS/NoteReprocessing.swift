@@ -50,7 +50,7 @@ enum ConfiguredKeys {
     }
 
     static func containsRealKey(_ keys: [String]) -> Bool {
-        keys.contains { !$0.uppercased().hasPrefix("REPLACE_WITH_") }
+        keys.contains { !isPlaceholderAPIKey($0) }
     }
 }
 

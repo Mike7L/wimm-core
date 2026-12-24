@@ -10,6 +10,11 @@ struct LinkedHashSet<Element: Hashable>: Sequence {
     func makeIterator() -> IndexingIterator<[Element]> { order.makeIterator() }
 }
 
+/// What `loadAPIKeys` answers when no key is configured. It is never sent.
+public func isPlaceholderAPIKey(_ key: String) -> Bool {
+    key.uppercased().hasPrefix("REPLACE_WITH_")
+}
+
 /// Load and sanitize API keys from environment and UserDefaults.
 /// - Parameters:
 ///   - envMultiKey: Environment variable containing multiple keys.

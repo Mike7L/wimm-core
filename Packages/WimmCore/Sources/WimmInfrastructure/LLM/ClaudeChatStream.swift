@@ -273,10 +273,10 @@ public struct ClaudeChatStream: Sendable {
         var answer = ""
         var parser = Parser()
         do {
-            let (bytes, response) = try await session.bytes(for: request)
+            let (lines, response) = try await LLMTransport.stream(request, provider: "anthropic", session: session)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 var text = ""
-                for try await line in bytes.lines { text += line + "\n" }
+                for try await line in lines { text += line + "\n" }
                 let message = Self.errorMessage(in: text)
                 let lowered = message.lowercased()
                 if http.statusCode == 400, !plain, lowered.contains("thinking") || lowered.contains("effort") {
@@ -302,7 +302,7 @@ public struct ClaudeChatStream: Sendable {
                 throw NSError(domain: ErrorDomain.badStatus, code: http.statusCode,
                               userInfo: [NSLocalizedDescriptionKey: "Claude HTTP \(http.statusCode): \(message.prefix(400))"])
             }
-            for try await line in bytes.lines {
+            for try await line in lines {
                 guard line.hasPrefix("data:") else { continue }
                 try Task.checkCancellation()
                 guard let event = (try? JSONSerialization.jsonObject(with: Data(line.dropFirst(5).utf8))) as? [String: Any] else { continue }

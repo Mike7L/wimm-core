@@ -45,7 +45,7 @@ public struct GeminiPacketExecutor: SecretaryExecutor {
         req.httpBody = payload
         try payload.write(to: request.runDirectory.appendingPathComponent("request.json"), options: .atomic)
         // One call per attempt. Persist the complete response before interpreting it.
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await LLMTransport.send(req, provider: "gemini")
         try data.write(to: request.runDirectory.appendingPathComponent("provider-response.json"), options: .atomic)
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]

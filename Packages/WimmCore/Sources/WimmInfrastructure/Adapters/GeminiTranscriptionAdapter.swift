@@ -116,13 +116,14 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
                     mimeType: mimeType
                 )
                 do {
+                    let active = try await waitUntilActive(uploaded)
                     result = try await generateContent(parts: [
                         .init(text: Self.transcribePrompt),
-                        .init(file_data: .init(mime_type: uploaded.mimeType, file_uri: uploaded.uri)),
+                        .init(file_data: .init(mime_type: active.mimeType, file_uri: active.uri)),
                     ])
-                    await deleteUploadedFile(named: uploaded.name)
+                    await LLMTransport.deleteUploadedGeminiFile(named: uploaded.name, key: apiKey, session: session)
                 } catch {
-                    await deleteUploadedFile(named: uploaded.name)
+                    await LLMTransport.deleteUploadedGeminiFile(named: uploaded.name, key: apiKey, session: session)
                     throw error
                 }
             } else {
@@ -153,7 +154,7 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
         let body = GenerateRequest(contents: [.init(parts: parts)])
         request.httpBody = try JSONEncoder().encode(body)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await send(request)
         try validate(response: response, data: data, operation: "generateContent")
 
         // Audio lands in usageMetadata.promptTokensDetails, which is the whole
@@ -186,7 +187,7 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
         start.setValue("application/json", forHTTPHeaderField: "Content-Type")
         start.httpBody = try JSONSerialization.data(withJSONObject: ["file": ["display_name": fileName]])
 
-        let (startData, startResponse) = try await session.data(for: start)
+        let (startData, startResponse) = try await send(start)
         try validate(response: startResponse, data: startData, operation: "Files API start")
         guard let http = startResponse as? HTTPURLResponse,
               let uploadURLString = http.value(forHTTPHeaderField: "X-Goog-Upload-URL"),
@@ -200,10 +201,9 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
         upload.setValue("upload, finalize", forHTTPHeaderField: "X-Goog-Upload-Command")
         upload.httpBody = data
 
-        let (uploadData, uploadResponse) = try await session.data(for: upload)
+        let (uploadData, uploadResponse) = try await send(upload)
         try validate(response: uploadResponse, data: uploadData, operation: "Files API upload")
-        let uploaded = try JSONDecoder().decode(UploadResponse.self, from: uploadData).file
-        return try await waitUntilActive(uploaded)
+        return try JSONDecoder().decode(UploadResponse.self, from: uploadData).file
     }
 
     private func waitUntilActive(_ uploaded: UploadedFile) async throws -> UploadedFile {
@@ -220,19 +220,15 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
             }
             var request = URLRequest(url: url)
             request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await send(request)
             try validate(response: response, data: data, operation: "Files API status")
             file = try JSONDecoder().decode(UploadedFile.self, from: data)
         }
         throw adapterError(code: -4, message: "Timed out waiting for Gemini to process uploaded audio")
     }
 
-    private func deleteUploadedFile(named name: String) async {
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/\(name)") else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "DELETE"
-        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        _ = try? await session.data(for: request)
+    private func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try await LLMTransport.send(request, provider: "gemini", session: session)
     }
 
     private func validate(response: URLResponse, data: Data, operation: String) throws {

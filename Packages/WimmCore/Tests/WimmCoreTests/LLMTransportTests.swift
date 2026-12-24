@@ -39,12 +39,24 @@ final class LLMTransportTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "x-goog-api-key"), key)
     }
 
-    func testMakeGeminiRequestFallsBackToRotatorWhenKeyMissing() async throws {
+    func testMakeGeminiRequestFallsBackToTheConfiguredKey() async throws {
         let transport = try XCTUnwrap(transport)
+        let names = ["TEST_GEMINI_API_KEYS", "TEST_GEMINI_API_KEY", "GEMINI_API_KEYS", "GEMINI_API_KEY"]
+        let saved = names.map { ProcessInfo.processInfo.environment[$0] }
+        defer { for (name, value) in zip(names, saved) { if let value { setenv(name, value, 1) } else { unsetenv(name) } } }
+        names.forEach { unsetenv($0) }
+        setenv("GEMINI_API_KEYS", "fixture-key-never-sent-to-network", 1)
         let request = try await transport.makeGeminiRequest(model: "gemini-test", timeout: 1, apiKey: "   ")
-        XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertNotNil(request.url)
-        XCTAssertTrue(request.url?.absoluteString.contains("models/gemini-test:generateContent") == true)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-goog-api-key"), "fixture-key-never-sent-to-network")
+    }
+
+    /// With no key the loader answers a placeholder: note text must not travel under it.
+    func testAPlaceholderIsNoKey() async throws {
+        let transport = try XCTUnwrap(transport)
+        do { _ = try await transport.makeGeminiRequest(model: "m", timeout: 1, apiKey: "REPLACE_WITH_YOUR_KEY"); XCTFail("must refuse") }
+        catch { XCTAssertEqual((error as NSError).code, 401) }
+        do { _ = try await transport.makeOpenRouterRequest(path: "responses", timeout: 1, apiKey: "REPLACE_WITH_OPENROUTER_KEY"); XCTFail("must refuse") }
+        catch { XCTAssertEqual((error as NSError).code, 401) }
     }
 
     func testMakeOpenRouterRequestStripsQuotesAndSetsHeaders() async throws {

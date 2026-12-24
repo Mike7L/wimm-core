@@ -61,14 +61,14 @@ public struct ClaudeCompletion: Sendable {
         var parser = ClaudeChatStream.Parser()
         var answer = "", events = Data()
         do {
-            let (bytes, response) = try await session.bytes(for: request)
+            let (lines, response) = try await LLMTransport.stream(request, provider: "anthropic", session: session)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 var text = ""
-                for try await line in bytes.lines { text += line + "\n" }
+                for try await line in lines { text += line + "\n" }
                 throw NSError(domain: ErrorDomain.badStatus, code: http.statusCode,
                               userInfo: [NSLocalizedDescriptionKey: "Claude HTTP \(http.statusCode): \(ClaudeChatStream.errorMessage(in: text).prefix(400))"])
             }
-            for try await line in bytes.lines {
+            for try await line in lines {
                 guard line.hasPrefix("data:") else { continue }
                 try Task.checkCancellation()
                 events.append(Data((line + "\n").utf8))

@@ -292,10 +292,10 @@ public struct GeminiChatStream: Sendable {
         var parts: [[String: Any]] = []
         var usage: TokenUsage?
         do {
-            let (bytes, response) = try await session.bytes(for: request)
+            let (lines, response) = try await LLMTransport.stream(request, provider: "gemini", session: session)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 var body = ""
-                for try await line in bytes.lines { body += line + "\n" }
+                for try await line in lines { body += line + "\n" }
                 if let fallback = thinking.fallback, http.statusCode == 400, body.localizedCaseInsensitiveContains("thinking") {
                     LLMLogger.shared.logResponse(model: model, provider: "gemini", origin: origin,
                                                  attributes: ["operation": operation.rawValue], system: system, user: loggedUser,
@@ -319,7 +319,7 @@ public struct GeminiChatStream: Sendable {
                 throw NSError(domain: ErrorDomain.badStatus, code: http.statusCode,
                               userInfo: [NSLocalizedDescriptionKey: "Gemini HTTP \(http.statusCode): \(body.prefix(400))"])
             }
-            for try await line in bytes.lines {
+            for try await line in lines {
                 guard line.hasPrefix("data:") else { continue }
                 let payload = Data(line.dropFirst(5).utf8)
                 guard let chunk = try? JSONDecoder().decode(GeminiResponse.self, from: payload) else { continue }

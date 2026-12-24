@@ -56,7 +56,7 @@ public struct GeminiOCRProvider: OCRProvider {
             user: "Extract text from image", isStreaming: false)
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: httpRequest)
+            let (data, response) = try await LLMTransport.send(httpRequest, provider: "gemini")
             guard let http = response as? HTTPURLResponse else {
                 throw URLError(.badServerResponse)
             }
@@ -143,7 +143,7 @@ public struct OpenRouterOCRProvider: OCRProvider {
             user: "Extract text from image (Vision)", isStreaming: false)
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: httpRequest)
+            let (data, response) = try await LLMTransport.send(httpRequest, provider: "openrouter")
             guard let http = response as? HTTPURLResponse else {
                 throw URLError(.badServerResponse)
             }

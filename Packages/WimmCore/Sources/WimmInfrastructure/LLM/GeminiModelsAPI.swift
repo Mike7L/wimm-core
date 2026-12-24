@@ -69,7 +69,7 @@ public actor GeminiModelsAPI {
     private func fetchInternal(forceReload: Bool) async throws -> [GeminiModel] {
         let key = await APIKeyRotator.shared.currentKey()
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else {
+        guard !key.isEmpty, !isPlaceholderAPIKey(key) else {
             throw NSError(
                 domain: "GeminiModelsAPI",
                 code: 0,
@@ -91,7 +91,7 @@ public actor GeminiModelsAPI {
 
         repeat {
             let request = Self.makeListRequest(key: key, pageToken: pageToken)
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await LLMTransport.send(request, provider: "gemini")
             guard let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode)
             else {

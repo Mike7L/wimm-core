@@ -141,6 +141,25 @@ with its exact answer in `tests/document_differences.json`.
 - Left: the other changes to existing notes (transcripts, marks of the recorder,
   sync, Trash), which stay in Swift until their stages.
 
+## Where stage 9 stands
+
+Decided 2026-12-24: Rust owns what is said to a model and Swift owns the
+connection. For each round of a chat Rust will build the body, read the
+provider's lines, keep the history, decide on repeats and count usage. Swift
+keeps `URLSession`, the key, the clock, cancellation, the tools and the event
+log. A key never crosses the C ABI. A Rust HTTP client would bring TLS into the
+extensions and cannot be cancelled through a synchronous ABI, and no program on
+Linux or Windows asks a model yet.
+
+- Done: one place that sends (`LLMTransport+Sending.swift`), with private mode
+  asked right before each connection. Until then it was asked when a request was
+  built: a recording could still go to Google in the second step, or to OpenRouter
+  in another form, after private mode had been switched on.
+- Next: freeze what the Swift chats do on invented streams, then Claude's chat,
+  then Gemini's (`src/model.rs`).
+- Cards, OCR, cloud audio and packets stay in Swift until the stages of their
+  callers: `wimm-cli` uses them and has no Rust library.
+
 ## Constraints found while planning
 
 - `SecretaryDocumentReader` stays for the secretary, Alyona, Studio

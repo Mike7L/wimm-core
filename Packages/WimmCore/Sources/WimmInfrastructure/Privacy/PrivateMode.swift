@@ -5,9 +5,9 @@ import Foundation
 /// default. There is no masked middle ground: pseudonymization was removed
 /// (2026-11-17) because no one used it and it taxed every cloud feature.
 ///
-/// `LLMTransport` checks before it builds any request, so a new caller that
-/// goes through it fails closed. Code that bypasses it calls
-/// `checkCloudEgress` itself.
+/// `LLMTransport` checks when it builds a request and again right before it
+/// opens the connection. Other cloud paths (agents run as programs) call
+/// `checkCloudEgress` themselves.
 public enum PrivateMode {
     /// `WIMM_PRIVATE_MODE=1|0` overrides the stored setting (tests, CLI runs).
     public static var isEnabled: Bool {

@@ -19,6 +19,11 @@ Apply the [private-mode rules](../../AGENTS.md) to all providers.
 
 ## Request construction
 
+- Open every connection to a provider with `LLMTransport.send` or `.stream`:
+  they ask private mode last, right before it, and a cancelled task cancels its
+  request. `scripts/tests/test_model_requests.py` fails on any other sender.
+  When a request has several forms or a fallback, pass
+  `PrivateMode.isRefusal` errors on instead of trying the next one.
 - Use `ModelSampling`. Omit `temperature`, `topP` and `topK` for Gemini 3.x
   even through OpenRouter. Preserve earlier models' settings. Keep explicit
   thinking levels across tool continuations. Avoid `minimal` on Gemini 3.8.
