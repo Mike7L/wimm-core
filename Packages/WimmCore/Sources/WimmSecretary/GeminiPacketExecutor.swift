@@ -4,12 +4,9 @@ import WimmInfrastructure
 /// Tool-free secretary. The host verifies and applies its unchanged JSON reply.
 public struct GeminiPacketExecutor: SecretaryExecutor {
     public let name = "gemini"
-    private let temperature: Double?
-    private let maxOutputTokens: Int?
     private let priceTable: @Sendable () -> PriceTable?
-    public init(temperature: Double? = nil, maxOutputTokens: Int? = 65536,
-                priceTable: @escaping @Sendable () -> PriceTable? = { ModelPricing.loadTable() }) {
-        self.temperature = temperature; self.maxOutputTokens = maxOutputTokens; self.priceTable = priceTable
+    public init(priceTable: @escaping @Sendable () -> PriceTable? = { ModelPricing.loadTable() }) {
+        self.priceTable = priceTable
     }
 
     /// Dollar cost of one reply from its `usageMetadata`, priced by the library's table:
@@ -33,9 +30,7 @@ public struct GeminiPacketExecutor: SecretaryExecutor {
             throw SecretaryPacket.Failure("Gemini requires a tool-free packet and a valid explicit model.")
         }
         var req = try await LLMTransport.shared.makeGeminiRequest(model: model, timeout: request.timeout)
-        var generation: [String: Any] = ["responseMimeType": "application/json"]
-        if let temperature = ModelSampling.temperature(temperature, model: model) { generation["temperature"] = temperature }
-        if let maxOutputTokens { generation["maxOutputTokens"] = maxOutputTokens }
+        let generation: [String: Any] = ["responseMimeType": "application/json", "maxOutputTokens": 65536]
         var body: [String: Any] = [
             "contents": [["role": "user", "parts": [["text": request.prompt]]]],
             "generationConfig": generation

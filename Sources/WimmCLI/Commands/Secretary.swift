@@ -9,20 +9,8 @@ struct Secretary: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "secretary",
         abstract: "Run the secretary (an outside agent) on a workspace document",
-        subcommands: [BriefFiles.self, WarmLibrary.self, PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, GeminiReplay.self, GeminiBenchmark.self, ClaudePacket.self, TerraAPI.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, CoreCheck.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
+        subcommands: [WarmLibrary.self, PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, ClaudePacket.self, TerraAPI.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, CoreCheck.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
     )
-
-    struct BriefFiles: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(commandName: "brief", abstract: "Return a complete lossless secretary bundle for one read → one apply")
-        @Argument var document: String
-        @Option(name: .long, help: "Full source budget; 512 KB default (prepare defaults to 64 for conversation)") var packetKB = 512
-        func run() async throws {
-            guard let cli = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
-            let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            let result = try await SecretaryPacketFiles.prepare(document: url, cli: cli, sourceKB: packetKB, secretaryBundle: true)
-            print(String(decoding: result, as: UTF8.self))
-        }
-    }
 
     struct WarmLibrary: AsyncParsableCommand {
         static let configuration = CommandConfiguration(commandName: "warm", abstract: "Prewarm the local secretary library cache; no model, marks or packet")

@@ -138,7 +138,6 @@ public enum SecretaryPacketFiles {
     }
 
     public static func prepare(document: URL, cli: URL, sourceKB: Int = 512,
-                               secretaryBundle: Bool = false,
                                packetOnly: Bool = false, sampleSourceIDs: Set<String> = [], unreadPending: Bool = false, retryUnfinished: Bool = false, maxSources: Int? = nil, excludedSourceIDs: Set<String> = [], contextKB: Int = 96) async throws -> Data {
         let timing = SecretaryFileTiming("prepare")
         let startedAt = Date()
@@ -155,8 +154,21 @@ public enum SecretaryPacketFiles {
         timing.count("library_cache_restored", await loader.restoredFromDisk ? 1 : 0)
         timing.count("library_note_count", library.count); timing.checkpoint("library_load")
         let result = try await prepare(document: document, cli: cli, sourceKB: sourceKB, library: library, marks: marks,
-                                       timing: timing, secretaryBundle: secretaryBundle, packetOnly: packetOnly, sampleSourceIDs: sampleSourceIDs, startedAt: startedAt, unreadPending: unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources, excludedSourceIDs: excludedSourceIDs, contextKB: contextKB)
-        return secretaryBundle ? result : try compactPrepareOutput(result)
+                                       timing: timing, packetOnly: packetOnly, sampleSourceIDs: sampleSourceIDs, startedAt: startedAt, unreadPending: unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources, excludedSourceIDs: excludedSourceIDs, contextKB: contextKB)
+        return try compactPrepareOutput(result)
+    }
+
+    /// Local prewarm; no packet, source decision, review mark or model call.
+    public static func warm(cli: URL) async throws -> Data {
+        guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
+        let started = DispatchTime.now().uptimeNanoseconds
+        let marks = AgentMarkStore()
+        let source = LibraryRecallSource(buildMode: .subprocess(executable: cli, arguments: ["mcp-build"]),
+            includeFingerprints: true, cacheDirectory: marks.directory.appendingPathComponent("SecretaryRecallCache"))
+        let library = await source.load()
+        return try JSONSerialization.data(withJSONObject: ["library_note_count": library.count,
+            "notes_built": await source.rebuiltNoteCount, "cache_restored": await source.restoredFromDisk,
+            "elapsed_ms": Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000], options: [.sortedKeys])
     }
 
     static func compactPrepareOutput(_ data: Data) throws -> Data {
@@ -169,7 +181,6 @@ public enum SecretaryPacketFiles {
 
     static func prepare(document: URL, cli: URL, sourceKB: Int, library: RecallLibrary,
                         marks: AgentMarkStore, now: Date = Date(), timing suppliedTiming: SecretaryFileTiming? = nil,
-                        secretaryBundle: Bool = false,
                         packetOnly: Bool = false, sampleSourceIDs: Set<String> = [], startedAt: Date? = nil, unreadPending: Bool = false, retryUnfinished: Bool = false, maxSources: Int? = nil, excludedSourceIDs: Set<String> = [], contextKB: Int = 96) async throws -> Data {
         let timing = suppliedTiming ?? SecretaryFileTiming("prepare")
         try requirePublicAccess()
@@ -219,18 +230,13 @@ public enum SecretaryPacketFiles {
         let documentBudget = packetOnly ? Self.packetOnlyDocumentBudget : SecretaryPacket.documentBudget
         let packet = try SecretaryPacket.prepare(task: task, library: packetLibrary, marks: marks,
                                                sourceByteLimit: sourceKB * 1000,
-                                               documentByteLimit: secretaryBundle ? 64_000 : documentBudget,
-                                               secretaryBundle: secretaryBundle, sampleSourceIDs: selectedIDs, requireAllSamples: !unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources)
+                                               documentByteLimit: documentBudget,
+                                               sampleSourceIDs: selectedIDs, requireAllSamples: !unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources)
         timing.checkpoint("packet_build")
         let workspacePolicy = try policyData(workspace, format: packet.responseFormat)
         let policyText = String(decoding: workspacePolicy, as: UTF8.self)
-        let instruction: String
-        if secretaryBundle {
-            instruction = Self.secretaryContract + "\n" + policyText
-        } else {
-            instruction = SecretaryPacket.editsResponseContract + editsFileContract
-                + "\n\nWorkspace semantic policy:\n" + policyText
-        }
+        let instruction = SecretaryPacket.editsResponseContract + editsFileContract
+            + "\n\nWorkspace semantic policy:\n" + policyText
         var state = State(id: id, document: workspace.document, createdAt: now, cli: cli, sourceLimit: sourceKB * 1000,
             documentData: packet.documentData, registryData: packet.registryData, queueData: packet.queueData,
             policy: instruction, workspacePolicy: workspacePolicy,
@@ -252,7 +258,7 @@ public enum SecretaryPacketFiles {
         do {
             let result = try export(&state, marks: marks, timing: timing, stored: true)
             timing.checkpoint("export")
-            return try timing.finish(secretaryBundle ? bundle(state, manifest: result) : result)
+            return try timing.finish(result)
         }
         catch { state.phase = "failed"; try? save(state, marks: marks); throw error }
     }
@@ -342,7 +348,6 @@ public enum SecretaryPacketFiles {
             timing.checkpoint("source_read")
             if changesPacket {
                 var input = try object(state.input)
-                if input.removeValue(forKey: "editor_evidence") != nil { input["editor_bundle_invalidated"] = true }
                 state.input = try encodeObject(input)
                 _ = try export(&state, marks: marks, changedSources: [query], timing: timing)
                 timing.checkpoint("export")
@@ -851,103 +856,6 @@ extension SecretaryPacket {
 }
 
 extension SecretaryPacketFiles {
-    /// Historical comparison only. Never saves a session, writes marks or calls apply.
-    public static func replayGemini(runID: String, originalRequest: URL, output: URL,
-                                     model: String, send: Bool = false) async throws -> Data {
-        try await replayGemini(runID: runID, originalRequest: originalRequest, output: output,
-                               model: model, send: send, marks: AgentMarkStore())
-    }
-
-    static func replayGemini(runID: String, originalRequest: URL, output: URL,
-                              model: String, send: Bool = false, marks: AgentMarkStore) async throws -> Data {
-        try requirePublicAccess()
-        let original = try load(runID, marks: marks)
-        guard try original.packet().responseFormat == 2 else {
-            throw SecretaryPacket.Failure("Historical replay requires a format-2 JSON packet.")
-        }
-        let saved = try object(Data(contentsOf: originalRequest))
-        let contents = saved["contents"] as? [[String: Any]] ?? []
-        let parts = contents.first?["parts"] as? [[String: Any]] ?? []
-        let system = saved["systemInstruction"] as? [String: Any] ?? [:]
-        let systemParts = system["parts"] as? [[String: Any]] ?? []
-        guard contents.count == 1, parts.count == 1, systemParts.count == 1,
-              let prompt = parts.first?["text"] as? String,
-              let systemText = systemParts.first?["text"] as? String else {
-            throw SecretaryPacket.Failure("Unsupported original request layout.")
-        }
-        let policy = SecretaryPacket.editsResponseContract + "\n\nWorkspace semantic policy:\n"
-            + String(decoding: original.workspacePolicy, as: UTF8.self)
-        guard prompt == masked(try packetPages(original, inlinePolicy: policy).joined(separator: "\n\n")) else {
-            throw SecretaryPacket.Failure("Original request does not match the historical versioned packet.")
-        }
-        // A new output directory prevents overwriting any historical or live workspace.
-        guard !FileManager.default.fileExists(atPath: output.path) else {
-            throw SecretaryPacket.Failure("Replay output must be a new directory.")
-        }
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false,
-                                               attributes: [.posixPermissions: 0o700])
-        let workspaceRoot = output.appendingPathComponent("workspace")
-        for path in ["docs", "secretary/protocol"] {
-            try FileManager.default.createDirectory(at: workspaceRoot.appendingPathComponent(path), withIntermediateDirectories: true)
-        }
-        let document = workspaceRoot.appendingPathComponent("docs/" + original.document.lastPathComponent)
-        try original.documentData.write(to: document, options: .atomic)
-        try original.registryData.write(to: document.deletingPathExtension().appendingPathExtension("sources.json"), options: .atomic)
-        try original.queueData.write(to: workspaceRoot.appendingPathComponent("secretary/review_queue.md"), options: .atomic)
-        try original.workspacePolicy.write(to: workspaceRoot.appendingPathComponent(SecretaryPacket.editsPolicyPath), options: .atomic)
-        var isolated = State(id: original.id, document: document, createdAt: original.createdAt, cli: original.cli,
-            sourceLimit: original.sourceLimit, documentData: original.documentData, registryData: original.registryData,
-            queueData: original.queueData, policy: original.policy, workspacePolicy: original.workspacePolicy,
-            threadsData: original.threadsData, input: original.input, newSources: original.newSources, receipts: original.receipts)
-        isolated.packetOnly = true
-        isolated.unadmitted = original.unadmitted
-        isolated.previewReceipts = original.previewReceipts
-        let packet = try isolated.packet()
-        var report: [String: Any] = ["historical_run": runID, "model": model, "sent": send,
-            "committed": false, "source_count": packet.selected.count, "prompt_bytes": prompt.utf8.count,
-            "original_request": originalRequest.path, "output": output.path]
-        guard send else { return try encodeObject(report) }
-        let directory = output.appendingPathComponent("attempt")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        var request = SecretaryExecutionRequest(workspaceRoot: workspaceRoot, runDirectory: directory,
-            prompt: prompt, kind: .pass, wimmCLI: original.cli.path, budgetUSD: 0, model: model, timeout: 600)
-        request.systemPrompt = systemText
-        let execution: SecretaryExecution
-        do { execution = try await GeminiPacketExecutor().run(request) { _ in } }
-        catch {
-            try SecretaryJSON.encode(SecretaryExecution(exitStatus: -1, isError: true, model: model,
-                error: error.localizedDescription)).write(to: directory.appendingPathComponent("execution.json"), options: .atomic)
-            throw error
-        }
-        try SecretaryJSON.encode(execution).write(to: directory.appendingPathComponent("execution.json"), options: .atomic)
-        guard !execution.isError, execution.exitStatus == 0, let response = execution.finalText else {
-            throw SecretaryPacket.Failure("Replay model failed; see attempt/execution.json.")
-        }
-        try Data(response.utf8).write(to: directory.appendingPathComponent("response.json"), options: .atomic)
-        let actual = try object(Data(contentsOf: directory.appendingPathComponent("request.json")))
-        guard NSDictionary(dictionary: actual).isEqual(to: saved) else {
-            throw SecretaryPacket.Failure("Replay request differs from the original request; see saved attempts.")
-        }
-        // Validator checks the historical document copy and current source hashes. A changed
-        // source therefore rejects validation; it can never authorize writing historical data.
-        let reply = try SecretaryPacket.decodeEdits(response)
-        guard reply.readSections.isEmpty else { throw SecretaryPacket.Failure("Replay requested additional context; no second call or writes.") }
-        let resolution = try packet.resolveEdits(reply, prompt: String(decoding: original.input, as: UTF8.self),
-            marks: AgentMarkStore(directory: output.appendingPathComponent("unused-marks")), checkLazyReply: false)
-        let validation = try SecretaryJSON.encode(resolution.report)
-        try validation.write(to: output.appendingPathComponent("validation.json"), options: .atomic)
-        let allowed = Set((try object(original.input)["document_blocks"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
-        if resolution.report.accepted {
-            let after = try resolution.packet.renderedDocument(resolution.plan.edits, allowed: allowed.union(resolution.packet.hostAnchors))
-            try Data(SecretaryPacket.unifiedDiff(String(decoding: original.documentData, as: UTF8.self), after,
-                name: original.document.lastPathComponent).utf8).write(to: output.appendingPathComponent("document.dry-run.diff"), options: .atomic)
-        }
-        report["request_identical"] = true
-        report["validation"] = try object(validation)
-        try encodeObject(report).write(to: output.appendingPathComponent("report.json"), options: .atomic)
-        return try encodeObject(report)
-    }
-
     public static func codex(runID: String, executor: CodexExecutor?, commit: Bool = false,
                              model: String?, effort: String?) async throws -> Data {
         try await codex(runID: runID, executor: executor, commit: commit, model: model, effort: effort, marks: AgentMarkStore())

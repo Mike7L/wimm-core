@@ -64,7 +64,7 @@ struct SecretaryPacket {
 
     static func prepare(task: SecretaryTask, library: RecallLibrary, marks: AgentMarkStore = AgentMarkStore(),
                         sourceByteLimit: Int = SecretaryPacketSettings.defaultKB * 1000, documentByteLimit: Int = SecretaryPacket.documentBudget,
-                        secretaryBundle: Bool = false, sampleSourceIDs: Set<String> = [], requireAllSamples: Bool = true, retryUnfinished: Bool = false, maxSources: Int? = nil, soloPath: String? = nil) throws -> SecretaryPacket {
+                        sampleSourceIDs: Set<String> = [], requireAllSamples: Bool = true, retryUnfinished: Bool = false, maxSources: Int? = nil, soloPath: String? = nil) throws -> SecretaryPacket {
         guard maxSources == nil || maxSources! > 0 else { throw Failure("Source count limit must be positive.") }
         guard sourceByteLimit > 0 else { throw Failure("Packet source budget must be positive.") }
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
@@ -146,7 +146,6 @@ struct SecretaryPacket {
         // An explicit user hold is a source-selection decision, not a partial read.
         // Match the exact media file as well as its sidecar: image aliases may share one.
         let heldRows = Dictionary(grouping: sources.filter(SecretaryUserHold.isActive), by: { $0["note_file"] as? String ?? "" })
-        var pool = SecretaryEvidencePool(), routing: [String] = []
         var number = sources.compactMap { ($0["source_id"] as? String).flatMap { Int($0.dropFirst()) } }.max() ?? 0
         for note in changed.notes {
             if let maxSources, selected.count >= maxSources { break }
@@ -167,10 +166,7 @@ struct SecretaryPacket {
                     "reason": "Registry marks source removed/unindexed; manual reconciliation required. Not admitted or acknowledged."])
                 continue
             }
-            var evidenceHeader = "", evidenceBlocks: [MCPRecallServer.EvidenceBlock] = []
-            let readFormat: MCPRecallServer.NoteReadFormat = .secretaryPacket
-            let read = server.readNote(note, full: true, format: readFormat,
-                evidence: secretaryBundle ? { header, blocks in evidenceHeader = header; evidenceBlocks = blocks } : nil)
+            let read = server.readNote(note, full: true, format: .secretaryPacket)
             guard let receipt = read.receipt else { continue } // Cannot attest cached fallback or missing typed text.
             let sidecar = URL(fileURLWithPath: receipt.sidecar).resolvingSymlinksInPath()
             // A note with no text at all (failed or pending transcription) gives the secretary nothing to
@@ -251,7 +247,7 @@ struct SecretaryPacket {
                     // still mostly empty, it takes this packet; the few newer notes stay queued.
                     if soloPath == nil, sampleSourceIDs.isEmpty, read.text.utf8.count > sourceByteLimit, bytes < sourceByteLimit / 2 {
                         return try prepare(task: task, library: library, marks: marks, sourceByteLimit: sourceByteLimit,
-                                           documentByteLimit: documentByteLimit, secretaryBundle: secretaryBundle,
+                                           documentByteLimit: documentByteLimit,
                                            retryUnfinished: retryUnfinished, maxSources: maxSources, soloPath: note.filePath)
                     }
                     continue
@@ -288,22 +284,9 @@ struct SecretaryPacket {
                 if let value = row[key] { previous[key] = value }
             }
             let suppliedText = read.text
-            var renderedReceipt = receipt
-            if secretaryBundle {
-                renderedReceipt = try pool.append(source: id, header: evidenceHeader, blocks: evidenceBlocks, receipt: receipt)
-                let speech = evidenceBlocks.filter(\.isTranscript).map(\.text).joined(separator: "\n")
-                let placementContext = evidenceBlocks
-                    .filter { $0.label.hasPrefix("conversation context") }
-                    .map(\.text)
-                    .joined(separator: "\n")
-                // Generated titles and conversation context help routing only, never become factual source evidence.
-                routing.append(speech.isEmpty && note.kind == "text" ? note.text : speech)
-                if !placementContext.isEmpty { routing.append(placementContext) }
-                routing.append(note.title ?? "")
-            }
             noteObjects.append(["source": id, "previous": previous, "full_text": suppliedText])
             fullSourcesByID[id] = suppliedText
-            receipts.append(renderedReceipt); selected.append(id); bytes += suppliedText.utf8.count
+            receipts.append(receipt); selected.append(id); bytes += suppliedText.utf8.count
             selectedFiles.insert(URL(fileURLWithPath: note.filePath).lastPathComponent)
         }
         guard !selected.isEmpty || !previews.isEmpty else {
@@ -328,8 +311,8 @@ struct SecretaryPacket {
         }
         let documentData = try Data(contentsOf: task.workspace.document)
         let blocks = Self.blocks(String(decoding: documentData, as: UTF8.self))
-        let text = secretaryBundle ? routing.joined(separator: "\n") : noteObjects.map { $0["full_text"] as! String }.joined(separator: "\n")
-        let ownTerms = secretaryBundle ? [] : noteObjects.map { evidenceTerms($0["full_text"] as! String) }
+        let text = noteObjects.map { $0["full_text"] as! String }.joined(separator: "\n")
+        let ownTerms = noteObjects.map { evidenceTerms($0["full_text"] as! String) }
         let supplied = select(blocks: blocks, sourceIDs: selected, terms: terms(text), limit: documentByteLimit,
                               excluding: [], sourceTerms: ownTerms).sorted { $0.start < $1.start }
         let queueURL = root.appendingPathComponent("secretary/review_queue.md")
@@ -345,15 +328,6 @@ struct SecretaryPacket {
             "oversize_previews": previews, "session_journals_waiting": journalsWaiting]
         let voiceCards = Self.voiceCards(in: selected.compactMap { fullSourcesByID[$0] }, document: task.workspace.document)
         if !voiceCards.isEmpty { payload["voice_cards"] = voiceCards }
-        if secretaryBundle {
-            payload["editor_evidence"] = pool.object
-            let context = documentContext(blocks: blocks, sourceIDs: selected, primaryText: text,
-                                        limit: documentByteLimit, requested: [])
-            payload["document_blocks"] = objects(context.blocks)
-            payload["context_coverage"] = context.report
-            payload["outline"] = blocks.compactMap { b in heading(b.text).map { ["id": b.id, "title": $0.line] } }
-            payload["outline_truncated"] = false
-        }
         // A note that names an open matter («по D12 — сделано») brings that matter's paragraph, so the
         // secretary can close it: `closed_items` is accepted only for a marker in a supplied block.
         let namedItems = selected.compactMap { fullSourcesByID[$0] }.reduce(into: Set<Int>()) { $0.formUnion(SecretaryOpenItems.named(in: $1)) }

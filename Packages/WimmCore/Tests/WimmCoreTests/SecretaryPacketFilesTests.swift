@@ -212,68 +212,6 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: document), before)
     }
 
-    func testHistoricalReplayUsesSnapshotWithoutChangingCurrentWorkspaceOrSession() async throws {
-        try "Сохраняй факты.".write(to: root.appendingPathComponent("secretary/protocol/packet-edits.md"), atomically: true, encoding: .utf8)
-        let m = try await prepare(), id = m["run_id"] as! String
-        let session = marks.directory.appendingPathComponent("SecretaryFileSessions/\(id).json")
-        let sessionBefore = try Data(contentsOf: session)
-        let state = try SecretaryPacketFiles.load(id, marks: marks)
-        let policy = SecretaryPacket.editsResponseContract + "\n\nWorkspace semantic policy:\n" + String(decoding: state.workspacePolicy, as: UTF8.self)
-        let prompt = SecretaryPacketFiles.masked(try SecretaryPacketFiles.packetPages(state, inlinePolicy: policy).joined(separator: "\n\n"))
-        let request = root.appendingPathComponent("original-request.json")
-        try JSONSerialization.data(withJSONObject: ["contents": [["parts": [["text": prompt]]]],
-            "systemInstruction": ["parts": [["text": "Return JSON"]]]]).write(to: request)
-        try "# Current document has moved on\n".write(to: document, atomically: true, encoding: .utf8)
-        let current = try Data(contentsOf: document), currentRegistry = try Data(contentsOf: registry)
-        let output = root.appendingPathComponent("historical-replay")
-        let report = try object(await SecretaryPacketFiles.replayGemini(runID: id, originalRequest: request,
-            output: output, model: "fixture", marks: marks))
-        XCTAssertEqual(report["sent"] as? Bool, false)
-        XCTAssertEqual(report["committed"] as? Bool, false)
-        XCTAssertEqual(try Data(contentsOf: output.appendingPathComponent("workspace/docs/me.md")), state.documentData)
-        XCTAssertEqual(try Data(contentsOf: document), current)
-        XCTAssertEqual(try Data(contentsOf: registry), currentRegistry)
-        XCTAssertEqual(try Data(contentsOf: session), sessionBefore)
-        XCTAssertTrue(try marks.marks().isEmpty)
-        do {
-            _ = try await SecretaryPacketFiles.replayGemini(runID: id, originalRequest: request,
-                output: output, model: "fixture", marks: marks)
-            XCTFail("Existing replay output must not be overwritten")
-        } catch { XCTAssertTrue(error.localizedDescription.contains("new directory")) }
-    }
-
-    func testCapturedBenchmarkUsesNativeValidatorWithoutMutatingWorkspace() async throws {
-        try "Сохраняй факты.".write(to: root.appendingPathComponent("secretary/protocol/packet-edits.md"), atomically: true, encoding: .utf8)
-        let m = try await prepare()
-        let input = URL(fileURLWithPath: m["input"] as! String)
-        let d = try object(Data(contentsOf: input))
-        let target = (d["document_blocks"] as! [[String: Any]]).first { ($0["text"] as? String)?.contains("Старый факт [S1]") == true }!["id"] as! String
-        let response = root.appendingPathComponent("benchmark-response.json")
-        try JSONSerialization.data(withJSONObject: ["edits": [["operation": "insert_after", "block": target,
-            "text": "Дополнение [S1].", "sources": ["S1"]]], "done_no_additions": [["source": "S2", "reason": "Повтор"]]]).write(to: response)
-        let prompt = root.appendingPathComponent("captured.prompt")
-        try "Captured benchmark prompt".write(to: prompt, atomically: true, encoding: .utf8)
-        let before = try Data(contentsOf: document), reg = try Data(contentsOf: registry)
-        let output = root.appendingPathComponent("offline-benchmark")
-        let result = try object(await SecretaryGeminiBenchmark.run(promptFile: prompt, inputFile: input, documentSnapshot: document,
-            registry: registry, output: output, model: "fixture", responseFile: response))
-        let validation = result["validation"] as! [String: Any]
-        XCTAssertEqual(validation["accepted"] as? Bool, true)
-        XCTAssertEqual((validation["edits"] as? [Any])?.count, 1)
-        XCTAssertEqual(result["committed"] as? Bool, false)
-        XCTAssertEqual(try Data(contentsOf: document), before)
-        XCTAssertEqual(try Data(contentsOf: registry), reg)
-        XCTAssertTrue(try marks.marks().isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: output.appendingPathComponent("unused-marks/marks.json").path))
-        try JSONSerialization.data(withJSONObject: ["done_no_additions": ["S1", "S2"]]).write(to: response)
-        let invalid = try object(await SecretaryGeminiBenchmark.run(promptFile: prompt, inputFile: input, documentSnapshot: document,
-            registry: registry, output: root.appendingPathComponent("offline-invalid"), model: "fixture", responseFile: response))
-        let rejected = invalid["validation"] as! [String: Any]
-        XCTAssertEqual(rejected["accepted"] as? Bool, false)
-        XCTAssertEqual(rejected["native_decoder_rejection"] as? Bool, true)
-        XCTAssertEqual(try Data(contentsOf: document), before)
-        XCTAssertEqual(try Data(contentsOf: registry), reg)
-    }
     private func read(_ id: String, _ operation: String, _ query: String = "", offset: Int = 0, limit: Int = 8000, refresh: Bool = false, tail: Bool = false) throws -> [String: Any] {
         try object(SecretaryPacketFiles.read(runID: id, operation: operation, query: query, offset: offset,
             limit: limit, refresh: refresh, tail: tail, library: library, marks: marks))
@@ -768,36 +706,6 @@ final class SecretaryPacketFilesTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: value).write(to: registry)
         do { _ = try await prepare(); XCTFail("all-blocked queue reported as an empty queue") }
         catch { XCTAssertTrue(error.localizedDescription.contains("Nothing acknowledged")) }
-        XCTAssertTrue(try marks.marks().isEmpty)
-    }
-
-    func testSecretaryBundleRetainsEveryTypedBlockAndSharesOnlyExactBytes() async throws {
-        for file in files { try "Same exact body. Ёж 🦔\n".write(to: file, atomically: true, encoding: .utf8) }
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: files[0])) {
-            $0["transcription"] = ["transcript": "No, not agreed.", "localTranscript": "No not agreed!",
-                "provider": "gemini", "previousRuns": [["transcript": "Agreed? No.", "provider": "parakeet"]]]; return true
-        }
-        let bundle = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: library, marks: marks, secretaryBundle: true))
-        let pooled = Dictionary(uniqueKeysWithValues: (bundle["texts"] as! [[String: String]]).map { ($0["id"]!, $0["text"]!) })
-        let sources = bundle["sources"] as! [[String: Any]]
-        let suppliedLibrary = library
-        XCTAssertEqual(sources.count, 2); XCTAssertNotNil(bundle["context_coverage"])
-        for source in sources {
-            let i = Int((source["source"] as! String).dropFirst())! - 1
-            var expected: [MCPRecallServer.EvidenceBlock] = []
-            _ = MCPRecallServer(marks: marks, library: { suppliedLibrary }).readNote(suppliedLibrary[i], full: true, format: .secretaryPacket,
-                evidence: { _, blocks in expected = blocks })
-            let refs = source["evidence"] as! [[String: Any]]
-            XCTAssertEqual(refs.count, expected.count)
-            for (ref, block) in zip(refs, expected) {
-                XCTAssertEqual(ref["label"] as? String, block.label)
-                XCTAssertEqual(Data(pooled[ref["text_ref"] as! String]!.utf8), Data(block.text.utf8))
-            }
-        }
-        let storage = bundle["evidence_storage"] as! [String: Int]
-        XCTAssertLessThan(storage["unique_block_bytes"]!, storage["original_block_bytes"]!)
-        for variant in ["No, not agreed.", "No not agreed!", "Agreed? No."] { XCTAssertTrue(pooled.values.contains(variant)) }
         XCTAssertTrue(try marks.marks().isEmpty)
     }
 }

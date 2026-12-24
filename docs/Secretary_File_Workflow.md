@@ -343,81 +343,17 @@ development checks also encountered competing release builds holding the shared
 `.build` lock; those waits are outside a normal secretary command and are not
 included in these smoke measurements.
 
-## Two-call editor bundle (2026-10-30)
+> **2026-12-24:** `secretary brief` (a two-call bundle), `replay-gemini` and
+> `benchmark-gemini` were removed. `brief` asked for the first response format,
+> which `apply` refuses. Use `prepare` and `apply`.
 
-> **2026-12-24:** `brief` still prints its bundle, but its contract asks for the
-> first response format (`source_decisions`, `tasks`), which `apply` refuses. Use
-> `prepare`. Whether `brief` is repaired or removed is open.
-
-The preferred path for an already-running secretary is now:
-
-```sh
-WimmCLI secretary warm                         # optional local prewarm, no agent
-WimmCLI secretary brief /path/_ME/docs/me.md --packet-kb 256 > /tmp/brief.json
-# Read the entire bundle and write a concise response, then:
-WimmCLI secretary apply RUN --response /tmp/response.json
-```
-
-`brief` is a prepare plus one self-contained JSON response: workspace semantic
-policy, full outline, admitted document blocks, context-coverage report, pending
-context requests, source decisions contract, source metadata and every distinct
-available evidence block. It uses the same source selection and full rendered
-byte budget as `prepare`; **the default remains 512 KB**. The explicit 256 KB
-example permits comparison with the measured earlier pass. It does not promise
-that a large packet can be understood in a minute.
-
-The editor resolves each source's ordered `evidence[].text_ref` against `texts`.
-Only byte-identical typed evidence blocks share a text entry; labels, source
-membership, provenance, all conflicting current/history/realtime variants and ASR
-warnings remain. Canonically equivalent Unicode with different UTF-8 bytes stays
-separate. Pooling is done at the typed render callback, never by filtering user
-text with regex. Full plain source files and complete coverage receipts remain
-in trusted state/exports. A refresh invalidates that pool and supplies a fresh
-plain read; prepare a new brief for another self-contained bundle.
-
-Document context has a 64,000-byte budget in `brief` (regular prepare keeps
-24,000). Routing uses primary speech/text and titles, rather than background OCR
-words; source evidence itself is unaffected. Up to five ranked topic sections
-are included whole when they fit. `context_coverage.sections` names incomplete
-sections and omitted block IDs; the full outline allows further bounded reads
-or an explicit deferred task. No selector proves that the chosen context is
-semantically sufficient. Additional reads are allowed when needed; two calls are
-the ordinary path, not a correctness restriction.
-
-### Short literal edits
-
-A response can omit `summary` and task fields with defaults:
-
-```json
-{"source_decisions":[{"source":"S1","status":"applied","reason":"План отражён"}],
- "tasks":[{"id":"plan","sources":["S1"],"reason":"Уточнение плана",
-   "edits":[{"block":"b4","operation":"replace_text",
-             "match":"Старый план","text":"Новый план"}]}]}
-```
-
-`replace_text` requires exactly one literal occurrence in the frozen block;
-`insert_before`/`insert_after` anchor new text at its boundaries. Preserve
-paragraph separators in inserted text. Several nonoverlapping operations in one
-block are allowed; ambiguous matches (including overlapping occurrences),
-overlapping patches and duplicate same-position insertions fail before writing.
-`replace_block` or legacy `{block,text}` remains available. Wimm materializes
-operations into full block replacements and runs the existing version, citation,
-receipt and dependency checks. This saves generated unchanged text without
-entrusting preservation to a rewritten paragraph.
-
-Task `state` defaults to `ready`; `depends_on`, `questions`, `needs_context` and
-`edits` default empty; `read_blocks` defaults to edited blocks. Declare any extra
-blocks actually relied upon. A fully read unresolved source can have a ready
-task and a `pending` decision: it is reviewed once and waits for an actual source
-change. An unread source must be deferred and receives no acknowledgment.
-
-### Rebuildable local prewarm
+## Rebuildable local prewarm
 
 `secretary warm` builds a private local snapshot in
-`AgentState/SecretaryRecallCache/recall-v3.stream`; repeated `brief`/prepare loads
+`AgentState/SecretaryRecallCache/recall-v3.stream`; each `prepare` loads
 it and rebuilds changed notes. This is the existing recall projection, not a
 fact/entity/vector index or a second canonical store. It contains raw personal
-text: directory mode 0700, file mode 0600. Private mode refuses warm and brief.
+text: directory mode 0700, file mode 0600. Private mode refuses `warm`.
 Cache version, library root, builder version and fingerprint mode must match.
 The builder version (`LibraryRecallSource.cacheBuilderVersion`) is raised by hand
 when an unchanged note file would be built into different content; the cache is
@@ -561,7 +497,7 @@ Use `prepare --packet-only` for a dry pass focused on notes. It skips comment
 handling and allows only `apply --dry-run`.
 
 `wimm-cli secretary prepare` now defaults to `--packet-kb 64`: one conversational
-portion; the rest stays in `remaining`. `brief` and dispatcher passes keep 512 KB.
+portion; the rest stays in `remaining`. Dispatcher passes keep 512 KB.
 
 ## Codex CLI with a prepared format-2 packet
 
