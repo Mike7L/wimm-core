@@ -2,12 +2,15 @@ import Foundation
 import WimmDomain
 
 /// Turns one file the iPhone share extension dropped into `ShareInbox/` into
-/// a note. The share extension runs it right away (and then sends the note
-/// to iCloud itself, `ShareUploadHandoff`); the app runs it for anything the
-/// extension left behind (killed, or an older build), on its next foreground.
+/// a note, through the Rust core (`Rust/crates/wimm-core/src/share_import.rs`).
+/// The share extension runs it right away (and then sends the note to iCloud
+/// itself, `ShareUploadHandoff`); the app runs it for anything the extension
+/// left behind (killed, or an older build), on its next foreground.
 ///
-/// Claiming is the move out of the inbox: whichever process moves the file
-/// first owns the note, the other one finds the file gone and skips it.
+/// Swift only reads what Apple's frameworks tell about the file: when and where
+/// it was made and by which app. Rust dates and names the note, moves the file
+/// out of the inbox and writes the sidecar. Whichever process moves the file
+/// first owns the note.
 public enum ShareInboxImport {
     /// The extension duplicates this path (it is `<App Group>/Wimm/ShareInbox`).
     public static func inboxDirectory() -> URL {
@@ -23,101 +26,73 @@ public enum ShareInboxImport {
         case taken
     }
 
-    /// Moves `source` (a file in the inbox) into the library and writes its
-    /// sidecar: share source, origin, added date, place from the file, card.
-    ///
-    /// The note's date is when the original was made (a photo's or video's
-    /// shooting time), else the moment it was shared, `sharedAt` from the
-    /// extension's `.share.json` — not when an app got round to the inbox.
-    /// `addedAt` and the sidecar timestamp are the moment it was shared.
+    private struct Request: RustCoreRequest {
+        struct Place: Encodable {
+            let latitude: Double
+            let longitude: Double
+            let accuracy: Double?
+        }
+
+        let op = "share_import"
+        let file: String
+        let now: String
+        let shared_at: String?
+        let shot_at: String?
+        let source_date: String?
+        let source_app: String?
+        let place: Place?
+        let platform = NoteOrigin.currentPlatform
+        let device = NoteOrigin.currentDevice
+    }
+
+    /// What Rust cannot tell alone: which offset the zone had when the file was shared.
+    private struct Inbox: Decodable {
+        let sharedAt: String?
+    }
+
+    private struct Reply: Decodable {
+        let outcome: String
+        let file: String?
+    }
+
+    /// Makes the note of `source`, a file in the inbox. When this fails the
+    /// file is still there.
     public static func importFile(
         at source: URL,
+        into core: RustCore,
         voiceMemosName: String = "Voice Memos",
         now: Date = Date()
     ) async throws -> Outcome {
-        let fm = FileManager.default
-        let ext = source.pathExtension.lowercased()
-        let inboxSidecar = URL(fileURLWithPath: source.path + NoteShareSource.inboxSidecarSuffix)
-        guard FileStore.supportedAudioExtensions.contains(ext)
-            || FileStore.supportedDocumentExtensions.contains(ext)
-        else {
-            // Drop unsupported leftovers so they aren't re-scanned forever.
-            try? fm.removeItem(at: source)
-            try? fm.removeItem(at: inboxSidecar)
-            return .unsupported
-        }
-        guard fm.fileExists(atPath: source.path) else { return .taken }
-
-        let inbox = (try? Data(contentsOf: inboxSidecar))
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let sharedAt = (inbox[NoteShareSource.InboxKey.sharedAt] as? String)
-            .flatMap { ISO8601.parseEither($0) }
-        // A share stamp from the future (a wrong clock) never dates a note.
-        let addedAt = min(sharedAt ?? now, now)
-
         repairArchivedText(at: source)
+        let sidecar = URL(fileURLWithPath: source.path + NoteShareSource.inboxSidecarSuffix)
+        let inbox = (try? Data(contentsOf: sidecar)).flatMap { try? JSONDecoder().decode(Inbox.self, from: $0) }
         let shotAt = await MediaOrigin.shotAt(fileAt: source)
-        let identity = RecordingIdentity(createdAt: shotAt ?? addedAt)
-        try FileStore.ensureDirectoryExists()
-        let destination = FileStore.newRecordingURL(identity: identity, extension: ext)
-        do {
-            try fm.moveItem(at: source, to: destination)
-        } catch {
-            if !fm.fileExists(atPath: source.path) { return .taken }
-            throw error
+        let findings = await ShareSourceInspector.inspect(source, voiceMemosName: voiceMemosName)
+        let place = await MediaLocation.read(fileAt: source)
+        let reply: Reply = try core.call(Request(
+            file: source.lastPathComponent,
+            now: local(now),
+            shared_at: inbox?.sharedAt.flatMap(ISO8601.parseEither).map(local),
+            shot_at: shotAt.map(local),
+            // In UTC: the offsets of long ago have seconds, which Rust does not read.
+            source_date: findings.date.map { ISO8601.string(from: $0) },
+            source_app: findings.app,
+            place: place.map { .init(latitude: $0.latitude, longitude: $0.longitude, accuracy: $0.accuracy) }))
+        switch (reply.outcome, reply.file) {
+        case ("imported", let name?): return .imported(FileStore.recordingsDirectory().appendingPathComponent(name))
+        case ("unsupported", _): return .unsupported
+        case ("taken", _): return .taken
+        default: throw NoteReadError(code: "bad_reply")
         }
-        identity.persist(for: destination)
-
-        // Before anything uploads, so the first sync already carries it.
-        let findings = await ShareSourceInspector.inspect(destination, voiceMemosName: voiceMemosName)
-        let shareSource = NoteShareSource(inbox: inbox, embeddedDate: findings.date, embeddedApp: findings.app)
-        if !shareSource.isEmpty {
-            FileStore.upsertMetadata(for: destination, updates: [NoteShareSource.metadataKey: shareSource.metadataValue])
-        }
-        try? fm.removeItem(at: inboxSidecar)
-
-        let text = textPayload(at: destination)
-        do {
-            try RecordingMetadata(
-                recordingURL: destination,
-                transcription: text,
-                duration: 0,
-                timestamp: addedAt,
-                isComplete: true
-            ).save()
-        } catch {
-            log("[ShareInbox] metadata not saved for \(destination.lastPathComponent): \(error)")
-        }
-        NoteOrigin.stamp(destination)
-        NoteAddedDate.stamp(destination, at: addedAt)
-        if let location = await MediaLocation.read(fileAt: destination) {
-            NoteLocation.stamp(location, for: destination)
-        }
-        let card = NoteCard(
-            note_file: destination.lastPathComponent,
-            lang: nil,
-            title: source.deletingPathExtension().lastPathComponent,
-            summary: text,
-            refined_text: text.isEmpty ? nil : text
-        )
-        NoteMeta.upsertNoteCard(for: destination, card: card, lang: nil)
-        return .imported(destination)
     }
 
-    /// Plain-text imports (shared links, notes, .md/.csv/.log files) carry
-    /// their own content — surface it right away instead of leaving an empty
-    /// note until some later pass fills it in. Binary formats return "".
-    public static func textPayload(at url: URL) -> String {
-        guard AttachmentTypeHelper.textExtensions.contains(url.pathExtension.lowercased()),
-              let raw = try? String(contentsOf: url, encoding: .utf8)
-        else {
-            return ""
-        }
-        return String(raw.prefix(textPayloadLimit))
+    /// With the offset the iPhone's time zone has at that date: the note's file
+    /// name carries local time, and Rust may not find the zone in an extension.
+    private static func local(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        return formatter.string(from: date)
     }
-
-    /// Long logs would otherwise be duplicated wholesale into the note card.
-    static let textPayloadLimit = 20_000
 
     /// Older share-extension builds saved a chat app's shared text (WhatsApp,
     /// Telegram) as its file representation: a keyed-archived NSString in a

@@ -15,17 +15,8 @@ import Foundation
 public struct NoteShareSource: Equatable, Sendable {
     public static let metadataKey = "shareSource"
 
-    /// Keys of the `<file>.share.json` the share extension drops next to each
-    /// inbox file. The extension writes them with plain string keys; keep both in step.
-    public enum InboxKey {
-        public static let fileName = "fileName"
-        public static let title = "title"
-        public static let url = "url"
-        public static let fileCreated = "fileCreated"
-        public static let fileModified = "fileModified"
-        public static let sharedAt = "sharedAt"
-    }
-
+    /// The share extension drops `<file>.share.json` beside each inbox file, and
+    /// Rust makes the source of it (`share_source` in `share_import.rs`).
     public static let inboxSidecarSuffix = ".share.json"
 
     public enum DateBasis: String, Sendable {
@@ -59,36 +50,6 @@ public struct NoteShareSource: Equatable, Sendable {
         self.sharedAt = sharedAt
     }
 
-    /// Builds the source from the extension's inbox sidecar plus what the app
-    /// read from the file itself. Embedded metadata beats file-system dates.
-    /// File dates within a minute of the share are the provider's temp copy,
-    /// not the original, and are dropped.
-    public init(inbox: [String: Any], embeddedDate: Date?, embeddedApp: String?) {
-        let sharedAt = Self.date(inbox[InboxKey.sharedAt])
-        self.init(
-            app: embeddedApp,
-            url: (inbox[InboxKey.url] as? String).flatMap(URL.init(string:)),
-            fileName: Self.nonEmpty(inbox[InboxKey.fileName]),
-            title: Self.nonEmpty(inbox[InboxKey.title]),
-            sharedAt: sharedAt
-        )
-        if let embeddedDate {
-            date = embeddedDate
-            dateBasis = .embedded
-        } else {
-            let candidates = [inbox[InboxKey.fileCreated], inbox[InboxKey.fileModified]]
-                .compactMap(Self.date)
-                .filter { candidate in
-                    guard let sharedAt else { return true }
-                    return sharedAt.timeIntervalSince(candidate) > 60
-                }
-            if let earliest = candidates.min() {
-                date = earliest
-                dateBasis = .file
-            }
-        }
-    }
-
     public init?(metadata: [String: Any]) {
         guard let dict = metadata[Self.metadataKey] as? [String: Any] else { return nil }
         self.init(
@@ -100,22 +61,6 @@ public struct NoteShareSource: Equatable, Sendable {
             dateBasis: (dict["dateBasis"] as? String).flatMap(DateBasis.init(rawValue:)),
             sharedAt: Self.date(dict["sharedAt"])
         )
-    }
-
-    public var isEmpty: Bool {
-        app == nil && url == nil && fileName == nil && title == nil && date == nil
-    }
-
-    public var metadataValue: [String: Any] {
-        var dict: [String: Any] = [:]
-        if let app { dict["app"] = app }
-        if let url { dict["url"] = url.absoluteString }
-        if let fileName { dict["fileName"] = fileName }
-        if let title { dict["title"] = title }
-        if let date { dict["date"] = ISO8601.string(from: date) }
-        if let dateBasis { dict["dateBasis"] = dateBasis.rawValue }
-        if let sharedAt { dict["sharedAt"] = ISO8601.string(from: sharedAt) }
-        return dict
     }
 
     /// One line for "where from": the app, the link's site, or the original

@@ -36,6 +36,8 @@ pub mod recorder;
 pub mod receipts;
 pub mod retranscription;
 pub mod review;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod share_import;
 pub mod sidecar;
 pub mod store;
 pub mod trash;

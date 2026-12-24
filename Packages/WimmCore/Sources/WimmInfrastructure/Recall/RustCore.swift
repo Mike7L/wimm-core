@@ -19,8 +19,8 @@ public protocol RustCoreRequest: Encodable {
 /// The Rust core (`Rust/crates/wimm-core/src/studio.rs`) opened on one library,
 /// closed when its last owner lets go. It allows calls from several threads.
 /// Studio loads the library from its bundle; the iPhone app and its notification
-/// extension link it and pass the functions in, so targets without the library
-/// still link this package.
+/// and share extensions link it and pass the functions in, so targets without the
+/// library still link this package.
 public final class RustCore: @unchecked Sendable {
     /// The core's C functions.
     public struct Functions: Sendable {

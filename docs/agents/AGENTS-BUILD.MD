@@ -27,10 +27,11 @@ checkout and refuse in worktrees and [build slots](AGENTS-TESTING.MD#build-slots
 - Generate `Wimm.xcodeproj` with `xcodegen` from `project.yml`. Keep the
   generated project out of commits. Put iOS-only shared resources and
   `L10n.swift` in `Sources/WimmiOSShared` and list them in `project.yml`.
-- A build for a physical iPhone first builds the Rust note search
+- A build for a physical iPhone first builds the Rust core
   (`scripts/build_ios_core.sh`, the target `WimmRustCore` in `project.yml`).
-  The app and its notification extension link it and depend on it. It needs
-  `rustup target add aarch64-apple-ios` once. A simulator build skips it and
-  Алёна there cannot read notes, only the document.
+  The app and its notification and share extensions link it and depend on it.
+  It needs `rustup target add aarch64-apple-ios` once. A simulator build skips
+  it: Алёна there cannot read notes, only the document, and shared files wait
+  in `ShareInbox/`.
 - For an app update, archive Release, upload to App Store Connect and
   distribute through TestFlight. Device testing is separate from delivery.

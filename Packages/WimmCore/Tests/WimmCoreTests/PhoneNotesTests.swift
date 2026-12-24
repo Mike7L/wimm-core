@@ -3,8 +3,7 @@ import WimmDomain
 @testable import WimmInfrastructure
 
 /// The notification extension's note reads: what Swift asks of the Rust core,
-/// with invented C functions in its place, and both together when
-/// `WIMM_TEST_SEARCH_DYLIB` names a built `libwimm_core.dylib`.
+/// with invented C functions in its place, and both together with a built core.
 final class PhoneNotesTests: XCTestCase {
     /// C functions capture nothing, so the invented core keeps its state here.
     private final class Stub: @unchecked Sendable {
@@ -177,10 +176,7 @@ final class PhoneNotesTests: XCTestCase {
 
     /// The real core, in the form the relay's tools have had since the Swift reader.
     func testTheRustCoreAnswersTheRelaysTools() async throws {
-        guard let path = ProcessInfo.processInfo.environment["WIMM_TEST_SEARCH_DYLIB"] else {
-            throw XCTSkip("WIMM_TEST_SEARCH_DYLIB names no library")
-        }
-        let notes = try XCTUnwrap(PhoneNotes(functions: .init(library: URL(fileURLWithPath: path)), base: root))
+        let notes = try XCTUnwrap(PhoneNotes(functions: builtCoreFunctions(), base: root))
         try put("Wimm_2026-10-21_12-00-01.txt", "Корзина у маяка / \"в кавычках\"\nвторая строка")
         try put("Wimm_2026-10-22_12-00-01.txt", "Две корзины: корзина и корзина", ["title": "Берег"])
         try put("Wimm_2026-10-23_12-00-01.txt", String(repeating: "Привет мир! ", count: 1200))
@@ -243,10 +239,7 @@ final class PhoneNotesTests: XCTestCase {
     /// A draft that the real core saves is one that Studio offers, and the note
     /// has the ID by which the app lists it.
     func testTheRustCoreSavesNotesAndDrafts() async throws {
-        guard let path = ProcessInfo.processInfo.environment["WIMM_TEST_SEARCH_DYLIB"] else {
-            throw XCTSkip("WIMM_TEST_SEARCH_DYLIB names no library")
-        }
-        let notes = try XCTUnwrap(PhoneNotes(functions: .init(library: URL(fileURLWithPath: path)), base: root))
+        let notes = try XCTUnwrap(PhoneNotes(functions: builtCoreFunctions(), base: root))
         let text = "Сверь расписание парома на субботу.\nРезультат: список рейсов."
         XCTAssertThrowsError(try notes.createDraft(text, client: "claude", allowed: false)) {
             XCTAssertEqual($0 as? NoteReadError, NoteReadError(code: "create_disabled"))
@@ -274,10 +267,7 @@ final class PhoneNotesTests: XCTestCase {
 
     /// The copy as the app's sync stores it, read by the real core.
     func testTheRustCoreReadsTheSyncedDocument() throws {
-        guard let path = ProcessInfo.processInfo.environment["WIMM_TEST_SEARCH_DYLIB"] else {
-            throw XCTSkip("WIMM_TEST_SEARCH_DYLIB names no library")
-        }
-        let notes = try XCTUnwrap(PhoneNotes(functions: .init(library: URL(fileURLWithPath: path)), base: root))
+        let notes = try XCTUnwrap(PhoneNotes(functions: builtCoreFunctions(), base: root))
         XCTAssertNil(try notes.outline(.init()).text)
 
         let data = Data("# Личный документ\n\n## Друзья\n\nИван и Мария / \"в кавычках\".\n\n## Дела\n\nПозвонить Борису **[D12]**.\n".utf8)

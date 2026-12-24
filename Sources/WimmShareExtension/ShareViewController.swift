@@ -5,9 +5,9 @@ import WimmInfrastructure
 
 /// Receives content shared from other apps (Voice Memos, Photos, Files,
 /// Safari, notes apps …), drops it into the App Group inbox, turns it into a
-/// note there (`ShareInboxImport`) and sends that note to iCloud at once
-/// (`ShareUploadHandoff`), so the Mac has it within seconds — the app may not
-/// be opened for hours. Whatever does not get that far stays in the inbox or
+/// note there (`ShareInboxImport`, through the Rust core) and sends that note
+/// to iCloud at once (`ShareUploadHandoff`), so the Mac has it within seconds —
+/// the app may not be opened for hours. Whatever does not get that far stays in the inbox or
 /// the handoff, and the app finishes it (`AppState.drainShareInbox`,
 /// `CloudRecordingSyncService.adoptShareHandoffs`).
 final class ShareViewController: UIViewController {
@@ -464,10 +464,10 @@ private final class InboxSink: @unchecked Sendable {
 
 /// What the extension knows about a shared item before it is copied away:
 /// the original name, the link, and the file's own dates. Written as
-/// `<inbox file>.share.json`; `ShareInboxImport` reads it (keep the keys in
-/// sync with `NoteShareSource.InboxKey`). iOS gives an extension no
-/// public way to learn which app shared the item, so there is no app field —
-/// the drain infers one from the file's embedded metadata instead.
+/// `<inbox file>.share.json`; Rust reads it (keep the keys in sync with
+/// `share_import.rs`). iOS gives an extension no public way to learn which app
+/// shared the item, so there is no app field — the import infers one from the
+/// file's embedded metadata instead.
 private struct ShareProvenance {
     var json: [String: Any] = [:]
 
@@ -566,7 +566,9 @@ private final class ShareSendRun: @unchecked Sendable {
         var sentAll = true
         for file in files {
             do {
-                let outcome = try await ShareInboxImport.importFile(at: file, voiceMemosName: voiceMemosName)
+                // The simulator has no Rust core.
+                guard let core = RustCore.shared else { throw NoteReadError(code: "no_core") }
+                let outcome = try await ShareInboxImport.importFile(at: file, into: core, voiceMemosName: voiceMemosName)
                 guard case .imported(let note) = outcome else { continue }
                 if !(await ShareUploadHandoff.upload(noteURL: note, transport: transport)) {
                     sentAll = false

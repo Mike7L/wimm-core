@@ -172,7 +172,8 @@ extension AppState {
     /// offline import failure, an older build) is drained here on launch and
     /// on every foreground activation.
     func drainShareInbox() async {
-        guard !shareInboxDrainInFlight else { return }
+        // The simulator has no Rust core: there the files wait in the inbox.
+        guard !shareInboxDrainInFlight, let core = RustCore.shared else { return }
         shareInboxDrainInFlight = true
         defer { shareInboxDrainInFlight = false }
 
@@ -186,7 +187,7 @@ extension AppState {
         for source in files where !source.lastPathComponent.hasSuffix(sidecarSuffix) {
             do {
                 let outcome = try await ShareInboxImport.importFile(
-                    at: source, voiceMemosName: L10n.iOS.Recording.sourceVoiceMemos)
+                    at: source, into: core, voiceMemosName: L10n.iOS.Recording.sourceVoiceMemos)
                 guard case .imported(let note) = outcome else { continue }
                 imported = true
                 // Upload in the background so the journal list refreshes as soon as
@@ -307,8 +308,17 @@ extension AppState {
         )
     }
 
+    /// Plain-text imports (.md/.csv/.log files) carry their own content: it is
+    /// shown right away. Binary formats return "". A shared file gets the same
+    /// from Rust (`own_text` in `share_import.rs`), with the same limit, so that
+    /// a long log does not stand in the note card once more.
     private static func textPayload(at url: URL) -> String {
-        ShareInboxImport.textPayload(at: url)
+        guard AttachmentTypeHelper.textExtensions.contains(url.pathExtension.lowercased()),
+              let raw = try? String(contentsOf: url, encoding: .utf8)
+        else {
+            return ""
+        }
+        return String(raw.prefix(20_000))
     }
 
     private static func extractTitle(from text: String) -> String {

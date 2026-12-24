@@ -1,5 +1,5 @@
-//! Versioned in-process ABI for Studio, the iPhone app and its notification
-//! extension: four functions, JSON requests and answers. Swift checks the exchange lease and private mode before
+//! Versioned in-process ABI for Studio, the iPhone app and its notification and
+//! share extensions: four functions, JSON requests and answers. Swift checks the exchange lease and private mode before
 //! a call and before publishing its answer, and states private mode in every
 //! request that reads notes. No user defaults subprocess.
 //!
@@ -11,6 +11,7 @@ use crate::phone::{self, PhoneError};
 use crate::phone_create::{self, Moment};
 use crate::phone_document;
 use crate::recall::{self, SearchSnapshot};
+use crate::share_import;
 use crate::Store;
 use chrono::{DateTime, FixedOffset, Local, Utc};
 use serde::Deserialize;
@@ -273,6 +274,10 @@ impl Core {
             let released = lock(&self.snapshots).open.remove(&q.snapshot);
             drop(released);
             return Ok(json!({}));
+        }
+        // Nor does it matter to a file that the user adds: this reads no notes and sends nothing.
+        if op == "share_import" {
+            return Ok(share_import::import(&self.store, fields(request)?)?);
         }
         // Before the library is touched: only a stated `false` lets a read through.
         if request.remove("private") != Some(Value::Bool(false)) {
@@ -764,6 +769,24 @@ mod tests {
             (with(create.clone(), "utc_offset", json!(90_000)), "invalid_request"), (with(create, "private", json!(true)), "private_mode"),
         ] {
             assert_eq!(client.code(request), wanted);
+        }
+    }
+
+    #[test]
+    fn a_shared_file_becomes_a_note_in_private_mode_too() {
+        let (dir, folder) = library(&[]);
+        let client = Client::open(dir.path());
+        let inbox = dir.path().join("ShareInbox");
+        fs::create_dir(&inbox).unwrap();
+        fs::write(inbox.join("a.txt"), "секрет").unwrap();
+        let import = json!({"op":"share_import", "file":"a.txt", "now":"2026-12-09T15:54:14+01:00", "shared_at":null, "platform":"iPhone", "device":"iPhone15,2"});
+        let saved = client.ok(import.clone());
+        assert_eq!(fs::read_to_string(folder.join(saved["file"].as_str().unwrap())).unwrap(), "секрет");
+        assert_eq!(client.ok(import.clone()), json!({"outcome":"taken"}));
+        for (key, value) in [("file", json!("../a.txt")), ("now", json!(0)), ("private", json!(false))] {
+            let mut wrong = import.clone();
+            wrong[key] = value;
+            assert_eq!(client.code(wrong), "invalid_request", "{key}");
         }
     }
 

@@ -118,11 +118,19 @@ with its exact answer in `tests/document_differences.json`.
   `VoiceNoteCreate` is gone. Sending the note to iCloud and its hand-off stay in
   Swift (`ShareUploadHandoff`) until stage 11, and `PhoneTaskDraft` reads drafts
   for Studio.
-- Left: the share extension, then changes to existing notes.
+- A file shared to the app becomes a note through Rust too
+  (`src/share_import.rs`, 2026-12-24), in the share extension and, for what it
+  left behind, in the app. Swift still reads what Apple's frameworks tell about
+  the file and sends the note to iCloud. The old and the new importer made the same
+  note for 98 invented files in each of four time zones. The sidecar is now written
+  once, after the file is claimed, and a file whose sidecar cannot be written
+  goes back to the inbox. The old copy `.metadata.json` is no longer made.
+- Left: changes to existing notes, and the app's own imports (paste, photos,
+  files: `QuickImport.swift`), which write the same sidecar in Swift.
 
 ## Constraints found while planning
 
-- The share extension does not link Rust. `SecretaryDocumentReader` stays for the secretary, Alyona, Studio
+- `SecretaryDocumentReader` stays for the secretary, Alyona, Studio
   and `wimm-cli doc`. The notification extension has a 24 MB memory limit.
 - `MCPRecallServer.swift` also serves the Swift secretary, Alyona's note
   rendering, `AgentInbox`, the document tool types and tool
