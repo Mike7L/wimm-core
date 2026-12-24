@@ -76,6 +76,10 @@ enum EveningJournalStore {
     static func save(body: String, previous: String, file: URL, digest: (text: String, notes: [String])? = nil,
                      history: NoteVersionStore = NoteVersionStore()) async throws {
         if body != previous {
+            // Another device's text arrived while the window was open: the
+            // screen wins, the other text stays in the history.
+            let onDisk = reload(file).body
+            if onDisk != previous, onDisk != body { try history.keep(onDisk, for: file) }
             try Data(body.utf8).write(to: file, options: .atomic)
         }
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in

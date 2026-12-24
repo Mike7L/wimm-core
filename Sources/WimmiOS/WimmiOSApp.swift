@@ -692,11 +692,17 @@ class AppState: ObservableObject, ProcessingPerformer {
 
     func enqueueSync(for url: URL) async {
         guard let cloudSyncService else { return }
+        let changesBefore = await cloudSyncService.remoteChangeCount()
         do {
             _ = try await cloudSyncService.enqueueNewRecording(url)
             try await cloudSyncService.uploadPending()
         } catch {
             print("[CloudSync] enqueue failed for \(url.lastPathComponent): \(error)")
+        }
+        // Not beside a recording: a full reload is the CPU burst iOS kills a background
+        // app for. The next return to the app reloads the list.
+        if await cloudSyncService.remoteChangeCount() != changesBefore, !audioRecorder.isRecording {
+            await recordingList.reload()
         }
         await refreshCloudStates()
     }

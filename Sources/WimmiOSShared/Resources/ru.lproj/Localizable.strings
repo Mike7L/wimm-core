@@ -831,6 +831,7 @@
 "ios.recording.save" = "Сохранить";
 "ios.recording.cancel" = "Отмена";
 "ios.recording.edited" = "Изменено";
+"ios.recording.earlier_text" = "Прежний текст";
 "ios.recording.changed_elsewhere" = "Заметка изменилась в другом месте. Скопируйте свою правку и откройте заметку заново.";
 "ios.recording.sources" = "Источники";
 "ios.recording.source_ocr" = "Распознанный текст";

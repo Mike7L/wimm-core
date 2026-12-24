@@ -232,4 +232,22 @@ final class EveningJournalTests: XCTestCase {
         XCTAssertNotNil(model.closedAt)
         try await render(.done, "6-done")
     }
+
+    /// The phone's text arrived while the window was open: the screen wins, the other text is kept.
+    func testSavingOverATextFromAnotherDeviceKeepsIt() async throws {
+        let created = try EveningJournalStore.create(day: EveningJournal.day(containing: Date()))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("evening-history-\(UUID().uuidString)")
+        defer {
+            for url in [created.file, FileStore.metadataURL(forRecordingURL: created.file), directory] {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        let history = NoteVersionStore(directory: directory)
+        let phone = created.body + "\nс телефона\n", screen = created.body + "\nс экрана\n"
+        try Data(phone.utf8).write(to: created.file, options: .atomic)
+        try await EveningJournalStore.save(body: screen, previous: created.body, file: created.file, history: history)
+        XCTAssertEqual(EveningJournalStore.reload(created.file).body, screen)
+        let texts = await history.versions(for: created.file).map(\.text)
+        XCTAssertTrue(texts.contains(phone))
+    }
 }

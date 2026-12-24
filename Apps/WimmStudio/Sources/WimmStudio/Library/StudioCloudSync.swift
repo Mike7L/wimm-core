@@ -325,6 +325,12 @@ final class StudioCloudSync {
         }
         do { try await service.uploadPending() }
         catch { log("[CloudSync] upload failed: \(error)") }
+        // The upload may have merged another device's edit first.
+        let merged = await service.drainFreshlyDownloaded()
+        if !merged.isEmpty {
+            onDownloaded(merged)
+            onRemoteChanges()
+        }
         await refreshCloudStates()
     }
 

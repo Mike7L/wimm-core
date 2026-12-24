@@ -1724,6 +1724,7 @@ internal enum L10n {
             internal static let titlePhoto = NSLocalizedString("ios.recording.title_photo", comment: "Photo detail title")
             internal static let titleNote = NSLocalizedString("ios.recording.title_note", comment: "Text note detail title")
             internal static let titleDocument = NSLocalizedString("ios.recording.title_document", comment: "Document detail title")
+            internal static let earlierText = NSLocalizedString("ios.recording.earlier_text", comment: "The note's text before its last change")
             internal static let changedElsewhere = NSLocalizedString("ios.recording.changed_elsewhere", comment: "Note edit refused: the note changed meanwhile")
             internal static let summary = NSLocalizedString("ios.recording.summary", comment: "Section header")
             internal static let suggestedProject = NSLocalizedString("ios.recording.suggested_project", comment: "Section header")

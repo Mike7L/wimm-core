@@ -14,6 +14,8 @@ public protocol CloudRecordingSyncTransport: Sendable {
     func upload(bundle: LocalRecordingBundle) async throws -> String?
     /// The same upload, reporting which files were sent (for the log).
     func uploadReporting(bundle: LocalRecordingBundle) async throws -> RecordingUploadResult
+    /// The same upload; throws `changedInCloud` instead of saving over a version `seen` does not name.
+    func uploadReporting(bundle: LocalRecordingBundle, replacing seen: RecordingSyncEntry?) async throws -> RecordingUploadResult
     /// Identity + version of every record whose `updatedAt` is after `since`
     /// (all of them for nil), with no assets.
     func fetchChangeSummaries(since: Date?) async throws -> [RemoteRecordingSummary]
@@ -40,6 +42,10 @@ public extension CloudRecordingSyncTransport {
             sent: bundle.files.map(\.descriptor),
             skipped: 0
         )
+    }
+
+    func uploadReporting(bundle: LocalRecordingBundle, replacing seen: RecordingSyncEntry?) async throws -> RecordingUploadResult {
+        try await uploadReporting(bundle: bundle)
     }
 }
 
@@ -70,6 +76,8 @@ public actor CloudRecordingSyncService {
     /// was merged into another pass compares it before and after to know whether the
     /// list changed meanwhile.
     private var remoteChangePasses: UInt64 = 0
+    /// An upload took in another device's version first; the next `syncNow` reports it.
+    private var mergedWhileSending = false
     private var syncFollowUpWaiters: [UUID: CheckedContinuation<Bool, Error>] = [:]
     /// One `uploadPending` pass at a time; a call meanwhile asks for one
     /// more pass after it (`uploadAgain`) and waits for that one.
@@ -340,7 +348,8 @@ public actor CloudRecordingSyncService {
         if let downloadError {
             throw downloadError
         }
-        return didApplyRemoteChanges
+        defer { mergedWhileSending = false }
+        return didApplyRemoteChanges || mergedWhileSending
     }
 
     /// Whether the last pass stopped for lack of network (see `SyncNetworkRetry`).
@@ -428,8 +437,11 @@ public actor CloudRecordingSyncService {
         var noteFiles = self.noteFiles
         noteFiles.beginPass(expecting: pendingURLs)
         defer { self.noteFiles = noteFiles }
-        for (entry, resolvedURL) in zip(pending, pendingURLs) {
-            var localURL = resolvedURL
+        for queued in pending {
+            // Read again: an earlier note's upload may have waited while this one was deleted or merged.
+            guard let entry = await stateStore.entry(for: queued.syncId),
+                  [.pendingUpload, .failed].contains(entry.status) else { continue }
+            var localURL = FileStore.resolveRelativePath(entry.localRelativePath)
             if Self.isInTrash(localURL) { continue }
             switch Self.resolveLedgerFile(entry, at: localURL, note: { noteFiles.note(for: localURL) }) {
             case .present:
@@ -466,12 +478,8 @@ public actor CloudRecordingSyncService {
             // overwrite this record in the cloud with someone else's note.
             if Self.isOwnedByAnotherRecord(localURL, syncId: entry.syncId) { continue }
             do {
-                let bundle = try builder.build(for: localURL, assignSyncID: true)
-                // Read after build: ensureSyncID may have just touched the sidecar.
-                let version = Self.localVersion(of: localURL)
                 let started = Date()
-                let result = try await transport.uploadReporting(bundle: bundle)
-                try await stateStore.markUploaded(entry.syncId, changeTag: result.changeTag, updatedAt: Date(), localModifiedAt: version)
+                guard let result = try await send(entry, at: localURL) else { continue }
                 log(Self.transferLine(
                     "uploaded", syncId: entry.syncId,
                     files: result.sent.map { ($0.role, $0.byteSize) },
@@ -507,6 +515,35 @@ public actor CloudRecordingSyncService {
                     log("[CloudSync] upload pass stopped: CloudKit throttled or network lost; \(pending.count) note(s) in the queue wait\(wait)")
                     return
                 }
+            }
+        }
+    }
+
+    /// Sends a queued note, after taking in a cloud version it has not seen. nil: nothing left to send.
+    private func send(_ queued: RecordingSyncEntry, at localURL: URL) async throws -> RecordingUploadResult? {
+        var entry = queued
+        var url = localURL
+        var merges = 0
+        while true {
+            let bundle = try builder.build(for: url, assignSyncID: true)
+            do {
+                let result = try await transport.uploadReporting(bundle: bundle, replacing: entry)
+                try await stateStore.markSynced(
+                    entry.syncId, localURL: url, as: .uploaded, changeTag: result.changeTag,
+                    updatedAt: result.updatedAt ?? Date(), localModifiedAt: bundle.version
+                )
+                return result
+            } catch RecordingSyncError.changedInCloud(let cloud) where merges < 2 {
+                merges += 1
+                log("[CloudSync] \(entry.syncId) changed in iCloud: merging before the upload")
+                if try await receive(cloud) {
+                    mergedWhileSending = true
+                    remoteChangePasses &+= 1
+                }
+                guard let now = await stateStore.entry(for: entry.syncId),
+                      [.pendingUpload, .failed].contains(now.status) else { return nil }
+                entry = now
+                url = FileStore.resolveRelativePath(now.localRelativePath)
             }
         }
     }
@@ -704,7 +741,8 @@ public actor CloudRecordingSyncService {
     static func localVersion(of primaryURL: URL) -> Date? {
         let fm = FileManager.default
         let dates = [primaryURL, FileStore.metadataURL(forRecordingURL: primaryURL)].compactMap {
-            (try? fm.attributesOfItem(atPath: $0.path))?[.modificationDate] as? Date
+            // A link counts as its target, as in the uploaded bundle (`LocalRecordingBundle.version`).
+            (try? fm.attributesOfItem(atPath: StoragePaths.listingForm(of: $0).path))?[.modificationDate] as? Date
         }
         return dates.max()
     }
@@ -802,59 +840,23 @@ public actor CloudRecordingSyncService {
                 continue
             }
             do {
-                if summary.isDeleted {
-                    // A tombstone for a record this device never held changes
-                    // nothing here; counting it made Studio reload the whole
-                    // library every few minutes (2026-12-03: ~370 a day).
-                    if try await applyTombstone(syncId: summary.syncId, updatedAt: summary.updatedAt) {
-                        didApplyRemoteChanges = true
-                    }
-                    continue
-                }
-                if localEntry == nil {
+                if localEntry == nil, !summary.isDeleted {
                     // A note already on disk whose ledger entry was lost:
                     // record it rather than re-installing over local analysis.
                     if localSyncIDs == nil { localSyncIDs = Self.indexLocalSyncIDs() }
                     if let existing = localSyncIDs?[summary.syncId.rawValue] {
-                        try await stateStore.markDownloaded(summary.syncId, localURL: existing, updatedAt: summary.updatedAt)
-                        continue
+                        // Nobody compared the two: no version has this tag, so an upload merges first.
+                        // Each device made a split-off note itself, so its record exists only because it was
+                        // changed elsewhere: take that in. Dated 1970 until then, so a failed download is retried.
+                        let isSplitOff = RecordingSyncMetadata.isSplitOff(for: existing)
+                        let never = Date(timeIntervalSince1970: 0)
+                        try await stateStore.markDownloaded(summary.syncId, localURL: existing, changeTag: "unread",
+                                                            updatedAt: isSplitOff ? never : summary.updatedAt,
+                                                            localModifiedAt: isSplitOff ? never : nil)
+                        guard isSplitOff else { continue }
                     }
                 }
-                // Old ledgers can point two records at one file; install the
-                // other record beside it instead of over it.
-                let existingLocalURL = localEntry
-                    .map { FileStore.resolveRelativePath($0.localRelativePath) }
-                    .flatMap { Self.isOwnedByAnotherRecord($0, syncId: summary.syncId) ? nil : $0 }
-                let started = Date()
-                let remote = try await transport.fetchBundle(
-                    syncId: summary.syncId,
-                    skipping: Self.reusableLocalFile(existingLocalURL: existingLocalURL)
-                )
-                let primaryURL = try install(remote, existingLocalURL: existingLocalURL)
-                // `lag`: from the upload that changed the record to its
-                // arrival here — the delay the user feels.
-                log(Self.transferLine(
-                    "downloaded", syncId: summary.syncId,
-                    files: remote.files.map { ($0.descriptor.role, UInt64($0.data.count)) },
-                    skipped: max(0, remote.manifest.files.count - remote.files.count),
-                    seconds: Date().timeIntervalSince(started),
-                    extra: "lag=\(Int(Date().timeIntervalSince(summary.updatedAt).rounded()))"
-                ))
-                // Stamp with the record's own time: that is what the next scan
-                // compares against.
-                if let localEntry, [.pendingUpload, .failed].contains(localEntry.status) {
-                    // Edited here too: the merged sidecar still has to go up.
-                    try await stateStore.enqueueUpload(syncId: summary.syncId, localURL: primaryURL, updatedAt: summary.updatedAt)
-                } else {
-                    try await stateStore.markDownloaded(
-                        summary.syncId,
-                        localURL: primaryURL,
-                        updatedAt: summary.updatedAt,
-                        localModifiedAt: Self.localVersion(of: primaryURL)
-                    )
-                }
-                freshlyDownloaded.append(primaryURL)
-                didApplyRemoteChanges = true
+                if try await receive(summary) { didApplyRemoteChanges = true }
             } catch {
                 try await stateStore.validatePersistence()
                 failures += 1
@@ -875,6 +877,113 @@ public actor CloudRecordingSyncService {
             try await stateStore.noteLastSyncAt(scanStartedAt)
         }
         return didApplyRemoteChanges
+    }
+
+    /// The note changed here since it last matched the cloud, queued already or not.
+    static func isEdited(_ entry: RecordingSyncEntry?, at url: URL) -> Bool {
+        guard let entry else { return false }
+        if [.pendingUpload, .failed].contains(entry.status) { return true }
+        if case .upload = editCheck(entry, version: localVersion(of: url), url: { url }) { return true }
+        return false
+    }
+
+    /// When the note's text was last written by hand; nil if never or if its file is gone.
+    static func handEditDate(of url: URL) -> Date? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let sidecar = (try? Data(contentsOf: FileStore.metadataURL(forRecordingURL: url)))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let edited = cardDate((sidecar?["noteCard"] as? [String: Any])?["refined_edited_at"])
+        let typed = NoteContent.kind(of: url) == .text ? FileStore.fileModificationDate(url) : .distantPast
+        let last = max(edited, typed)
+        return last == .distantPast ? nil : last
+    }
+
+    /// Takes one cloud version in, for the listing or for an upload that met it.
+    /// Returns whether it changed anything here.
+    private func receive(_ summary: RemoteRecordingSummary) async throws -> Bool {
+        let syncId = summary.syncId
+        let before = await stateStore.entry(for: syncId)
+        let ledgerURL = before.map { FileStore.resolveRelativePath($0.localRelativePath) }
+
+        if summary.isDeleted {
+            // Restored or edited here by hand after the deletion: the note stays and goes up again.
+            // A transcript or analysis that this device finished later does not bring it back.
+            if let before, let ledgerURL, before.status != .pendingDelete, Self.isEdited(before, at: ledgerURL),
+               FileManager.default.fileExists(atPath: ledgerURL.path),
+               Self.isNewer(before.updatedAt, than: summary.updatedAt)
+                || Self.handEditDate(of: ledgerURL).map({ Self.isNewer($0, than: summary.updatedAt) }) == true {
+                try await stateStore.markSynced(
+                    syncId, localURL: ledgerURL, as: .pendingUpload, changeTag: summary.changeTag,
+                    updatedAt: summary.updatedAt, localModifiedAt: before.localModifiedAt
+                )
+                return false
+            }
+            // A tombstone for a record this device never held changes
+            // nothing here; counting it made Studio reload the whole
+            // library every few minutes (2026-12-03: ~370 a day).
+            return try await applyTombstone(syncId: syncId, updatedAt: summary.updatedAt, changeTag: summary.changeTag)
+        }
+
+        // Deleted here and not sent yet: only a later edit by hand or a restore overrules it.
+        if let before, let ledgerURL, before.status == .pendingDelete {
+            let head = try await transport.fetchBundle(syncId: syncId, skipping: { _, file in file.role != .metadata })
+            let sidecar = head.files.first { $0.descriptor.role == .metadata }
+                .flatMap { try? JSONSerialization.jsonObject(with: $0.data) as? [String: Any] }
+            let typed = head.manifest.files.first {
+                $0.role == .primary && NoteContent.kind(of: URL(fileURLWithPath: $0.fileName)) == .text
+            }?.modifiedAt ?? .distantPast
+            let edited = max(Self.cardDate((sidecar?["noteCard"] as? [String: Any])?["refined_edited_at"]),
+                             Self.cardDate(sidecar?["restoredAt"]), typed)
+            guard Self.isNewer(edited, than: before.updatedAt) else {
+                // Restored or sent while the sidecar came down: this answer is out of date.
+                guard await stateStore.entry(for: syncId)?.status == .pendingDelete else { return false }
+                // Seen: the tombstone goes over this version.
+                try await stateStore.markSynced(syncId, localURL: ledgerURL, as: .pendingUpload, changeTag: summary.changeTag,
+                                                updatedAt: summary.updatedAt, localModifiedAt: before.localModifiedAt)
+                return false
+            }
+        }
+
+        // Old ledgers can point two records at one file; install the
+        // other record beside it instead of over it.
+        let existingLocalURL = ledgerURL.flatMap { Self.isOwnedByAnotherRecord($0, syncId: syncId) ? nil : $0 }
+        func isThere() -> Bool {
+            existingLocalURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        }
+        let hadFile = isThere()
+        let started = Date()
+        let remote = try await transport.fetchBundle(
+            syncId: syncId,
+            skipping: Self.reusableLocalFile(existingLocalURL: existingLocalURL)
+        )
+        // Trashed, uploaded or merged while the bundle came down: this answer
+        // is out of date, the next pass lists the record again.
+        let entry = await stateStore.entry(for: syncId)
+        guard entry?.updatedAt == before?.updatedAt,
+              entry?.cloudChangeTag == before?.cloudChangeTag,
+              (entry?.status == .pendingDelete) == (before?.status == .pendingDelete),
+              !hadFile || isThere() else { return false }
+
+        let edited = existingLocalURL.map { Self.isEdited(entry, at: $0) } ?? false
+        let installed = try install(remote, existingLocalURL: existingLocalURL, isEdited: edited)
+        let mustSend = edited || installed.keptLocal
+        // `lag`: from the upload that changed the record to its
+        // arrival here — the delay the user feels.
+        log(Self.transferLine(
+            "downloaded", syncId: syncId,
+            files: remote.files.map { ($0.descriptor.role, UInt64($0.data.count)) },
+            skipped: max(0, remote.manifest.files.count - remote.files.count),
+            seconds: Date().timeIntervalSince(started),
+            extra: "lag=\(Int(Date().timeIntervalSince(summary.updatedAt).rounded()))" + (mustSend ? " merged" : "")
+        ))
+        // Stamped with the record's own time: that is what the next scan compares against.
+        try await stateStore.markSynced(
+            syncId, localURL: installed.url, as: mustSend ? .pendingUpload : .downloaded,
+            changeTag: remote.changeTag, updatedAt: summary.updatedAt, localModifiedAt: installed.version,
+            overDelete: before?.status == .pendingDelete
+        )
+        freshlyDownloaded.append(installed.url)
+        return true
     }
 
     /// CloudKit refuses or cannot be reached: the next request would fail
@@ -929,7 +1038,9 @@ public actor CloudRecordingSyncService {
                   let modified = attributes[.modificationDate] as? Date else { return false }
             // `install` stamps a downloaded file with the cloud's time, so an
             // unchanged file compares equal; a file touched locally is newer.
+            // A typed file is compared whenever the times differ.
             return !isNewer(descriptor.modifiedAt, than: modified)
+                && (NoteContent.kind(of: local) != .text || !isNewer(modified, than: descriptor.modifiedAt))
         }
     }
 
@@ -1047,7 +1158,12 @@ public actor CloudRecordingSyncService {
     @discardableResult
     public func markRestored(recordingURL: URL) async throws -> Bool {
         guard let syncId = RecordingSyncMetadata.readSyncID(for: recordingURL) else { return false }
-        try await stateStore.enqueueUpload(syncId: syncId, localURL: recordingURL)
+        // Another device may still hold a queued delete of this note: it reads this in `receive`.
+        try? FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: recordingURL)) {
+            $0["restoredAt"] = ISO8601.now
+            return true
+        }
+        try await stateStore.markRestored(syncId, localURL: recordingURL)
         return true
     }
 
@@ -1061,10 +1177,10 @@ public actor CloudRecordingSyncService {
         var failed = 0
         for entry in await stateStore.entries(with: [.pendingDelete]) {
             if let ids, !ids.contains(entry.syncId) { continue }
-            let stamp = Date()
+            let stamp = Date(timeIntervalSince1970: max(Date(), entry.updatedAt).timeIntervalSince1970.rounded(.down))
             do {
                 try await transport.markDeleted(syncId: entry.syncId, updatedAt: stamp)
-                try await stateStore.markUploaded(entry.syncId, updatedAt: stamp)
+                try await stateStore.markDeleteSent(entry.syncId, updatedAt: stamp)
                 sent += 1
             } catch {
                 try await stateStore.validatePersistence()
@@ -1100,21 +1216,23 @@ public actor CloudRecordingSyncService {
     /// Returns whether the tombstone changed anything on this device: a file
     /// moved to Trash or the ledger entry restamped. A record the ledger
     /// never knew changes nothing and is reported as such.
-    private func applyTombstone(syncId: SyncRecordingID, updatedAt: Date) async throws -> Bool {
+    private func applyTombstone(syncId: SyncRecordingID, updatedAt: Date, changeTag: String?) async throws -> Bool {
         guard let entry = await stateStore.entry(for: syncId) else { return false }
         let localURL = FileStore.resolveRelativePath(entry.localRelativePath)
-        if FileManager.default.fileExists(atPath: localURL.path) {
+        if FileManager.default.fileExists(atPath: localURL.path), !Self.isOwnedByAnotherRecord(localURL, syncId: syncId) {
             _ = RecordingTrashSupport.moveToTrash(file: localURL)
         }
-        try await stateStore.markDownloaded(syncId, localURL: localURL, updatedAt: updatedAt)
+        try await stateStore.markDownloaded(syncId, localURL: localURL, changeTag: changeTag, updatedAt: updatedAt)
         return true
     }
 
-    @discardableResult
+    /// `keptLocal`: a text of this device won, so the note must go up again.
+    /// `version`: the local version right after the install.
     private func install(
         _ remote: RemoteRecordingBundle,
-        existingLocalURL: URL?
-    ) throws -> URL {
+        existingLocalURL: URL?,
+        isEdited: Bool
+    ) throws -> (url: URL, keptLocal: Bool, version: Date?) {
         let directory = FileStore.recordingsDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
@@ -1150,57 +1268,141 @@ public actor CloudRecordingSyncService {
             }
             nameMap[descriptor.fileName] = localName
         }
-        guard nameMap[primary.fileName] != nil else {
+        guard let primaryName = nameMap[primary.fileName] else {
             throw RecordingSyncError.invalidCloudPayload("primary file name is not a plain file name")
         }
+        let primaryURL = directory.appendingPathComponent(primaryName)
+        let isTyped = NoteContent.kind(of: primaryURL) == .text
 
-        var primaryURL: URL? = nameMap[primary.fileName].map { directory.appendingPathComponent($0) }
+        // Read before anything is written: a damaged sidecar changes nothing here.
+        var incoming: [String: Any] = [:]
+        if let file = remote.files.first(where: {
+            $0.descriptor.role == .metadata && nameMap[$0.descriptor.fileName] != nil
+        }) {
+            let data = remappedMetadata(file.data, nameMap: nameMap, syncId: remote.manifest.syncId)
+            guard let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw RecordingSyncError.invalidCloudPayload("sidecar \(file.descriptor.fileName) is not a JSON object")
+            }
+            incoming = parsed
+        }
+
+        var typed: RemoteRecordingBundleFile?   // a typed note already here: decided under the lock
         var attachments: [URL] = []
-        for file in remote.files {
+        for file in remote.files where file.descriptor.role != .metadata {
             guard let localName = nameMap[file.descriptor.fileName] else { continue }
             let destination = directory.appendingPathComponent(localName)
-            if file.descriptor.role == .metadata {
-                let data = remappedMetadata(
-                    file.data,
-                    nameMap: nameMap,
-                    syncId: remote.manifest.syncId
-                )
-                guard let incoming = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    throw RecordingSyncError.invalidCloudPayload("sidecar \(file.descriptor.fileName) is not a JSON object")
-                }
-                // Merge, never replace: the remote copy wins key by key,
-                // but what only this device wrote (its analysis, OCR) is
-                // not in the remote sidecar and must survive an update.
-                try FileStore.mutateSidecar(at: destination) { current in
-                    let localTranscription = current["transcription"]
-                    current.merge(incoming) { _, remote in remote }
-                    if let record = localTranscription as? [String: Any] {
-                        if let phoneText = incoming["transcription"] as? String {
-                            current["transcription"] = Self.mergedTranscription(record, phoneText: phoneText)
-                        } else if let remote = incoming["transcription"] as? [String: Any] {
-                            current["transcription"] = Self.mergedTranscription(record, remote: remote)
-                        }
-                    }
-                    return true
-                }
-            } else {
-                try file.data.write(to: destination, options: .atomic)
+            if file.descriptor.role == .primary, isTyped,
+               FileManager.default.fileExists(atPath: destination.path) {
+                typed = file
+                continue
             }
+            try file.data.write(to: destination, options: .atomic)
             _ = FileStore.trySetFileDates(
                 destination,
                 created: remote.manifest.createdAt,
                 modified: file.descriptor.modifiedAt
             )
-            if file.descriptor.role == .primary {
-                primaryURL = destination
-            } else if file.descriptor.role == .attachment {
-                attachments.append(destination)
+            if file.descriptor.role == .attachment { attachments.append(destination) }
+        }
+        guard FileManager.default.fileExists(atPath: primaryURL.path) else {
+            throw RecordingSyncError.invalidCloudPayload("primary file was not installed")
+        }
+
+        let history = NoteVersionStore()
+        var keptLocal = false
+        var keepsFile = false
+        var typedWas: Data?
+        // Merge, never replace: the remote copy wins key by key, but what only
+        // this device wrote (its analysis, OCR) must survive an update, and so
+        // must the later of two hand-written texts.
+        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: primaryURL)) { current in
+            var mine = current
+            var lost: [String] = []
+            var shown: [String] = []
+            current.merge(incoming) { _, remote in remote }
+            if let record = mine["transcription"] as? [String: Any] {
+                if let phoneText = incoming["transcription"] as? String {
+                    current["transcription"] = Self.mergedTranscription(record, phoneText: phoneText)
+                } else if let remote = incoming["transcription"] as? [String: Any] {
+                    current["transcription"] = Self.mergedTranscription(record, remote: remote)
+                }
+            }
+            if let typed {
+                let data = try Data(contentsOf: primaryURL)
+                typedWas = data
+                if data != typed.data {
+                    keepsFile = Self.isNewer(FileStore.fileModificationDate(primaryURL), than: typed.descriptor.modifiedAt)
+                    shown.append(String(decoding: keepsFile ? data : typed.data, as: UTF8.self))
+                    lost.append(String(decoding: keepsFile ? typed.data : data, as: UTF8.self))
+                    if keepsFile {
+                        keptLocal = true
+                        // A typed note's transcription is a copy of its file.
+                        if let copy = mine["transcription"] { current["transcription"] = copy }
+                        // Its text is in the file only (an evening note): an older card must not hide it.
+                        let myCard = mine["noteCard"] as? [String: Any]
+                        if (myCard?["refined_text"] as? String ?? "").isEmpty,
+                           let theirs = incoming["noteCard"] as? [String: Any], theirs["refined_text"] is String {
+                            let text = String(decoding: data, as: UTF8.self)
+                            var card = myCard ?? theirs   // a card needs a title and a summary
+                            if myCard == nil { card["summary"] = text }
+                            card["refined_text"] = text
+                            card["refined_edited_at"] = FileStore.fileModificationDate(primaryURL).timeIntervalSinceReferenceDate
+                            mine["noteCard"] = card
+                        }
+                    } else if let myCard = mine["noteCard"] as? [String: Any],
+                              !(myCard["refined_text"] as? String ?? "").isEmpty,
+                              ((incoming["noteCard"] as? [String: Any])?["refined_text"] as? String ?? "").isEmpty {
+                        // The other way round: the cloud's text is in its file only.
+                        let text = String(decoding: typed.data, as: UTF8.self)
+                        let theirs = incoming["noteCard"] as? [String: Any]
+                        var card = theirs ?? myCard
+                        if theirs == nil { card["summary"] = text }
+                        card["refined_text"] = text
+                        card["refined_edited_at"] = typed.descriptor.modifiedAt.timeIntervalSinceReferenceDate
+                        incoming["noteCard"] = card
+                    }
+                }
+            }
+            if let myCard = mine["noteCard"] as? [String: Any] {
+                if let theirs = incoming["noteCard"] as? [String: Any] {
+                    let merged = Self.mergedCard(myCard, remote: theirs, isEdited: isEdited, isTyped: isTyped)
+                    current["noteCard"] = merged.card
+                    let my = myCard["refined_text"] as? String ?? ""
+                    let their = theirs["refined_text"] as? String ?? ""
+                    if my != their {
+                        if merged.keepsText { keptLocal = true }
+                        shown.append(merged.keepsText ? my : their)
+                        // A model's text can be made again; a hand-written one cannot.
+                        let loser = merged.keepsText ? theirs : myCard
+                        if Self.cardDate(loser["refined_edited_at"]) != .distantPast {
+                            lost.append(merged.keepsText ? their : my)
+                        }
+                    }
+                } else {
+                    current["noteCard"] = myCard   // a null never erases a card
+                }
+            }
+            // Kept before anything is replaced; when that fails, nothing is.
+            func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let visible = Set(shown.map { trimmed($0) })
+            for text in lost where !visible.contains(trimmed(text)) {
+                try history.keep(text, for: primaryURL)
+            }
+            return true
+        }
+        if let typed, !keepsFile {
+            if (try? Data(contentsOf: primaryURL)) == typedWas {
+                if typed.data != typedWas { try typed.data.write(to: primaryURL, options: .atomic) }
+                _ = FileStore.trySetFileDates(
+                    primaryURL,
+                    created: remote.manifest.createdAt,
+                    modified: typed.descriptor.modifiedAt
+                )
+            } else {
+                keptLocal = true   // written in this very moment: the newest text
             }
         }
 
-        guard let primaryURL, FileManager.default.fileExists(atPath: primaryURL.path) else {
-            throw RecordingSyncError.invalidCloudPayload("primary file was not installed")
-        }
         try RecordingSyncMetadata.setSyncID(
             remote.manifest.syncId,
             for: primaryURL,
@@ -1223,7 +1425,33 @@ public actor CloudRecordingSyncService {
         // byte-identical copy of a file the note keeps).
         AttachFileSplit.splitInstalled(attachments, primary: primaryURL,
                                        library: directory.deletingLastPathComponent())
-        return primaryURL
+        return (primaryURL, keptLocal, Self.localVersion(of: primaryURL))
+    }
+
+    /// Card times: Double seconds since 2001 (both apps), or an ISO string.
+    static func cardDate(_ value: Any?) -> Date {
+        if let seconds = value as? Double { return Date(timeIntervalSinceReferenceDate: seconds) }
+        return (value as? String).flatMap { ISO8601.parseEither($0) } ?? .distantPast
+    }
+
+    /// The cloud's card wins, except a later analysis made in an edit of this
+    /// device. The hand-edited text and its time go as a pair: the later one
+    /// wins on every device, a tie goes to the cloud. A typed note's title and
+    /// summary were written for its text, so they follow it.
+    static func mergedCard(_ local: [String: Any], remote: [String: Any], isEdited: Bool, isTyped: Bool)
+        -> (card: [String: Any], keepsText: Bool) {
+        let newerAnalysis = isEdited
+            && isNewer(cardDate(local["processed_at"]), than: cardDate(remote["processed_at"]))
+        let mine = cardDate(local["refined_edited_at"]), theirs = cardDate(remote["refined_edited_at"])
+        let keepsText = mine == theirs ? newerAnalysis : isNewer(mine, than: theirs)
+        var card = newerAnalysis ? local : remote
+        var keys = ["refined_text", "refined_edited_at"]
+        if isTyped, local["refined_text"] as? String != remote["refined_text"] as? String {
+            keys += ["title", "summary"]
+        }
+        let winner = keepsText ? local : remote
+        for key in keys { card[key] = winner[key] }
+        return (card, keepsText)
     }
 
     private func chooseLocalBase(

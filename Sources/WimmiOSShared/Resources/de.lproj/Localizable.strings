@@ -830,6 +830,7 @@
 "ios.recording.save" = "Sichern";
 "ios.recording.cancel" = "Abbrechen";
 "ios.recording.edited" = "Bearbeitet";
+"ios.recording.earlier_text" = "Früherer Text";
 "ios.recording.changed_elsewhere" = "Die Notiz wurde inzwischen an anderer Stelle geändert. Kopiere deine Änderung und öffne die Notiz neu.";
 "ios.recording.sources" = "Quellen";
 "ios.recording.source_ocr" = "Erkannter Text";

@@ -99,4 +99,37 @@ final class NoteVersionStoreTests: XCTestCase {
         XCTAssertEqual(runs.count, transcriptionPreviousRunsLimit)
         XCTAssertEqual(runs.last?["transcript"] as? String, "take \(transcriptionPreviousRunsLimit + 2)")
     }
+
+    func testKeptTextIsStoredOnceAndAFailureIsReported() async throws {
+        let directory = tempDir.appendingPathComponent("NoteHistory")
+        let store = NoteVersionStore(directory: directory)
+        try store.keep("from the phone", for: noteFile)
+        try store.keep("from the phone", for: noteFile)
+        try store.keep("  \n", for: noteFile)
+        var texts = await store.versions(for: noteFile).map(\.text)
+        XCTAssertEqual(texts, ["from the phone"])
+        // Another store over the same files goes on from it.
+        await NoteVersionStore(directory: directory).record(previous: "a", new: "b", source: .manual, for: noteFile)
+        texts = await store.versions(for: noteFile).map(\.text)
+        XCTAssertEqual(texts, ["from the phone", "a", "b"])
+
+        let blocked = tempDir.appendingPathComponent("blocked")
+        try Data("a file".utf8).write(to: blocked)
+        XCTAssertThrowsError(try NoteVersionStore(directory: blocked).keep("text", for: noteFile))
+    }
+
+    func testKeepAndRecordAtTheSameTimeLoseNothing() async throws {
+        let directory = tempDir.appendingPathComponent("NoteHistory"), file = noteFile
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<20 {
+                group.addTask { try? NoteVersionStore(directory: directory).keep("kept \(index)", for: file) }
+                group.addTask {
+                    await NoteVersionStore(directory: directory)
+                        .record(previous: "old \(index)", new: "new \(index)", source: .restored, for: file)
+                }
+            }
+        }
+        let texts = Set(await NoteVersionStore(directory: directory).versions(for: file).map(\.text))
+        for index in 0..<20 { XCTAssertTrue(texts.isSuperset(of: ["kept \(index)", "new \(index)"])) }
+    }
 }

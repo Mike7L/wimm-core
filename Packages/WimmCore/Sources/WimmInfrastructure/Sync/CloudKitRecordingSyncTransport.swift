@@ -22,22 +22,31 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
     }
 
     public func uploadReporting(bundle: LocalRecordingBundle) async throws -> RecordingUploadResult {
+        // An extension's new note: a record already there is unseen.
+        try await uploadReporting(bundle: bundle, replacing: nil)
+    }
+
+    public func uploadReporting(bundle: LocalRecordingBundle, replacing seen: RecordingSyncEntry?) async throws -> RecordingUploadResult {
         let recordID = CKRecord.ID(recordName: bundle.manifest.syncId.rawValue)
         // Fetch only the bookkeeping fields: a full fetch downloaded every
         // asset of the record just to overwrite it. A partially fetched record
         // saves only the fields set below; the rest stay as they are.
-        let existing = try? await fetch(recordID, desiredKeys: Self.bookkeepingKeys)
+        let existing: CKRecord?
+        do {
+            existing = try await fetch(recordID, desiredKeys: Self.bookkeepingKeys)
+        } catch let error as CKError where error.code == .unknownItem {
+            existing = nil
+        }
+        if let existing, let cloud = Self.summary(of: existing), !cloud.isSeen(by: seen) {
+            throw RecordingSyncError.changedInCloud(cloud)
+        }
         do {
             return try await save(bundle, onto: existing, recordID: recordID)
         } catch let error as CKError where Self.isAlreadyInCloud(error) {
-            // The fetch above failed for a record that exists (a dropped
-            // request), or another device saved it in between: CloudKit
-            // refuses "record to insert already exists" and the note used to
-            // wait for the next pass. Read it again and save over it now —
-            // this device just downloaded, so its copy is the merged one.
+            // Another device saved between the fetch and the save.
             let current = try await fetch(recordID, desiredKeys: Self.bookkeepingKeys)
-            log("[CloudSync] upload \(bundle.manifest.syncId): record already in iCloud, saved again over the current copy")
-            return try await save(bundle, onto: current, recordID: recordID)
+            guard let cloud = Self.summary(of: current) else { throw error }
+            throw RecordingSyncError.changedInCloud(cloud)
         }
     }
 
@@ -58,8 +67,15 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
         return RecordingUploadResult(
             changeTag: saved.recordChangeTag,
             sent: sent,
-            skipped: bundle.files.count - sent.count
+            skipped: bundle.files.count - sent.count,
+            updatedAt: record["updatedAt"] as? Date
         )
+    }
+
+    /// Whole seconds, always later than the version it replaces, whatever this device's clock says.
+    static func stamp(_ now: Date, over existing: Date?) -> Date {
+        let previous = existing?.timeIntervalSince1970.rounded(.down) ?? -.infinity
+        return Date(timeIntervalSince1970: max(now.timeIntervalSince1970.rounded(.down), previous + 1))
     }
 
     /// Writes the bundle into `record` and returns the files whose assets it
@@ -74,7 +90,7 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
         // "updated since", and an old file uploaded today (a Voice Memos
         // import keeps its recording date) must count as new today. It is
         // also the version a newer copy is judged by.
-        record["updatedAt"] = Date() as NSDate
+        record["updatedAt"] = Self.stamp(Date(), over: existing?["updatedAt"] as? Date) as NSDate
         record["originDeviceId"] = bundle.manifest.originDeviceId as CKRecordValue
         record["schemaVersion"] = bundle.manifest.schemaVersion as CKRecordValue
         record["isDeleted"] = bundle.manifest.isDeleted as CKRecordValue
@@ -144,7 +160,8 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
     }
 
     static var bookkeepingKeys: [CKRecord.FieldKey] {
-        ["manifestJSON", "assetCount"] + (0..<maxAssetsPerRecord).map { "asset\($0)RelativePath" }
+        ["manifestJSON", "assetCount", "syncId", "prefix", "updatedAt", "isDeleted"]
+            + (0..<maxAssetsPerRecord).map { "asset\($0)RelativePath" }
     }
 
     static func manifest(of record: CKRecord) -> RecordingBundleManifest? {
@@ -194,7 +211,8 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
             syncId: SyncRecordingID(rawValue: rawID),
             updatedAt: updatedAt,
             isDeleted: (record["isDeleted"] as? Int ?? 0) != 0,
-            filenamePrefix: record["prefix"] as? String ?? ""
+            filenamePrefix: record["prefix"] as? String ?? "",
+            changeTag: record.recordChangeTag
         )
     }
 
@@ -206,6 +224,9 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
         // Look before downloading: a changed sidecar should not pull the whole
         // recording again when this device already holds the same audio.
         let head = try await fetch(recordID, desiredKeys: Self.bookkeepingKeys)
+        guard (head["isDeleted"] as? Int ?? 0) == 0 else {
+            throw RecordingSyncError.invalidCloudPayload("deleted meanwhile")
+        }
         guard let manifest = Self.manifest(of: head) else {
             throw RecordingSyncError.invalidCloudPayload("missing manifestJSON")
         }
@@ -220,14 +241,19 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
             }
             keys += ["asset\(index)", "asset\(index)Role", "asset\(index)Name", "asset\(index)RelativePath"]
         }
-        return try decodeRemoteBundle(from: try await fetch(recordID, desiredKeys: keys))
+        // The head's tag: a save between the two fetches is then simply listed and merged again.
+        return try decodeRemoteBundle(from: try await fetch(recordID, desiredKeys: keys), changeTag: head.recordChangeTag)
     }
 
     public func markDeleted(syncId: SyncRecordingID, updatedAt: Date) async throws {
         let recordID = CKRecord.ID(recordName: syncId.rawValue)
         let record = (try? await fetch(recordID, desiredKeys: Self.bookkeepingKeys)) ?? CKRecord(recordType: "RecordingBundle", recordID: recordID)
+        // Saved after this delete was sent (restored meanwhile, or changed elsewhere): not over that.
+        if let cloud = Self.summary(of: record), !cloud.isDeleted, cloud.updatedAt >= updatedAt {
+            throw RecordingSyncError.changedInCloud(cloud)
+        }
         record["syncId"] = syncId.rawValue as CKRecordValue
-        record["updatedAt"] = updatedAt as NSDate
+        record["updatedAt"] = Self.stamp(updatedAt, over: record["updatedAt"] as? Date) as NSDate
         record["isDeleted"] = true as CKRecordValue
         record["schemaVersion"] = 1 as CKRecordValue
         _ = try await save(record)
@@ -302,7 +328,7 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
         }
     }
 
-    private func decodeRemoteBundle(from record: CKRecord) throws -> RemoteRecordingBundle {
+    private func decodeRemoteBundle(from record: CKRecord, changeTag: String?) throws -> RemoteRecordingBundle {
         guard let manifestJSON = record["manifestJSON"] as? String,
               let data = manifestJSON.data(using: .utf8) else {
             throw RecordingSyncError.invalidCloudPayload("missing manifestJSON")
@@ -328,7 +354,7 @@ public final class CloudKitRecordingSyncTransport: CloudRecordingSyncTransport, 
             files.append(RemoteRecordingBundleFile(descriptor: descriptor, data: fileData))
         }
 
-        return RemoteRecordingBundle(manifest: manifest, files: files)
+        return RemoteRecordingBundle(manifest: manifest, files: files, changeTag: changeTag)
     }
 }
 #endif

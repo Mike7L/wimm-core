@@ -32,7 +32,8 @@ public struct NoteVersion: Codable, Identifiable, Sendable, Equatable {
 /// Kept out of the `.meta.json` sidecar on purpose: the sidecar is read for
 /// every note when the journal is built and is uploaded by CloudSync, and an
 /// autosaving editor would grow it with every pause in typing. The history is
-/// a local convenience, not canonical note content — losing it loses no note.
+/// local and not canonical note content, but sync keeps here the text that another
+/// device's edit replaced.
 public actor NoteVersionStore {
     /// Autosave writes every ~0.8 s of quiet; saves inside this window extend
     /// the same manual version instead of each becoming its own.
@@ -50,8 +51,24 @@ public actor NoteVersionStore {
         (try? load(for: noteFile)) ?? []
     }
 
-    private func load(for noteFile: URL) throws -> [NoteVersion] {
+    /// The screens and the sync engine each have their own store over the same files.
+    private static let fileLock = NSLock()
+
+    private nonisolated func load(for noteFile: URL) throws -> [NoteVersion] {
         try ExistingFile.decode([NoteVersion].self, at: historyURL(for: noteFile), decoder: Self.decoder) ?? []
+    }
+
+    /// Keeps a text that is about to be replaced by another device's.
+    /// Throws when it could not be kept; the caller then replaces nothing.
+    public nonisolated func keep(_ text: String, for noteFile: URL, now: Date = Date()) throws {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        try Self.fileLock.withLock {
+            var history: [NoteVersion] = []
+            do { history = try load(for: noteFile) } catch { try ExistingFile.setAside(historyURL(for: noteFile)) }
+            guard !history.contains(where: { $0.text == text }) else { return }
+            history.append(NoteVersion(text: text, savedAt: now, source: .baseline))
+            try write(&history, for: noteFile)
+        }
     }
 
     /// Records that the body changed from `previous` to `new`.
@@ -69,48 +86,52 @@ public actor NoteVersionStore {
         now: Date = Date()
     ) -> [NoteVersion] {
         guard previous != new else { return versions(for: noteFile) }
-        var history: [NoteVersion] = []
-        do { history = try load(for: noteFile) } catch {
-            do { try ExistingFile.setAside(historyURL(for: noteFile)) } catch {
-                log("NoteVersionStore: unreadable history of \(noteFile.lastPathComponent) left as it is, version not recorded: \(error)")
-                return []
+        return Self.fileLock.withLock {
+            var history: [NoteVersion] = []
+            do { history = try load(for: noteFile) } catch {
+                do { try ExistingFile.setAside(historyURL(for: noteFile)) } catch {
+                    log("NoteVersionStore: unreadable history of \(noteFile.lastPathComponent) left as it is, version not recorded: \(error)")
+                    return []
+                }
             }
-        }
 
-        if !previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           history.last?.text != previous {
-            history.append(NoteVersion(text: previous, savedAt: now, source: .baseline))
-        }
+            if !previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               history.last?.text != previous {
+                history.append(NoteVersion(text: previous, savedAt: now, source: .baseline))
+            }
 
-        if let last = history.last, last.text == new {
+            if let last = history.last, last.text == new {
+                return history
+            }
+
+            if source == .manual,
+               let last = history.last,
+               last.source == .manual,
+               now.timeIntervalSince(last.savedAt) < Self.coalesceWindow {
+                history[history.count - 1].text = new
+                history[history.count - 1].savedAt = now
+            } else {
+                history.append(NoteVersion(text: new, savedAt: now, source: source))
+            }
+
+            do { try write(&history, for: noteFile) } catch {
+                log("NoteVersionStore: failed to write history for \(noteFile.lastPathComponent): \(error)")
+            }
             return history
         }
+    }
 
-        if source == .manual,
-           let last = history.last,
-           last.source == .manual,
-           now.timeIntervalSince(last.savedAt) < Self.coalesceWindow {
-            history[history.count - 1].text = new
-            history[history.count - 1].savedAt = now
-        } else {
-            history.append(NoteVersion(text: new, savedAt: now, source: source))
-        }
-
+    /// Call with `fileLock` held.
+    private nonisolated func write(_ history: inout [NoteVersion], for noteFile: URL) throws {
         if history.count > Self.versionLimit {
             // The oldest entry is the closest thing to the original; keep it.
             history.removeSubrange(1...(history.count - Self.versionLimit))
         }
-
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try Self.encoder.encode(history).write(to: historyURL(for: noteFile), options: .atomic)
-        } catch {
-            log("NoteVersionStore: failed to write history for \(noteFile.lastPathComponent): \(error)")
-        }
-        return history
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Self.encoder.encode(history).write(to: historyURL(for: noteFile), options: .atomic)
     }
 
-    private func historyURL(for noteFile: URL) -> URL {
+    private nonisolated func historyURL(for noteFile: URL) -> URL {
         directory.appendingPathComponent(noteFile.lastPathComponent + ".json")
     }
 

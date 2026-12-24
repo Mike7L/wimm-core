@@ -26,6 +26,8 @@ struct RecordingDetailView: View {
     /// screen, or the app going to the background, hands it to iCloud once.
     @State private var hasUnsyncedEdit = false
     @State private var showsSaved = false
+    /// The last text that an edit, here or on another device, replaced.
+    @State private var earlierText: String?
     /// The note was read again while its editor was open.
     @State private var needsReload = false
     @Environment(\.scenePhase) private var scenePhase
@@ -289,6 +291,8 @@ struct RecordingDetailView: View {
         } else {
             needsReload = true
         }
+        earlierText = await Self.history.versions(for: url)
+            .last { $0.text != loaded.text && $0.text != loaded.source }?.text
         knownFileExists = FileManager.default.fileExists(atPath: url.path)
         originText = NoteOrigin.displayString(
             metadata: metadata,
@@ -432,7 +436,7 @@ struct RecordingDetailView: View {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
 
         let title = Self.extractTitle(from: text)
-        // Before saving, so that a refused text is on the phone too, though no screen shows it.
+        // Before saving, so that a refused text is among the sources ("Earlier text").
         Task { [previous = bodyText] in
             await Self.history.record(previous: previous, new: text, source: .manual, for: noteBody.file)
         }
@@ -466,6 +470,8 @@ struct RecordingDetailView: View {
         Task { [appState, url = recording.fileURL] in
             await appState.recordingList.publish(at: url)
             await appState.enqueueSync(for: url)
+            // The upload may have merged another device's later text.
+            await reloadNote()
         }
     }
 
@@ -518,8 +524,10 @@ struct RecordingDetailView: View {
                 text: raw
             ))
         }
-
-
+        if let earlierText {
+            result.append(NoteSource(id: "earlier", icon: "clock.arrow.circlepath",
+                                     title: L10n.iOS.Recording.earlierText, fileName: "", fileURL: nil, text: earlierText))
+        }
         return result
     }
 

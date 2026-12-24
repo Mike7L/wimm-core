@@ -204,6 +204,15 @@ public actor SyncStateStore {
         try enqueueUploads([(syncId, localURL, updatedAt)])
     }
 
+    /// A note back from Trash: later than every deletion made before this moment.
+    public func markRestored(_ syncId: SyncRecordingID, localURL: URL) throws {
+        try enqueueUpload(syncId: syncId, localURL: localURL)
+        guard var entry = state.entries[syncId.rawValue] else { return }
+        // Whole seconds are compared, so past the deletion's own second.
+        entry.updatedAt = max(Date(), entry.updatedAt.addingTimeInterval(1))
+        try commit(entries: [entry])
+    }
+
     /// A scan commits its queue and legacy version baselines in one durable record.
     public func enqueueUploads(
         _ uploads: [(syncId: SyncRecordingID, localURL: URL, updatedAt: Date)],
@@ -225,7 +234,6 @@ public actor SyncStateStore {
             )
             entry.localRelativePath = FileStore.relativePath(for: upload.localURL)
             entry.status = .pendingUpload
-            entry.updatedAt = upload.updatedAt
             entry.lastError = nil
             changed[upload.syncId.rawValue] = entry
         }
@@ -240,12 +248,55 @@ public actor SyncStateStore {
             localRelativePath: "",
             status: .uploaded
         )
+        // Deleted meanwhile: the tombstone still has to go.
+        if entry.status == .pendingDelete { return }
         entry.status = .uploaded
         entry.updatedAt = updatedAt
         entry.lastError = nil
         entry.retryCount = 0
         entry.cloudChangeTag = changeTag
         if let localModifiedAt { entry.localModifiedAt = localModifiedAt }
+        try commit(entries: [entry])
+    }
+
+    /// The local files as of `localModifiedAt` hold the cloud's version `changeTag`.
+    /// What was queued meanwhile stays queued: files that moved on, a delete.
+    public func markSynced(_ syncId: SyncRecordingID, localURL: URL, as status: RecordingSyncStatus,
+                           changeTag: String?, updatedAt: Date, localModifiedAt: Date?,
+                           overDelete: Bool = false) throws {
+        ensureLoaded()
+        var entry = state.entries[syncId.rawValue] ?? RecordingSyncEntry(
+            syncId: syncId,
+            localRelativePath: FileStore.relativePath(for: localURL),
+            status: status,
+            updatedAt: updatedAt
+        )
+        entry.cloudChangeTag = changeTag
+        if entry.status == .pendingDelete, !overDelete {
+            entry.updatedAt = max(entry.updatedAt, updatedAt.addingTimeInterval(1))
+        } else {
+            let isCurrent = CloudRecordingSyncService.localVersion(of: localURL) == localModifiedAt
+            entry.localRelativePath = FileStore.relativePath(for: localURL)
+            entry.status = isCurrent ? status : .pendingUpload
+            entry.updatedAt = updatedAt
+            entry.lastError = nil
+            entry.retryCount = 0
+            entry.localModifiedAt = localModifiedAt
+        }
+        try commit(entries: [entry])
+    }
+
+    /// The tombstone is in iCloud. A note restored meanwhile stays queued, now over this tombstone.
+    public func markDeleteSent(_ syncId: SyncRecordingID, updatedAt: Date) throws {
+        ensureLoaded()
+        // Restored or deleted again since this tombstone was sent: that is newer than its answer.
+        guard var entry = state.entries[syncId.rawValue],
+              !CloudRecordingSyncService.isNewer(entry.updatedAt, than: updatedAt) else { return }
+        if entry.status == .pendingDelete { entry.status = .uploaded }
+        entry.updatedAt = updatedAt
+        entry.lastError = nil
+        entry.retryCount = 0
+        entry.cloudChangeTag = nil
         try commit(entries: [entry])
     }
 
@@ -268,15 +319,17 @@ public actor SyncStateStore {
         try enqueueUploads([], localVersions: versions)
     }
 
+    /// Only the error and the attempt count change; `updatedAt` stays the cloud version merged here.
     public func markFailed(_ syncId: SyncRecordingID, error: Error, updatedAt: Date = Date()) throws {
         ensureLoaded()
         var entry = state.entries[syncId.rawValue] ?? RecordingSyncEntry(
             syncId: syncId,
             localRelativePath: "",
-            status: .failed
+            status: .failed,
+            updatedAt: updatedAt
         )
+        if entry.status == .pendingDelete { return }
         entry.status = .failed
-        entry.updatedAt = updatedAt
         entry.lastError = String(describing: error)
         entry.retryCount += 1
         try commit(entries: [entry])
@@ -301,7 +354,8 @@ public actor SyncStateStore {
             )
             entry.localRelativePath = FileStore.relativePath(for: deletion.localURL)
             entry.status = .pendingDelete
-            entry.updatedAt = updatedAt
+            // Past every version seen here, so an older remote edit does not bring the note back.
+            entry.updatedAt = max(updatedAt, entry.updatedAt.addingTimeInterval(1))
             entry.lastError = nil
             entry.retryCount = 0
             changed[deletion.syncId.rawValue] = entry

@@ -159,8 +159,9 @@ public actor NoteProcessor {
 
         // 3a. Carry over what the user owns. The LLM response carries no flags
         // at all (see NoteCardExtractionResult), so anything not restored here
-        // would silently reset to false on every reprocess.
-        if let existing = existingCard {
+        // would silently reset to false on every reprocess. Read again: the
+        // text may have been edited while the model was working (not from the cache).
+        if let existing = await metadataRepository.metadataAndNoteCard(for: file).1 {
             card.preserveUserState(from: existing)
         }
 

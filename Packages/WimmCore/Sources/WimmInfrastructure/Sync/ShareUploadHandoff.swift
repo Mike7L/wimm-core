@@ -153,15 +153,13 @@ public struct ShareUploadHandoff: Codable, Equatable, Sendable {
                 log("[CloudSync] \(origin) upload \(noteURL.lastPathComponent) waits: iCloud asked to retry later, the app sends it")
                 return false
             }
-            // Read after build: ensureSyncID may have just touched the sidecar.
-            let version = CloudRecordingSyncService.localVersion(of: noteURL)
             let result = try await transport.uploadReporting(bundle: bundle)
             try ShareUploadHandoff(
                 syncId: syncId.rawValue,
                 relativePath: relative,
                 changeTag: result.changeTag,
-                uploadedAt: Date(),
-                localModifiedAt: version
+                uploadedAt: result.updatedAt ?? Date(),
+                localModifiedAt: bundle.version
             ).write()
             log(CloudRecordingSyncService.transferLine(
                 "uploaded", syncId: syncId,
@@ -223,7 +221,9 @@ extension CloudRecordingSyncService {
             do {
                 if await stateStore.entry(for: syncId) == nil,
                    FileManager.default.fileExists(atPath: noteURL.path) {
-                    try await stateStore.enqueueUpload(syncId: syncId, localURL: noteURL, updatedAt: handoff.uploadedAt ?? Date())
+                    // Not the time of adoption: `receive` would take that for a restore after a deletion elsewhere.
+                    try await stateStore.enqueueUpload(syncId: syncId, localURL: noteURL,
+                                                       updatedAt: handoff.uploadedAt ?? FileStore.fileModificationDate(noteURL))
                     if let tag = handoff.changeTag {
                         try await stateStore.markUploaded(
                             syncId,

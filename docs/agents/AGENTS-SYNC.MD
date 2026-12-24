@@ -8,6 +8,10 @@
 - Full scans call `enqueueUntracked` for notes missing from the ledger.
   Never infer sync status from `recordingId`, assigned at creation.
   Leave `splitFrom` and `sameBaseSplit` local unless the user decides otherwise.
+- A ledger entry's `cloudChangeTag` and `updatedAt` name the cloud version merged
+  into the local files. Only a merge, an own successful upload or a delete moves
+  them. Never save over a version the ledger has not seen (`changedInCloud`):
+  merge first. Keep the losing text in `NoteHistory` before replacing it.
 - Trust `sync/sync_id_cache.tsv` only while sidecar inode, size and mtime
   match. Run the 120 s local-edit scan even when directory mtime is unchanged.
 - Every device queues a tombstone via `CloudRecordingSyncService.markTrashed`

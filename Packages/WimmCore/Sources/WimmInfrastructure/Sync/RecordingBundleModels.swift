@@ -111,13 +111,25 @@ public struct RemoteRecordingBundleFile: Sendable {
     }
 }
 
+public extension LocalRecordingBundle {
+    /// The note's version as this bundle lists it, not what is on disk by now (`localVersion(of:)`).
+    var version: Date? {
+        files.map(\.descriptor)
+            .filter { $0.role == .primary || $0.role == .metadata }
+            .map(\.modifiedAt).max()
+    }
+}
+
 public struct RemoteRecordingBundle: Sendable {
     public let manifest: RecordingBundleManifest
     public let files: [RemoteRecordingBundleFile]
+    /// The record version these files came from.
+    public let changeTag: String?
 
-    public init(manifest: RecordingBundleManifest, files: [RemoteRecordingBundleFile]) {
+    public init(manifest: RecordingBundleManifest, files: [RemoteRecordingBundleFile], changeTag: String? = nil) {
         self.manifest = manifest
         self.files = files
+        self.changeTag = changeTag
     }
 }
 
@@ -128,12 +140,23 @@ public struct RemoteRecordingSummary: Sendable, Hashable {
     public let updatedAt: Date
     public let isDeleted: Bool
     public let filenamePrefix: String
+    public let changeTag: String?
 
-    public init(syncId: SyncRecordingID, updatedAt: Date, isDeleted: Bool, filenamePrefix: String = "") {
+    public init(syncId: SyncRecordingID, updatedAt: Date, isDeleted: Bool, filenamePrefix: String = "",
+                changeTag: String? = nil) {
         self.syncId = syncId
         self.updatedAt = updatedAt
         self.isDeleted = isDeleted
         self.filenamePrefix = filenamePrefix
+        self.changeTag = changeTag
+    }
+
+    /// Whether the ledger entry says this very version is already in the local files.
+    func isSeen(by entry: RecordingSyncEntry?) -> Bool {
+        guard let entry else { return false }
+        if let tag = entry.cloudChangeTag { return tag == changeTag }
+        // Older builds kept no tag for a download, only the record's time.
+        return updatedAt.timeIntervalSince1970.rounded(.down) == entry.updatedAt.timeIntervalSince1970.rounded(.down)
     }
 }
 
@@ -143,6 +166,8 @@ public enum RecordingSyncError: Error, LocalizedError, Sendable {
     case missingSyncId(URL)
     case cloudKitUnavailable
     case invalidCloudPayload(String)
+    /// The record holds a version this device has not merged: merge it, then send.
+    case changedInCloud(RemoteRecordingSummary)
 
     public var errorDescription: String? {
         switch self {
@@ -156,6 +181,8 @@ public enum RecordingSyncError: Error, LocalizedError, Sendable {
             return "CloudKit is unavailable on this platform."
         case .invalidCloudPayload(let reason):
             return "Invalid CloudKit payload: \(reason)"
+        case .changedInCloud:
+            return "The note changed in iCloud."
         }
     }
 }
@@ -168,10 +195,13 @@ public struct RecordingUploadResult: Sendable {
     /// Files of the bundle that were not sent (unchanged in the cloud, or
     /// dropped by CloudKit's field limit).
     public var skipped: Int
+    /// The `updatedAt` the record was saved with.
+    public var updatedAt: Date?
 
-    public init(changeTag: String?, sent: [RecordingBundleFile], skipped: Int) {
+    public init(changeTag: String?, sent: [RecordingBundleFile], skipped: Int, updatedAt: Date? = nil) {
         self.changeTag = changeTag
         self.sent = sent
         self.skipped = skipped
+        self.updatedAt = updatedAt
     }
 }
