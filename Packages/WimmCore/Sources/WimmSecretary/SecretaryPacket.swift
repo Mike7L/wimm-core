@@ -269,21 +269,11 @@ struct SecretaryPacket {
         return Set(regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range) })
     }
 
-    struct ContextClause: Codable {
-        let query: String
-        let status: String
-        let exactMatches: [String]
-        let suppliedExactMatches: [String]
-    }
-    struct ContextMatch: Codable {
+    struct ContextMatch {
         let request: String
         let status: String
-        let matchedBlocks: [String]
-        let suppliedBlocks: [String]
         let omittedForBudget: [String]
-        let referencedSources: [String]
         let unmatchedTerms: [String]
-        var clauses: [ContextClause]? = nil
     }
     struct ContextSelection {
         let blocks: [Block]
@@ -292,8 +282,8 @@ struct SecretaryPacket {
 
     /// Local document retrieval only. Round-robin across clauses prevents one large topic
     /// from consuming every byte; a heading and its first body block are admitted together.
-    static func contextSelection(blocks: [Block], requests: [String], existing: Set<String>, limit: Int) -> ContextSelection {
-        contextSelection(index: BlockIndex(blocks), requests: requests, existing: existing, limit: limit)
+    static func contextSelection(blocks: [Block], requests: [String], limit: Int) -> ContextSelection {
+        contextSelection(index: BlockIndex(blocks), requests: requests, limit: limit)
     }
 
     /// What the context search needs from every block, independent of the query. A
@@ -406,7 +396,7 @@ struct SecretaryPacket {
         }
     }
 
-    static func contextSelection(index: BlockIndex, requests: [String], existing: Set<String>, limit: Int) -> ContextSelection {
+    static func contextSelection(index: BlockIndex, requests: [String], limit: Int) -> ContextSelection {
         let blocks = index.blocks, headings = index.headings, citations = index.citations
         let definitions = index.definitions
         let lowered = index.lowered, plain = index.plain
@@ -493,31 +483,17 @@ struct SecretaryPacket {
                 } else if let parent = (0..<index).reversed().first(where: { headings[$0] != nil }) {
                     unit.insert(parent)
                 }
-                let fresh = unit.filter { !existing.contains(blocks[$0].id) && !chosen.contains($0) }
+                let fresh = unit.filter { !chosen.contains($0) }
                 let cost = fresh.reduce(0) { $0 + blocks[$1].text.utf8.count }
                 if bytes + cost <= limit { chosen.formUnion(fresh); bytes += cost }
             }
         }
         let reports = requests.enumerated().map { index, request -> ContextMatch in
             let all = matched[index].sorted()
-            let supplied = all.filter { chosen.contains($0) || existing.contains(blocks[$0].id) }
-            let omitted = all.filter { !chosen.contains($0) && !existing.contains(blocks[$0].id) }
+            let omitted = all.filter { !chosen.contains($0) }
             return ContextMatch(request: request, status: all.isEmpty ? "not_found" : (omitted.isEmpty ? "matched" : "partial"),
-                matchedBlocks: all.map { blocks[$0].id }, suppliedBlocks: supplied.map { blocks[$0].id },
-                omittedForBudget: omitted.map { blocks[$0].id }, referencedSources: contextIDs(request).sorted(),
-                unmatchedTerms: terms(request).filter { $0.contains(where: \.isLetter) && matching(queryStem($0)).isEmpty }.sorted(),
-                clauses: request.split(separator: ";").map { clause in
-                    let query = String(clause).trimmingCharacters(in: .whitespacesAndNewlines)
-                    let queryBytes = plainNeedle(query)
-                    let exact = blocks.indices.filter { i in
-                        guard !definitions[i] else { return false }
-                        if let queryBytes, plain[i] { return containsBytes(lowered[i], queryBytes) }
-                        return blocks[i].text.range(of: query, options: .caseInsensitive) != nil
-                    }
-                    return ContextClause(query: query, status: exact.isEmpty ? "no_exact_document_mention" : "exact_document_mention",
-                        exactMatches: exact.map { blocks[$0].id },
-                        suppliedExactMatches: exact.filter { chosen.contains($0) || existing.contains(blocks[$0].id) }.map { blocks[$0].id })
-                })
+                omittedForBudget: omitted.map { blocks[$0].id },
+                unmatchedTerms: terms(request).filter { $0.contains(where: \.isLetter) && matching(queryStem($0)).isEmpty }.sorted())
         }
         return ContextSelection(blocks: chosen.sorted().map { blocks[$0] }, reports: reports)
     }

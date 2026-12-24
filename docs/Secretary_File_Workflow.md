@@ -80,9 +80,9 @@ the indicated search scope, not to whether an event happened.
 Document reads admit blocks to the session's edit validation set. Additional
 document text is capped at 96000 bytes across calls. Re-reading cached blocks
 returns them without charging admission again. Selected source reads and document
-reads use the saved snapshot without rebuilding the note library. Reading an
-additional registered source builds the library and admits it only if the
-original source budget permits; final decisions must include every admitted ID.
+reads use the saved snapshot. Reading an additional registered source lists the
+library's files, builds that one note and admits it only if the original source
+budget permits; final decisions must include every admitted ID.
 
 ```sh
 wimm-cli secretary read RUN_ID --source S123 --refresh --limit-bytes 8000
@@ -93,11 +93,10 @@ all available text variants and replacing its version receipt. It does not
 increase the budget, mark the note or change other sources. The editor must read
 all pages of the refreshed evidence and reconsider its task before submitting.
 An oversized refresh is refused and the previous snapshot remains available.
-It no longer loads the entire note library or launches `mcp-build`. The ordinary
-note builder still inventories the containing directory to resolve attachments;
-unrelated notes/sidecars are not built. Missing files and paths outside the owned
-recordings directory are refused. Additional-source admission (without refresh)
-still loads the library.
+Since 2026-12-24 the Rust core makes these reads
+(`Rust/crates/wimm-core/src/session_read.rs`); Swift keeps the session, its locks and
+its exports, and pages `--part` and a source that is in the session already. A refresh reads only the note's own files. Missing files and paths
+outside the owned recordings directory are refused.
 
 ## Read cost and timing diagnostics (2026-10-30)
 
@@ -168,9 +167,8 @@ its returned timings describe the original apply, not the replay.
 
 `work_counts.export_files_written` counts export writes only, excluding trusted
 state, read audits and timing traces. An absent counter means no such work was
-performed. `notes_built: 1` identifies a targeted refresh;
-`library_note_count` identifies a library load and reports the resulting note
-count, not a claim about how many sidecars were rebuilt. Usage tokens/cost remain
+performed. `notes_built: 1` means that the read built one note: a refresh or the
+admission of a new source. Usage tokens/cost remain
 unknown; these timings do not estimate model billing.
 
 ## Response
@@ -282,7 +280,7 @@ needed for these checks.
 
 The workflow removes nested agent/provider startup, repeated full packet output
 and repeated library builds for cached reads and selected-source refresh.
-Only the admission of a new source still loads the note library; model/editor reasoning time is external.
+No command loads the whole note library; model/editor reasoning time is external.
 No end-to-end speedup factor or model quality improvement is claimed. Use a
 freshly built CLI: an older installed app-bundle binary will not expose these
 commands.
@@ -349,33 +347,10 @@ included in these smoke measurements.
 
 ## Rebuildable local cache
 
-> **2026-12-24:** `prepare` no longer uses this cache: the Rust core lists the library
-> and reads the notes that changed. `secretary warm` was removed with it. The cache
-> serves `read --source` for a note the packet does not carry.
-
-`AgentState/SecretaryRecallCache/recall-v3.stream` is a private local snapshot;
-a load rebuilds changed notes. This is the existing recall projection, not a
-fact/entity/vector index or a second canonical store. It contains raw personal
-text: directory mode 0700, file mode 0600.
-Cache version, library root, builder version and fingerprint mode must match.
-The builder version (`LibraryRecallSource.cacheBuilderVersion`) is raised by hand
-when an unchanged note file would be built into different content; the cache is
-not tied to the executable, so a CLI rebuild and the several installed CLI
-copies share one cache. A fixture test pins the built form to that number.
-Besides that,
-strong per-note input stamps include inode, size, mtime and ctime. Corrupt or
-incompatible cache falls back to canonical note construction. Apply still
-rechecks its source receipts independently.
-
-A small changed tail (fewer than max(64, 5% of notes)) does not rewrite a base
-snapshot younger than 180 seconds; the tail is rebuilt from canonical files on
-subsequent loads. Larger changes or an older changed base trigger compaction.
-Unchanged loads do not rewrite it. Deleting this disposable cache is safe; the
-next load rebuilds it. There is no automatic retention/cleanup policy yet.
-
-Studio no longer prewarms this cache (removed 2026-12-07: a child process
-restored and often rewrote the 229 MB file after every note to save seconds
-of a pass that takes minutes).
+Removed. The Rust core lists the library and reads the notes that changed, so no
+secretary command builds or reads `AgentState/SecretaryRecallCache/` since 2026-12-24.
+The folder that older versions left there holds raw personal text and can be deleted
+once no installed `wimm-cli` is older than that.
 
 ### Minute target and its limits
 

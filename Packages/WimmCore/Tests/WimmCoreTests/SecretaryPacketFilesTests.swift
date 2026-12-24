@@ -11,12 +11,6 @@ final class SecretaryPacketFilesTests: XCTestCase {
     private var document: URL { root.appendingPathComponent("docs/me.md") }
     private var registry: URL { document.deletingPathExtension().appendingPathExtension("sources.json") }
     private var files: [URL] { ["one", "two"].map { root.appendingPathComponent("library/Recordings/\($0).txt") } }
-    private var library: RecallLibrary {
-        RecallLibrary(files.enumerated().map { index, file in
-            RecallNote(id: "note-\(index)", date: Date(), kind: "text", title: "Маяк", summary: nil,
-                       text: "cached text must not be used", filePath: file.path, updated: Date())
-        })
-    }
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("secretary-files-\(UUID().uuidString)")
         for path in ["docs", "secretary/protocol"] {
@@ -153,7 +147,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
 
     private func read(_ id: String, _ operation: String, _ query: String = "", offset: Int = 0, limit: Int = 8000, refresh: Bool = false, tail: Bool = false) throws -> [String: Any] {
         try object(SecretaryPacketFiles.read(runID: id, operation: operation, query: query, offset: offset,
-            limit: limit, refresh: refresh, tail: tail, library: library, marks: marks))
+            limit: limit, refresh: refresh, tail: tail, core: core, marks: marks))
     }
     /// A diary-like section: one heading and `count` paragraphs of about 4.4 KB each.
     private func prepareLongSection(_ count: Int) async throws -> String {
@@ -583,40 +577,66 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), original + padding + "## Far section\n\nUnique distant evidence.\n\n")
     }
 
-    func testAddressedRefreshBuildsOneNoteAndWritesOnlyItsSource() async throws {
+    func testRefreshReadsOneNoteAndWritesOnlyItsSource() async throws {
         let m = try await prepare(), id = m["run_id"] as! String
-        let state = try SecretaryPacketFiles.load(id, marks: marks)
         // An unrelated malformed sidecar must not be parsed during refresh.
         try "not json".write(to: root.appendingPathComponent("library/Recordings/unrelated.meta.json"), atomically: true, encoding: .utf8)
         try "Refreshed typed text".write(to: files[0], atomically: true, encoding: .utf8)
-        let one = try await SecretaryPacketFiles.libraryForRefresh(state, source: "S1")
-        XCTAssertEqual(one.count, 1); XCTAssertEqual(one[0].filePath, files[0].path)
-        let result = try object(SecretaryPacketFiles.read(runID: id, operation: "source", query: "S1", refresh: true, library: one, marks: marks))
+        let before = try SecretaryPacketFiles.load(id, marks: marks).receipts
+        let result = try read(id, "source", "S1", refresh: true)
         XCTAssertTrue((result["text"] as! String).contains("Refreshed typed text"))
         XCTAssertEqual((result["work_counts"] as! [String: Int])["export_files_written"], 3)
-        do { _ = try await SecretaryPacketFiles.libraryForRefresh(state, source: "S999"); XCTFail("unknown source accepted") } catch {}
+        let state = try SecretaryPacketFiles.load(id, marks: marks), packet = try state.packet()
+        let one = try XCTUnwrap(packet.selected.firstIndex(of: "S1"))
+        XCTAssertNotEqual(packet.receipts[one].text, before[one].text)
+        XCTAssertEqual(packet.receipts[1 - one].text, before[1 - one].text)
+        XCTAssertTrue(try XCTUnwrap(packet.fullSourcesByID["S1"]).contains("Refreshed typed text"))
+        XCTAssertThrowsError(try read(id, "source", "S999", refresh: true)) { XCTAssertTrue($0.localizedDescription.contains("Only an admitted source")) }
         try FileManager.default.removeItem(at: files[0])
-        do { _ = try await SecretaryPacketFiles.libraryForRefresh(state, source: "S1"); XCTFail("missing source accepted") } catch {}
+        XCTAssertThrowsError(try read(id, "source", "S1", refresh: true)) { XCTAssertTrue($0.localizedDescription.contains("source is missing")) }
+        XCTAssertEqual(try SecretaryPacketFiles.load(id, marks: marks).input, state.input, "a refused read changes nothing")
     }
 
-    func testRefreshAcceptsCanonicalPathAliasButRefusesEscapingMediaSymlink() async throws {
+    /// What the session has already is read without the Rust library.
+    func testAPageOfTheSessionNeedsNoCore() async throws {
         let m = try await prepare(), id = m["run_id"] as! String
-        let state = try SecretaryPacketFiles.load(id, marks: marks)
-        let alias = root.appendingPathComponent("recordings-alias")
-        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root.appendingPathComponent("library/Recordings"))
-        let original = library[0]
-        let aliased = RecallNote(id: original.id, date: original.date, kind: original.kind, title: original.title,
-            summary: original.summary, text: original.text, filePath: alias.appendingPathComponent(files[0].lastPathComponent).path)
-        let refreshed = try state.packet().refreshingSource("S1", library: RecallLibrary([aliased]), sourceLimit: 64_000)
-        XCTAssertTrue(refreshed.receipts[0].allAvailableTextSupplied)
+        func page(_ operation: String, _ query: String, refresh: Bool = false) throws -> Data {
+            try SecretaryPacketFiles.read(runID: id, operation: operation, query: query, refresh: refresh,
+                                          core: { () throws -> RustCore in throw SecretaryCore.Failure.missing }(), marks: marks)
+        }
+        XCTAssertNoThrow(try page("part", "manifest"))
+        XCTAssertNoThrow(try page("source", "S1"))
+        XCTAssertThrowsError(try page("source", "S1", refresh: true))
+        XCTAssertThrowsError(try page("section", "Маяк"))
+    }
+
+    func testRefreshRefusesALinkOutOfTheLibrary() async throws {
+        let m = try await prepare(), id = m["run_id"] as! String
         let outside = root.appendingPathComponent("outside.txt")
         try "Must not be read".write(to: outside, atomically: true, encoding: .utf8)
         try FileManager.default.removeItem(at: files[0])
         try FileManager.default.createSymbolicLink(at: files[0], withDestinationURL: outside)
-        do {
-            _ = try await SecretaryPacketFiles.libraryForRefresh(state, source: "S1")
-            XCTFail("escaping media symlink accepted")
-        } catch { XCTAssertTrue(error.localizedDescription.contains("outside its owned library")) }
+        XCTAssertThrowsError(try read(id, "source", "S1", refresh: true)) { XCTAssertTrue($0.localizedDescription.contains("outside its owned library")) }
+    }
+
+    /// A note outside the packet joins the session whole, with its receipt, and an answer may then use it.
+    func testAReadAdmitsANoteOutsideThePacketWithinTheBudget() async throws {
+        let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
+            sourceKB: 64, core: core, marks: marks, maxSources: 1)), id = m["run_id"] as! String
+        let first = try XCTUnwrap((m["source_ids"] as? [String])?.first), other = first == "S1" ? "S2" : "S1"
+        let file = files[other == "S1" ? 0 : 1], short = try String(contentsOf: file, encoding: .utf8)
+        try String(repeating: "Длинный текст. ", count: 4_000).write(to: file, atomically: true, encoding: .utf8)
+        let refused = try XCTUnwrap((read(id, "source", other)["read_results"] as? [[String: Any]])?.first)
+        XCTAssertEqual(refused["status"] as? String, "source_budget_exceeded")
+        XCTAssertGreaterThan(try XCTUnwrap(refused["required_bytes"] as? Int), 64_000)
+        XCTAssertEqual(try SecretaryPacketFiles.load(id, marks: marks).packet().selected, [first])
+        try short.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertTrue((try read(id, "source", other)["text"] as! String).contains("«Ёж 🦔»"))
+        let packet = try SecretaryPacketFiles.load(id, marks: marks).packet()
+        XCTAssertEqual(packet.selected, [first, other])
+        XCTAssertEqual(packet.receipts.map { URL(fileURLWithPath: $0.file).lastPathComponent }.last, file.lastPathComponent)
+        XCTAssertEqual(packet.payload["selected_count"] as? Int, 2)
+        XCTAssertTrue(try marks.marks().isEmpty)
     }
 
     func testFlaggedSourceIsExplicitlyBlockedWithoutStoppingIndependentPacket() async throws {

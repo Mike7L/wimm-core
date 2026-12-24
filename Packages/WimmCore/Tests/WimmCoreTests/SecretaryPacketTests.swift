@@ -133,7 +133,7 @@ final class SecretaryPacketTests: XCTestCase {
     }
     /// The user's reason for a hold, and what else stayed out, is not sent to a model.
     func testWhatStayedOutOfThePacketIsNotInThePrompt() throws {
-        _ = try twoTaskSources()
+        try twoTaskSources()
         let hold: [String: Any] = ["active": true, "authority": "user", "scope": "source", "resume": "explicit_user_release", "reason": "причина удержания"]
         try writeRegistry(sources: [
             ["source_id": "S1", "path": "../recordings/note.meta.json", "note_file": "note.txt", "status": "pending"],
@@ -350,7 +350,7 @@ final class SecretaryPacketTests: XCTestCase {
         try (original + filler + "## Люди\n\nИван Петров — старый знакомый.\n\n").write(to: document, atomically: true, encoding: .utf8)
         let packet = try prepare(docLimit: 1000)
         XCTAssertFalse(try packet.prompt().contains("Иван Петров —"))
-        let found = SecretaryPacket.contextSelection(blocks: packet.blocks, requests: ["Иван"], existing: [], limit: 48_000)
+        let found = SecretaryPacket.contextSelection(blocks: packet.blocks, requests: ["Иван"], limit: 48_000)
         XCTAssertTrue(found.blocks.contains { $0.text.contains("Иван Петров —") })
     }
 
@@ -358,18 +358,9 @@ final class SecretaryPacketTests: XCTestCase {
         let text = "# Документ\n\n## Люди\n\nВводная.\n\n### Давид\n\nБлизкий родственник.\n\n### Иван\n\nКоллега.\n\n## Работа\n\nЧужая тема.\n\n"
         let blocks = SecretaryPacket.blocks(text)
         let selected = SecretaryPacket.contextSelection(blocks: blocks, requests: ["Люди — действующие содержательные абзацы о знакомых"],
-            existing: [], limit: 240).blocks
+            limit: 240).blocks
         XCTAssertTrue(selected.contains { $0.text.contains("Близкий родственник") })
         XCTAssertTrue(selected.contains { $0.text.contains("Коллега") })
-    }
-
-    func testExpansionBudgetDoesNotCountAlreadySuppliedBlocks() {
-        let blocks = SecretaryPacket.blocks("# Документ\n\n## Люди\n\nДавид — родственник.\n\nИван — коллега.\n\n")
-        let existing = Set(blocks.prefix(2).map(\.id))
-        let remaining = blocks.dropFirst(2).reduce(0) { $0 + $1.text.utf8.count }
-        let selected = SecretaryPacket.contextSelection(blocks: blocks, requests: ["Люди — все содержательные абзацы"],
-            existing: existing, limit: remaining).blocks
-        XCTAssertEqual(Set(selected.map(\.id)), Set(blocks.dropFirst(2).map(\.id)))
     }
 
     func testAnchorHeadingAndShortTopicNamesRetrieveWholeSection() {
@@ -377,7 +368,7 @@ final class SecretaryPacketTests: XCTestCase {
         let blocks = SecretaryPacket.blocks(text)
         XCTAssertEqual(blocks.map(\.text).joined(), text)
         XCTAssertEqual(blocks.first { $0.text.contains("Первая часть") }?.section, "## Wimm и личный помощник")
-        let result = SecretaryPacket.contextSelection(blocks: blocks, requests: ["Wimm: май–июль 2026"], existing: [], limit: 1000)
+        let result = SecretaryPacket.contextSelection(blocks: blocks, requests: ["Wimm: май–июль 2026"], limit: 1000)
         XCTAssertTrue(result.blocks.contains { $0.text.contains("Вторая часть") })
         XCTAssertFalse(result.blocks.contains { $0.text.contains("Чужие сведения") })
     }
@@ -385,17 +376,16 @@ final class SecretaryPacketTests: XCTestCase {
     func testEmbeddedReferencesAndShortNamesFindDocumentMentionsWithoutDefinitions() {
         let blocks = SecretaryPacket.blocks("# Документ\n\n## Рецепты\n\nРецепт пирога [S195] [S196].\n\n## Wimm\n\nСинхронизация приложения.\n\n[S195]: private/path\n[S196]: other/path\n\n")
         let result = SecretaryPacket.contextSelection(blocks: blocks,
-            requests: ["Кулинария: S195 S196", "Wimm: синхронизация"], existing: [], limit: 1000)
+            requests: ["Кулинария: S195 S196", "Wimm: синхронизация"], limit: 1000)
         XCTAssertTrue(result.blocks.contains { $0.text.contains("Рецепт пирога") })
         XCTAssertTrue(result.blocks.contains { $0.text.contains("Синхронизация приложения") })
         XCTAssertFalse(result.blocks.contains { $0.text.contains("private/path") })
-        XCTAssertEqual(result.reports[0].referencedSources, ["S195", "S196"])
     }
 
     func testContextSearchMatchesWordsByStem() {
         let blocks = SecretaryPacket.blocks("# Документ\n\n## Бумаги\n\nНапоминание налоговой о декларации за 2022 год.\n\n## Семейные праздники\n\nТорт и подарки.\n\n## Машина\n\nПродлил страховку.\n\n## Сад\n\nПоливка без страха.\n\n")
         let result = SecretaryPacket.contextSelection(blocks: blocks,
-            requests: ["налоговая декларация", "семейный праздник", "страховка", "Израилем"], existing: [], limit: 1000)
+            requests: ["налоговая декларация", "семейный праздник", "страховка", "Израилем"], limit: 1000)
         XCTAssertTrue(result.blocks.contains { $0.text.contains("Напоминание налоговой") })
         XCTAssertTrue(result.blocks.contains { $0.text.contains("Торт и подарки") })
         XCTAssertTrue(result.blocks.contains { $0.text.contains("Продлил страховку") })
@@ -410,7 +400,7 @@ final class SecretaryPacketTests: XCTestCase {
     func testExpansionSharesBudgetAndNeverAdmitsBareHeadingWhenBodyDoesNotFit() {
         let text = "## Wimm\n\n" + String(repeating: "Большая тема. ", count: 50) + "\n\n## Кулинарные материалы\n\nРецепт пирога.\n\n"
         let result = SecretaryPacket.contextSelection(blocks: SecretaryPacket.blocks(text),
-            requests: ["Wimm: история; Кулинарные материалы"], existing: [], limit: 120)
+            requests: ["Wimm: история; Кулинарные материалы"], limit: 120)
         XCTAssertTrue(result.blocks.contains { $0.text.contains("Рецепт пирога") })
         XCTAssertFalse(result.blocks.contains { $0.text.contains("## Wimm") })
         XCTAssertEqual(result.reports[0].status, "partial")
@@ -418,13 +408,12 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertLessThanOrEqual(result.blocks.reduce(0) { $0 + $1.text.utf8.count }, 120)
     }
 
-    func testExpansionReportsNotFoundAndAlreadySuppliedContext() {
+    func testAContextSearchReportsWhatIsNotFound() {
         let blocks = SecretaryPacket.blocks("## Маяк\n\nИзвестный факт.\n\n")
-        let result = SecretaryPacket.contextSelection(blocks: blocks, requests: ["Маяк", "НесуществующийГород"], existing: Set(blocks.map(\.id)), limit: 0)
+        let result = SecretaryPacket.contextSelection(blocks: blocks, requests: ["Маяк", "НесуществующийГород"], limit: 0)
         XCTAssertTrue(result.blocks.isEmpty)
-        XCTAssertEqual(result.reports[0].status, "matched")
-        XCTAssertEqual(result.reports[0].suppliedBlocks.count, 2)
-        XCTAssertEqual(result.reports[1].status, "not_found")
+        XCTAssertEqual(result.reports.map(\.status), ["partial", "not_found"])
+        XCTAssertEqual(result.reports[0].omittedForBudget.count, 2)
     }
 
     func testNewSourceGetsStableIDAndHostMarksOnlyAfterDecision() async throws {
@@ -782,7 +771,7 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertEqual(fullRow["read_scope"] as? String, "all_available_text_recheck")
     }
 
-    private func twoTaskSources() throws -> RecallLibrary {
+    private func twoTaskSources() throws {
         let second = root.appendingPathComponent("library/Recordings/task-second.txt")
         try "Отдельная тема требует уточнения".write(to: second, atomically: true, encoding: .utf8)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: second)) { $0["recordingId"] = "second"; return true }
@@ -790,8 +779,6 @@ final class SecretaryPacketTests: XCTestCase {
             ["source_id": "S1", "path": "../recordings/note.meta.json", "note_file": "note.txt", "status": "pending"],
             ["source_id": "S2", "path": "../recordings/task-second.meta.json", "note_file": "task-second.txt", "status": "pending"]
         ])
-        return RecallLibrary([library[0], RecallNote(id: "second", date: Date(), kind: "text", title: nil, summary: nil,
-            text: "Отдельная тема требует уточнения", filePath: second.path, updated: Date())])
     }
 
     func testBlockReplacementKeepsTheParagraphSeparator() throws {
@@ -805,7 +792,7 @@ final class SecretaryPacketTests: XCTestCase {
     }
 
     func testDecisionsAboutListedButUnadmittedSourcesAreDroppedNotFatal() throws {
-        _ = try twoTaskSources()
+        try twoTaskSources()
         let hold: [String: Any] = ["active": true, "authority": "user", "scope": "source",
             "resume": "explicit_user_release", "reason": "Temporarily ignore"]
         try writeRegistry(sources: [
@@ -831,37 +818,6 @@ final class SecretaryPacketTests: XCTestCase {
         let withoutHeadings = SecretaryPacket.objects(blocks.filter { !$0.text.hasPrefix("##") })
         XCTAssertEqual(withoutHeadings.map { $0["section"] }, ["## A", nil, "## B"])
         XCTAssertEqual(withoutHeadings.map { $0["id"] }, blocks.filter { !$0.text.hasPrefix("##") }.map(\.id))
-    }
-
-    func testExactContextReportDistinguishesAbsentMentionFromBudgetOmission() throws {
-        let blocks = SecretaryPacket.blocks("## Бот\n\nРассылка запущена.\n\n")
-        let selection = SecretaryPacket.contextSelection(blocks: blocks, requests: ["Fleurop; Рассылка"], existing: [], limit: 0)
-        let clauses = try XCTUnwrap(selection.reports.first?.clauses)
-        XCTAssertEqual(clauses[0].status, "no_exact_document_mention")
-        XCTAssertEqual(clauses[1].status, "exact_document_mention")
-        XCTAssertFalse(clauses[1].exactMatches.isEmpty)
-        XCTAssertTrue(clauses[1].suppliedExactMatches.isEmpty)
-    }
-
-    func testAddressedReadsArePaginatedAndNeverTruncateSourceEvidence() throws {
-        let notes = try twoTaskSources()
-        let secondFile = root.appendingPathComponent("library/Recordings/task-second.txt")
-        let fp = NoteFingerprint.read(forRecordingURL: secondFile)
-        try store.update([secondFile.lastPathComponent: .init(status: .pending, source: "S2", markedAt: Date(), noteId: "second", text: fp.text, analysis: fp.analysis)])
-        let packet = try SecretaryPacket.prepare(task: task, core: core)
-        let requests = [SecretaryPacket.ReadRequest(id: "read", operation: "source", query: "S2", purpose: "Check evidence")]
-        let turn = try packet.addressedRead(requests, validationPrompt: packet.prompt(), library: notes, marks: store, sourceLimit: 1, documentLimit: 1)
-        XCTAssertEqual(turn.packet.selected, ["S1"])
-        XCTAssertTrue(turn.reply.contains("source_budget_exceeded"))
-        XCTAssertFalse(turn.reply.contains("Отдельная тема требует уточнения"))
-        let oversized = "# Документ\n\n## Большой раздел\n\n" + String(repeating: "Большой абзац ", count: 2000)
-        try oversized.write(to: document, atomically: true, encoding: .utf8)
-        let fresh = try SecretaryPacket.prepare(task: task, core: core, documentByteLimit: 1)
-        let section = try fresh.addressedRead([.init(id: "section", operation: "section", query: "Большой раздел", purpose: "Read complete paragraph")],
-            validationPrompt: fresh.prompt(), library: notes, marks: store, sourceLimit: 64_000, documentLimit: 200)
-        XCTAssertTrue(section.reply.contains("next_offset"))
-        XCTAssertFalse(section.reply.contains(String(repeating: "Большой абзац ", count: 5)))
-        XCTAssertLessThanOrEqual(section.documentBytes, 200)
     }
 
     func testSessionArgumentsKeepToolAndSandboxRestrictions() throws {

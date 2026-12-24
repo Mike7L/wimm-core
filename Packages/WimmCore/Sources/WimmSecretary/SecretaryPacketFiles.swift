@@ -173,36 +173,17 @@ public enum SecretaryPacketFiles {
 
     /// Source/part offsets are UTF-8 bytes; section offsets are whole blocks, outline offsets headings.
     /// `tail` (section only) returns the heading and the last blocks that fit instead of a page from `offset`.
-    public static func read(runID: String, operation: String, query: String = "", offset: Int = 0,
-                            limit: Int = 8_000, refresh: Bool = false, tail: Bool = false) async throws -> Data {
-        let timing = SecretaryFileTiming("read.\(operation)")
-        try requirePublicAccess()
-        let marks = AgentMarkStore()
-        // This outer trace includes discovery before the short workspace lock.
-        defer { timing.write(runID: runID, marks: marks) }
-        let loaded = try loadTracked(runID, marks: marks)
-        let state = loaded.state
-        timing.checkpoint("state_load")
-        let selected = try state.packet().selected
-        let needsLibrary = operation == "source" && (refresh || !selected.contains(query))
-        let library: RecallLibrary
-        if refresh, operation == "source" {
-            library = try await libraryForRefresh(state, source: query)
-            timing.count("notes_built", library.count); timing.checkpoint("source_build")
-        } else if needsLibrary {
-            library = await LibraryRecallSource(buildMode: .subprocess(executable: state.cli, arguments: ["mcp-build"]), includeFingerprints: true,
-                cacheDirectory: marks.directory.appendingPathComponent("SecretaryRecallCache")).load()
-            timing.count("library_note_count", library.count); timing.checkpoint("library_load")
-        } else { library = RecallLibrary([]) }
-        return try read(runID: runID, operation: operation, query: query, offset: offset, limit: limit,
-                        refresh: refresh, tail: tail, library: library, marks: marks, timing: timing, loaded: loaded)
+    public static func read(runID: String, operation: String, query: String = "", offset: Int = 0, limit: Int = 8_000,
+                            refresh: Bool = false, tail: Bool = false, core: @autoclosure () throws -> RustCore) throws -> Data {
+        try read(runID: runID, operation: operation, query: query, offset: offset, limit: limit, refresh: refresh, tail: tail,
+                 core: core(), marks: AgentMarkStore())
     }
 
+    /// `core` stands on the library that `marks` belongs to. Only a read that is not in the session yet needs it.
     static func read(runID: String, operation: String, query: String = "", offset: Int = 0, limit: Int = 8_000,
-                     refresh: Bool = false, tail: Bool = false, library: RecallLibrary, marks: AgentMarkStore,
-                     timing suppliedTiming: SecretaryFileTiming? = nil, loaded: Loaded? = nil) throws -> Data {
-        let timing = suppliedTiming ?? SecretaryFileTiming("read.\(operation)")
-        defer { if suppliedTiming == nil { timing.write(runID: runID, marks: marks) } }
+                     refresh: Bool = false, tail: Bool = false, core: @autoclosure () throws -> RustCore, marks: AgentMarkStore) throws -> Data {
+        let timing = SecretaryFileTiming("read.\(operation)")
+        defer { timing.write(runID: runID, marks: marks) }
         try requirePublicAccess()
         guard offset >= 0, (1...24_000).contains(limit), !refresh || operation == "source" else {
             throw SecretaryPacket.Failure("Invalid offset/limit; limit must be 1–24000 bytes and refresh requires source.")
@@ -210,7 +191,7 @@ public enum SecretaryPacketFiles {
         guard !tail || (operation == "section" && offset == 0) else {
             throw SecretaryPacket.Failure("--tail reads the end of a section; use it with --section and without --offset.")
         }
-        let before = try loaded ?? loadTracked(runID, marks: marks)
+        let before = try loadTracked(runID, marks: marks)
         guard let workspace = SecretaryWorkspace(document: before.state.document) else {
             throw SecretaryPacket.Failure("Invalid file-session snapshot.")
         }
@@ -219,7 +200,7 @@ public enum SecretaryPacketFiles {
         var state = try current(runID, marks: marks, earlier: before)
         timing.checkpoint("state_load")
         guard state.phase == "prepared" else { throw SecretaryPacket.Failure("Session is \(state.phase); prepare a new packet.") }
-        var packet = try state.packet()
+        let packet = try state.packet()
         try validateWorkspace(state, packet: packet)
         timing.checkpoint("workspace_validation")
         if operation == "part" {
@@ -234,49 +215,29 @@ public enum SecretaryPacketFiles {
             return try timing.finish(page(value, offset: offset, limit: limit, label: query))
         }
         if operation == "source" {
-            let changesPacket = refresh || !packet.selected.contains(query)
-            if refresh {
-                packet = try packet.refreshingSource(query, library: library, sourceLimit: state.sourceLimit)
-                var input = try object(state.input)
-                guard let rows = input["sources"] as? [[String: Any]] else { throw SecretaryPacket.Failure("Session input has no sources.") }
-                input["sources"] = rows.map { row in
-                    var row = row
-                    if row["source"] as? String == query { row["full_text"] = packet.fullSourcesByID[query] }
-                    return row
-                }
-                state.input = try encodeObject(input); state.receipts = packet.receipts
-            } else if !packet.selected.contains(query) {
-                let turn = try packet.addressedRead([.init(id: "source", operation: "source", query: query, purpose: "CLI source read")],
-                    validationPrompt: String(decoding: state.input, as: UTF8.self), library: library, marks: marks,
-                    sourceLimit: state.sourceLimit, documentLimit: 0)
-                guard turn.packet.selected.contains(query) else { return try timing.finish(Data(turn.reply.utf8)) }
-                packet = turn.packet; state.input = Data(turn.validationPrompt.utf8); state.receipts = packet.receipts
-            }
-            guard let text = packet.fullSourcesByID[query] else { throw SecretaryPacket.Failure("Source is not in this packet.") }
-            timing.checkpoint("source_read")
-            if changesPacket {
-                var input = try object(state.input)
-                state.input = try encodeObject(input)
+            let isAdmitted = packet.selected.contains(query)
+            guard !refresh || isAdmitted else { throw SecretaryPacket.Failure("Only an admitted source can be refreshed.") }
+            if refresh || !isAdmitted {
+                if let refusal = try state.readSource(query, core: core()) { return try timing.finish(Data(refusal.utf8)) }
+                timing.count("notes_built", 1)
+                timing.checkpoint("source_read")
                 _ = try export(&state, marks: marks, changedSources: [query], timing: timing)
                 timing.checkpoint("export")
             }
+            guard let text = try state.packet().fullSourcesByID[query] else { throw SecretaryPacket.Failure("Source is not in this packet.") }
             return try timing.finish(page(Data(text.utf8), offset: offset, limit: limit, label: query))
         }
         guard ["section", "find", "outline"].contains(operation) else { throw SecretaryPacket.Failure("Unknown read operation.") }
-        let turn = try packet.addressedRead([.init(id: "cli", operation: operation, query: query, purpose: "CLI document context", offset: offset, tail: tail ? true : nil)],
-            validationPrompt: String(decoding: state.input, as: UTF8.self), library: library, marks: marks,
-            sourceLimit: state.sourceLimit, documentLimit: max(0, (state.documentReadBudget ?? 96_000) - state.documentReadBytes), includeExisting: true, outputLimit: limit)
+        let known = state.documentReadBytes
+        let reply = Data(try state.readDocument(operation, query: query, offset: offset, tail: tail, limit: limit, core: core()).utf8)
         timing.checkpoint("context_read")
         // No new block means no authoritative state or export update is necessary.
-        if turn.documentBytes > 0 {
-            state.input = Data(turn.validationPrompt.utf8); state.documentReadBytes += turn.documentBytes
-            _ = try export(&state, marks: marks, changedSources: [], timing: timing)
-        }
+        if state.documentReadBytes > known { _ = try export(&state, marks: marks, changedSources: [], timing: timing) }
         timing.checkpoint("context_save")
         let output = URL(fileURLWithPath: "reads", relativeTo: packet.task.workspace.runDirectory(runID))
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        try Data(turn.reply.utf8).write(to: output.appendingPathComponent(UUID().uuidString + ".json"), options: .atomic)
-        return try timing.finish(Data(turn.reply.utf8))
+        try reply.write(to: output.appendingPathComponent(UUID().uuidString + ".json"), options: .atomic)
+        return try timing.finish(reply)
     }
 
     public static func apply(runID: String, response: Data, dryRun: Bool = false) async throws -> Data {
@@ -381,7 +342,7 @@ public enum SecretaryPacketFiles {
         let url = try stateURL(state.id, marks: marks)
         try SecretarySessionStorage.save(state, to: url)
     }
-    private static func object(_ data: Data) throws -> [String: Any] {
+    static func object(_ data: Data) throws -> [String: Any] {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw SecretaryPacket.Failure("Session JSON is not an object.")
         }
@@ -455,27 +416,6 @@ public enum SecretaryPacketFiles {
         return result
     }
 
-    /// The receipt is host-owned and already binds this file to the prepared library.
-    /// Rebuild one note, including its attachment inventory, rather than every note.
-    static func libraryForRefresh(_ state: State, source: String) async throws -> RecallLibrary {
-        try requirePublicAccess()
-        let packet = try state.packet()
-        guard let index = packet.selected.firstIndex(of: source) else { throw SecretaryPacket.Failure("Only an admitted source can be refreshed.") }
-        let receipt = packet.receipts[index]
-        let file = URL(fileURLWithPath: receipt.file).standardizedFileURL
-        let owned = packet.task.workspace.root.appendingPathComponent("recordings").resolvingSymlinksInPath()
-        let sidecar = FileStore.metadataURL(forRecordingURL: file).resolvingSymlinksInPath()
-        guard SecretaryLibraryReconciliation.sameDirectory(file.resolvingSymlinksInPath().deletingLastPathComponent(), owned),
-              SecretaryLibraryReconciliation.sameDirectory(sidecar.deletingLastPathComponent(), owned),
-              sidecar == URL(fileURLWithPath: receipt.sidecar).resolvingSymlinksInPath(),
-              (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-              !FileStore.isDerivedAudioFile(file) else {
-            throw SecretaryPacket.Failure("Refresh source is missing or outside its owned library.")
-        }
-        let library = await LibraryRecallSource.loadFiles([file], includeFingerprints: true)
-        guard library.count == 1 else { throw SecretaryPacket.Failure("Cannot rebuild refresh source.") }
-        return library
-    }
     private static func page(_ data: Data, offset: Int, limit: Int, label: String) throws -> Data {
         guard offset <= data.count, offset == data.count || data[offset] & 0xC0 != 0x80 else {
             throw SecretaryPacket.Failure("Offset must be a UTF-8 boundary within the text.")
@@ -736,30 +676,6 @@ extension SecretaryPacketFiles {
 private extension SecretaryTask {
     init(id: String, kind: SecretaryRunKind, workspace: SecretaryWorkspace, threads: [DocumentCommentThread], cli: URL, date: Date) {
         self.init(id: id, kind: kind, workspace: workspace, threads: threads, wimmCLI: cli.path, createdAt: date, packetMode: true)
-    }
-}
-
-extension SecretaryPacket {
-    func refreshingSource(_ id: String, library: RecallLibrary, sourceLimit: Int) throws -> SecretaryPacket {
-        guard let index = selected.firstIndex(of: id) else { throw Failure("Only an admitted source can be refreshed.") }
-        let original = receipts[index]
-        let originalFile = URL(fileURLWithPath: original.file).resolvingSymlinksInPath()
-        guard let note = (0..<library.count).map({ library[$0] }).first(where: {
-            URL(fileURLWithPath: $0.filePath).resolvingSymlinksInPath() == originalFile
-        }) else {
-            throw Failure("Source no longer belongs to the library.")
-        }
-        let read = MCPRecallServer(library: { library }).readNote(note, full: true, format: .secretaryPacket)
-        guard let receipt = read.receipt, receipt.allAvailableTextSupplied,
-              URL(fileURLWithPath: receipt.sidecar).resolvingSymlinksInPath() == URL(fileURLWithPath: original.sidecar).resolvingSymlinksInPath() else {
-            throw Failure("Refresh did not produce complete owned-source coverage.")
-        }
-        var texts = fullSourcesByID; texts[id] = read.text
-        guard texts.values.reduce(0, { $0 + $1.utf8.count }) <= sourceLimit else { throw Failure("Refreshed source exceeds the original packet budget; prepare a new packet.") }
-        var updated = receipts; updated[index] = receipt
-        return SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queueData,
-            blocks: blocks, selected: selected, receipts: updated, newSources: newSources,
-            fullSourcesByID: texts, payload: payload, system: system)
     }
 }
 

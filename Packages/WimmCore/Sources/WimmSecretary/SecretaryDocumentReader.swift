@@ -3,8 +3,7 @@ import Foundation
 /// Read-only access to a personal Markdown document outside any secretary packet:
 /// the outline, one section with its subsections, and literal/term search.
 ///
-/// The secretary's addressed reads (`SecretaryPacket.addressedRead`) use the same
-/// section matching and ranges, so both agree on what "a section" is. This reader
+/// Reads inside a secretary's session are Rust's (`src/session_read.rs`). This reader
 /// has no packet, budget ledger or bookkeeping: callers (`wimm-cli doc`, the MCP
 /// document tools, Studio's question command) only read.
 public enum SecretaryDocumentReader {
@@ -174,14 +173,14 @@ public enum SecretaryDocumentReader {
         }
 
         public func find(query: String, byteLimit: Int = 24_000) -> FindRead {
-            let selection = SecretaryPacket.contextSelection(index: searchIndex(), requests: [query], existing: [], limit: byteLimit)
+            let selection = SecretaryPacket.contextSelection(index: searchIndex(), requests: [query], limit: byteLimit)
             let report = selection.reports.first
             return FindRead(status: report?.status ?? "not_found", blocks: selection.blocks.map(located),
                             omittedForBudget: report?.omittedForBudget ?? [], unmatchedTerms: report?.unmatchedTerms ?? [])
         }
 
         public func find(queries: [String], byteLimit: Int = 24_000) -> MultiFindRead {
-            let selection = SecretaryPacket.contextSelection(index: searchIndex(), requests: queries, existing: [], limit: byteLimit)
+            let selection = SecretaryPacket.contextSelection(index: searchIndex(), requests: queries, limit: byteLimit)
             return MultiFindRead(blocks: selection.blocks.map(located), reports: selection.reports.map {
                 .init(query: $0.request, status: $0.status, omittedForBudget: $0.omittedForBudget, unmatchedTerms: $0.unmatchedTerms)
             })
@@ -223,33 +222,6 @@ public enum SecretaryDocumentReader {
             let bytes = sectionIndices(index).reduce(0) { $0 + all[$1].text.utf8.count }
             return Heading(id: all[index].id, title: h.line, depth: h.depth, bytes: bytes)
         }
-    }
-
-    // MARK: - Shared with SecretaryPacket.addressedRead
-
-    static func headingIndices(_ all: [SecretaryPacket.Block]) -> [Int] {
-        all.indices.filter { SecretaryPacket.heading(all[$0].text) != nil }
-    }
-
-    /// Exact match by heading block ID, lowercased title, or the whole heading line.
-    static func sectionMatches(_ all: [SecretaryPacket.Block], query: String) -> [Int] {
-        let lowered = query.lowercased(), trimmed = lowered.trimmingCharacters(in: .whitespacesAndNewlines)
-        return all.indices.filter { i in
-            guard let h = SecretaryPacket.heading(all[i].text) else { return false }
-            return all[i].id == query || h.title == trimmed || h.line.lowercased() == lowered
-        }
-    }
-
-    /// The heading and every block up to the next heading of the same or higher level,
-    /// without citation definitions.
-    static func sectionBlocks(_ all: [SecretaryPacket.Block], start: Int) -> [SecretaryPacket.Block] {
-        let depth = SecretaryPacket.heading(all[start].text)?.depth ?? 0
-        var end = start + 1
-        while end < all.count {
-            if let h = SecretaryPacket.heading(all[end].text), h.depth <= depth { break }
-            end += 1
-        }
-        return all[start..<end].filter { !SecretaryPacket.isDefinition($0.text) }
     }
 
     fileprivate static func block(_ b: SecretaryPacket.Block) -> Block {

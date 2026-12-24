@@ -51,6 +51,8 @@ pub mod receipts;
 pub mod retranscription;
 pub mod review;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod session_read;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod share_import;
 pub mod sidecar;
 pub mod store;

@@ -32,7 +32,7 @@ use crate::waiting::{has_new_words, is_derived_audio, modified, waits};
 use crate::workspace::Workspace;
 use crate::Store;
 
-type Row = Map<String, Value>;
+pub(crate) type Row = Map<String, Value>;
 
 /// A journal of an agent's session that was written to this lately may still be growing.
 const QUIET: TimeDelta = TimeDelta::hours(1);
@@ -284,13 +284,13 @@ fn has_new_text(path: &Path, marks: &Marks) -> bool {
     has_new_words(&source, path, kind, mark.marked_at.to_utc()) && Fingerprint::of_source(&source).text != mark.text
 }
 
-struct Candidate {
+pub(crate) struct Candidate {
     path: PathBuf,
-    name: String,
+    pub(crate) name: String,
     /// `None` for a file the library lists only as a part of another note. It is offered by name and never
     /// waits for a pass, as in `waiting`; Swift counted it when it was asked for.
     file: Option<NoteFile>,
-    sidecar: PathBuf,
+    pub(crate) sidecar: PathBuf,
     changed: DateTime<Utc>,
 }
 
@@ -318,7 +318,7 @@ fn changed(
 }
 
 impl Candidate {
-    fn of(path: PathBuf, mut file: Option<NoteFile>) -> Option<Candidate> {
+    pub(crate) fn of(path: PathBuf, mut file: Option<NoteFile>) -> Option<Candidate> {
         let name = path.file_name()?.to_str()?.to_string();
         // The small copy of a recording that is gone: Swift does not list it, so no pass offers it.
         if is_derived_audio(&path) {
@@ -338,7 +338,7 @@ impl Candidate {
         self.file.as_ref().is_some_and(|file| waits(&source, &self.path, file, mark, since))
     }
 
-    fn note(&self, store: &Store) -> Option<Note> {
+    pub(crate) fn note(&self, store: &Store) -> Option<Note> {
         match &self.file {
             Some(file) => listed_note(store, file),
             None => load_note(store, &self.path),
@@ -348,7 +348,7 @@ impl Candidate {
 
 /// A row's own file that the library shows only under another note, such as an attached document. A text
 /// or a document named `…_mini` is one too; Swift took it for a small copy of a recording.
-fn attachment(store: &Store, row: &Row, folder: &Path, known: &HashSet<String>) -> Option<Candidate> {
+pub(crate) fn attachment(store: &Store, row: &Row, folder: &Path, known: &HashSet<String>) -> Option<Candidate> {
     let name = text(row, "note_file").filter(|name| !name.contains('/') && !known.contains(nfc(name).as_ref()))?;
     let path = store.recordings_dir().join(name);
     let sidecar = sidecar_path(&path);
@@ -477,11 +477,8 @@ impl Desk<'_> {
                 continue;
             }
             let Some(note) = candidate.note(self.store) else { continue };
-            let (shown, receipt) = read_with_receipt(&note, true, state_lines(&self.marks, &self.requests, &note));
-            // Without a receipt nothing says which version was read.
-            let Some(receipt) = receipt else { continue };
-            // The note's id means nothing to the reader, who cites sources.
-            let text = shown.split_once('\n').map_or("", |(_, text)| text);
+            let Some((text, receipt)) = whole_text(&note, &self.marks, &self.requests) else { continue };
+            let text = text.as_str();
 
             let is_image = note.kind == NoteKind::Image;
             if (receipt.supplied_text.is_empty() && !is_silent(&candidate.path))
@@ -614,6 +611,13 @@ impl Chosen {
     }
 }
 
+/// The note in full, as a reader who cites sources gets it: its id means nothing there. `None` without a
+/// receipt, because then nothing says which version was read.
+pub(crate) fn whole_text(note: &Note, marks: &Result<Marks, String>, requests: &Result<Queue, String>) -> Option<(String, ReadReceipt)> {
+    let (shown, receipt) = read_with_receipt(note, true, state_lines(marks, requests, note));
+    Some((shown.split_once('\n').map_or("", |(_, text)| text).to_string(), receipt?))
+}
+
 /// A recording whose current transcript says that nobody speaks. It is offered, to be settled as silence.
 fn is_silent(path: &Path) -> bool {
     let source = Source::of_file(path, NoteKind::of(path));
@@ -623,7 +627,7 @@ fn is_silent(path: &Path) -> bool {
 
 // MARK: - Fields and files
 
-fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
     row.get(key).and_then(Value::as_str)
 }
 
@@ -637,17 +641,17 @@ fn flag(row: &Row, key: &str) -> bool {
     !matches!(row.get(key), None | Some(Value::Null | Value::Bool(false))) && row.get(key).and_then(whole) != Some(0)
 }
 
-fn is_removed(row: &Row) -> bool {
+pub(crate) fn is_removed(row: &Row) -> bool {
     flag(row, "removed_from_wimm") || flag(row, "wimm_unindexed")
 }
 
 /// On a volume that ignores case, one folder has several names.
-fn is_same_folder(one: &Path, other: &Path) -> bool {
+pub(crate) fn is_same_folder(one: &Path, other: &Path) -> bool {
     let key = |path: &Path| fs::metadata(path).ok().map(|folder| (folder.dev(), folder.ino()));
     key(one).is_some_and(|one| Some(one) == key(other))
 }
 
-fn bytes(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn bytes(path: &Path) -> Result<Vec<u8>, String> {
     fs::read(path).map_err(|error| unreadable(path, &error))
 }
 

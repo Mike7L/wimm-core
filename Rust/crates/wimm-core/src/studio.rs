@@ -17,6 +17,7 @@ use crate::phone_document;
 use crate::prepare;
 use crate::recall::{self, SearchSnapshot};
 use crate::registry;
+use crate::session_read;
 use crate::share_import;
 use crate::sidecar::Refusal;
 use crate::waiting;
@@ -33,7 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Grows with every change that a caller of the secretary's operations must have:
 /// `SecretaryCore.interface` in Swift says what that program needs.
-const SECRETARY_INTERFACE: u32 = 4;
+const SECRETARY_INTERFACE: u32 = 5;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -408,6 +409,18 @@ impl Core {
                 Err(prepare::Refusal::Because(reason)) => Ok(json!({"refused":reason})),
                 Err(prepare::Refusal::LibraryMissing) => Err(Failure::LibraryMissing),
                 Err(prepare::Refusal::LibraryUnreadable) => Err(Failure::LibraryUnreadable),
+            },
+            // The private-mode check above covers these too: what they give goes to a model.
+            "secretary_read" => Ok(match session_read::document(&fields(request)?) {
+                Ok(read) => json!({"read":read}),
+                Err(reason) => json!({"refused":reason}),
+            }),
+            "secretary_source" => match session_read::source(&self.store, &fields(request)?) {
+                Ok(given) => Ok(json!({"source":given})),
+                Err(prepare::Refusal::Because(reason)) => Ok(json!({"refused":reason})),
+                Err(prepare::Refusal::LibraryMissing) => Err(Failure::LibraryMissing),
+                Err(prepare::Refusal::LibraryUnreadable) => Err(Failure::LibraryUnreadable),
+                Err(prepare::Refusal::Nothing) => Err(Failure::Internal),
             },
             "model_start" => {
                 let q: model::Start = fields(request)?;
@@ -969,6 +982,55 @@ mod tests {
         let mut unknown = ask;
         unknown["offer"] = json!("all");
         assert_eq!(client.code(unknown), "invalid_request");
+    }
+
+    #[test]
+    fn a_session_reads_only_the_files_it_was_made_from_and_nothing_in_private_mode() {
+        let (dir, folder) = library(&[("a.md", "Маяк покрасили."), ("b.txt", "Смета маяка."), ("b.pdf", "not a real one")]);
+        for name in ["a", "b"] {
+            fs::write(folder.join(format!("{name}.meta.json")), json!({"recordingId":name}).to_string()).unwrap();
+        }
+        let client = Client::open(dir.path());
+        let workspace = tempfile::tempdir().unwrap();
+        for folder in ["secretary", "docs"] {
+            fs::create_dir(workspace.path().join(folder)).unwrap();
+        }
+        std::os::unix::fs::symlink(&folder, workspace.path().join("recordings")).unwrap();
+        let (document, registry) = (workspace.path().join("docs/me.md"), workspace.path().join("docs/me.sources.json"));
+        let row = r#"{"sources":[{"source_id":"S1","status":"pending","path":"../recordings/a.meta.json","note_file":"a.md"},
+            {"source_id":"S2","status":"pending","path":"../recordings/b.meta.json","note_file":"b.txt"}]}"#;
+        fs::write(&document, "# Документ\n\n## Маяк\n\nСтоит.\n").unwrap();
+        fs::write(&registry, row).unwrap();
+        let sha256 = |path: &Path| crate::receipts::digest(&fs::read(path).unwrap());
+        let session = json!({"document":document, "document_sha256":sha256(&document), "registry_sha256":sha256(&registry), "sources":[]});
+        let section = json!({"op":"secretary_read", "private":false, "session":session, "operation":"section", "query":"Маяк",
+            "offset":0, "tail":false, "supplied":["b1"], "limit":8000, "budget":96_000});
+        // Without `again`, as Swift sends it for a note the session does not have.
+        let note = json!({"op":"secretary_source", "private":false, "session":session, "source":"S1", "room":64_000});
+        for ask in [&section, &note] {
+            let mut private = ask.clone();
+            private["private"] = json!(true);
+            assert_eq!(client.code(private), "private_mode");
+        }
+        let read = client.ok(section.clone())["read"].clone();
+        assert_eq!((&read["added"], &read["added_bytes"]), (&json!([{"id":"b2", "section":"## Маяк", "text":"Стоит.\n"}]), &json!(12)));
+        let given = client.ok(note.clone())["source"]["read"].clone();
+        assert!(given["text"].as_str().unwrap().ends_with("Маяк покрасили."), "{given}");
+        assert!(given["receipt"]["file"].as_str().unwrap().ends_with("a.md"));
+        // The library shows the PDF with its text beside it as one note. The row is about the text.
+        let mut beside = note.clone();
+        beside["source"] = json!("S2");
+        let given = client.ok(beside)["source"]["read"].clone();
+        assert!(given["receipt"]["file"].as_str().unwrap().ends_with("b.txt"), "{given}");
+        assert!(given["text"].as_str().unwrap().ends_with("Смета маяка."));
+        let mut small = note.clone();
+        small["room"] = json!(-1);
+        assert!(client.ok(small)["source"]["not"].as_str().unwrap().contains("source_budget_exceeded"));
+        fs::write(&document, "# Другой\n").unwrap();
+        fs::write(&registry, row.replace("pending", "applied")).unwrap();
+        for ask in [section, note] {
+            assert!(client.ok(ask)["refused"].as_str().unwrap().contains("prepare a new packet"));
+        }
     }
 
     #[cfg(target_os = "macos")]

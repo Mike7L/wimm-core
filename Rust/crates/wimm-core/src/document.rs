@@ -169,7 +169,7 @@ fn is_definition(text: &str) -> bool {
 }
 
 /// Source ids as whole words: `S12`, `U3`, `W40`.
-fn context_ids(text: &str) -> HashSet<String> {
+pub(crate) fn context_ids(text: &str) -> HashSet<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = HashSet::new();
     let mut i = 0;
@@ -255,11 +255,21 @@ pub struct Snapshot {
     index: OnceLock<Index>,
 }
 
-struct Report {
+/// What a search found, by the blocks' places in the document.
+pub(crate) struct Found {
+    /// Those that fit, in order.
+    pub(crate) blocks: Vec<usize>,
+    /// One for each query.
+    pub(crate) reports: Vec<Report>,
+}
+
+pub(crate) struct Report {
     query: String,
-    status: &'static str,
-    omitted: Vec<String>,
-    unmatched: Vec<String>,
+    pub(crate) status: &'static str,
+    /// In order, also those that did not fit.
+    pub(crate) matched: Vec<usize>,
+    omitted: Vec<usize>,
+    pub(crate) unmatched: Vec<String>,
 }
 
 /// The first 200 characters as Swift counts them (`prefix(200)`): a flag, an emoji
@@ -324,7 +334,7 @@ impl Snapshot {
 
     /// The heading and every block up to the next heading of the same or a
     /// higher level, without citation definitions.
-    fn section_indices(&self, start: usize) -> Vec<usize> {
+    pub(crate) fn section_indices(&self, start: usize) -> Vec<usize> {
         let depth = self.parsed[start].as_ref().map_or(0, |found| found.depth);
         let mut end = start + 1;
         while end < self.all.len() && !self.parsed[end].as_ref().is_some_and(|found| found.depth <= depth) {
@@ -345,19 +355,25 @@ impl Snapshot {
             .collect()
     }
 
+    /// Headings with this block ID, title or whole line.
+    pub(crate) fn named(&self, query: &str) -> Vec<usize> {
+        let lowered = compose(query).to_lowercase();
+        let trimmed = swift_trim(&lowered);
+        let is_named = |index: &usize| {
+            self.parsed[*index].as_ref().is_some_and(|heading| {
+                self.all[*index].id == query || heading.title == trimmed || compose(&heading.line).to_lowercase() == lowered
+            })
+        };
+        (0..self.all.len()).filter(is_named).collect()
+    }
+
     /// One section by heading block ID, title or whole heading line; whole
     /// blocks from `offset` up to `limit` bytes, at least one. Returns the read
     /// and the bytes of block text it carries.
     fn section(&self, query: &str, offset: usize, limit: usize) -> (Value, usize) {
         let lowered = compose(query).to_lowercase();
         let trimmed = swift_trim(&lowered);
-        let found: Vec<usize> = (0..self.all.len())
-            .filter(|index| {
-                self.parsed[*index].as_ref().is_some_and(|heading| {
-                    self.all[*index].id == query || heading.title == trimmed || compose(&heading.line).to_lowercase() == lowered
-                })
-            })
-            .collect();
+        let found = self.named(query);
         if found.len() != 1 {
             let mut candidates = found.clone();
             if found.is_empty() && !trimmed.is_empty() {
@@ -521,7 +537,7 @@ impl Snapshot {
     /// block is scored by citation, section, literal match and the weighted share
     /// of the words; clauses take turns under one byte budget, and a heading
     /// comes with its first body block.
-    pub(crate) fn find(&self, requests: &[String], limit: usize) -> Value {
+    pub(crate) fn search(&self, requests: &[String], limit: usize) -> Found {
         let index = self.index();
         let count = self.all.len();
         let mut stems: HashMap<String, Arc<HashSet<usize>>> = HashMap::new();
@@ -662,8 +678,7 @@ impl Snapshot {
             .map(|(request_index, request)| {
                 let mut all: Vec<usize> = matched[request_index].iter().copied().collect();
                 all.sort_unstable();
-                let omitted: Vec<String> =
-                    all.iter().filter(|i| !chosen.contains(i)).map(|i| self.all[*i].id.clone()).collect();
+                let omitted: Vec<usize> = all.iter().filter(|i| !chosen.contains(i)).copied().collect();
                 let mut unmatched: Vec<String> = terms(request)
                     .into_iter()
                     .filter(|word| has_letter(word) && matching(&query_stem(word)).is_empty())
@@ -678,20 +693,38 @@ impl Snapshot {
                     } else {
                         "partial"
                     },
+                    matched: all,
                     omitted,
                     unmatched,
                 }
             })
             .collect();
-        let mut order: Vec<usize> = chosen.into_iter().collect();
-        order.sort_unstable();
+        let mut blocks: Vec<usize> = chosen.into_iter().collect();
+        blocks.sort_unstable();
+        Found { blocks, reports }
+    }
+
+    pub(crate) fn find(&self, requests: &[String], limit: usize) -> Value {
+        let found = self.search(requests, limit);
         json!({
-            "blocks": order.into_iter().map(|i| self.block(i, true)).collect::<Vec<_>>(),
-            "reports": reports.iter().map(|report| json!({
+            "blocks": found.blocks.into_iter().map(|i| self.block(i, true)).collect::<Vec<_>>(),
+            "reports": found.reports.iter().map(|report| json!({
                 "query": report.query, "status": report.status,
-                "omitted_for_budget": report.omitted, "unmatched_terms": report.unmatched,
+                "omitted_for_budget": report.omitted.iter().map(|i| &self.all[*i].id).collect::<Vec<_>>(),
+                "unmatched_terms": report.unmatched,
             })).collect::<Vec<_>>(),
         })
+    }
+
+    /// Blocks that hold the words exactly as written, but for upper and lower case; `ß` is `SS` in upper case.
+    pub(crate) fn mentions(&self, words: &str) -> Vec<usize> {
+        let needle = compose(swift_trim(words)).to_lowercase().replace('ß', "ss");
+        let lowered = &self.index().lowered;
+        let is_mentioned = |i: &usize| {
+            let text = &lowered[*i];
+            !self.definitions[*i] && if text.contains('ß') { text.replace('ß', "ss").contains(&needle) } else { text.contains(&needle) }
+        };
+        (0..self.all.len()).filter(|_| !needle.is_empty()).filter(is_mentioned).collect()
     }
 }
 

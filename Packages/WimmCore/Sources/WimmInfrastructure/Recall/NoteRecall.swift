@@ -173,15 +173,6 @@ public struct RecallLibrary: Sendable {
 
     public var count: Int { entries.count }
 
-    public func indexOfSidecar(matching target: URL) -> Int? {
-        entries.indices.first { index in
-            let file = URL(fileURLWithPath: string(entries[index].path))
-            let sidecar = FileStore.metadataURL(forRecordingURL: file)
-            return sidecar.lastPathComponent == target.lastPathComponent
-                && sidecar.resolvingSymlinksInPath() == target
-        }
-    }
-
     public subscript(index: Int) -> RecallNote {
         let e = entries[index]
         return RecallNote(

@@ -16,11 +16,6 @@ final class SecretaryPacketEditsTests: XCTestCase {
                       wimmCLI: "/usr/bin/true", createdAt: Date(), packetMode: true)
     }
     private var files: [URL] = []
-    private var library: RecallLibrary {
-        RecallLibrary(files.enumerated().map { i, file in
-            RecallNote(id: "n\(i)", date: Date(), kind: "text", title: nil, summary: nil, text: "cache", filePath: file.path, updated: Date())
-        })
-    }
     private let text = """
     # Документ
 
@@ -890,7 +885,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let id = try XCTUnwrap(manifest["run_id"] as? String)
         _ = try SecretaryPacketFiles.read(runID: id, operation: "section", query: "Семья",
-            library: library, marks: store)
+            core: core, marks: store)
         let binary = root.appendingPathComponent("fake-codex")
         try #"""
         #!/bin/sh
