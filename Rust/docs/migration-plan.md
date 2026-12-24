@@ -155,8 +155,10 @@ Linux or Windows asks a model yet.
   asked right before each connection. Until then it was asked when a request was
   built: a recording could still go to Google in the second step, or to OpenRouter
   in another form, after private mode had been switched on.
-- Next: freeze what the Swift chats do on invented streams, then Claude's chat,
-  then Gemini's (`src/model.rs`).
+- Done: what both Swift chats do with 102 invented exchanges is frozen
+  (`tests/model_streams.json` and `tests/swift_model.json`); `check-recall.sh`
+  compares it with the live Swift code. No stream of a real provider is in it.
+- Next: Claude's chat, then Gemini's (`src/model.rs`).
 - Cards, OCR, cloud audio and packets stay in Swift until the stages of their
   callers: `wimm-cli` uses them and has no Rust library.
 

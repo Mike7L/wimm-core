@@ -1,0 +1,5138 @@
+{
+ "cases": [
+  {
+   "name": "claude: answer after a conversation",
+   "provider": "claude",
+   "model": "claude-sonnet-5-5",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Привет"
+    ],
+    [
+     "model",
+     "Привет!"
+    ],
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":900,\"cache_creation_input_tokens\":40,\"output_tokens\":1}}}",
+      "",
+      "event: ping",
+      "data: {\"type\":\"ping\"}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Лодка \"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"у причала.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":31}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth least, claude-sonnet-5-5",
+   "provider": "claude",
+   "model": "claude-sonnet-5-5",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "least",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth low, claude-sonnet-5-5",
+   "provider": "claude",
+   "model": "claude-sonnet-5-5",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "low",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth medium, claude-sonnet-5-5",
+   "provider": "claude",
+   "model": "claude-sonnet-5-5",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "medium",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth default, claude-sonnet-5-5",
+   "provider": "claude",
+   "model": "claude-sonnet-5-5",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "default",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth least, claude-opus-5-6",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "least",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth low, claude-opus-5-6",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "low",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth medium, claude-opus-5-6",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "medium",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth default, claude-opus-5-6",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "default",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth least, claude-haiku-5-5",
+   "provider": "claude",
+   "model": "claude-haiku-5-5",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "least",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth low, claude-haiku-5-5",
+   "provider": "claude",
+   "model": "claude-haiku-5-5",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "low",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth medium, claude-haiku-5-5",
+   "provider": "claude",
+   "model": "claude-haiku-5-5",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "medium",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth default, claude-haiku-5-5",
+   "provider": "claude",
+   "model": "claude-haiku-5-5",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "default",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth least, Claude-Haiku-5-5-20261001",
+   "provider": "claude",
+   "model": "Claude-Haiku-5-5-20261001",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "least",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth low, Claude-Haiku-5-5-20261001",
+   "provider": "claude",
+   "model": "Claude-Haiku-5-5-20261001",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "low",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth medium, Claude-Haiku-5-5-20261001",
+   "provider": "claude",
+   "model": "Claude-Haiku-5-5-20261001",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "medium",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: depth default, Claude-Haiku-5-5-20261001",
+   "provider": "claude",
+   "model": "Claude-Haiku-5-5-20261001",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "default",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: no messages, empty system",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "",
+   "messages": [],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: tool round with thinking",
+   "provider": "claude",
+   "model": "claude-sonnet-5-5",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    },
+    {
+     "name": "find",
+     "description": "Найти",
+     "parameters": "{\"type\":\"object\"}",
+     "result": ""
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Надо прочитать.\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig/1+==\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Смотрю.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"A/1\\\",\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"limit\\\":2}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":2}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Она у причала.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: several calls, one unknown",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    },
+    {
+     "name": "find",
+     "description": "Найти",
+     "parameters": "{\"type\":\"object\"}",
+     "result": ""
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"я \\\\u0441 \\\\\\\\ \\\\/\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"raed\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t3\",\"name\":\"find\",\"input\":{}}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":2}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: tool input is not JSON",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"A\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"[1]\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t3\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" \\n\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":2}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: numbers in tool input",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"a\\\":12345678901234567890,\\\"b\\\":123456789012345678901234567890,\\\"c\\\":0.1,\\\"d\\\":1.0,\\\"e\\\":-0,\\\"f\\\":9223372036854775807,\\\"g\\\":1e3,\\\"h\\\":true,\\\"i\\\":null,\\\"j\\\":[{}]}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: eight rounds",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Ещё.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: sixteen calls",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a0\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a2\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":2}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a3\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":3}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":4,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a4\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":4}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":5,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a5\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":5}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":6,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a6\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":6}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":7,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a7\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":7,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":7}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":8,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a8\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":8,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":8}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":9,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a9\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":9,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":9}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"b0\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"2\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"b1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"2\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"b2\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"2\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":2}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"b3\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"2\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":3}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":4,\"content_block\":{\"type\":\"tool_use\",\"id\":\"b4\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"2\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":4}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":5,\"content_block\":{\"type\":\"tool_use\",\"id\":\"b5\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"2\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":5}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":6,\"content_block\":{\"type\":\"tool_use\",\"id\":\"b6\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"2\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":6}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":7,\"content_block\":{\"type\":\"tool_use\",\"id\":\"b7\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":7,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"2\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":7}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":8,\"content_block\":{\"type\":\"tool_use\",\"id\":\"b8\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":8,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"2\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":8}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":9,\"content_block\":{\"type\":\"tool_use\",\"id\":\"b9\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":9,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"2\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":9}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Хватит.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: a call without tools",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: tool_use without a call",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: a call that did not stop for it",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: search, then a tool",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": true,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srv_1\",\"name\":\"web_search\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\":\\\"погода в порту\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_1\",\"content\":[{\"type\":\"web_search_result\",\"url\":\"https://example.com/a\",\"title\":\"Порт\",\"encrypted_content\":\"ENC==\"}]}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\",\"citations\":[]}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"https://example.com/a\",\"encrypted_index\":\"IDX==\",\"cited_text\":\"Ветер\"}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"Ветер.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":2}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":3}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":9,\"server_tool_use\":{\"web_search_requests\":1}}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: search without own tools",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": true,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srv_1\",\"name\":\"web_search\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\":\\\"погода в порту\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_1\",\"content\":[{\"type\":\"web_search_result\",\"url\":\"https://example.com/a\",\"title\":\"Порт\",\"encrypted_content\":\"ENC==\"}]}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\",\"citations\":[]}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"https://example.com/a\",\"encrypted_index\":\"IDX==\",\"cited_text\":\"Ветер\"}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"Ветер.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":2}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":9,\"server_tool_use\":{\"web_search_requests\":2}}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: pause_turn",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": true,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srv_1\",\"name\":\"web_search\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\":\\\"погода в порту\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_1\",\"content\":[{\"type\":\"web_search_result\",\"url\":\"https://example.com/a\",\"title\":\"Порт\",\"encrypted_content\":\"ENC==\"}]}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"pause_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Ветер.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: pause_turn with broken input",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": true,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srv_1\",\"name\":\"web_search\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\":\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"pause_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: pause_turn eight times",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": true,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Ищу.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"pause_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: refusal",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Я\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: max_tokens",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Начало и\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: the stream just ends",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Обрыв\"}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: an empty stream",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": []
+    }
+   ]
+  },
+  {
+   "name": "claude: effort refused, remembered",
+   "provider": "claude",
+   "model": "claude-sonnet-5-5-a",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 2,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"output_config.effort: not supported\"}}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Нет.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: cache refused, remembered",
+   "provider": "claude",
+   "model": "claude-opus-5-6-b",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 2,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"cache_control: Extra inputs are not permitted\"}}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Нет.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: search refused, remembered",
+   "provider": "claude",
+   "model": "claude-opus-5-6-c",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": true,
+   "runs": 2,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Web search is not enabled for this organization\"}}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Нет.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: everything refused in turn",
+   "provider": "claude",
+   "model": "claude-sonnet-5-5-d",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": true,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Thinking is not supported\"}}"
+     ]
+    },
+    {
+     "status": 400,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"cache_control\"}}"
+     ]
+    },
+    {
+     "status": 400,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"tools.0: web_search_20250305\"}}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: effort refused twice",
+   "provider": "claude",
+   "model": "claude-opus-5-6-e",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"effort\"}}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: refused, then overloaded",
+   "provider": "claude",
+   "model": "claude-opus-5-6-f",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"effort\"}}"
+     ]
+    },
+    {
+     "status": 529,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: refused after a tool round",
+   "provider": "claude",
+   "model": "claude-opus-5-6-g",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Смотрю.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 400,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"effort\"}}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: bad key",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 401,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: another 400",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"messages: at least one message is required\"}}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: an error page",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 502,
+     "body": [
+      "<html>",
+      "",
+      "  <b>Bad gateway</b>",
+      "</html>",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: a long error",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 500,
+     "body": [
+      "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж\"}}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: overloaded in mid-answer",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Начало\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: error",
+      "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"никогда\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: an error without a message",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: error",
+      "data: {\"type\":\"error\",\"error\":{\"type\":\"api_error\"}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: an error without anything",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: error",
+      "data: {\"type\":\"error\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: lines that are no events",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      ": comment",
+      "data:{\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "retry: 5",
+      "data: {broken",
+      "data: [1]",
+      "data: [DONE]",
+      " data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "data:   {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"Из начала\"}}  ",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"а б вг\"}}\r",
+      "\r",
+      "data: {\"type\":\"content_block_delta\",\"index\":7,\"delta\":{\"type\":\"text_delta\",\"text\":\"нет блока\"}}",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"future_delta\",\"text\":\"x\"}}",
+      "data: {\"type\":\"future\"}",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: blocks out of order",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t9\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"RED==\"}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"9\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":3}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":2}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: edge between rounds 1",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Конец.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Начало\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" и дальше\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: edge between rounds 2",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Конец \"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Начало\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" и дальше\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: edge between rounds 3",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Конец.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" Начало\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" и дальше\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: edge between rounds 4",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"е\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"́ и\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" и дальше\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: edge between rounds 5",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"👩‍\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"👧\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" и дальше\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: edge between rounds 6",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\\r\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\\nb\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" и дальше\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: edge between rounds 7",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Начало\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" и дальше\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: edge between rounds 8",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Конец​\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Н\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" и дальше\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: edge between rounds 9",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Конец\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"1\\\"}\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":1}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Н\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" и дальше\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":20}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: usage in parts",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude: only output is counted",
+   "provider": "claude",
+   "model": "claude-opus-5-6",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\",\"message\":{\"usage\":null}}",
+      "",
+      "event: content_block_start",
+      "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+      "",
+      "event: content_block_delta",
+      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Да.\"}}",
+      "",
+      "event: content_block_stop",
+      "data: {\"type\":\"content_block_stop\",\"index\":0}",
+      "",
+      "event: message_delta",
+      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":3}}",
+      "",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: answer after a conversation",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Привет"
+    ],
+    [
+     "model",
+     "Привет!"
+    ],
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Думаю\",\"thought\":true}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Лодка \"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"у причала.\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":1200,\"cachedContentTokenCount\":900,\"candidatesTokenCount\":31,\"thoughtsTokenCount\":77,\"totalTokenCount\":1308,\"promptTokensDetails\":[{\"modality\":\"TEXT\",\"tokenCount\":1000},{\"modality\":\"audio\",\"tokenCount\":200}]}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: depth minimal",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "minimal",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: depth zero",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "zero",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: depth low",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "low",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: depth medium",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "medium",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: depth default",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "default",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: temperature is left out for Gemini 3",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": 0.7,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: temperature for an older model",
+   "provider": "gemini",
+   "model": "gemini-2.5-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": 0.7,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: no messages, empty system",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "",
+   "messages": [],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: tool round with a signature",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "medium",
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    },
+    {
+     "name": "find",
+     "description": "Найти",
+     "parameters": "{\"type\":\"object\"}",
+     "result": ""
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Надо\",\"thought\":true,\"thoughtSignature\":\"S0==\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Смотрю.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"A/1\",\"limit\":2},\"id\":\"c1\"},\"thoughtSignature\":\"S1/+==\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Она у причала.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: several calls, one unknown",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    },
+    {
+     "name": "find",
+     "description": "Найти",
+     "parameters": "{\"type\":\"object\"}",
+     "result": ""
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"я \\\\ /\"}}},{\"functionCall\":{\"name\":\"raed\",\"args\":{},\"id\":\"c2\"}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"find\",\"id\":\"c3\"}},{\"functionCall\":{\"name\":\"find\",\"id\":7}},{\"functionCall\":{\"args\":{}}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: numbers in arguments",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"a\":12345678901234567890,\"b\":123456789012345678901234567890,\"c\":0.1,\"d\":1.0,\"e\":-0,\"f\":9223372036854775807,\"g\":1e3,\"h\":true,\"i\":null,\"j\":[{}]}}}]}}]}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: eight rounds",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Ещё.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"}}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: sixteen calls",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"},\"id\":\"a0\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"},\"id\":\"a1\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"},\"id\":\"a2\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"},\"id\":\"a3\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"},\"id\":\"a4\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"},\"id\":\"a5\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"},\"id\":\"a6\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"},\"id\":\"a7\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"},\"id\":\"a8\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"},\"id\":\"a9\"}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"2\"},\"id\":\"b0\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"2\"},\"id\":\"b1\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"2\"},\"id\":\"b2\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"2\"},\"id\":\"b3\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"2\"},\"id\":\"b4\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"2\"},\"id\":\"b5\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"2\"},\"id\":\"b6\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"2\"},\"id\":\"b7\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"2\"},\"id\":\"b8\"}},{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"2\"},\"id\":\"b9\"}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Хватит.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: a call without tools",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{}}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: search, then a tool",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": true,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"toolCall\":{\"toolType\":\"GOOGLE_SEARCH_WEB\",\"args\":{\"queries\":[\"погода в порту\",\"ветер\"]},\"id\":\"s1\"},\"thoughtSignature\":\"S2==\"},{\"toolResponse\":{\"toolType\":\"GOOGLE_SEARCH_WEB\",\"response\":{\"search_suggestions\":\"<div>\"},\"id\":\"s1\"}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Ветер.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"}}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: search without own tools",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": true,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"toolCall\":{\"toolType\":\"GOOGLE_SEARCH_WEB\",\"args\":{\"queries\":[\"погода в порту\",\"ветер\"]},\"id\":\"s1\"},\"thoughtSignature\":\"S2==\"},{\"toolResponse\":{\"toolType\":\"GOOGLE_SEARCH_WEB\",\"response\":{\"search_suggestions\":\"<div>\"},\"id\":\"s1\"}},{\"toolCall\":{\"toolType\":\"URL_CONTEXT\",\"args\":{\"queries\":[\"нет\"]}}},{\"toolCall\":{\"toolType\":\"GOOGLE_SEARCH_WEB\"}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Ветер.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: search and eight rounds",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": true,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"}}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: thinking refused, remembered",
+   "provider": "gemini",
+   "model": "gemini-flash-a",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 2,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 400,",
+      "    \"message\": \"Thinking level is not supported for this model.\"",
+      "  }",
+      "}"
+     ]
+    },
+    {
+     "status": 400,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 400,",
+      "    \"message\": \"thinking_budget must be positive\"",
+      "  }",
+      "}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Нет.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: low level refused, not remembered",
+   "provider": "gemini",
+   "model": "gemini-flash-b",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": "low",
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 2,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 400,",
+      "    \"message\": \"thinking level LOW\"",
+      "  }",
+      "}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    },
+    {
+     "status": 400,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 400,",
+      "    \"message\": \"thinking level LOW\"",
+      "  }",
+      "}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Нет.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: thinking refused for a tool exchange",
+   "provider": "gemini",
+   "model": "gemini-flash-c",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 400,",
+      "    \"message\": \"THINKING\"",
+      "  }",
+      "}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"}}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: search refused, remembered",
+   "provider": "gemini",
+   "model": "gemini-flash-d",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": true,
+   "runs": 2,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 400,",
+      "    \"message\": \"Tool combination is not supported\"",
+      "  }",
+      "}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Нет.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: thinking, then search refused",
+   "provider": "gemini",
+   "model": "gemini-flash-e",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": true,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 400,",
+      "    \"message\": \"thinking\"",
+      "  }",
+      "}"
+     ]
+    },
+    {
+     "status": 400,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 400,",
+      "    \"message\": \"googleSearch\"",
+      "  }",
+      "}"
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: refused, then unavailable",
+   "provider": "gemini",
+   "model": "gemini-flash-f",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 400,",
+      "    \"message\": \"thinking\"",
+      "  }",
+      "}"
+     ]
+    },
+    {
+     "status": 503,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 503,",
+      "    \"message\": \"The model is overloaded\"",
+      "  }",
+      "}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: everything refused",
+   "provider": "gemini",
+   "model": "gemini-flash-g",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 400,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 400,",
+      "    \"message\": \"thinking\"",
+      "  }",
+      "}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: bad key",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 403,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 403,",
+      "    \"message\": \"API key not valid\"",
+      "  }",
+      "}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: an error page",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 502,
+     "body": [
+      "<html>",
+      "",
+      "  <b>Bad gateway</b>",
+      "</html>",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: a long error",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 500,
+     "body": [
+      "{",
+      "  \"error\": {",
+      "    \"code\": 500,",
+      "    \"message\": \"жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж\"",
+      "  }",
+      "}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: an error inside the stream",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Начало\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"error\":{\"code\":503,\"message\":\"overloaded\"}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: blocked for safety",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"finishReason\":\"SAFETY\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: blocked prompt",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"promptFeedback\":{\"blockReason\":\"OTHER\"}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: MAX_TOKENS",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Начало и\"}]},\"index\":0,\"finishReason\":\"MAX_TOKENS\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: an empty stream",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": []
+    }
+   ]
+  },
+  {
+   "name": "gemini: lines that are no chunks",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      ": comment",
+      "data:{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"а б вг\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}\r",
+      "\r",
+      "data: {broken",
+      "data: [1]",
+      "data: [DONE]",
+      " data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"нет\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":5},{\"text\":\"рядом с числом\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "data: {\"candidates\":{}}",
+      "data: {\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"AA==\"}}]}}]}",
+      "data:  {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"первый\"},{\"text\":\"\",\"thought\":false},{\"text\":\" и\"}]},\"index\":0},{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"второй\"}]},\"index\":0}]}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: usage counted twice, then empty",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Да\"}]},\"index\":0}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10}}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\".\"}]},\"index\":0}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      "",
+      "data: {\"usageMetadata\":{}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: edge between rounds 1",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Конец.\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"}}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Начало\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\" и дальше\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: edge between rounds 2",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Конец.\\n\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"}}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Начало\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\" и дальше\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: edge between rounds 3",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Конец\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"}}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\" Начало\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\" и дальше\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  },
+  {
+   "name": "gemini: edge between rounds 4",
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "system": "Отвечай коротко.",
+   "messages": [
+    [
+     "user",
+     "Где лодка?"
+    ]
+   ],
+   "depth": null,
+   "temperature": null,
+   "tools": [
+    {
+     "name": "read",
+     "description": "Прочитать заметку",
+     "parameters": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"id\"]}",
+     "result": "[N:fixture] Лодка у причала."
+    }
+   ],
+   "search": false,
+   "runs": 1,
+   "replies": [
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"е\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read\",\"args\":{\"id\":\"1\"}}}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      ""
+     ]
+    },
+    {
+     "status": 200,
+     "body": [
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"́ и\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\" и дальше\"}]},\"index\":0}],\"modelVersion\":\"fixture\"}",
+      "",
+      "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"modelVersion\":\"fixture\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}",
+      ""
+     ]
+    }
+   ]
+  }
+ ]
+}

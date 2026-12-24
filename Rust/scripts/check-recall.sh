@@ -12,7 +12,7 @@ if [[ ${1:-} != --rust-only ]]; then
     swift_root="${WIMM_SWIFT_ROOT:-..}"
     source "$swift_root/scripts/build_budget.sh"
     tmp=$(mktemp -d)
-    trap 'rm -f "$tmp/live.json" "$tmp/document.json" "$tmp/evidence.json" "$tmp/marks.json"; rmdir "$tmp"' EXIT
+    trap 'rm -f "$tmp/live.json" "$tmp/document.json" "$tmp/evidence.json" "$tmp/marks.json" "$tmp/model.json"; rmdir "$tmp"' EXIT
     # Swift and this program change one marks file at the same time.
     cargo build -j 2 --locked -p wimm-cli
     # From the root build, like scripts/test_wimm_fast.sh: no second graph in Packages/WimmCore/.build.
@@ -20,13 +20,15 @@ if [[ ${1:-} != --rust-only ]]; then
         WIMM_DOCUMENT_PARITY_OUTPUT="$tmp/document.json" \
         WIMM_EVIDENCE_PARITY_OUTPUT="$tmp/evidence.json" \
         WIMM_MARKS_PARITY_OUTPUT="$tmp/marks.json" \
+        WIMM_MODEL_PARITY_OUTPUT="$tmp/model.json" \
         WIMM_RUST_MCP="$(cd "${CARGO_TARGET_DIR:-target}" && pwd -P)/debug/wimm" wimm_swift test \
         --package-path "$swift_root" \
-        --filter 'WimmCoreTests\.Rust((Recall|Document|Evidence|Marks)Parity|MarksWrite)Tests'
+        --filter 'WimmCoreTests\.Rust((Recall|Document|Evidence|Marks|Model)Parity|MarksWrite)Tests'
     python3 - crates/wimm-core/tests/swift.json "$tmp/live.json" \
         crates/wimm-core/tests/swift_document.json "$tmp/document.json" \
         crates/wimm-core/tests/swift_evidence.json "$tmp/evidence.json" \
-        crates/wimm-core/tests/swift_marks.json "$tmp/marks.json" <<'PY'
+        crates/wimm-core/tests/swift_marks.json "$tmp/marks.json" \
+        crates/wimm-core/tests/swift_model.json "$tmp/model.json" <<'PY'
 import json, sys
 def compare(path, a, b):
     if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():
@@ -44,6 +46,7 @@ compare("reference", *map(load, sys.argv[1:3]))
 compare("document", *map(load, sys.argv[3:5]))
 compare("evidence", *map(load, sys.argv[5:7]))
 compare("marks", *map(load, sys.argv[7:9]))
+compare("model", *map(load, sys.argv[9:11]))
 PY
 fi
 cargo test -j 2 --locked -p wimm-core --test recall_parity
