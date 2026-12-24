@@ -68,7 +68,9 @@ struct ProcessingQueueView: View {
                         row(job, titles: titles)
                             .swipeActions {
                                 if job.state != .running {
-                                    Button(L10n.Common.delete, role: .destructive) { queue.remove(job.id) }
+                                    // No destructive role: the job may have started meanwhile and
+                                    // stay, while iOS would already have removed its row.
+                                    Button(L10n.Common.delete) { queue.remove(job.id) }.tint(.red)
                                 }
                             }
                     }
@@ -86,7 +88,7 @@ struct ProcessingQueueView: View {
                                     if case .failed = job.state {
                                         Button(L10n.iOS.Queue.retry) { queue.retry(job.id) }.tint(.orange)
                                     }
-                                    Button(L10n.Common.delete, role: .destructive) { queue.remove(job.id) }
+                                    Button(L10n.Common.delete) { queue.remove(job.id) }.tint(.red)
                                 }
                         }
                         Button(L10n.iOS.Queue.clearFinished, role: .destructive) { queue.clearFinished() }

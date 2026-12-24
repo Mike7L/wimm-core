@@ -57,6 +57,43 @@ final class RecordingListLoadingTests: XCTestCase {
         XCTAssertFalse(state.isLoading)
     }
 
+    /// Crash of 1.29 (2026-12-24): a deleted note stayed in the data until the reload ended.
+    func testDeletedNoteLeavesAtOnceAndAnOlderLoadCannotBringItBack() async throws {
+        let kept = try writeNote("kept")
+        let deleted = try writeNote("deleted")
+        let reader = PausedReader()
+        let state = RecordingListModel { await reader.read($0) }
+        reader.pauseAt = 3
+        await state.publish(at: deleted)
+        let load = Task { await state.reload() }
+        await fulfillment(of: [reader.paused], timeout: 2)
+
+        state.withdraw(deleted.lastPathComponent)
+        XCTAssertFalse(state.recordings.contains { $0.fileURL == deleted })
+        reader.resume()
+        await load.value
+        XCTAssertEqual(state.recordings.map(\.fileURL), [kept], "the load that saw the file does not show it")
+        await state.publish(at: deleted)
+        XCTAssertEqual(state.recordings.map(\.fileURL), [kept], "nor does a late transcript")
+
+        try FileManager.default.removeItem(at: deleted)
+        await state.reloadAfterMoving(deleted.lastPathComponent)
+        XCTAssertEqual(state.recordings.map(\.fileURL), [kept])
+        let restored = try writeNote("deleted")
+        await state.reload()
+        XCTAssertEqual(Set(state.recordings.map(\.fileURL)), Set([kept, restored]))
+    }
+
+    func testNoteThatCouldNotBeMovedComesBack() async throws {
+        let url = try writeNote("stays")
+        let state = RecordingListModel()
+        await state.reload()
+        state.withdraw(url.lastPathComponent)
+        XCTAssertTrue(state.recordings.isEmpty)
+        await state.reloadAfterMoving(url.lastPathComponent)
+        XCTAssertEqual(state.recordings.map(\.fileURL), [url])
+    }
+
     func testNewerReloadWinsOverSuspendedOldSnapshot() async throws {
         let old = try writeNote("old")
         let reader = PausedReader()

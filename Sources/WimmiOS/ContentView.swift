@@ -348,17 +348,21 @@
                 .contextMenu {
                     ShareLink(item: recording.fileURL)
                     Button(role: .destructive) {
-                        delete([recording])
+                        delete(recording)
                     } label: {
                         Label(L10n.Common.delete, systemImage: "trash")
                     }
                 }
                 .swipeActions {
-                    Button(role: .destructive) {
-                        delete([recording])
+                    // No destructive role: with it iOS removes the row itself while `groups`
+                    // still has it. The likely cause of the 1.29 crash on a delete
+                    // (2026-12-24, "Invalid_Number_Of_Items_In_Section").
+                    Button {
+                        delete(recording)
                     } label: {
                         Label(L10n.Common.delete, systemImage: "trash")
                     }
+                    .tint(.red)
                 }
             case .photos(let run):
                 Button {
@@ -373,11 +377,11 @@
             }
         }
 
-        private func delete(_ recordings: [Recording]) {
+        /// The row goes with the tap; moving the files and reading the folder again take longer.
+        private func delete(_ recording: Recording) {
+            groups = groups.compactMap { $0.without(recording.id) }
             let state = appState
-            Task {
-                for recording in recordings { await state.deleteRecording(recording) }
-            }
+            Task { await state.deleteRecording(recording) }
         }
     }
 

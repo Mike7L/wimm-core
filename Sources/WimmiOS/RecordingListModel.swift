@@ -31,6 +31,8 @@ final class RecordingListModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var published = Set<String>()
     @ObservationIgnored private var pendingReads: [String: UUID] = [:]
+    /// Notes on their way to Trash: a load that still saw their files must not show them.
+    @ObservationIgnored private var leaving = Set<String>()
     @ObservationIgnored private var cache: [URL: CachedRow] = [:]
     @ObservationIgnored private(set) var listItemBuilds = 0
 
@@ -73,7 +75,7 @@ final class RecordingListModel {
         pendingReads[id] = request
         let row = await read(url)
         // A second edit may have finished while the first read was suspended.
-        guard pendingReads[id] == request else { return }
+        guard pendingReads[id] == request, !leaving.contains(id) else { return }
         pendingReads[id] = nil
         if loadTask != nil { published.insert(row.id) }
         cache[url] = nil
@@ -84,6 +86,19 @@ final class RecordingListModel {
             recordings.insert(row, at: at)
         }
         directory.includeIfNew(row)
+    }
+
+    /// Shows a deleted note's row no more, before its files have moved.
+    func withdraw(_ id: String) {
+        leaving.insert(id)
+        pendingReads[id] = nil
+        if recordings.contains(where: { $0.id == id }) { recordings.removeAll { $0.id == id } }
+    }
+
+    /// The move ended, well or not: from here the folder says whether the note is there.
+    func reloadAfterMoving(_ id: String) async {
+        leaving.remove(id)
+        await reload()
     }
 
     private func load(refreshDirectory: Bool) async {
@@ -170,6 +185,7 @@ final class RecordingListModel {
         guard !Task.isCancelled else { return }
         if !complete && !rebuilt && !recordings.isEmpty { return }
         var byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        for id in leaving { byID[id] = nil }
         for current in recordings where published.contains(current.id) || (!complete && byID[current.id] == nil) {
             byID[current.id] = current
         }

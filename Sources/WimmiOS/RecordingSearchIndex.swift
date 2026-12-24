@@ -90,6 +90,12 @@
         /// Start of the day; also the section identity.
         let id: Date
         let rows: [RecordingListRow]
+
+        /// The day less one row; nil when nothing is left of it.
+        func without(_ row: String) -> RecordingDayGroup? {
+            let left = rows.filter { $0.id != row }
+            return left.isEmpty ? nil : RecordingDayGroup(id: id, rows: left)
+        }
     }
 
     struct RecordingsRefreshKey: Equatable, Sendable {

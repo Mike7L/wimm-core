@@ -735,8 +735,9 @@ class AppState: ObservableObject, ProcessingPerformer {
     }
 
     func deleteRecording(_ recording: Recording) async {
+        recordingList.withdraw(recording.id)
         await NoteTrash.moveToTrash(recording.fileURL, cloudSync: cloudSyncService)
-        await recordingList.reload()
+        await recordingList.reloadAfterMoving(recording.id)
     }
     
     /// Where the next recovery scan starts (`RecordingRecovery.nextScanStart`).
