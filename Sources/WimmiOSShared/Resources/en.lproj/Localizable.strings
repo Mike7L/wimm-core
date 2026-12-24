@@ -874,6 +874,8 @@
 "ios.error.camera_unavailable" = "Camera is unavailable.";
 "ios.error.clipboard_no_image" = "No image found in the clipboard.";
 "ios.error.clipboard_empty" = "The clipboard is empty.";
+"ios.error.not_saved" = "Not everything was saved. Check the free space on the iPhone and add it again.";
+"ios.error.saved_later" = "Wimm could not make the note yet. The original is kept on this iPhone and becomes a note the next time Wimm opens.";
 "ios.error.unsupported_file" = "Some files have an unsupported type and were skipped.";
 "ios.error.unavailable" = "Unavailable";
 "ios.success.recovery_complete" = "Recovery Complete";

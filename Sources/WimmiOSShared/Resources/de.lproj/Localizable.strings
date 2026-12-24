@@ -873,6 +873,8 @@
 "ios.error.camera_unavailable" = "Kamera nicht verfügbar.";
 "ios.error.clipboard_no_image" = "Keine Bilddaten in der Zwischenablage.";
 "ios.error.clipboard_empty" = "Die Zwischenablage ist leer.";
+"ios.error.not_saved" = "Nicht alles wurde gespeichert. Prüfe den freien Speicherplatz auf dem iPhone und füge es noch einmal hinzu.";
+"ios.error.saved_later" = "Wimm konnte die Notiz noch nicht anlegen. Das Original bleibt auf diesem iPhone und wird beim nächsten Öffnen von Wimm zur Notiz.";
 "ios.error.unsupported_file" = "Einige Dateien haben einen nicht unterstützten Typ und wurden übersprungen.";
 "ios.error.unavailable" = "Nicht verfügbar";
 "ios.success.recovery_complete" = "Wiederherstellung abgeschlossen";

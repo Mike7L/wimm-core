@@ -133,9 +133,13 @@ with its exact answer in `tests/document_differences.json`.
   For 6,480 invented notes, texts and changes made meanwhile, the old
   Swift writer and Rust left the same file and the same card or refused both
   (2026-12-24). Swift and Rust wrote one sidecar at once without losing a change.
+- What the user adds in the app itself (a written or pasted text, photos, a scan,
+  picked files: `QuickImport.swift`) goes through the same importer. Before, a note
+  whose sidecar could not be written stayed without its date, place and card, and a
+  text that could not be pasted was reported as pasted. Now the note is there whole
+  or the user is told. A photo just taken or a scan then waits in the inbox.
 - Left: the other changes to existing notes (transcripts, marks of the recorder,
-  sync, Trash), which stay in Swift until their stages, and the app's own imports
-  (paste, photos, files: `QuickImport.swift`), which write the same sidecar in Swift.
+  sync, Trash), which stay in Swift until their stages.
 
 ## Constraints found while planning
 

@@ -132,6 +132,8 @@ struct RefusedEdit {
 @MainActor
 class AppState: ObservableObject, ProcessingPerformer {
     let recordingList = RecordingListModel()
+    /// Makes notes of what the user adds here. A test puts in one opened on its own folder.
+    var importCore = RustCore.shared
     var recordings: [Recording] { recordingList.recordings }
 
     @Published var recoveryMessage: String?

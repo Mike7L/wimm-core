@@ -97,13 +97,14 @@ struct AddToWimmMenu<Label: View>: View {
                     }
                 }
                 selectedItems.removeAll()
-                onAdded(await appState.importImages(images, originals: originals))
+                let unread = images.count < newItems.count ? L10n.iOS.Error.notSaved : nil
+                finish(await appState.importImages(images, originals: originals), unread: unread)
             }
         }
         .sheet(isPresented: $showCamera) {
             CameraPicker { image in
                 guard let image else { return }
-                Task { onAdded(await appState.importImages([image])) }
+                Task { finish(await appState.importImages([image])) }
             }
         }
         .fullScreenCover(isPresented: $showScanner) {
@@ -114,10 +115,9 @@ struct AddToWimmMenu<Label: View>: View {
             guard let url = newURL else { return }
             scannedPDF = nil
             Task {
-                if let saved = await appState.importScannedDocument(url) {
-                    onAdded([saved])
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                }
+                let result = await appState.importScannedDocument(url)
+                if result.problem == nil { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                finish(result)
             }
         }
         .fileImporter(
@@ -127,9 +127,7 @@ struct AddToWimmMenu<Label: View>: View {
         ) { result in
             guard case .success(let urls) = result else { return }
             Task {
-                if !(await appState.importFiles(urls)) {
-                    alert(L10n.iOS.Error.unsupportedFile)
-                }
+                if let problem = await appState.importFiles(urls).problem { alert(problem) }
             }
         }
         .alert(L10n.iOS.Error.unavailable, isPresented: $showAlert) {
@@ -145,7 +143,14 @@ struct AddToWimmMenu<Label: View>: View {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         case .empty:
             alert(L10n.iOS.Error.clipboardEmpty)
+        case .failed(let problem):
+            alert(problem)
         }
+    }
+
+    private func finish(_ result: AppState.ImportResult, unread: String? = nil) {
+        if !result.saved.isEmpty { onAdded(result.saved) }
+        if let problem = result.problem ?? unread { alert(problem) }
     }
 
     private func alert(_ message: String) {

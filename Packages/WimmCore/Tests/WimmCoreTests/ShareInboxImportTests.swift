@@ -118,6 +118,100 @@ final class ShareInboxImportTests: XCTestCase {
         XCTAssertEqual(recording.recordingURL.lastPathComponent, note.lastPathComponent)
     }
 
+    private func files(in folder: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    }
+
+    /// A reply written in the app: one note with its card, what it answers, and the whole text.
+    func testWrittenTextBecomesANote() async throws {
+        let body = String(repeating: "Купить хлеб. ", count: 2_000) + "И молоко."
+        var addition = ShareInboxImport.Addition(fileExtension: "txt", title: "Купить хлеб")
+        addition.isWholeText = true
+        addition.isWritten = true
+        addition.answers = ["source": "personal-document", "quote": "абзац"]
+        let now = ISO8601.parseEither("2026-12-09T14:54:14Z")!
+
+        let note = try await ShareInboxImport.add(addition, into: core(), now: now) { file in
+            XCTAssertNotEqual(file.deletingLastPathComponent().lastPathComponent, "ShareInbox", "no half-written file there")
+            XCTAssertTrue(ShareInboxImport.isBeingAdded(file), "the app's drain must leave it alone")
+            try Data(body.utf8).write(to: file)
+        }
+
+        XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), body)
+        XCTAssertEqual(FileStore.recordingDateFromFileName(note), now)
+        let metadata = await MetadataRepository().metadata(for: note)
+        XCTAssertEqual(metadata["transcription"] as? String, body)
+        XCTAssertNil(NoteAddedDate.read(metadata: metadata))
+        XCTAssertEqual(metadata[NoteOrigin.metadataKey] as? [String: String],
+                       NoteOrigin.metadataValue.merging(addition.answers) { _, new in new })
+        let stored = await MetadataRepository().existingNoteCard(for: note)
+        let card = try XCTUnwrap(stored)
+        XCTAssertEqual(card.title, "Купить хлеб")
+        XCTAssertEqual(card.refined_text, body)
+        XCTAssertEqual(card.refined_edited_at, now)
+        XCTAssertEqual(try files(in: ShareInboxImport.inboxDirectory()), [])
+    }
+
+    /// A picked photo lost its EXIF when it was encoded again: the app says when and where it was shot.
+    func testPickedPhotoKeepsItsDateAndPlace() async throws {
+        var addition = ShareInboxImport.Addition(fileExtension: "heic", title: "Photo")
+        addition.caption = "Photo"
+        let shot = ISO8601.parseEither("2026-07-01T10:00:00Z")!
+        let place = NoteLocation(latitude: -33.5, longitude: 18.25, source: .media)
+        addition.original = MediaOrigin(place: place, shotAt: shot)
+
+        let note = try await ShareInboxImport.add(addition, into: core()) { try Data([0xFF, 1]).write(to: $0) }
+
+        XCTAssertEqual(FileStore.recordingDateFromFileName(note), shot)
+        let metadata = await MetadataRepository().metadata(for: note)
+        XCTAssertEqual(metadata["transcription"] as? String, "Photo")
+        XCTAssertEqual(NoteLocation(sidecarValue: metadata[NoteLocation.metadataKey]), place)
+        XCTAssertNotNil(NoteAddedDate.read(metadata: metadata))
+    }
+
+    /// Only what nothing else holds waits for the next start. The rest is gone, and the user adds it again.
+    func testAFailedAdditionLeavesOnlyAnOnlyCopy() async throws {
+        var addition = ShareInboxImport.Addition(fileExtension: "txt", title: "Scan")
+        for isOnlyCopy in [false, true] {
+            addition.isOnlyCopy = isOnlyCopy
+            do {
+                _ = try await ShareInboxImport.add(addition, into: nil) { try Data("one".utf8).write(to: $0) }
+                XCTFail("nothing can make the note")
+            } catch {
+                XCTAssertEqual(error as? ShareInboxImport.NotAdded, .init(code: "no_core", waiting: (error as? ShareInboxImport.NotAdded)?.waiting))
+                XCTAssertEqual((error as? ShareInboxImport.NotAdded)?.waiting != nil, isOnlyCopy)
+            }
+            XCTAssertEqual(try files(in: ShareInboxImport.inboxDirectory()).count, isOnlyCopy ? 2 : 0)
+            XCTAssertEqual(try files(in: FileStore.recordingsDirectory()), [])
+        }
+        let waiting = try XCTUnwrap(try files(in: ShareInboxImport.inboxDirectory()).first { $0.hasSuffix(".txt") })
+        let file = ShareInboxImport.inboxDirectory().appendingPathComponent(waiting)
+        XCTAssertFalse(ShareInboxImport.isBeingAdded(file))
+        let place = try XCTUnwrap(NoteLocation(latitude: 1.5, longitude: 2.5, accuracy: 12, source: .device))
+        ShareInboxImport.stamp(place, onWaiting: file)
+        let outcome = try await ShareInboxImport.importFile(at: file, into: core())
+        guard case .imported(let note) = outcome else { return XCTFail("not imported: \(outcome)") }
+        XCTAssertEqual(try files(in: ShareInboxImport.inboxDirectory()), [])
+        let card = await MetadataRepository().existingNoteCard(for: note)
+        XCTAssertEqual(card?.title, "Scan", "never the made-up name in the inbox")
+        let metadata = await MetadataRepository().metadata(for: note)
+        XCTAssertEqual(NoteLocation(sidecarValue: metadata[NoteLocation.metadataKey]), place)
+    }
+
+    /// Neither the file nor the promise of it stays when the original could not be read.
+    func testAnAdditionThatCannotBeWrittenLeavesNothing() async throws {
+        var addition = ShareInboxImport.Addition(fileExtension: "pdf", title: "Scan")
+        addition.isOnlyCopy = true
+        do {
+            _ = try await ShareInboxImport.add(addition, into: core()) { _ in throw CocoaError(.fileNoSuchFile) }
+            XCTFail("there is no file")
+        } catch {
+            XCTAssertEqual(error as? ShareInboxImport.NotAdded, .init(code: "file", waiting: nil))
+        }
+        XCTAssertEqual(try files(in: ShareInboxImport.inboxDirectory()), [])
+        XCTAssertEqual(try files(in: base.appendingPathComponent("ShareInboxTmp")), [])
+    }
+
     func testUploadedShareIsAdoptedWithoutSecondUpload() async throws {
         let file = try dropInInbox("b.txt", text: "two", sharedAt: "2026-12-09T14:46:36Z")
         guard case .imported(let note) = try await ShareInboxImport.importFile(at: file, into: core()) else { return XCTFail() }

@@ -1,5 +1,6 @@
 import XCTest
 import WimmDomain
+import WimmInfrastructure
 @testable import WimmiOSApp
 
 @MainActor
@@ -18,7 +19,12 @@ final class TextNoteTests: XCTestCase {
     }
 
     func testWrittenEntryBecomesAPublishedTextNoteAndSyncs() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("the simulator has no Rust core; ShareInboxImportTests check the note")
+        #else
         let state = SyncRecordingAppState(audioRecorder: ReliableRecorder(), startServices: false)
+        // The app's own core is bound to the folder of its first use.
+        state.importCore = try XCTUnwrap(RustCore(.linked, base: base))
 
         try await state.createTextNote("  Купить хлеб. И молоко.\n")
         await state.waitForSync()
@@ -29,6 +35,7 @@ final class TextNoteTests: XCTestCase {
         XCTAssertEqual(note.note?.refined_text, "Купить хлеб. И молоко.")
         XCTAssertFalse(note.note?.title.isEmpty ?? true)
         XCTAssertEqual(state.syncedURLs.map(\.lastPathComponent), [note.fileURL.lastPathComponent])
+        #endif
     }
 
     func testBlankEntryCreatesNothing() async throws {

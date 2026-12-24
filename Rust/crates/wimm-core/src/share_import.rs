@@ -3,6 +3,9 @@
 //! The app imports what the extension left behind. Reading a photo, a recording or
 //! a PDF needs Apple's frameworks, so Swift (`ShareInboxImport`) looks into the file
 //! first and passes on what it says.
+//!
+//! What the user adds in the app itself (a written text, a photo, a scan, a picked
+//! file) goes the same way, with a `Made` beside it.
 use crate::identity::{self, iso8601, RecordingIdentity, FILE_EXTENSION_KEY, RECORDING_ID_KEY};
 use crate::letters::{swift_trim, without_bom};
 use crate::phone::PhoneError;
@@ -12,6 +15,7 @@ use crate::Store;
 use chrono::{DateTime, FixedOffset, Local};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -44,6 +48,23 @@ pub(crate) struct Import {
     place: Option<Place>,
     platform: String,
     device: String,
+    made: Option<Made>,
+}
+
+/// What the app says of a note made in it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Made {
+    title: String,
+    /// Stands for the text of a file that has none.
+    caption: String,
+    /// The user's own words are never cut.
+    is_whole_text: bool,
+    /// Seconds since 2001, as Swift writes a date into a card. The user wrote the
+    /// text here, so the note was not added from elsewhere.
+    written_at: Option<f64>,
+    /// The paragraph or question it answers, for the note's `origin`.
+    answers: BTreeMap<String, String>,
 }
 
 /// Where a photo or a video was shot. The accuracy is in metres.
@@ -105,7 +126,10 @@ pub(crate) fn import(store: &Store, asked: Import) -> Result<Value, PhoneError> 
         Err(_) => return Err(PhoneError::NotSaved),
     }
 
-    let text = own_text(&file, &extension);
+    // The app leaves it in the inbox too, for a photo or scan that has to wait there.
+    let made = asked.made.or_else(|| inbox.get("made").and_then(|made| serde_json::from_value(made.clone()).ok()));
+    let limit = if made.as_ref().is_some_and(|made| made.is_whole_text) { usize::MAX } else { TEXT_LIMIT };
+    let text = own_text(&file, &extension, limit);
     // The note's own date is in its file name.
     let mut fields = json!({
         RECORDING_ID_KEY: identity.uuid_string(),
@@ -122,11 +146,27 @@ pub(crate) fn import(store: &Store, asked: Import) -> Result<Value, PhoneError> 
         "lang": null,
         "noteCard": card(&file, &file_base(&source), &text),
     });
-    if let Some(origin) = share_source(&inbox, shared_at, known(&asked.source_date), asked.source_app) {
-        fields["shareSource"] = origin;
+    // A scan's PDF names the system that wrote it: no app that shared it.
+    if made.is_none() {
+        if let Some(origin) = share_source(&inbox, shared_at, known(&asked.source_date), asked.source_app) {
+            fields["shareSource"] = origin;
+        }
     }
     if let Some(place) = asked.place {
         fields["location"] = place.sidecar();
+    }
+    if let Some(made) = made {
+        fields["noteCard"]["title"] = json!(made.title);
+        if text.is_empty() {
+            fields["transcription"] = json!(made.caption);
+        }
+        for (key, value) in made.answers {
+            fields["origin"][key] = json!(value);
+        }
+        if let Some(at) = made.written_at {
+            fields["noteCard"]["refined_edited_at"] = json!(at);
+            fields.as_object_mut().expect("an object").remove("addedAt");
+        }
     }
     let Value::Object(fields) = fields else { unreachable!("an object") };
     if sidecar::upsert(&sidecar_path(&file), fields).is_err() {
@@ -153,13 +193,13 @@ fn date(text: &str) -> Option<DateTime<FixedOffset>> {
 
 /// Shared links, notes and text files are readable at once, others wait for
 /// their transcript or description.
-fn own_text(file: &Path, extension: &str) -> String {
+fn own_text(file: &Path, extension: &str, limit: usize) -> String {
     if !TEXT_EXTENSIONS.contains(&extension) {
         return String::new();
     }
     let text = fs::read(file).ok().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
     let text = without_bom(&text);
-    match text.grapheme_indices(true).nth(TEXT_LIMIT) {
+    match text.grapheme_indices(true).nth(limit) {
         Some((end, _)) => text[..end].to_string(),
         None => text.to_string(),
     }
@@ -343,6 +383,40 @@ mod tests {
         let (file, sidecar) = imported(&store, "broken.txt", json!({}));
         assert_eq!(sidecar["transcription"], "");
         assert_eq!(fs::read(file).unwrap(), b"\xff\xfe\x00");
+    }
+
+    #[test]
+    fn a_text_written_in_the_app_is_whole_and_says_what_it_answers() {
+        let (_dir, store) = library();
+        let text = "и\u{306}".repeat(TEXT_LIMIT + 5);
+        drop_in(&store, "7.txt", text.as_bytes(), json!({}));
+        let made = json!({"title":"Ответ", "caption":"", "is_whole_text":true, "written_at":788_270_400.5,
+                          "answers":{"source":"personal-document", "quote":"абзац"}});
+        let (file, sidecar) = imported(&store, "7.txt", json!({"shared_at":null, "made":made}));
+        assert!(file.to_str().unwrap().contains("/Wimm_2026-12-09_15-54-14_"));
+        assert_eq!((&sidecar["transcription"], &sidecar["noteCard"]["refined_text"]), (&json!(text), &json!(text)));
+        assert_eq!((&sidecar["noteCard"]["title"], &sidecar["noteCard"]["refined_edited_at"]), (&json!("Ответ"), &json!(788_270_400.5)));
+        assert_eq!(sidecar["origin"], json!({"platform":"iPhone", "device":"iPhone15,2", "source":"personal-document", "quote":"абзац"}));
+        assert!(!sidecar.contains_key("addedAt") && !sidecar.contains_key("shareSource"));
+    }
+
+    #[test]
+    fn a_photo_taken_in_the_app_has_a_caption_and_no_text() {
+        let (_dir, store) = library();
+        drop_in(&store, "8.heic", b"\xffphoto", json!({"sharedAt":SHARED}));
+        let made = json!({"title":"Фото", "caption":"Фото", "is_whole_text":false, "answers":{}});
+        let (_, sidecar) = imported(&store, "8.heic", json!({"shared_at":null, "made":made.clone()}));
+        assert_eq!((&sidecar["transcription"], &sidecar["noteCard"]["title"]), (&json!("Фото"), &json!("Фото")));
+        assert_eq!((&sidecar["noteCard"]["summary"], &sidecar["noteCard"]["refined_text"]), (&json!(""), &Value::Null));
+        assert_eq!(sidecar["addedAt"], "2026-12-09T14:54:14Z");
+        assert!(!sidecar.contains_key("shareSource"));
+
+        // The same photo, made into a note at a later start.
+        drop_in(&store, "9.heic", b"\xffphoto", json!({"sharedAt":SHARED, "made":made}));
+        let (_, sidecar) = imported(&store, "9.heic", json!({"source_app":"iOS Version 27.2", "source_date":SHARED}));
+        assert_eq!((&sidecar["transcription"], &sidecar["noteCard"]["title"]), (&json!("Фото"), &json!("Фото")));
+        assert_eq!(sidecar["addedAt"], SHARED);
+        assert!(!sidecar.contains_key("shareSource") && !sidecar.contains_key("made"));
     }
 
     #[test]

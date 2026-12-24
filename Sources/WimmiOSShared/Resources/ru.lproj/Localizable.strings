@@ -874,6 +874,8 @@
 "ios.error.camera_unavailable" = "Камера недоступна.";
 "ios.error.clipboard_no_image" = "В буфере обмена нет изображения.";
 "ios.error.clipboard_empty" = "Буфер обмена пуст.";
+"ios.error.not_saved" = "Сохранилось не всё. Проверьте свободное место на iPhone и добавьте ещё раз.";
+"ios.error.saved_later" = "Пока не удалось создать заметку. Оригинал остался на этом iPhone и станет заметкой, когда вы снова откроете Wimm.";
 "ios.error.unsupported_file" = "Некоторые файлы имеют неподдерживаемый тип и были пропущены.";
 "ios.error.unavailable" = "Недоступно";
 "ios.success.recovery_complete" = "Восстановление завершено";

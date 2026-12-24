@@ -1929,6 +1929,8 @@ internal enum L10n {
             internal static let clipboardNoImage = NSLocalizedString("ios.error.clipboard_no_image", comment: "Alert message")
             internal static let clipboardEmpty = NSLocalizedString("ios.error.clipboard_empty", comment: "Alert message")
             internal static let unsupportedFile = NSLocalizedString("ios.error.unsupported_file", comment: "Alert message")
+            internal static let notSaved = NSLocalizedString("ios.error.not_saved", comment: "Alert message")
+            internal static let savedLater = NSLocalizedString("ios.error.saved_later", comment: "Alert message")
             internal static let unavailable = NSLocalizedString("ios.error.unavailable", comment: "Alert title")
         }
         

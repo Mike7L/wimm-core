@@ -13,6 +13,15 @@ extension AppState {
     enum PasteOutcome {
         case imported
         case empty
+        case failed(String)
+    }
+
+    /// What became of the items of one import.
+    struct ImportResult {
+        /// The new notes' files, in order.
+        var saved: [URL] = []
+        /// For the user, when an item was skipped or not saved.
+        var problem: String?
     }
 
     /// Saves a written entry as the same .txt anchor and note card used by
@@ -23,43 +32,23 @@ extension AppState {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return nil }
 
-        try FileStore.ensureDirectoryExists()
-        let allocation = Self.uniqueImportURL(fileExtension: "txt")
-        let url = allocation.url
-        try Data(body.utf8).write(to: url, options: .atomic)
-        allocation.identity.persist(for: url)
-
+        var note = ShareInboxImport.Addition(fileExtension: "txt", title: Self.extractTitle(from: body))
+        note.isWholeText = true
+        note.isWritten = true
+        note.answers = anchor?.originFields ?? [:]
+        let url: URL
         do {
-            try RecordingMetadata(
-                recordingURL: url,
-                transcription: body,
-                duration: 0,
-                timestamp: Date(),
-                isComplete: true
-            ).save()
-            NoteOrigin.stamp(url)
-            try anchor?.stamp(url)
-            DeviceLocation.stampCurrent(for: url)
-            let card = NoteCard(
-                note_file: url.lastPathComponent,
-                lang: nil,
-                title: Self.extractTitle(from: body),
-                summary: body,
-                refined_text: body,
-                refined_edited_at: Date()
-            )
-            NoteMeta.upsertNoteCard(for: url, card: card, lang: nil)
-            await recordingList.publish(at: url)
-            scheduleRecordingSync(for: url)
-            return url
+            url = try await add(note) { try Data(body.utf8).write(to: $0, options: .atomic) }
         } catch {
-            await TrashRepository().moveToTrash(file: url)
-            throw error
+            throw NoteNotAdded(errorDescription: Self.problem(error))
         }
+        DeviceLocation.stampCurrent(for: url)
+        await recordingList.publish(at: url)
+        scheduleRecordingSync(for: url)
+        return url
     }
 
-    /// Each image becomes its own note (one note = one media). Returns the
-    /// new notes' files, in order.
+    /// Each image becomes its own note (one note = one media).
     ///
     /// `originals` nil: the images were shot just now (camera), so each note
     /// gets the device's position and today's date. Otherwise it holds, per
@@ -68,70 +57,64 @@ extension AppState {
     /// where or when a library photo was taken. The note is dated by the
     /// shooting time; `addedAt` keeps the import moment.
     @discardableResult
-    func importImages(_ images: [UIImage], quality: Double = 0.85, originals: [MediaOrigin]? = nil) async -> [URL] {
-        guard !images.isEmpty else { return [] }
-        var saved: [URL] = []
+    func importImages(_ images: [UIImage], quality: Double = 0.85, originals: [MediaOrigin]? = nil) async -> ImportResult {
+        var result = ImportResult()
+        guard !images.isEmpty else { return result }
         for (index, image) in images.enumerated() {
-            // Encoding and writing are pure and take a noticeable moment per photo: off the
-            // main actor. Naming, identity and the sidecar stay here, in the same order.
+            // Encoding takes a noticeable moment per photo: off the main actor.
             let encoded = await Task.detached(priority: .userInitiated) {
                 AppState.encodeImage(image, quality: quality)
             }.value
-            guard let (data, ext) = encoded else { continue }
-            let original = originals.map { $0.indices.contains(index) ? $0[index] : MediaOrigin() }
-            let allocation = Self.uniqueImportURL(fileExtension: ext, createdAt: original?.shotAt)
-            let destination = allocation.url
+            guard let (data, ext) = encoded else {
+                result.problem = L10n.iOS.Error.notSaved
+                continue
+            }
+            var note = ShareInboxImport.Addition(fileExtension: ext, title: L10n.iOS.Capture.photo)
+            note.caption = L10n.iOS.Capture.photo
+            if let originals {
+                note.original = originals.indices.contains(index) ? originals[index] : MediaOrigin()
+            } else {
+                note.isOnlyCopy = true
+            }
             do {
-                try await Task.detached(priority: .userInitiated) {
-                    try data.write(to: destination, options: .atomic)
-                }.value
-                allocation.identity.persist(for: destination)
-                await persistImport(
-                    fileURL: destination,
-                    transcription: L10n.iOS.Capture.photo,
-                    title: L10n.iOS.Capture.photo,
-                    summary: "",
-                    place: original.map { .known($0.place) } ?? .device
-                )
-                saved.append(destination)
+                let url = try await add(note) { try data.write(to: $0, options: .atomic) }
+                result.saved.append(url)
+                sync(url, madeHere: originals == nil)
             } catch {
-                print("[QuickImport] Failed to save image: \(error)")
+                placeWaiting(error)
+                result.problem = Self.problem(error)
             }
         }
         await recordingList.reload()
-        return saved
+        return result
     }
 
     /// Takes the PDF produced by the VisionKit document scanner and files it as
     /// a standalone journal item. The scanner writes into a temp directory, so
     /// the file is moved rather than copied.
     @discardableResult
-    func importScannedDocument(_ sourceURL: URL) async -> URL? {
-        let allocation = Self.uniqueImportURL(fileExtension: sourceURL.pathExtension.isEmpty ? "pdf" : sourceURL.pathExtension)
-        let destination = allocation.url
+    func importScannedDocument(_ sourceURL: URL) async -> ImportResult {
+        var result = ImportResult()
+        var note = ShareInboxImport.Addition(
+            fileExtension: sourceURL.pathExtension.isEmpty ? "pdf" : sourceURL.pathExtension,
+            title: L10n.iOS.Recording.scannedDocument)
+        note.isOnlyCopy = true
         do {
-            try FileManager.default.moveItem(at: sourceURL, to: destination)
-            allocation.identity.persist(for: destination)
-            await persistImport(
-                fileURL: destination,
-                transcription: "",
-                title: L10n.iOS.Recording.scannedDocument,
-                summary: "",
-                place: .device
-            )
+            let url = try await add(note) { try FileManager.default.moveItem(at: sourceURL, to: $0) }
+            result.saved.append(url)
+            sync(url, madeHere: true)
         } catch {
-            print("[QuickImport] Failed to save scan: \(error)")
-            await recordingList.reload()
-            return nil
+            placeWaiting(error)
+            result.problem = Self.problem(error)
         }
         await recordingList.reload()
-        return destination
+        return result
     }
 
-    /// Copies picked files into the recordings directory. Returns false when
-    /// at least one file had an unsupported type and was skipped.
-    func importFiles(_ urls: [URL]) async -> Bool {
-        var allSupported = true
+    /// Copies picked files into the recordings directory. Files of an
+    /// unsupported type are skipped.
+    func importFiles(_ urls: [URL]) async -> ImportResult {
+        var result = ImportResult()
         for source in urls {
             let accessed = source.startAccessingSecurityScopedResource()
             defer {
@@ -142,35 +125,31 @@ extension AppState {
             guard FileStore.supportedAudioExtensions.contains(ext)
                 || FileStore.supportedDocumentExtensions.contains(ext)
             else {
-                allSupported = false
+                result.problem = result.problem ?? L10n.iOS.Error.unsupportedFile
                 continue
             }
 
-            let allocation = Self.uniqueImportURL(fileExtension: ext, createdAt: await MediaOrigin.shotAt(fileAt: source))
-            let destination = allocation.url
+            var note = ShareInboxImport.Addition(
+                fileExtension: ext, title: source.deletingPathExtension().lastPathComponent)
+            note.original = MediaOrigin(place: await MediaLocation.read(fileAt: source),
+                                        shotAt: await MediaOrigin.shotAt(fileAt: source))
             do {
-                try FileManager.default.copyItem(at: source, to: destination)
-                allocation.identity.persist(for: destination)
-                let text = Self.textPayload(at: destination)
-                await persistImport(
-                    fileURL: destination,
-                    transcription: text,
-                    title: source.deletingPathExtension().lastPathComponent,
-                    summary: text
-                )
+                let url = try await add(note) { try FileManager.default.copyItem(at: source, to: $0) }
+                result.saved.append(url)
+                sync(url, madeHere: false)
             } catch {
-                print("[QuickImport] Failed to copy \(source.lastPathComponent): \(error)")
+                result.problem = Self.problem(error)
             }
         }
         await recordingList.reload()
-        return allSupported
+        return result
     }
 
     /// Files dropped by the share extension (Voice Memos, Photos, Files,
     /// shared links etc.) land in `ShareInboxImport.inboxDirectory()`. The
     /// extension imports and sends them itself; what it left behind (killed,
     /// offline import failure, an older build) is drained here on launch and
-    /// on every foreground activation.
+    /// on every foreground activation, like a photo or scan `add` could not save.
     func drainShareInbox() async {
         // The simulator has no Rust core: there the files wait in the inbox.
         guard !shareInboxDrainInFlight, let core = RustCore.shared else { return }
@@ -184,7 +163,8 @@ extension AppState {
 
         let sidecarSuffix = NoteShareSource.inboxSidecarSuffix
         var imported = false
-        for source in files where !source.lastPathComponent.hasSuffix(sidecarSuffix) {
+        for source in files where !source.lastPathComponent.hasSuffix(sidecarSuffix)
+            && !ShareInboxImport.isBeingAdded(source) {
             do {
                 let outcome = try await ShareInboxImport.importFile(
                     at: source, into: core, voiceMemosName: L10n.iOS.Recording.sourceVoiceMemos)
@@ -216,109 +196,60 @@ extension AppState {
         let pasteboard = UIPasteboard.general
 
         if let images = pasteboard.images, !images.isEmpty {
-            await importImages(images)
-            return .imported
+            let result = await importImages(images)
+            return result.problem.map(PasteOutcome.failed) ?? .imported
         }
 
         let text = (pasteboard.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty {
-            let allocation = Self.uniqueImportURL(fileExtension: "txt")
-            let destination = allocation.url
-            do {
-                try Data(text.utf8).write(to: destination, options: .atomic)
-                allocation.identity.persist(for: destination)
-                await persistImport(
-                    fileURL: destination,
-                    transcription: text,
-                    title: Self.extractTitle(from: text),
-                    summary: text,
-                    place: .device
-                )
-            } catch {
-                print("[QuickImport] Failed to save pasted text: \(error)")
-            }
-            await recordingList.reload()
-            return .imported
+        guard !text.isEmpty else { return .empty }
+        var note = ShareInboxImport.Addition(fileExtension: "txt", title: Self.extractTitle(from: text))
+        note.isWholeText = true
+        do {
+            let url = try await add(note) { try Data(text.utf8).write(to: $0, options: .atomic) }
+            sync(url, madeHere: true)
+        } catch {
+            return .failed(Self.problem(error))
         }
-
-        return .empty
+        await recordingList.reload()
+        return .imported
     }
 
     // MARK: - Shared plumbing
 
-    /// Where an imported note's place comes from.
-    enum ImportPlace {
-        /// Made on this device just now.
-        case device
-        /// Already read from the original; nil = it has none.
-        case known(NoteLocation?)
-        /// The file's own tag (photo EXIF, video location), or none.
-        case file
+    /// Rust names the note and writes it with its card (`share_import.rs`), off the main actor.
+    private func add(_ note: ShareInboxImport.Addition,
+                     write: @escaping @Sendable (URL) throws -> Void) async throws -> URL {
+        let core = importCore
+        return try await Task.detached(priority: .userInitiated) {
+            try await ShareInboxImport.add(note, into: core, write: write)
+        }.value
     }
 
-    private func persistImport(fileURL: URL, transcription: String, title: String, summary: String,
-                               place: ImportPlace = .file) async {
-        let meta = RecordingMetadata(
-            recordingURL: fileURL,
-            transcription: transcription,
-            duration: 0,
-            timestamp: Date(),
-            isComplete: true
-        )
-        do {
-            try meta.save()
-        } catch {
-            print("[QuickImport] Failed to save metadata for \(fileURL.lastPathComponent): \(error)")
+    /// Uploads in the background so the journal list refreshes as soon as the
+    /// file is on disk. A note `madeHere` first gets the device's position, so
+    /// the first sync usually carries it.
+    private func sync(_ url: URL, madeHere: Bool) {
+        Task {
+            if madeHere, let location = await DeviceLocation.shared.current() { NoteLocation.stamp(location, for: url) }
+            await self.enqueueSync(for: url)
         }
-        NoteOrigin.stamp(fileURL)
-        NoteAddedDate.stamp(fileURL)
-        // Before the upload below, so the first sync usually carries it.
-        switch place {
-        case .device:
-            if let location = await DeviceLocation.shared.current() { NoteLocation.stamp(location, for: fileURL) }
-        case .known(let location):
-            if let location { NoteLocation.stamp(location, for: fileURL) }
-        case .file:
-            if let location = await MediaLocation.read(fileAt: fileURL) { NoteLocation.stamp(location, for: fileURL) }
-        }
-
-        let card = NoteCard(
-            note_file: fileURL.lastPathComponent,
-            lang: nil,
-            title: title,
-            summary: summary,
-            refined_text: summary.isEmpty ? nil : summary
-        )
-        NoteMeta.upsertNoteCard(for: fileURL, card: card, lang: nil)
-        // Upload in the background so the journal list refreshes as soon as
-        // the file is on disk instead of waiting for the network round-trip.
-        Task { await self.enqueueSync(for: fileURL) }
     }
 
-    /// `createdAt` is the note's date: when an imported photo or video was
-    /// shot, else now.
-    private static func uniqueImportURL(
-        fileExtension: String,
-        createdAt: Date? = nil
-    ) -> (url: URL, identity: RecordingIdentity) {
-        let identity = RecordingIdentity(createdAt: createdAt ?? Date())
-        return (
-            FileStore.newRecordingURL(identity: identity, extension: fileExtension),
-            identity
-        )
+    /// A photo just taken or a scan that has to wait still gets the place it was made at.
+    private func placeWaiting(_ error: Error) {
+        guard let file = (error as? ShareInboxImport.NotAdded)?.waiting else { return }
+        Task {
+            guard let location = await DeviceLocation.shared.current() else { return }
+            ShareInboxImport.stamp(location, onWaiting: file)
+        }
     }
 
-    /// Plain-text imports (.md/.csv/.log files) carry their own content: it is
-    /// shown right away. Binary formats return "". A shared file gets the same
-    /// from Rust (`own_text` in `share_import.rs`), with the same limit, so that
-    /// a long log does not stand in the note card once more.
-    private static func textPayload(at url: URL) -> String {
-        guard AttachmentTypeHelper.textExtensions.contains(url.pathExtension.lowercased()),
-              let raw = try? String(contentsOf: url, encoding: .utf8)
-        else {
-            return ""
-        }
-        return String(raw.prefix(20_000))
+    private struct NoteNotAdded: LocalizedError {
+        let errorDescription: String?
+    }
+
+    private static func problem(_ error: Error) -> String {
+        (error as? ShareInboxImport.NotAdded)?.waiting != nil ? L10n.iOS.Error.savedLater : L10n.iOS.Error.notSaved
     }
 
     private static func extractTitle(from text: String) -> String {
