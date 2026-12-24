@@ -27,6 +27,7 @@ final class DocumentModel {
 
     func runSecretary(_ kind: SecretaryRunKind) {
         guard let fileURL, !secretary.isRunning, !isEditing else { return }
+        secretary.core = StudioNoteWriter.core
         secretary.start(kind, document: fileURL) { [weak self] in await self?.load() }
     }
 

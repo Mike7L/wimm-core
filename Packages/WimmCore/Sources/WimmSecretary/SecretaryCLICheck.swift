@@ -61,8 +61,9 @@ public enum SecretaryCLICheck {
                                timeout: TimeInterval = 15) async -> [String] {
         // Every task answers threads with `<cli> comments reply|status`.
         var comments = commandExists(cli: cli, arguments: ["comments", "reply", "--help"], timeout: timeout) ? [] : ["comments reply"]
-        if !commandExists(cli: cli, arguments: ["secretary", "registry", "--help"], timeout: timeout) {
-            comments.append("secretary registry")
+        // `secretary registry` answers from the Rust core: the check loads it, a help text would not.
+        if !commandExists(cli: cli, arguments: ["secretary", "core-check"], timeout: timeout) {
+            comments.append("secretary core-check (libwimm_core.dylib)")
         }
         guard let tools = await listTools(cli: cli, environment: environment, timeout: timeout) else {
             return comments + ["mcp (no answer from \(cli.path))"]

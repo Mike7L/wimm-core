@@ -31,7 +31,7 @@ final class SecretaryContextTests: XCTestCase {
     func testSummaryNeverDumpsTheRegistryAndUsesNumericMaximum() throws {
         var high = source(50); high["source_id"] = "S00050"
         try write([source(9), high])
-        let result = try decode(SecretaryContext.registry(document: document))
+        let result = try decode(SecretaryContext.registry(document: document, core: builtCore()))
         XCTAssertEqual(result["next_source_id"] as? String, "S51")
         XCTAssertEqual(result["source_count"] as? Int, 2)
         XCTAssertEqual((result["sources"] as? [[String: Any]])?.count, 0)
@@ -42,7 +42,7 @@ final class SecretaryContextTests: XCTestCase {
         spaced["path"] = "../recordings/%20note.meta.json"
         spaced["triage"] = "not part of the small projection"
         try write([plain, spaced]); let before = try Data(contentsOf: registry)
-        let result = try decode(SecretaryContext.registry(document: document, references: [" note.txt"]))
+        let result = try decode(SecretaryContext.registry(document: document, references: [" note.txt"], core: builtCore()))
         let rows = try XCTUnwrap(result["sources"] as? [[String: Any]])
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows.first?["source_id"] as? String, "S2")
@@ -53,14 +53,14 @@ final class SecretaryContextTests: XCTestCase {
         var records = (1...35).map(source)
         records[0]["reason"] = String(repeating: "x", count: 5000)
         try write(records)
-        let first = try decode(SecretaryContext.registry(document: document, query: "applied", limit: 500))
+        let first = try decode(SecretaryContext.registry(document: document, query: "applied", limit: 500, core: builtCore()))
         XCTAssertEqual(first["matched"] as? Int, 35)
         XCTAssertEqual(first["next_offset"] as? Int, 20)
         let rows = try XCTUnwrap(first["sources"] as? [[String: Any]])
         XCTAssertEqual(rows.count, 20)
         XCTAssertEqual((rows.first?["reason"] as? String)?.count, 1200)
         XCTAssertEqual(rows.first?["truncated_fields"] as? [String], ["reason"])
-        let next = try decode(SecretaryContext.registry(document: document, query: "applied", offset: 20))
+        let next = try decode(SecretaryContext.registry(document: document, query: "applied", offset: 20, core: builtCore()))
         XCTAssertEqual((next["sources"] as? [[String: Any]])?.count, 15)
         XCTAssertNil(next["next_offset"])
     }
@@ -70,16 +70,16 @@ final class SecretaryContextTests: XCTestCase {
     func testOldFormNamesResolveOnlyWhereTheRegistryNamesThem() throws {
         var row = source(1); row["path"] = "../recordings/note.meta.json"; row["note_file"] = "note_Attach_0.heic"
         try write([row])
-        let named = try decode(SecretaryContext.registry(document: document, references: ["note_Attach_0.heic"]))
+        let named = try decode(SecretaryContext.registry(document: document, references: ["note_Attach_0.heic"], core: builtCore()))
         XCTAssertEqual(named["matched"] as? Int, 1)
-        let other = try decode(SecretaryContext.registry(document: document, references: ["note_Attach_1.heic"]))
+        let other = try decode(SecretaryContext.registry(document: document, references: ["note_Attach_1.heic"], core: builtCore()))
         XCTAssertEqual(other["matched"] as? Int, 0)
     }
     func testDocumentOutlineHasABoundedSizeAndReportsOmissions() throws {
         try write([source(1)])
         try (1...205).map { "## Topic \($0)" }.joined(separator: "\n").write(to: document, atomically: true, encoding: .utf8)
         let task = SecretaryTask(id: "context", kind: .pass, workspace: SecretaryWorkspace(document: document)!, threads: [], wimmCLI: "/cli", createdAt: Date())
-        try SecretaryContext.write(task: task, directory: root.appendingPathComponent("run"))
+        try SecretaryContext.write(task: task, directory: root.appendingPathComponent("run"), core: builtCore())
         let context = try decode(Data(contentsOf: root.appendingPathComponent("run/context.json")))
         let outline = try String(contentsOf: root.appendingPathComponent("run/document-outline.txt"), encoding: .utf8)
         XCTAssertEqual(outline.split(separator: "\n").count, 201)
@@ -89,16 +89,17 @@ final class SecretaryContextTests: XCTestCase {
     }
 
     func testInvalidOrDuplicateRegistryFailsBeforeProvidingNextID() throws {
+        let core = try builtCore()
         try write([source(1), source(1)])
-        XCTAssertThrowsError(try SecretaryContext.registry(document: document))
+        XCTAssertThrowsError(try SecretaryContext.registry(document: document, core: core))
         try Data(#"{"sources":[],"source_count":1,"counts":{}}"#.utf8).write(to: registry)
-        XCTAssertThrowsError(try SecretaryContext.registry(document: document))
+        XCTAssertThrowsError(try SecretaryContext.registry(document: document, core: core))
     }
     func testPreparedContextHasRealLineNumbersButNoBodyOrCodeHeadings() throws {
         try write([source(1)])
         let task = SecretaryTask(id: "context", kind: .pass, workspace: SecretaryWorkspace(document: document)!, threads: [], wimmCLI: "/cli", createdAt: Date())
         let directory = root.appendingPathComponent("run")
-        try SecretaryContext.write(task: task, directory: directory)
+        try SecretaryContext.write(task: task, directory: directory, core: builtCore())
         let data = try Data(contentsOf: directory.appendingPathComponent("context.json"))
         let context = try decode(data)
         let outline = try String(contentsOf: directory.appendingPathComponent("document-outline.txt"), encoding: .utf8)
@@ -107,6 +108,31 @@ final class SecretaryContextTests: XCTestCase {
         XCTAssertFalse(outline.contains("private body"))
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("private body"))
         XCTAssertNotNil(context["document_outline"])
+    }
+    func testPacketKeepsTheRegistryAndWritesNoContext() throws {
+        try write([source(1)])
+        let task = SecretaryTask(id: "context", kind: .pass, workspace: SecretaryWorkspace(document: document)!, threads: [], wimmCLI: "/cli", createdAt: Date(), packetMode: true)
+        let directory = root.appendingPathComponent("run")
+        try SecretaryContext.write(task: task, directory: directory, core: nil)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["registry-before-agent.json.lzfse"])
+        // A registry that disagrees with itself still stops the run before anything is paid.
+        try Data(#"{"sources":[],"source_count":1,"counts":{}}"#.utf8).write(to: registry)
+        XCTAssertThrowsError(try SecretaryContext.write(task: task, directory: directory, core: nil))
+    }
+    func testPassWithToolsNeedsTheCore() throws {
+        try write([source(1)])
+        let task = SecretaryTask(id: "context", kind: .pass, workspace: SecretaryWorkspace(document: document)!, threads: [], wimmCLI: "/cli", createdAt: Date())
+        XCTAssertThrowsError(try SecretaryContext.write(task: task, directory: root.appendingPathComponent("run"), core: nil)) {
+            XCTAssertEqual($0 as? SecretaryCore.Failure, .missing)
+        }
+    }
+    func testCoreIsNewEnoughAndAnOldOneIsRefused() throws {
+        try SecretaryCore.check(builtCore())
+        let old = RustCore.Functions(open: { _ in OpaquePointer(bitPattern: 1) }, call: { _, _ in strdup(#"{"error":{"code":"unknown_op","message":""}}"#) },
+                                     free: { free($0) }, close: { _ in })
+        XCTAssertThrowsError(try SecretaryCore.check(XCTUnwrap(RustCore(old, base: root)))) {
+            XCTAssertEqual($0 as? SecretaryCore.Failure, .outdated)
+        }
     }
     func testManagedProtocolSelectionDoesNotRequestFullProtocolOrSkill() throws {
         try "# Compact rules".write(to: root.appendingPathComponent("secretary/protocol/managed.md"), atomically: true, encoding: .utf8)
@@ -121,7 +147,7 @@ final class SecretaryContextTests: XCTestCase {
     }
     func testCommentsContextDoesNotRequireARegistry() throws {
         let task = SecretaryTask(id: "context", kind: .comments, workspace: SecretaryWorkspace(document: document)!, threads: [], wimmCLI: "/cli", createdAt: Date())
-        try SecretaryContext.write(task: task, directory: root.appendingPathComponent("run"))
+        try SecretaryContext.write(task: task, directory: root.appendingPathComponent("run"), core: builtCore())
         let context = try decode(Data(contentsOf: root.appendingPathComponent("run/context.json")))
         XCTAssertNil(context["registry"])
     }

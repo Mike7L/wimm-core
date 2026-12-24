@@ -30,6 +30,47 @@ wimm_swift build --product "$CLI_NAME" -c "$CONFIG" \
 RUST_TARGET="$ROOT_DIR/Rust/target"
 (cd "$ROOT_DIR/Rust" && PATH="$PATH:$HOME/.cargo/bin" CARGO_TARGET_DIR="$RUST_TARGET" \
   cargo build --locked --release -j 2 -p wimm-cli)
+# The Rust core that `wimm-cli` itself loads (Sources/WimmCLI/Commands/RustPart.swift).
+RUST_LIBRARY="$("$ROOT_DIR/scripts/build_core_library.sh" "$ROOT_DIR/Rust")"
+
+WIMM_BUILD_SIGNING_IDENTITIES="$(security find-identity -p codesigning -v 2>/dev/null || true)"
+CODESIGN_ID="${CODESIGN_ID:-}"
+if [[ -z "$CODESIGN_ID" ]]; then
+  CODESIGN_ID=$( { printf '%s\n' "$WIMM_BUILD_SIGNING_IDENTITIES" | grep 'Developer ID Application'; \
+                   printf '%s\n' "$WIMM_BUILD_SIGNING_IDENTITIES" | grep 'Apple Development'; } \
+                 | head -n1 | sed -E 's/.*"(.*)"/\1/') || true
+fi
+if [[ -z "$CODESIGN_ID" ]] && printf '%s\n' "$WIMM_BUILD_SIGNING_IDENTITIES" | grep -q '"WimmDev"'; then
+  CODESIGN_ID=WimmDev
+fi
+
+# A hardened program loads only a library of its own signing team, and WimmDev has none.
+# Without a timestamp the script also signs offline; only notarization needs one.
+SIGN_OPTIONS="--timestamp=none --options runtime"
+if [[ "$CODESIGN_ID" == WimmDev ]]; then SIGN_OPTIONS="--timestamp=none"; fi
+
+# The installed copy: MCP is registered with it and Studio runs it. Replace it
+# by rename, since a copy over the file kills a process running it; its
+# resource bundles go beside it, where a bare executable looks for them.
+INSTALL_DIR="$HOME/.local/share/wimm"
+mkdir -p "$INSTALL_DIR"
+NEW_WIMM="$INSTALL_DIR/wimm.installing.$$"
+NEW_CORE="$INSTALL_DIR/libwimm_core.dylib.installing.$$"
+NEW_CLI="$INSTALL_DIR/$CLI_NAME.installing.$$"
+trap 'rm -f "$NEW_WIMM" "$NEW_CORE" "$NEW_CLI"' EXIT
+cp "$RUST_TARGET/release/wimm" "$NEW_WIMM"
+cp "$RUST_LIBRARY" "$NEW_CORE"
+cp "$BIN" "$NEW_CLI"
+chmod +x "$NEW_CORE" "$NEW_CLI"
+if [[ -n "$CODESIGN_ID" && "$CODESIGN_ID" != "-" ]]; then
+  codesign --force $SIGN_OPTIONS -i libwimm_core -s "$CODESIGN_ID" "$NEW_CORE"
+  codesign --force $SIGN_OPTIONS -i "$CLI_NAME" --entitlements "$CLI_ENTITLEMENTS_FILE" -s "$CODESIGN_ID" "$NEW_CLI"
+fi
+# Before anything is replaced: does this pair work together?
+WIMM_CORE_LIBRARY="$NEW_CORE" "$NEW_CLI" secretary core-check
+mv -f "$NEW_WIMM" "$INSTALL_DIR/wimm"
+mv -f "$NEW_CORE" "$INSTALL_DIR/libwimm_core.dylib"
+mv -f "$NEW_CLI" "$INSTALL_DIR/$CLI_NAME"
 
 mkdir -p "$CLI_APP_DIR/Contents/MacOS" "$CLI_APP_DIR/Contents/Resources"
 if [[ -f "$CLI_INFO_TEMPLATE" ]]; then
@@ -66,16 +107,6 @@ if [[ -d "$ROOT_DIR/Wimm.app/Contents/MacOS" ]]; then
   chmod +x "$ROOT_DIR/Wimm.app/Contents/MacOS/$CLI_NAME"
 fi
 
-# The installed copy: MCP is registered with it and Studio runs it. Replace it
-# by rename, since a copy over the file kills a process running it; its
-# resource bundles go beside it, where a bare executable looks for them.
-INSTALL_DIR="$HOME/.local/share/wimm"
-mkdir -p "$INSTALL_DIR"
-cp "$RUST_TARGET/release/wimm" "$INSTALL_DIR/wimm.installing.$$"
-mv -f "$INSTALL_DIR/wimm.installing.$$" "$INSTALL_DIR/wimm"
-cp "$BIN" "$INSTALL_DIR/$CLI_NAME.installing.$$"
-chmod +x "$INSTALL_DIR/$CLI_NAME.installing.$$"
-mv -f "$INSTALL_DIR/$CLI_NAME.installing.$$" "$INSTALL_DIR/$CLI_NAME"
 for resource in "$(dirname "$BIN")/"*.bundle; do
   [[ -d "$resource" ]] || continue
   rsync -rlpc --delete "$resource/" "$INSTALL_DIR/$(basename "$resource")/"
@@ -86,24 +117,12 @@ if [[ -d "$HOME/.local/bin" ]]; then
   ln -sfn "$INSTALL_DIR/wimm" "$HOME/.local/bin/wimm"
 fi
 
-WIMM_BUILD_SIGNING_IDENTITIES="$(security find-identity -p codesigning -v 2>/dev/null || true)"
-CODESIGN_ID="${CODESIGN_ID:-}"
-if [[ -z "$CODESIGN_ID" ]]; then
-  CODESIGN_ID=$( { printf '%s\n' "$WIMM_BUILD_SIGNING_IDENTITIES" | grep 'Developer ID Application'; \
-                   printf '%s\n' "$WIMM_BUILD_SIGNING_IDENTITIES" | grep 'Apple Development'; } \
-                 | head -n1 | sed -E 's/.*"(.*)"/\1/') || true
-fi
-if [[ -z "$CODESIGN_ID" ]] && printf '%s\n' "$WIMM_BUILD_SIGNING_IDENTITIES" | grep -q '"WimmDev"'; then
-  CODESIGN_ID=WimmDev
-fi
-
 if [[ -n "$CODESIGN_ID" && "$CODESIGN_ID" != "-" ]]; then
-  codesign --force --options runtime --entitlements "$CLI_ENTITLEMENTS_FILE" -s "$CODESIGN_ID" "$CLI_APP_DIR/Contents/MacOS/$CLI_NAME" || true
-  codesign --force --deep --options runtime --entitlements "$CLI_ENTITLEMENTS_FILE" -s "$CODESIGN_ID" "$CLI_APP_DIR" || true
+  codesign --force $SIGN_OPTIONS --entitlements "$CLI_ENTITLEMENTS_FILE" -s "$CODESIGN_ID" "$CLI_APP_DIR/Contents/MacOS/$CLI_NAME" || true
+  codesign --force --deep $SIGN_OPTIONS --entitlements "$CLI_ENTITLEMENTS_FILE" -s "$CODESIGN_ID" "$CLI_APP_DIR" || true
   if [[ -f "$ROOT_DIR/Wimm.app/Contents/MacOS/$CLI_NAME" ]]; then
-    codesign --force --options runtime --entitlements "$ROOT_DIR/WimmProdCloud.entitlements" -s "$CODESIGN_ID" "$ROOT_DIR/Wimm.app/Contents/MacOS/$CLI_NAME" || true
+    codesign --force $SIGN_OPTIONS --entitlements "$ROOT_DIR/WimmProdCloud.entitlements" -s "$CODESIGN_ID" "$ROOT_DIR/Wimm.app/Contents/MacOS/$CLI_NAME" || true
   fi
-  codesign --force --options runtime --entitlements "$CLI_ENTITLEMENTS_FILE" -s "$CODESIGN_ID" "$HOME/.local/share/wimm/$CLI_NAME" || true
 else
   codesign --force --deep -s - "$CLI_APP_DIR" || true
 fi

@@ -9,7 +9,7 @@ struct Secretary: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "secretary",
         abstract: "Run the secretary (an outside agent) on a workspace document",
-        subcommands: [BriefFiles.self, WarmLibrary.self, PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, GeminiReplay.self, GeminiBenchmark.self, ClaudePacket.self, TerraAPI.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
+        subcommands: [BriefFiles.self, WarmLibrary.self, PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, GeminiReplay.self, GeminiBenchmark.self, ClaudePacket.self, TerraAPI.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, CoreCheck.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
     )
 
     struct BriefFiles: AsyncParsableCommand {
@@ -397,6 +397,13 @@ struct Secretary: AsyncParsableCommand {
         static let lostToTextReason = "Решение Михаила 10.11.2026 («Hold for now»): заметки с утраченной аудиозаписью, превращённые в .txt (wimm-cli notes lost-to-text), секретарь не читает до явного возобновления; платный проход не одобрен. Пользовательское исключение, не содержательная оценка."
     }
 
+    /// `SecretaryCLICheck` before a run that may cost money, and `make_cli.sh` before it installs.
+    struct CoreCheck: ParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "core-check", abstract: "Load the Rust core and check that it is new enough; reads no notes",
+                                                        shouldDisplay: false)
+        func run() throws { _ = try RustCoreLibrary.open() }
+    }
+
     struct Registry: ParsableCommand {
         static let configuration = CommandConfiguration(commandName: "registry", abstract: "Read a bounded selection of source registry entries; no arguments prints the summary")
         @Argument var document: String
@@ -409,7 +416,7 @@ struct Secretary: AsyncParsableCommand {
         func run() throws {
             guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            let data = try SecretaryContext.registry(document: url, references: source + file, query: query, limit: limit, offset: offset)
+            let data = try SecretaryContext.registry(document: url, references: source + file, query: query, limit: limit, offset: offset, core: RustCoreLibrary.open())
             print(String(decoding: data, as: UTF8.self))
         }
     }
@@ -562,6 +569,7 @@ struct Secretary: AsyncParsableCommand {
             return
         }
 
+        if kind == .pass, !task.packetMode { dispatcher.core = try RustCoreLibrary.open() }
         let record = try await dispatcher.run(task) { event in
             let mark = switch event.kind { case .info: "·"; case .text: "›"; case .tool: "⚙"; case .error: "!" }
             print("\(mark) \(event.message)")

@@ -1,5 +1,5 @@
-//! Versioned in-process ABI for Studio, the iPhone app and its notification and
-//! share extensions: four functions, JSON requests and answers. Swift checks the exchange lease and private mode before
+//! Versioned in-process ABI for Studio, `wimm-cli`, the iPhone app and its notification
+//! and share extensions: four functions, JSON requests and answers. Swift checks the exchange lease and private mode before
 //! a call and before publishing its answer, and states private mode in every
 //! request that reads notes. No user defaults subprocess.
 //!
@@ -13,6 +13,7 @@ use crate::phone::{self, PhoneError};
 use crate::phone_create::{self, Moment};
 use crate::phone_document;
 use crate::recall::{self, SearchSnapshot};
+use crate::registry;
 use crate::share_import;
 use crate::sidecar::Refusal;
 use crate::Store;
@@ -25,6 +26,10 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// Grows with every change that a caller of the secretary's operations must have:
+/// `SecretaryCore.interface` in Swift says what that program needs.
+const SECRETARY_INTERFACE: u32 = 1;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -328,6 +333,19 @@ impl Core {
         }
         if op == "note_edit" {
             return Ok(note_edit::edit(&self.store, fields(request)?)?);
+        }
+        // What a caller asks before it relies on this library: `wimm-cli` finds its copy on disk.
+        if op == "interface" {
+            let Nothing {} = fields(request)?;
+            return Ok(json!({"secretary":SECRETARY_INTERFACE}));
+        }
+        // Studio opens a question's source with it in private mode too. A refusal names rows of the
+        // registry, so it goes inside `ok`: an error's text is fixed.
+        if op == "secretary_registry" {
+            return Ok(match registry::view(&fields(request)?) {
+                Ok(text) => json!({"text":text}),
+                Err(reason) => json!({"refused":reason}),
+            });
         }
         // What a model has already answered is read in any case; `feed` asks about private
         // mode itself before it gives out another request.
@@ -834,6 +852,24 @@ mod tests {
         ] {
             assert_eq!(client.code(request), wanted);
         }
+    }
+
+    #[test]
+    fn the_registry_is_read_in_private_mode_and_its_refusal_is_an_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::open(dir.path());
+        let document = dir.path().join("me.md");
+        let request = json!({"op":"secretary_registry", "document":document, "references":["S1"], "query":null, "limit":1, "offset":0});
+        let refused = client.ok(request.clone())["refused"].as_str().unwrap().to_string();
+        assert!(refused.starts_with("registry: me.sources.json could not be read (") && !refused.contains(dir.path().to_str().unwrap()), "{refused}");
+        fs::write(dir.path().join("me.sources.json"),
+            r#"{"sources":[{"source_id":"S1","status":"applied","path":"a.meta.json"}],"source_count":1,"counts":{"applied":1}}"#).unwrap();
+        let shown: Value = serde_json::from_str(client.ok(request.clone())["text"].as_str().unwrap()).unwrap();
+        assert_eq!((&shown["matched"], &shown["sources"][0]["path"]), (&json!(1), &json!("a.meta.json")));
+        let mut unknown = request;
+        unknown["page"] = json!(1);
+        assert_eq!(client.code(unknown), "invalid_request");
+        assert_eq!(client.ok(json!({"op":"interface"})), json!({"secretary":SECRETARY_INTERFACE}));
     }
 
     #[test]

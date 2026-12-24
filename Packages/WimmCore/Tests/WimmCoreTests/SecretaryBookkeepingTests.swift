@@ -205,7 +205,7 @@ final class SecretaryBookkeepingTests: XCTestCase {
         try "# Managed".write(to: protocolFolder.appendingPathComponent("managed-review.md"), atomically: true, encoding: .utf8)
         let directory = task.workspace.runDirectory(task.id)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try SecretaryContext.write(task: task, directory: directory)
+        try SecretaryContext.write(task: task, directory: directory, core: builtCore())
     }
 
     func testDecisionsUpdateHashesHistoryAndCountsPreservingUnownedFields() async throws {

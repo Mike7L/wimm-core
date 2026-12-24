@@ -14,6 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::letters::nfc;
 use crate::receipts::{append, digest, unrecorded, ReviewReceipt};
+use crate::registry::percent_decoded;
 
 /// Characters on a page.
 const PAGE: usize = 8_000;
@@ -41,17 +42,6 @@ fn file_url<'de, D: Deserializer<'de>>(from: D) -> Result<PathBuf, D::Error> {
     let raw = String::deserialize(from)?;
     let path = raw.strip_prefix("file://").filter(|path| path.starts_with('/')).and_then(percent_decoded);
     path.map(PathBuf::from).ok_or_else(|| D::Error::custom("not a file address"))
-}
-
-fn percent_decoded(text: &str) -> Option<String> {
-    let mut parts = text.split('%');
-    let mut bytes = parts.next()?.as_bytes().to_vec();
-    for part in parts {
-        let code = part.get(..2).filter(|code| code.bytes().all(|digit| digit.is_ascii_hexdigit()))?;
-        bytes.push(u8::from_str_radix(code, 16).ok()?);
-        bytes.extend(&part.as_bytes()[2..]);
-    }
-    String::from_utf8(bytes).ok()
 }
 
 pub(crate) fn review(context: &Context, page: i64) -> Result<String, String> {

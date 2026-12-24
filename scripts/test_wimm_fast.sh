@@ -13,6 +13,12 @@ TEST_LIBRARY="$(mktemp -d "${TMPDIR:-/tmp}/wimm-fast-tests.XXXXXX")"
 trap 'rm -rf "$TEST_LIBRARY"' EXIT
 export WIMM_BASE_DIR="$TEST_LIBRARY"
 
+# With the library, the tests of the Rust core's binding run instead of being skipped.
+if [[ -z "${WIMM_TEST_SEARCH_DYLIB:-}" ]]; then
+  WIMM_TEST_SEARCH_DYLIB="$("$ROOT_DIR/scripts/build_core_library.sh" "$ROOT_DIR/Rust")"
+fi
+export WIMM_TEST_SEARCH_DYLIB
+
 echo "Running WIMM package tests from the root build..."
 (
   # The root package declares WimmCoreTests too, so the tests reuse the WimmCore modules the

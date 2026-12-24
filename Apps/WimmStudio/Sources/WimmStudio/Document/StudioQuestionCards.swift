@@ -14,7 +14,7 @@ import WimmSecretary
 @MainActor
 enum StudioQuestionSource {
     static func note(_ id: String, document: PersonalDocument, documentURL: URL,
-                     recentNotes: RecentNotes) async -> StudioLibraryNote? {
+                     recentNotes: RecentNotes, core: RustCore? = StudioNoteWriter.core) async -> StudioLibraryNote? {
         let base = documentURL.deletingLastPathComponent()
         await recentNotes.waitUntilLoaded()
         if let target = document.references[id],
@@ -23,7 +23,7 @@ enum StudioQuestionSource {
             return note
         }
         let target = await Task.detached(priority: .userInitiated) { () -> String? in
-            guard let data = try? SecretaryContext.registry(document: documentURL, references: [id], limit: 1),
+            guard let core, let data = try? SecretaryContext.registry(document: documentURL, references: [id], limit: 1, core: core),
                   let result = try? JSONDecoder().decode(Lookup.self, from: data) else { return nil }
             return result.sources.first { $0.source_id == id }?.path
         }.value

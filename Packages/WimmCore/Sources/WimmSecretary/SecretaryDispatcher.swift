@@ -20,6 +20,8 @@ public struct SecretaryDispatcher: Sendable {
     /// What a packet request sends (`SecretaryPacketFormat`); validation always uses the JSON packet.
     public var packetFormat: SecretaryPacketFormat = SecretaryPacketFormat.preferred()
     private var packetSourceBytes: Int { SecretaryPacketSettings.normalize(packetSourceKB) * 1000 }
+    /// The Rust core, for a pass of the secretary with tools; a packet does without.
+    public var core: RustCore? = nil
     /// Prices for the estimate before each packet request (`SecretaryPacketCostEstimate`); tests replace it.
     public var priceTable: @Sendable () -> PriceTable? = { ModelPricing.loadTable() }
     /// What the CLI lacks for a run of a kind (`SecretaryCLICheck`); tests replace it.
@@ -129,7 +131,7 @@ public struct SecretaryDispatcher: Sendable {
 
         let directory = workspace.runDirectory(task.id)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if workspace.hasManagedProtocol || task.packetMode { try SecretaryContext.write(task: task, directory: directory) }
+        if workspace.hasManagedProtocol || task.packetMode { try SecretaryContext.write(task: task, directory: directory, core: core) }
         try task.markdown().write(to: directory.appendingPathComponent("task.md"), atomically: true, encoding: .utf8)
         let backup = try Self.backUp(workspace.document, at: task.createdAt)
 

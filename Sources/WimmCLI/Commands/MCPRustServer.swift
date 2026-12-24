@@ -15,11 +15,8 @@ enum MCPRustServer {
     static func takeOver(taskProbe: Bool) -> String {
         let environment = ProcessInfo.processInfo.environment
         let path: String
-        switch executable(named: environment[environmentKey], beside: Bundle.main.executableURL,
-                          home: FileManager.default.homeDirectoryForCurrentUser) {
-        case .success(let found): path = found
-        case .failure(let missing): return missing.reason
-        }
+        if environment[environmentKey] == "off" { return "\(environmentKey)=off: there is no Swift server any more; remove the setting" }
+        do { path = try RustPart.path(of: "wimm", setting: environmentKey) } catch { return error.localizedDescription }
         var arguments = ["--library", StoragePaths.baseDirectory().path, "mcp"]
         // This very program is the helper of the server, not another copy on PATH.
         if let own = Bundle.main.executableURL { setenv("WIMM_SWIFT_CLI", own.path, 1) }
@@ -35,26 +32,6 @@ enum MCPRustServer {
             if let reason = obstacle(executable: path, arguments: arguments) { return "\(path) cannot serve: \(reason)" }
         }
         return "\(path) could not be started: \(String(cString: strerror(replaceProcess(with: [path] + arguments))))"
-    }
-
-    struct Missing: Error { let reason: String }
-
-    /// The `wimm` that `name` gives by its absolute path, else the one beside this program, else the
-    /// installed one: a development build and `WimmCLI.app` have none beside them.
-    static func executable(named name: String?, beside own: URL?, home: URL) -> Result<String, Missing> {
-        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-            if name == "off" { return .failure(.init(reason: "\(environmentKey)=off: there is no Swift server any more; remove the setting")) }
-            return name.hasPrefix("/") ? .success(name) : .failure(.init(reason: "\(environmentKey) is not an absolute path: \(name)"))
-        }
-        // `wimm-cli` on PATH is a link to the installed program.
-        let folders = [own?.resolvingSymlinksInPath().deletingLastPathComponent(), home.appendingPathComponent(".local/share/wimm")]
-        for folder in folders.compactMap({ $0 }) {
-            // By its listed name: in `Wimm.app` the path `wimm` is also `Wimm`, the old Mac app.
-            guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.contains("wimm") == true else { continue }
-            let path = folder.appendingPathComponent("wimm").path
-            if FileManager.default.isExecutableFile(atPath: path) { return .success(path) }
-        }
-        return .failure(.init(reason: "the server program `wimm` is not installed; run scripts/make_cli.sh"))
     }
 
     /// Why the Rust server cannot serve these tools; nil when it can.

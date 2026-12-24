@@ -90,8 +90,9 @@ final class SecretaryRegistryTests: XCTestCase {
     }
 
     func testContextSummaryThrowsOnDuplicate() throws {
+        let core = try builtCore()
         try data([row(), row()]).write(to: registryURL)
-        XCTAssertThrowsError(try SecretaryContext.registry(document: document)) { error in
+        XCTAssertThrowsError(try SecretaryContext.registry(document: document, core: core)) { error in
             XCTAssertTrue(error.localizedDescription.contains("duplicate source_id S1"), error.localizedDescription)
         }
     }

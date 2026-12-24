@@ -41,6 +41,8 @@ jobs:
           source scripts/build_budget.sh
           wimm_swift build --product WimmCLI
           CLI="$(swift build --show-bin-path)/WimmCLI"
+          WIMM_CORE_LIBRARY="$(scripts/build_core_library.sh)"
+          export WIMM_CORE_LIBRARY
           python3 scripts/test_secretary_files_cli.py --cli "$CLI"
 
   web-and-scripts:

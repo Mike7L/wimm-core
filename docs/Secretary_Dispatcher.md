@@ -425,8 +425,9 @@ leading spaces, understands percent-encoded registry paths and uses Wimm's
 existing attachment-sidecar naming rule. It never guesses by fuzzy prefix.
 The selection contains specified fields, not entire rows; long text/arrays are
 clipped with truncated_fields. Existing unshown fields must survive an edit.
-The command is read-only and refuses private mode. CLI preflight now checks
-that this command exists before either kind of agent run.
+The command is read-only and refuses private mode. The check before
+either kind of agent run is `secretary core-check`: it loads the Rust core that
+answers this command.
 
 In _ME the operational edition is about 7.5k characters, compared with roughly 34k
 characters in the preceding automatic reading set. Its source, document,
@@ -477,6 +478,7 @@ finalization does not duplicate revisions. Notes and sidecars are never edited
 by this bookkeeping.
 
 `context.json` is now a small summary with a path to `document-outline.txt`.
+Since 2026-12-24 a packet run writes neither: no agent reads them there.
 The bounded heading outline is loaded separately when needed. Both Claude and
 Codex set `WIMM_SECRETARY_HOST_BOOKKEEPING=1` only for managed full passes.
 The _ME helper defers premature marks/check calls under this flag and explicitly

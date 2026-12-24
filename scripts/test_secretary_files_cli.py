@@ -46,6 +46,16 @@ def main():
                                "elapsed_ms": (time.perf_counter() - started) * 1000})
             return json.loads(result.stdout)
 
+        # The registry comes from the Rust core: WIMM_CORE_LIBRARY, else the installed library.
+        found = call("registry", str(document), "--file", f"{name}.txt")
+        assert [row["source_id"] for row in found["sources"]] == ["S1"] and found["next_source_id"] == "S2", found
+        assert call("registry", str(document))["matched"] == 0
+        for setting, said in [("relative.dylib", "not an absolute path"), (str(registry), "make_cli.sh")]:
+            for command in (["registry", str(document)], ["core-check"]):
+                refused = subprocess.run([str(cli), "secretary", *command], env=dict(env, WIMM_CORE_LIBRARY=setting),
+                                         capture_output=True, text=True, timeout=60)
+                assert refused.returncode != 0 and said in refused.stderr and not refused.stdout, refused
+
         manifest = call("prepare", str(document), "--packet-kb", "256")
         assert manifest["timings_ms"]["total"] >= 0
         run = manifest["run_id"]

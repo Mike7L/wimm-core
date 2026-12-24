@@ -94,6 +94,8 @@ public final class PersonalDocumentSecretary {
         return SecretaryDispatcher(executor: try agent.executor(), wimmCLI: wimmCLI, budgetUSD: budget, model: model,
                                    maxTurns: UserDefaults.standard.object(forKey: "Secretary.maxTurns") as? Int)
     }
+    /// The app's Rust core (`SecretaryDispatcher.core`).
+    @ObservationIgnored public var core: RustCore?
     private static let logLimit = 500
 
     /// Starts a comments run on `document`; `onFinish` reloads the window.
@@ -124,6 +126,7 @@ public final class PersonalDocumentSecretary {
                 var dispatcher = try makeDispatcher(agent, budget, model)
                 dispatcher.packetSourceKB = packetSourceKB
                 dispatcher.packetFormat = packetFormat
+                dispatcher.core = core
                 if !effort.isEmpty { dispatcher.effort = effort }
                 let task = kind == .pass
                     ? try await dispatcher.preparePass(document: document)

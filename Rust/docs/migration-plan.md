@@ -59,7 +59,7 @@ with its exact answer in `tests/document_differences.json`.
   run names, never to notes or marks.
 - `tools/list` has all that `SecretaryCLICheck` asks for, with
   `secretary_review_document` (`src/review.rs`). No paid run has used it yet.
-- The check also runs `comments reply` and `secretary registry`, so `wimm-cli`
+- The check also runs `comments reply` and `secretary core-check`, so `wimm-cli`
   stays the command. `scripts/make_cli.sh` installs `wimm` beside it, and its
   `mcp` becomes that program (`Sources/WimmCLI/Commands/MCPRustServer.swift`)
   when `wimm mcp --check` agrees. A session that names no tools gets all of
@@ -165,7 +165,37 @@ Linux or Windows asks a model yet.
   (`RustModelParityTests`). A chat without the core, as in the iOS simulator,
   answers with an error.
 - Cards, OCR, cloud audio and packets stay in Swift until the stages of their
-  callers: `wimm-cli` uses them and has no Rust library.
+  callers.
+
+## Where stage 10 stands
+
+Rust comes to own every decision over the workspace's text and every file of the
+secretary. Swift keeps windows, commands, `URLSession` with the keys, programs it
+starts (`claude`, `codex`, `git`) and the event log. All 14,850 lines are one Swift
+target used by Studio, `wimm-cli` and the iPhone, so an operation of the C ABI
+switches all three at once. `wimm-cli` therefore loads `libwimm_core.dylib`, which
+`scripts/make_cli.sh` signs and installs beside it. A missing or old library is an
+error: there is no Swift fallback. A hardened program does not load a library
+signed with the self-signed `WimmDev`, so that pair is installed without hardening.
+
+There are two kinds of pass, and each needs its own frozen answers: the
+dispatcher's packet in memory (Studio, `secretary run`) and the file session
+(`secretary prepare`, `apply`). They differ in prompt, checks and boundary.
+
+| # | Slice | Note |
+|---|---|---|
+| 1 | `wimm-cli` loads the core; `secretary registry` | Done: `src/registry.rs`, Swift's answers in `tests/swift_registry.json` |
+| 2 | Swift only: delete dead code, make every order of output fixed | |
+| 3 | What waits for a pass | Also returns the bytes of text, on which Studio's offer and the price on the iPhone depend. Measure a repeated scan |
+| 4 | Registry writer, with `hold`, `release`, `reason`, `undo` | First settle who holds the run lock: the dispatcher has it for the whole run. Two merge commands write the registry without it. `release` also moves the pass boundary. The snapshot is LZFSE |
+| 5 | Preparing a packet | Both kinds, with a mode that writes nothing |
+| 6 | Reading inside a session | |
+| 7 | Checking a reply | A dry run may add sections to the session and save it |
+| 8 | Applying a reply | With backup, `git` check and run record, which stand in the middle of it. An interrupted apply is refused as today, not resumed |
+| 9 | Session store | Studio's cleanup window calls it too |
+| 10 | Conversations with a model | One executor at a time |
+| 11 | The run around a pass | |
+| 12 | The iPhone's copy of the workspace | |
 
 ## Constraints found while planning
 
@@ -190,6 +220,10 @@ Linux or Windows asks a model yet.
   real switch there.
 
 ## Decisions left to the user
+
+- Before slice 5 of stage 10: do `secretary brief`, the Gemini replay and
+  benchmark, and the OpenRouter route stay? What does not is deleted, not ported.
+- Before slice 8: is the secretary with tools still used, or are packets enough?
 
 - At any time: the date of a note whose file was replaced or copied and got a
   new creation time.

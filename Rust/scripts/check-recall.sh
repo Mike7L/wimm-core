@@ -51,4 +51,5 @@ cargo test -j 2 --locked -p wimm-core --test document_parity
 cargo test -j 2 --locked -p wimm-core --test evidence_parity
 cargo test -j 2 --locked -p wimm-core --test marks_parity
 cargo test -j 2 --locked -p wimm-core --test model_parity
+cargo test -j 2 --locked -p wimm-core --test registry_parity
 cargo test -j 2 --locked -p wimm-core --lib
