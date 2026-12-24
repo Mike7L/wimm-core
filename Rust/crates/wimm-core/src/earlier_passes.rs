@@ -112,17 +112,22 @@ fn reports(runs: &Path) -> Vec<Report> {
 
 /// The digest of a chapter's own text up to the next heading. `path` is its headings, `## A > ### B`;
 /// `None` when no chapter has them any more.
-fn section_digest(document: &Snapshot, path: &str) -> Option<String> {
-    let mut above: Vec<(usize, &str)> = Vec::new();
-    let start = document.parsed.iter().position(|heading| {
-        let Some(heading) = heading else { return false };
-        while above.last().is_some_and(|(depth, _)| *depth >= heading.depth) {
-            above.pop();
-        }
-        above.push((heading.depth, &heading.line));
-        above.iter().map(|(_, line)| *line).collect::<Vec<_>>().join(" > ") == path
-    })?;
-    let body = (start + 1..document.all.len()).take_while(|at| document.parsed[*at].is_none() && !document.definitions[*at]);
-    let text: String = std::iter::once(start).chain(body).map(|at| document.all[at].text.as_str()).collect();
+pub(crate) fn section_digest(document: &Snapshot, path: &str) -> Option<String> {
+    let start = (0..document.all.len()).find(|at| heading_path(document, *at).is_some_and(|own| own == path))?;
+    let text: String = document.all[document.own_text(start)].iter().map(|block| block.text.as_str()).collect();
     Some(digest(text.as_bytes()))
+}
+
+/// A heading with those above it, `## A > ### B`: a title alone can stand twice in a document.
+pub(crate) fn heading_path(document: &Snapshot, at: usize) -> Option<String> {
+    let mut lowest = document.parsed[at].as_ref()?;
+    let mut path = vec![lowest.line.as_str()];
+    for above in document.parsed[..at].iter().rev().flatten() {
+        if above.depth < lowest.depth {
+            path.push(&above.line);
+            lowest = above;
+        }
+    }
+    path.reverse();
+    Some(path.join(" > "))
 }

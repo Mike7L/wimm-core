@@ -188,8 +188,13 @@ pub(crate) fn outline(document: &Snapshot) -> Value {
     headings.map(|(block, heading)| json!({"id":block.id, "title":first(&heading.line, 160)})).collect()
 }
 
+/// Than so many characters, as Swift counts them.
+pub(crate) fn is_longer(text: &str, count: usize) -> bool {
+    first(text, count).len() < text.len()
+}
+
 /// The first characters, as Swift counts them.
-fn first(text: &str, count: usize) -> &str {
+pub(crate) fn first(text: &str, count: usize) -> &str {
     text.grapheme_indices(true).nth(count).map_or(text, |(end, _)| &text[..end])
 }
 

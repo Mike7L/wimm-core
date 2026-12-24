@@ -85,7 +85,7 @@ struct Secretary: AsyncParsableCommand {
         @Flag(name: .long) var dryRun = false
         func run() async throws {
             let body = try response == "-" ? FileHandle.standardInput.readToEnd() ?? Data() : Data(contentsOf: URL(fileURLWithPath: (response as NSString).expandingTildeInPath))
-            let data = try await SecretaryPacketFiles.apply(runID: runID, response: body, dryRun: dryRun)
+            let data = try await SecretaryPacketFiles.apply(runID: runID, response: body, dryRun: dryRun, core: RustCoreLibrary.open())
             print(String(decoding: data, as: UTF8.self))
             let report = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             if let findings = report?["findings"] as? [String], !findings.isEmpty { throw ExitCode(1) }
@@ -131,7 +131,7 @@ struct Secretary: AsyncParsableCommand {
                 executor = CodexExecutor(binary: url)
             }
             let data = try await SecretaryPacketFiles.codex(runID: runID, executor: executor, commit: apply,
-                                                           model: model, effort: effort)
+                                                           model: model, effort: effort, core: RustCoreLibrary.open())
             print(String(decoding: data, as: UTF8.self))
             let report = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             if let validation = report?["validation"] as? [String: Any],

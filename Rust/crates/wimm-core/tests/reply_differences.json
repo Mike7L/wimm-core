@@ -1,0 +1,854 @@
+[
+ {
+  "name": "decode: fenced with CR LF",
+  "why": "Read, though Swift's reader refused them.",
+  "rust": {
+   ".answer": {
+    "anchors": [],
+    "asks_to_read": false,
+    "completion_prompt": {
+     "continuation": "Host reply to your previous message. Your answer gave no decision for undecided_sources. The packet above is unchanged and your earlier answer stands: do not repeat any of it. Return one JSON object in the same format covering only these sources: for each one an edit on supplied blocks, done_no_additions or unfinished. No read_sections.",
+     "undecided_sources": [
+      "S2",
+      "S3",
+      "S4",
+      "S5",
+      "S6",
+      "S9",
+      "S10"
+     ]
+    },
+    "document_sha256": "bcc452b6b9515fc53caa0513fc313dd852cc9b0f57ddb513285a722f0a752051",
+    "plan": {
+     "closings": [],
+     "decisions": [
+      {
+       "reason": "Внесён правкой; секретарь заявил полную обработку.",
+       "source": "S1",
+       "status": "applied"
+      }
+     ],
+     "edits": [
+      {
+       "block": "b6",
+       "operation": "insert_after",
+       "text": "Новый факт [S1]."
+      }
+     ],
+     "questions": [],
+     "summary": "Правок: 1; источников внесено 1, нечего добавить 0, не доделано 0, не упомянуто 7. Итог."
+    },
+    "report": {
+     "accepted": true,
+     "edits": [
+      {
+       "index": 0,
+       "operation": "insert_under_heading",
+       "sources": [
+        "S1"
+       ],
+       "target": "b3"
+      }
+     ],
+     "format": 2,
+     "ignoredSources": [],
+     "lazyReply": false,
+     "previews": [
+      {
+       "file": "n11.txt",
+       "id": "S11",
+       "outcome": "left_blocked"
+      },
+      {
+       "file": "n8.txt",
+       "id": "S8",
+       "outcome": "left_blocked"
+      }
+     ],
+     "rejectedEdits": [],
+     "sources": [
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n1.txt",
+       "id": "S1",
+       "outcome": "used",
+       "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+       "text": "5dca17801763d2b7558d30bf"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n2.txt",
+       "id": "S2",
+       "outcome": "unmentioned",
+       "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+       "text": "5bef1a7ae43f95cf034f4c86"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n3.txt",
+       "id": "S3",
+       "outcome": "unmentioned",
+       "sha256": "88590e9067a2abd71884f8edbc02228ad80472ff6d721721e36dbf4c9978fef4",
+       "text": "f3d2dbda3aef048ffb6632d6"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n4.txt",
+       "id": "S4",
+       "outcome": "unmentioned",
+       "sha256": "920de0f2176a651eddc285d7ad6df2e4df0765fa22acd5acbd486d6d4f72a126",
+       "text": "85463529b8a12301b20319e2"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n5.txt",
+       "id": "S5",
+       "outcome": "unmentioned",
+       "sha256": "8adb9fdcc50afd8eb4d2c2fc47f6b509c7de2e513cdc6222a7a69e616694ea06",
+       "text": "914b8e8a21f7fd72a87ac8d7"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n6.txt",
+       "id": "S6",
+       "outcome": "unmentioned",
+       "sha256": "2f154bc8d4dbd8183f58efba71d0af3734f9127f285a90b3f13e4ab62bc68eb3",
+       "text": "6c2c3c500db6a26e9a7b6c23"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n9.txt",
+       "id": "S9",
+       "outcome": "unmentioned",
+       "sha256": "eac64865ab5693ec0e6c190f9d7c13fbf379db76148ea4794869d3127f27d923",
+       "text": "cce7400aa98ec56d4d52e3d8"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n10.txt",
+       "id": "S10",
+       "outcome": "unmentioned",
+       "sha256": "a0d462874b0777d905e23499ca907d89543b9d2cc654a1cb2a6b3aea1d8e55d9",
+       "text": "1975075f7a3d28d7a05fe6f3"
+      }
+     ],
+     "statusNeeded": [
+      "b4"
+     ],
+     "summary": "Правок: 1; источников внесено 1, нечего добавить 0, не доделано 0, не упомянуто 7. Итог."
+    },
+    "sections_needed": [],
+    "status_prompt": {
+     "status_lines": [
+      {
+       "block": "b4",
+       "current_status": "**Состояние на 5 ноября:** запуск отложен [S1], карта [тут](maps/a.md).",
+       "new_paragraphs": [
+        "Новый факт [S1]."
+       ],
+       "topic": "# Документ > ## Работа > ### Маяк"
+      }
+     ],
+     "task": "status_refresh"
+    },
+    "undecided": [
+     "S2",
+     "S3",
+     "S4",
+     "S5",
+     "S6",
+     "S9",
+     "S10"
+    ]
+   },
+   ".refused": "absent"
+  }
+ },
+ {
+  "name": "decode: a comma alone",
+  "why": "Read, though Swift's reader refused them.",
+  "rust": {
+   ".answer": {
+    "anchors": [],
+    "asks_to_read": false,
+    "completion_prompt": {
+     "continuation": "Host reply to your previous message. Your answer gave no decision for undecided_sources. The packet above is unchanged and your earlier answer stands: do not repeat any of it. Return one JSON object in the same format covering only these sources: for each one an edit on supplied blocks, done_no_additions or unfinished. No read_sections.",
+     "undecided_sources": [
+      "S1",
+      "S2",
+      "S3",
+      "S4",
+      "S5",
+      "S6",
+      "S9",
+      "S10"
+     ]
+    },
+    "document_sha256": "af1416572dc1844a4209f13384f0c7654660406418630d3a0334fd35797862c9",
+    "plan": {
+     "closings": [],
+     "decisions": [],
+     "edits": [],
+     "questions": [],
+     "summary": "Правок: 0; источников внесено 0, нечего добавить 0, не доделано 0, не упомянуто 8. "
+    },
+    "report": {
+     "accepted": true,
+     "edits": [],
+     "format": 2,
+     "ignoredSources": [],
+     "lazyReply": false,
+     "previews": [
+      {
+       "file": "n11.txt",
+       "id": "S11",
+       "outcome": "left_blocked"
+      },
+      {
+       "file": "n8.txt",
+       "id": "S8",
+       "outcome": "left_blocked"
+      }
+     ],
+     "rejectedEdits": [],
+     "sources": [
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n1.txt",
+       "id": "S1",
+       "outcome": "unmentioned",
+       "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+       "text": "5dca17801763d2b7558d30bf"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n2.txt",
+       "id": "S2",
+       "outcome": "unmentioned",
+       "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+       "text": "5bef1a7ae43f95cf034f4c86"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n3.txt",
+       "id": "S3",
+       "outcome": "unmentioned",
+       "sha256": "88590e9067a2abd71884f8edbc02228ad80472ff6d721721e36dbf4c9978fef4",
+       "text": "f3d2dbda3aef048ffb6632d6"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n4.txt",
+       "id": "S4",
+       "outcome": "unmentioned",
+       "sha256": "920de0f2176a651eddc285d7ad6df2e4df0765fa22acd5acbd486d6d4f72a126",
+       "text": "85463529b8a12301b20319e2"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n5.txt",
+       "id": "S5",
+       "outcome": "unmentioned",
+       "sha256": "8adb9fdcc50afd8eb4d2c2fc47f6b509c7de2e513cdc6222a7a69e616694ea06",
+       "text": "914b8e8a21f7fd72a87ac8d7"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n6.txt",
+       "id": "S6",
+       "outcome": "unmentioned",
+       "sha256": "2f154bc8d4dbd8183f58efba71d0af3734f9127f285a90b3f13e4ab62bc68eb3",
+       "text": "6c2c3c500db6a26e9a7b6c23"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n9.txt",
+       "id": "S9",
+       "outcome": "unmentioned",
+       "sha256": "eac64865ab5693ec0e6c190f9d7c13fbf379db76148ea4794869d3127f27d923",
+       "text": "cce7400aa98ec56d4d52e3d8"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/recordings/n10.txt",
+       "id": "S10",
+       "outcome": "unmentioned",
+       "sha256": "a0d462874b0777d905e23499ca907d89543b9d2cc654a1cb2a6b3aea1d8e55d9",
+       "text": "1975075f7a3d28d7a05fe6f3"
+      }
+     ],
+     "summary": "Правок: 0; источников внесено 0, нечего добавить 0, не доделано 0, не упомянуто 8. "
+    },
+    "sections_needed": [],
+    "undecided": [
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5",
+     "S6",
+     "S9",
+     "S10"
+    ]
+   },
+   ".refused": "absent"
+  }
+ },
+ {
+  "name": "decode: twice the same key",
+  "why": "Swift kept the first of the two and lost the second in silence.",
+  "rust": {
+   ".answer": "absent",
+   ".refused": "unread"
+  }
+ },
+ {
+  "name": "read for a reply: unknown",
+  "why": "A section asked for by name is read or refused by name. What the model already has comes again, so that it is asked for its answer. What an earlier round said of itself is gone.",
+  "rust": {
+   ".answer": "absent",
+   ".refused": "b99 is not a section heading in the outline."
+  }
+ },
+ {
+  "name": "read for a reply: no heading",
+  "why": "A section asked for by name is read or refused by name. What the model already has comes again, so that it is asked for its answer. What an earlier round said of itself is gone.",
+  "rust": {
+   ".answer": "absent",
+   ".refused": "b8 is not a section heading in the outline."
+  }
+ },
+ {
+  "name": "read for a reply: supplied",
+  "why": "A section asked for by name is read or refused by name. What the model already has comes again, so that it is asked for its answer. What an earlier round said of itself is gone.",
+  "rust": {
+   ".answer": "absent",
+   ".asked": [
+    "b3"
+   ],
+   ".continuation": {
+    "continuation": "Host reply to your previous message. These document_blocks are added to the ones in the packet above; everything not listed here is unchanged. Answer again with the complete JSON result for the whole packet, repeating any earlier edit that still applies.",
+    "document_blocks": [],
+    "host_note": "Sections your answer needed were not supplied (b3). They are included now. Return your complete answer again; no further reads.",
+    "read_sections_supplied": [
+     "b3"
+    ]
+   },
+   ".input": {
+    "document": "docs/me.md",
+    "document_blocks": [
+     {
+      "id": "b0",
+      "text": "# Документ\n\n"
+     },
+     {
+      "id": "b1",
+      "text": "**Редакция: 20 декабря.** Правка описана.\n\n"
+     },
+     {
+      "id": "b2",
+      "text": "## Работа\n\n"
+     },
+     {
+      "id": "b3",
+      "text": "### Маяк\n\n"
+     },
+     {
+      "id": "b4",
+      "text": "**Состояние на 5 ноября:** запуск отложен [S1], карта [тут](maps/a.md).\n\n"
+     },
+     {
+      "id": "b5",
+      "text": "Старый факт: запуск 12 октября [S1]. **[D3]**\n\n"
+     },
+     {
+      "id": "b6",
+      "text": "Дубль и Дубль. Имя S24 в прозе. Смотри [S4].\n\n"
+     },
+     {
+      "id": "b14",
+      "text": "## Семья\n\n"
+     },
+     {
+      "id": "b15",
+      "text": "### Маяк\n\n"
+     },
+     {
+      "id": "b16",
+      "text": "**Итог на 3 ноября (черновик).** Всё хорошо [S7]. **[D5]**\n\n"
+     },
+     {
+      "id": "b17",
+      "text": "Семейный маяк [S7]. **[D10]** **[D9]**\n\n"
+     },
+     {
+      "id": "b18",
+      "text": "Старая ссылка [S999] и ааа.\n\n"
+     },
+     {
+      "id": "b19",
+      "text": "[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n"
+     }
+    ],
+    "host_note": "Sections your answer needed were not supplied (b3). They are included now. Return your complete answer again; no further reads.",
+    "read_sections_supplied": [
+     "b3"
+    ],
+    "response_format": 2,
+    "review_queue": "## Открытые вопросы\n\n- Q2. Вопрос без места.\n\nНе показано вопросов: 1. Каждый стоит пометкой `**[Q…]**` у абзаца, которого нет в этом пакете, и придёт вместе с ним.\n",
+    "slash": "a/b\b\f é",
+    "sources": [
+     {
+      "full_text": "Заметка 1: маяк и порт.",
+      "source": "S1"
+     },
+     {
+      "full_text": "Заметка 2: маяк и порт.",
+      "source": "S2"
+     },
+     {
+      "full_text": "Заметка 3: маяк и порт.",
+      "source": "S3"
+     },
+     {
+      "full_text": "Заметка 4: маяк и порт.",
+      "source": "S4"
+     },
+     {
+      "full_text": "Заметка 5: маяк и порт.",
+      "source": "S5"
+     },
+     {
+      "full_text": "Заметка 6: маяк и порт.",
+      "source": "S6"
+     },
+     {
+      "full_text": "Заметка 9: маяк и порт.",
+      "source": "S9"
+     },
+     {
+      "full_text": "Заметка 10: маяк и порт.",
+      "source": "S10"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "read for a reply: a chapter",
+  "why": "A section asked for by name is read or refused by name. What the model already has comes again, so that it is asked for its answer. What an earlier round said of itself is gone.",
+  "rust": {
+   ".answer": "absent",
+   ".asked": [
+    "b2"
+   ],
+   ".continuation": {
+    "continuation": "Host reply to your previous message. These document_blocks are added to the ones in the packet above; everything not listed here is unchanged. Answer again with the complete JSON result for the whole packet, repeating any earlier edit that still applies.",
+    "document_blocks": [],
+    "host_note": "Sections your answer needed were not supplied (b2). They are included now. Return your complete answer again; no further reads.",
+    "read_sections_supplied": [
+     "b2"
+    ]
+   },
+   ".input": {
+    "document": "docs/me.md",
+    "document_blocks": [
+     {
+      "id": "b0",
+      "text": "# Документ\n\n"
+     },
+     {
+      "id": "b1",
+      "text": "**Редакция: 20 декабря.** Правка описана.\n\n"
+     },
+     {
+      "id": "b2",
+      "text": "## Работа\n\n"
+     },
+     {
+      "id": "b3",
+      "text": "### Маяк\n\n"
+     },
+     {
+      "id": "b4",
+      "text": "**Состояние на 5 ноября:** запуск отложен [S1], карта [тут](maps/a.md).\n\n"
+     },
+     {
+      "id": "b5",
+      "text": "Старый факт: запуск 12 октября [S1]. **[D3]**\n\n"
+     },
+     {
+      "id": "b6",
+      "text": "Дубль и Дубль. Имя S24 в прозе. Смотри [S4].\n\n"
+     },
+     {
+      "id": "b14",
+      "text": "## Семья\n\n"
+     },
+     {
+      "id": "b15",
+      "text": "### Маяк\n\n"
+     },
+     {
+      "id": "b16",
+      "text": "**Итог на 3 ноября (черновик).** Всё хорошо [S7]. **[D5]**\n\n"
+     },
+     {
+      "id": "b17",
+      "text": "Семейный маяк [S7]. **[D10]** **[D9]**\n\n"
+     },
+     {
+      "id": "b18",
+      "text": "Старая ссылка [S999] и ааа.\n\n"
+     },
+     {
+      "id": "b19",
+      "text": "[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n"
+     }
+    ],
+    "host_note": "Sections your answer needed were not supplied (b2). They are included now. Return your complete answer again; no further reads.",
+    "read_sections_supplied": [
+     "b2"
+    ],
+    "response_format": 2,
+    "review_queue": "## Открытые вопросы\n\n- Q2. Вопрос без места.\n\nНе показано вопросов: 1. Каждый стоит пометкой `**[Q…]**` у абзаца, которого нет в этом пакете, и придёт вместе с ним.\n",
+    "slash": "a/b\b\f é",
+    "sources": [
+     {
+      "full_text": "Заметка 1: маяк и порт.",
+      "source": "S1"
+     },
+     {
+      "full_text": "Заметка 2: маяк и порт.",
+      "source": "S2"
+     },
+     {
+      "full_text": "Заметка 3: маяк и порт.",
+      "source": "S3"
+     },
+     {
+      "full_text": "Заметка 4: маяк и порт.",
+      "source": "S4"
+     },
+     {
+      "full_text": "Заметка 5: маяк и порт.",
+      "source": "S5"
+     },
+     {
+      "full_text": "Заметка 6: маяк и порт.",
+      "source": "S6"
+     },
+     {
+      "full_text": "Заметка 9: маяк и порт.",
+      "source": "S9"
+     },
+     {
+      "full_text": "Заметка 10: маяк и порт.",
+      "source": "S10"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "read for a reply: supplied and one",
+  "why": "A section asked for by name is read or refused by name. What the model already has comes again, so that it is asked for its answer. What an earlier round said of itself is gone.",
+  "rust": {
+   ".asked": [
+    "b3",
+    "b9"
+   ],
+   ".continuation.host_note": "Sections your answer needed were not supplied (b3, b9). They are included now. Return your complete answer again; no further reads.",
+   ".continuation.read_sections_supplied": [
+    "b3",
+    "b9"
+   ],
+   ".input.host_note": "Sections your answer needed were not supplied (b3, b9). They are included now. Return your complete answer again; no further reads.",
+   ".input.read_sections_supplied": [
+    "b3",
+    "b9"
+   ]
+  }
+ },
+ {
+  "name": "read a long one for a reply: [\"b10\"]",
+  "why": "A section asked for by name is read or refused by name. What the model already has comes again, so that it is asked for its answer. What an earlier round said of itself is gone.",
+  "rust": {
+   ".answer": "absent",
+   ".refused": "Requested sections exceed 24000 bytes even in part."
+  }
+ },
+ {
+  "name": "read once more",
+  "why": "A section asked for by name is read or refused by name. What the model already has comes again, so that it is asked for its answer. What an earlier round said of itself is gone.",
+  "rust": {
+   ".input.host_note": "absent",
+   ".input.read_sections_not_supplied": "absent",
+   ".input.read_sections_partial": "absent"
+  }
+ },
+ {
+  "name": "read once more a long one",
+  "why": "A section asked for by name is read or refused by name. What the model already has comes again, so that it is asked for its answer. What an earlier round said of itself is gone.",
+  "rust": {
+   ".input.host_note": "absent",
+   ".input.read_sections_not_supplied": "absent",
+   ".input.read_sections_partial": "absent"
+  }
+ },
+ {
+  "name": "changed the note of a preview",
+  "why": "A preview that changed is left for the next pass, and the rest of the reply applies.",
+  "rust": {
+   ".answer.completion_prompt": {
+    "continuation": "Host reply to your previous message. Your answer gave no decision for undecided_sources. The packet above is unchanged and your earlier answer stands: do not repeat any of it. Return one JSON object in the same format covering only these sources: for each one an edit on supplied blocks, done_no_additions or unfinished. No read_sections.",
+    "undecided_sources": [
+     "S3",
+     "S4",
+     "S5",
+     "S6",
+     "S9",
+     "S10"
+    ]
+   },
+   ".answer.document_sha256": "bcc452b6b9515fc53caa0513fc313dd852cc9b0f57ddb513285a722f0a752051",
+   ".answer.plan.decisions": [
+    {
+     "reason": "Внесён правкой; секретарь заявил полную обработку.",
+     "source": "S1",
+     "status": "applied"
+    },
+    {
+     "reason": "Нечего добавить: уже есть в абзаце S2",
+     "source": "S2",
+     "status": "applied"
+    }
+   ],
+   ".answer.plan.edits": [
+    {
+     "block": "b6",
+     "operation": "insert_after",
+     "text": "Новый факт [S1]."
+    }
+   ],
+   ".answer.plan.summary": "Правок: 1; источников внесено 1, нечего добавить 1, не доделано 0, не упомянуто 6. Итог.",
+   ".answer.report.accepted": true,
+   ".answer.report.edits": [
+    {
+     "index": 0,
+     "operation": "insert_under_heading",
+     "sources": [
+      "S1"
+     ],
+     "target": "b3"
+    }
+   ],
+   ".answer.report.rejectedEdits": [],
+   ".answer.report.rejection": "absent",
+   ".answer.report.sources[0].outcome": "used",
+   ".answer.report.sources[1].outcome": "reviewed",
+   ".answer.report.sources[1].reason": "уже есть в абзаце S2",
+   ".answer.report.sources[2].outcome": "unmentioned",
+   ".answer.report.sources[3].outcome": "unmentioned",
+   ".answer.report.sources[4].outcome": "unmentioned",
+   ".answer.report.sources[5].outcome": "unmentioned",
+   ".answer.report.sources[6].outcome": "unmentioned",
+   ".answer.report.sources[7].outcome": "unmentioned",
+   ".answer.report.statusNeeded": [
+    "b4"
+   ],
+   ".answer.report.summary": "Правок: 1; источников внесено 1, нечего добавить 1, не доделано 0, не упомянуто 6. Итог.",
+   ".answer.status_prompt": {
+    "status_lines": [
+     {
+      "block": "b4",
+      "current_status": "**Состояние на 5 ноября:** запуск отложен [S1], карта [тут](maps/a.md).",
+      "new_paragraphs": [
+       "Новый факт [S1]."
+      ],
+      "topic": "# Документ > ## Работа > ### Маяк"
+     }
+    ],
+    "task": "status_refresh"
+   },
+   ".answer.undecided": [
+    "S3",
+    "S4",
+    "S5",
+    "S6",
+    "S9",
+    "S10"
+   ]
+  }
+ },
+ {
+  "name": "gone the note of a preview",
+  "why": "A preview that changed is left for the next pass, and the rest of the reply applies.",
+  "rust": {
+   ".answer.completion_prompt": {
+    "continuation": "Host reply to your previous message. Your answer gave no decision for undecided_sources. The packet above is unchanged and your earlier answer stands: do not repeat any of it. Return one JSON object in the same format covering only these sources: for each one an edit on supplied blocks, done_no_additions or unfinished. No read_sections.",
+    "undecided_sources": [
+     "S3",
+     "S4",
+     "S5",
+     "S6",
+     "S9",
+     "S10"
+    ]
+   },
+   ".answer.document_sha256": "bcc452b6b9515fc53caa0513fc313dd852cc9b0f57ddb513285a722f0a752051",
+   ".answer.plan.decisions": [
+    {
+     "reason": "Внесён правкой; секретарь заявил полную обработку.",
+     "source": "S1",
+     "status": "applied"
+    },
+    {
+     "reason": "Нечего добавить: уже есть в абзаце S2",
+     "source": "S2",
+     "status": "applied"
+    }
+   ],
+   ".answer.plan.edits": [
+    {
+     "block": "b6",
+     "operation": "insert_after",
+     "text": "Новый факт [S1]."
+    }
+   ],
+   ".answer.plan.summary": "Правок: 1; источников внесено 1, нечего добавить 1, не доделано 0, не упомянуто 6. Итог.",
+   ".answer.report.accepted": true,
+   ".answer.report.edits": [
+    {
+     "index": 0,
+     "operation": "insert_under_heading",
+     "sources": [
+      "S1"
+     ],
+     "target": "b3"
+    }
+   ],
+   ".answer.report.rejectedEdits": [],
+   ".answer.report.rejection": "absent",
+   ".answer.report.sources[0].outcome": "used",
+   ".answer.report.sources[1].outcome": "reviewed",
+   ".answer.report.sources[1].reason": "уже есть в абзаце S2",
+   ".answer.report.sources[2].outcome": "unmentioned",
+   ".answer.report.sources[3].outcome": "unmentioned",
+   ".answer.report.sources[4].outcome": "unmentioned",
+   ".answer.report.sources[5].outcome": "unmentioned",
+   ".answer.report.sources[6].outcome": "unmentioned",
+   ".answer.report.sources[7].outcome": "unmentioned",
+   ".answer.report.statusNeeded": [
+    "b4"
+   ],
+   ".answer.report.summary": "Правок: 1; источников внесено 1, нечего добавить 1, не доделано 0, не упомянуто 6. Итог.",
+   ".answer.status_prompt": {
+    "status_lines": [
+     {
+      "block": "b4",
+      "current_status": "**Состояние на 5 ноября:** запуск отложен [S1], карта [тут](maps/a.md).",
+      "new_paragraphs": [
+       "Новый факт [S1]."
+      ],
+      "topic": "# Документ > ## Работа > ### Маяк"
+     }
+    ],
+    "task": "status_refresh"
+   },
+   ".answer.undecided": [
+    "S3",
+    "S4",
+    "S5",
+    "S6",
+    "S9",
+    "S10"
+   ]
+  }
+ },
+ {
+  "name": "changed the document, a bad reply",
+  "why": "A changed workspace is named before the reply is looked at.",
+  "rust": {
+   ".answer": "absent",
+   ".refused": "Packet workspace changed while model was working; nothing applied."
+  }
+ },
+ {
+  "name": "changed the registry, a bad reply",
+  "why": "A changed workspace is named before the reply is looked at.",
+  "rust": {
+   ".answer": "absent",
+   ".refused": "Packet workspace changed while model was working; nothing applied."
+  }
+ },
+ {
+  "name": "changed the queue, a bad reply",
+  "why": "A changed workspace is named before the reply is looked at.",
+  "rust": {
+   ".answer": "absent",
+   ".refused": "Packet workspace changed while model was working; nothing applied."
+  }
+ },
+ {
+  "name": "join under and after: [\"А [S1].\\n \\t\\n\",\"\\nБ [S2].\"]",
+  "why": "One blank line between two paragraphs, where Swift left more.",
+  "rust": {
+   ".answer.document_sha256": "bd7f6f8b59374dcac732077d8da2edf77e7d07f9004c0f079f36642a0d2882d3",
+   ".answer.plan.edits[0].text": "А [S1].\n\nБ [S2]."
+  }
+ },
+ {
+  "name": "join under and after: [\"А [S1].\\n\\n\\n\",\"\\n\\nБ [S2].\"]",
+  "why": "One blank line between two paragraphs, where Swift left more.",
+  "rust": {
+   ".answer.document_sha256": "bd7f6f8b59374dcac732077d8da2edf77e7d07f9004c0f079f36642a0d2882d3",
+   ".answer.plan.edits[0].text": "А [S1].\n\nБ [S2]."
+  }
+ },
+ {
+  "name": "ends spaces at the end: under",
+  "why": "One blank line between two paragraphs, where Swift left more.",
+  "rust": {
+   ".answer.document_sha256": "dea24aed4546918e433ba0ae8bc61fabb41868af2b781fa1d8eaacf09281ba43"
+  }
+ },
+ {
+  "name": "an input that is a list",
+  "why": "An input that no session makes.",
+  "rust": {
+   ".answer": "absent",
+   ".refused": "Packet input is not a JSON object."
+  }
+ },
+ {
+  "name": "read for a reply: an input that is a list",
+  "why": "An input that no session makes.",
+  "rust": {
+   ".answer": "absent",
+   ".refused": "Packet input is not a JSON object."
+  }
+ },
+ {
+  "name": "completion: an empty summary first",
+  "why": "No space before the second summary when there is no first.",
+  "rust": {
+   ".answer.plan.summary": "Правок: 0; источников внесено 0, нечего добавить 2, не доделано 0, не упомянуто 6. Ещё.",
+   ".answer.report.summary": "Правок: 0; источников внесено 0, нечего добавить 2, не доделано 0, не упомянуто 6. Ещё."
+  }
+ },
+ {
+  "name": "status: an accented link: идёт [S1]",
+  "why": "The same link with its accent as one letter.",
+  "rust": {
+   ".answer.report.statusUpdates[0].reason": "drops the link é.md, which the topic has nowhere else"
+  }
+ },
+ {
+  "name": "status: an accented link: идёт [S1] [а](a.md) [б](b.md) <a id=\"x\"> <a id=\"y\"> [](x)",
+  "why": "The same link with its accent as one letter.",
+  "rust": {
+   ".answer.report.statusUpdates[0].reason": "drops the link é.md, which the topic has nowhere else"
+  }
+ }
+]

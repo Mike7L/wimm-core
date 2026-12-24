@@ -1,7 +1,7 @@
 import Foundation
 
 extension SecretaryPacket {
-    /// The CLI's strict JSON mode prevents syntax errors only. resolveEdits still verifies
+    /// The CLI's strict JSON mode prevents syntax errors only. `check` still verifies
     /// sources, supplied blocks, citations, scopes and complete read receipts.
     static func codexJSONSchema() throws -> Data {
         let string: [String: Any] = ["type": "string"]

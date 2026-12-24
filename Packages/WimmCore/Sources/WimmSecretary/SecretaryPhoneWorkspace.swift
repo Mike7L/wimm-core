@@ -277,6 +277,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
         guard var state = loadState(), let workspace = workspace(state) else { throw Failure.noWorkspace }
         guard state.openThreads == 0 else { throw Failure.openThreads(state.openThreads) }
+        guard let core else { throw SecretaryCore.Failure.missing }
         _ = try baseMarks() // Without them the finished pass could not be sent to the Mac.
         try Self.activity.begin(root)
         defer { Self.activity.end(root) }
@@ -289,7 +290,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
             throw SecretaryError.nothingToDo
         }
         let data = try await SecretaryPacketFiles.claudeAPI(runID: id, executor: executor, commit: true, model: model,
-            effort: effort, budgetUSD: budgetUSD, marks: marks, priceTable: ModelPricing.loadTable(at: priceTable),
+            effort: effort, budgetUSD: budgetUSD, core: core, marks: marks, priceTable: ModelPricing.loadTable(at: priceTable),
             recordings: listing)
         let validation = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["validation"] as? [String: Any] ?? [:]
         let usage = validation["usage"] as? [String: Any] ?? [:]

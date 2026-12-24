@@ -22,9 +22,11 @@ struct SecretaryPacket {
         let sourceDecisions: [SecretaryResult.SourceDecision]
         let edits: [Edit]
         let questions: [String]
-        /// Open matters the host accepted for closing (`resolveEdits`): a closing
+        /// Open matters the host accepted for closing (`check`): a closing
         /// reaches `apply` only through validation.
         var closedItems: [SecretaryOpenItems.Closing]? = nil
+        /// SHA-256 of the document as the check says it will be; `apply` writes no other.
+        var documentSHA: String? = nil
     }
     struct Failure: LocalizedError {
         let errorDescription: String?
@@ -71,12 +73,6 @@ struct SecretaryPacket {
 
     // Compiled once: a 700 KB document has ~8k blocks, and each call compiled its pattern again.
     private static let blockRegex = try! NSRegularExpression(pattern: #"(?s).+?(?:\n[ \t]*\n|\z)"#)
-    private static let openQuestionsRegex = try! NSRegularExpression(pattern: #"^## Открытые вопросы[^\n]*\n.*?(?=^## |\z)"#, options: [.anchorsMatchLines, .dotMatchesLineSeparators])
-    private static let questionMarkerRegex = try! NSRegularExpression(pattern: #"\[Q(\d+)\]"#)
-    private static let questionItemRegex = try! NSRegularExpression(pattern: #"^[ \t]*-[ \t]+(?:\*\*)?Q(\d+)\."#)
-    /// A question number as a note names it: «Q58», «по ку 58», «вопрос номер 58».
-    private static let namedQuestionRegex = try! NSRegularExpression(
-        pattern: #"(?:\bQ|\bку|\bкью|\bвопрос\p{L}*\s+(?:номер\s+|№\s*)?)\s?(\d+)\b"#, options: [.caseInsensitive])
     private static let headingRegex = try! NSRegularExpression(pattern: #"\A(?:[ \t]*<a\b[^\n]*</a>[ \t]*\n)*[ \t]*(#{1,6})[ \t]+([^\n]+)"#)
     private static let definitionRegex = try! NSRegularExpression(pattern: #"(?m)^\[[SUW][0-9]+\]:"#)
     private static let contextIDRegex = try! NSRegularExpression(pattern: #"\b[SUW][0-9]+\b"#)
@@ -123,75 +119,6 @@ struct SecretaryPacket {
             if let heading = Self.heading(value) { section = String(heading.line.prefix(200)) }
             return Block(id: "b\(index)", section: section, text: value, start: match.range.location, length: match.range.length)
         }
-    }
-    static func openQuestions(_ queue: String) -> String {
-        let regex = openQuestionsRegex
-        let ns = queue as NSString
-        return regex.firstMatch(in: queue, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range) } ?? queue
-    }
-    /// The open questions one packet carries. A question whose `[Q58]` marker stands in the
-    /// document belongs to that paragraph and travels with it: it is supplied when its block is
-    /// among `supplied`, or when a source names its number («по Q58 — …»). A question without a
-    /// marker has no place yet and comes too. The secretary asks about paragraphs it sees, so
-    /// the questions already asked there are beside them; the rest of the queue is only counted.
-    ///
-    /// Questions are context, not evidence, so a long queue never stops the pass: over `limit`
-    /// the ones that fit come in this order — paragraph in the packet, number named by a source,
-    /// no marker — each group top down as the queue lists them, and the rest are counted.
-    static func packetQuestions(_ queue: String, blocks: [Block], supplied: Set<String>, sources: [String],
-                                limit: Int = 24_000) -> String {
-        let open = openQuestions(queue)
-        func numbers(_ regex: NSRegularExpression, in text: String) -> Set<Int> {
-            let ns = text as NSString
-            return Set(regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap {
-                Int(ns.substring(with: $0.range(at: 1)))
-            })
-        }
-        var placed: Set<Int> = [], present: Set<Int> = [], named: Set<Int> = []
-        for block in blocks where block.text.contains("[Q") {
-            let found = numbers(questionMarkerRegex, in: block.text)
-            placed.formUnion(found)
-            if supplied.contains(block.id) { present.formUnion(found) }
-        }
-        for source in sources { named.formUnion(numbers(namedQuestionRegex, in: source)) }
-
-        // Queue lines: a question with its deeper lines (continuation, answer options), or one other line.
-        var items: [(number: Int?, lines: [Substring])] = []
-        var owner: (index: Int, indent: Int)?
-        for line in open.split(separator: "\n", omittingEmptySubsequences: false) {
-            let indent = line.prefix { $0 == " " || $0 == "\t" }.count
-            let blank = line.count == indent
-            if !blank, let current = owner {
-                if indent > current.indent { items[current.index].lines.append(line); continue }
-                owner = nil
-            }
-            let number = numbers(questionItemRegex, in: String(line)).first
-            items.append((number, [blank ? "" : line]))
-            if number != nil { owner = (items.count - 1, indent) }
-        }
-        func size(_ index: Int) -> Int { items[index].lines.reduce(0) { $0 + $1.utf8.count + 1 } }
-        /// 0 its paragraph is here, 1 a source names it, 2 not placed anywhere; nil waits for its paragraph.
-        func rank(_ number: Int) -> Int? {
-            present.contains(number) ? 0 : named.contains(number) ? 1 : placed.contains(number) ? nil : 2
-        }
-        var used = items.indices.filter { items[$0].number == nil }.reduce(0) { $0 + size($1) }
-        var shown: Set<Int> = [], waiting = 0, unfit = 0
-        let ranked = items.indices.compactMap { index in items[index].number.map { (index, rank($0)) } }
-        waiting = ranked.filter { $0.1 == nil }.count
-        for (index, _) in ranked.filter({ $0.1 != nil }).sorted(by: { ($0.1!, $0.0) < ($1.1!, $1.0) }) {
-            if used + size(index) <= limit { used += size(index); shown.insert(index) } else { unfit += 1 }
-        }
-        guard waiting + unfit > 0 else { return open }
-        var kept: [Substring] = []
-        for index in items.indices where items[index].number == nil || shown.contains(index) {
-            for line in items[index].lines where !(line.isEmpty && kept.last?.isEmpty == true) { kept.append(line) }
-        }
-        var note: [String] = []
-        if waiting > 0 {
-            note.append("Не показано вопросов: \(waiting). Каждый стоит пометкой `**[Q…]**` у абзаца, которого нет в этом пакете, и придёт вместе с ним.")
-        }
-        if unfit > 0 { note.append("Не поместилось в пакет вопросов: \(unfit).") }
-        return kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + note.joined(separator: " ") + "\n"
     }
     static func terms(_ text: String) -> Set<String> {
         if let terms = simpleTerms(text) { return terms }
@@ -498,17 +425,6 @@ struct SecretaryPacket {
         return ContextSelection(blocks: chosen.sorted().map { blocks[$0] }, reports: reports)
     }
 
-    /// `section` is given only when it changes from the previous block in this list and the block
-    /// is not that heading itself; consecutive blocks of one section would otherwise repeat it.
-    static func objects(_ blocks: [Block]) -> [[String: String]] {
-        var previous: String?
-        return blocks.map { block in
-            defer { previous = block.section }
-            let isOwnHeading = block.text.split(separator: "\n").contains { $0 == Substring(block.section) }
-            guard block.section != previous, !isOwnHeading else { return ["id": block.id, "text": block.text] }
-            return ["id": block.id, "section": block.section, "text": block.text]
-        }
-    }
     func prompt() throws -> String {
         var input = payload
         // Unadmitted sources are host bookkeeping (manifest/report); listing them invited decisions.
@@ -527,18 +443,16 @@ struct SecretaryPacket {
         }
     }
 
-    func apply(_ plan: Plan, prompt: String, marks: AgentMarkStore = AgentMarkStore(), validateOnly: Bool = false,
-               validationBlocks: Set<String>? = nil) throws -> SecretaryResult {
+    func apply(_ plan: Plan, prompt: String, marks: AgentMarkStore = AgentMarkStore()) throws -> SecretaryResult {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
         // What is written here is marked right after, so it is not written while marks cannot be read.
-        if !validateOnly { _ = try marks.marks() }
-        guard validateOnly || validationBlocks == nil else { throw Failure("Cached validation cannot authorize writes.") }
+        _ = try marks.marks()
         guard receipts.allSatisfy(\.allAvailableTextSupplied) else {
             throw Failure("Packet has incomplete text coverage; nothing applied.")
         }
         let ids = plan.sourceDecisions.map(\.source)
         guard Set(ids) == Set(selected), ids.count == selected.count else { throw Failure("Packet decisions must cover exactly the supplied sources.") }
-        let allowed = try (validationBlocks ?? Self.blockIDs(prompt: prompt)).union(hostAnchors)
+        let allowed = try Self.blockIDs(prompt: prompt).union(hostAnchors)
         let edits = try materializedEdits(plan.edits, allowed: allowed)
         guard plan.questions.count <= 20,
               plan.questions.allSatisfy({ !$0.isEmpty && $0.count <= 2000 }), plan.summary.count <= 2000 else { throw Failure("Invalid packet edits/questions.") }
@@ -578,20 +492,6 @@ struct SecretaryPacket {
             }
         }
         if !issues.isEmpty { throw InvalidDecisions(issues: issues) }
-        if validateOnly {
-            return SecretaryResult(summary: plan.summary, reviewedSources: [], sourceDecisions: plan.sourceDecisions, changedFiles: [], questions: plan.questions)
-        }
-        let logURL = task.workspace.root.appendingPathComponent(Self.changeLogPath)
-        let log = try ExistingFile.data(at: logURL) ?? Data()
-        let directory = task.workspace.runDirectory(task.id)
-        for receipt in receipts { try receipt.append(to: SecretaryReadReceipt.logURL(runID: task.id, store: marks)) }
-        if !FileManager.default.fileExists(atPath: directory.appendingPathComponent(SecretaryRegistryRevision.snapshotName).path) {
-            try SecretaryRegistryRevision.snapshot(registryData, directory: directory)
-        }
-        try queueData.write(to: directory.appendingPathComponent(Self.queueBeforeName), options: .atomic)
-        if !newSources.isEmpty {
-            try Self.addingSources(newSources, data: registryData).write(to: registryURL, options: .atomic)
-        }
         let queueBefore = String(decoding: queueData, as: UTF8.self)
         var queueAfter = queueBefore
         if !plan.questions.isEmpty {
@@ -615,6 +515,20 @@ struct SecretaryPacket {
         let before = String(decoding: documentData, as: UTF8.self)
         let items = SecretaryOpenItems.settle(document: doc as String, queue: queueAfter, closing: plan.closedItems ?? [],
                                               date: SecretaryOpenItems.day(task.createdAt), previous: before)
+        if let expected = plan.documentSHA, SecretaryBookkeeping.digest(Data(items.document.utf8)) != expected {
+            throw Failure("The document would not become what the check of the reply says; nothing applied.")
+        }
+        let logURL = task.workspace.root.appendingPathComponent(Self.changeLogPath)
+        let log = try ExistingFile.data(at: logURL) ?? Data()
+        let directory = task.workspace.runDirectory(task.id)
+        for receipt in receipts { try receipt.append(to: SecretaryReadReceipt.logURL(runID: task.id, store: marks)) }
+        if !FileManager.default.fileExists(atPath: directory.appendingPathComponent(SecretaryRegistryRevision.snapshotName).path) {
+            try SecretaryRegistryRevision.snapshot(registryData, directory: directory)
+        }
+        try queueData.write(to: directory.appendingPathComponent(Self.queueBeforeName), options: .atomic)
+        if !newSources.isEmpty {
+            try Self.addingSources(newSources, data: registryData).write(to: registryURL, options: .atomic)
+        }
         if items.document != before {
             try Data(items.document.utf8).write(to: task.workspace.document, options: .atomic)
         }

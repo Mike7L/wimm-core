@@ -127,7 +127,7 @@ final class ClaudeAPIExecutorTests: XCTestCase {
         ClaudeFixtureProtocol.set(reply: String(decoding: reply, as: UTF8.self), stop: "end_turn")
 
         let result = try await SecretaryPacketFiles.claudeAPI(runID: id, executor: executor(), commit: true,
-            model: "claude-haiku-5-5", effort: nil, budgetUSD: 1, marks: store, priceTable: table, recordings: { files })
+            model: "claude-haiku-5-5", effort: nil, budgetUSD: 1, core: core, marks: store, priceTable: table, recordings: { files })
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: result) as? [String: Any])
         let validation = try XCTUnwrap(report["validation"] as? [String: Any])
         XCTAssertEqual(validation["committed"] as? Bool, true, String(decoding: result, as: UTF8.self))
@@ -168,7 +168,7 @@ final class ClaudeAPIExecutorTests: XCTestCase {
         do {
             // 64 000 output tokens at $5/M alone are $0.32.
             _ = try await SecretaryPacketFiles.claudeAPI(runID: id, executor: executor(), commit: true,
-                model: "claude-haiku-5-5", effort: nil, budgetUSD: 0.05, marks: store, priceTable: table, recordings: { [file] })
+                model: "claude-haiku-5-5", effort: nil, budgetUSD: 0.05, core: core, marks: store, priceTable: table, recordings: { [file] })
             XCTFail("expected a refusal")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("not sent"), error.localizedDescription)

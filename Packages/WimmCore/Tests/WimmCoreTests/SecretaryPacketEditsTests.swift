@@ -68,8 +68,8 @@ final class SecretaryPacketEditsTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: ["sources": rows, "source_count": rows.count, "counts": ["pending": rows.count], "batches": []]).write(to: registry)
     }
     private func prepare() throws -> SecretaryPacket { try SecretaryPacket.prepare(task: task, core: core) }
-    private func reply(_ object: [String: Any]) throws -> SecretaryPacket.EditsReply {
-        try SecretaryPacket.decodeEdits(String(decoding: JSONSerialization.data(withJSONObject: object), as: UTF8.self))
+    private func reply(_ object: [String: Any]) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
     }
     private func outcomes(_ report: SecretaryPacket.EditsReport) -> [String: String] {
         Dictionary(uniqueKeysWithValues: report.sources.map { ($0.id, $0.outcome) })
@@ -88,7 +88,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
             if let parent, h.line == parent { inParent = true; continue }
             if inParent, h.line == line { return block.id }
         }
-        throw XCTSkip("no section \(line)")
+        throw SecretaryPacket.Failure("no section \(line)")
     }
     private func edit(_ op: String, block: String? = nil, section: String? = nil, match: String? = nil,
                       text: String, sources: [String]) -> [String: Any] {
@@ -116,23 +116,13 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertTrue(fallback.system.hasPrefix(SecretaryPacket.editsContract))
     }
 
-    func testFormatTwoRefusesOtherReplyShapes() {
-        for body in [#"{"summary":"x","source_decisions":[],"tasks":[]}"#, #"{"edits":[],"nothing_to_add":["S1"]}"#] {
-            XCTAssertThrowsError(try SecretaryPacket.decodeEdits(body)) { XCTAssertTrue($0.localizedDescription.contains("response format 2")) }
-        }
-        XCTAssertNoThrow(try SecretaryPacket.decodeEdits("```json\n{\"edits\":[],\"done_no_additions\":[{\"source\":\"S1\",\"reason\":\"повтор\"}]}\n```"))
-        let wrapped = try? SecretaryPacket.decodeEdits(#"{"edits":[],"questions":["plain",{"q":"wrapped"},{"question":"long form"}]}"#)
-        XCTAssertEqual(wrapped?.questions, ["plain", "wrapped", "long form"])
-        XCTAssertThrowsError(try SecretaryPacket.decodeEdits(#"{"edits":[],"questions":[{"x":1}]}"#))
-    }
-
     func testInsertUnderSuppliedSectionByIdAndExplicitOutcomes() throws {
         let packet = try prepare(), prompt = try packet.prompt()
         let lighthouse = try section(packet, "### Маяк", under: "## Работа")
-        let resolution = try packet.resolveEdits(reply(["summary": "Маяк", "edits": [
+        let resolution = try packet.check(reply(["summary": "Маяк", "edits": [
             edit("insert_under_heading", section: lighthouse, text: "Экспорт Markdown — только план [S2].", sources: ["S2"]),
             edit("insert_under_heading", section: lighthouse, text: "Второй абзац [S2].\n", sources: ["S2"])],
-            "done_no_additions": [["source": "S1", "reason": "повтор старого факта"]]]), prompt: prompt, marks: store)
+            "done_no_additions": [["source": "S1", "reason": "повтор старого факта"]]]), input: prompt, core: core)
         XCTAssertNil(resolution.report.rejection)
         XCTAssertEqual(outcomes(resolution.report), ["S1": "reviewed", "S2": "used"])
         XCTAssertEqual(statuses(resolution.plan), ["S1": "applied", "S2": "applied"], "S1 is already cited in the document")
@@ -150,7 +140,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
             let response = try reply(["edits": [
                 edit(operation, block: anchor, text: "Первый абзац [S2].", sources: ["S2"]),
                 edit(operation, block: anchor, text: "Второй абзац [S2].", sources: ["S2"])]] )
-            let resolved = try packet.resolveEdits(response, prompt: prompt, marks: store)
+            let resolved = try packet.check(response, input: prompt, core: core)
             XCTAssertTrue(resolved.report.accepted, resolved.report.rejection ?? "")
             let edits = try resolved.packet.materializedEdits(resolved.plan.edits, allowed: [anchor])
             let expected = "Первый абзац [S2].\n\nВторой абзац [S2].\n\n"
@@ -167,49 +157,14 @@ final class SecretaryPacketEditsTests: XCTestCase {
         input["document_blocks"] = (input["document_blocks"] as! [[String: String]]).filter { $0["id"] != familyText }
         let narrow = String(decoding: try JSONSerialization.data(withJSONObject: input), as: UTF8.self)
         let body = try reply(["edits": [edit("insert_under_heading", section: family, text: "Эпизод [S2].", sources: ["S2"])]])
-        let refused = try packet.resolveEdits(body, prompt: narrow, marks: store)
+        let refused = try packet.check(body, input: narrow, core: core)
         XCTAssertTrue(refused.report.rejection?.contains("not supplied in full") == true)
-        let widened = try packet.prompt(sections: [family], validationPrompt: narrow)
+        let widened = try XCTUnwrap(packet.moreSections(for: .sections([family]), input: narrow, core: core)).input
         XCTAssertTrue(widened.contains("Семейный маяк"))
-        XCTAssertNil(try packet.resolveEdits(body, prompt: widened, marks: store).report.rejection)
-        let again = try packet.resolveEdits(reply(["read_sections": [family]]), prompt: widened, marks: store)
+        XCTAssertNil(try packet.check(body, input: widened, core: core).report.rejection)
+        let again = try packet.check(reply(["read_sections": [family]]), input: widened, core: core)
         XCTAssertTrue(again.report.rejection?.contains("second read request") == true)
-        XCTAssertThrowsError(try packet.prompt(sections: [familyText], validationPrompt: narrow), "only headings are sections")
-    }
-
-    func testOversizeSectionIsSuppliedInPartFromItsEnd() throws {
-        try text.replacingOccurrences(of: "Семейный маяк.", with: "Семейный маяк.\n\nВторой абзац.\n\nТретий абзац.")
-            .write(to: document, atomically: true, encoding: .utf8)
-        let packet = try prepare()
-        var input = try JSONSerialization.jsonObject(with: Data(packet.prompt().utf8)) as! [String: Any]
-        let family = try section(packet, "### Маяк", under: "## Семья")
-        let range = try XCTUnwrap(packet.sectionRange(family))
-        let own = range.map { packet.blocks[$0] }
-        XCTAssertEqual(own.count, 4)
-        let ids = Set(own.map(\.id))
-        input["document_blocks"] = (input["document_blocks"] as! [[String: String]]).filter { !ids.contains($0["id"] ?? "") }
-        let narrow = String(decoding: try JSONSerialization.data(withJSONObject: input), as: UTF8.self)
-        // Room for the heading and the last two paragraphs, not the first one.
-        let budget = [0, 2, 3].reduce(0) { $0 + own[$1].text.utf8.count }
-        let widened = try packet.prompt(sections: [family], validationPrompt: narrow, byteBudget: budget)
-        let object = try JSONSerialization.jsonObject(with: Data(widened.utf8)) as! [String: Any]
-        let supplied = Set((object["document_blocks"] as! [[String: String]]).compactMap { $0["id"] })
-        XCTAssertTrue(supplied.isSuperset(of: [own[0].id, own[2].id, own[3].id]))
-        XCTAssertFalse(supplied.contains(own[1].id), "the earliest paragraph is left out")
-        let partial = try XCTUnwrap(object["read_sections_partial"] as? [[String: Any]])
-        XCTAssertEqual(partial.first?["section"] as? String, family)
-        XCTAssertEqual(partial.first?["omitted_blocks"] as? Int, 1)
-        XCTAssertTrue((object["host_note"] as? String)?.contains(family) == true)
-
-        let after = try packet.resolveEdits(reply(["edits": [edit("insert_after", block: own[3].id, text: "Эпизод [S2].\n\n", sources: ["S2"])]]),
-                                            prompt: widened, marks: store)
-        XCTAssertNil(after.report.rejection, "a supplied tail block is a valid target")
-        let under = try packet.resolveEdits(reply(["edits": [edit("insert_under_heading", section: family, text: "Эпизод [S2].", sources: ["S2"])]]),
-                                            prompt: widened, marks: store)
-        XCTAssertTrue(under.report.rejection?.contains("not supplied in full") == true
-                      || under.report.rejectedEdits?.first?.reason.contains("not supplied in full") == true)
-
-        XCTAssertThrowsError(try packet.prompt(sections: [family], validationPrompt: narrow, byteBudget: 1), "nothing fits at all")
+        XCTAssertThrowsError(try packet.moreSections(for: .sections([familyText]), input: narrow, core: core), "only headings are sections")
     }
 
     func testSourceChangedDuringModelRunStaysQueuedAndOthersApply() throws {
@@ -218,16 +173,16 @@ final class SecretaryPacketEditsTests: XCTestCase {
         // A fresh recording's file run lands while the model is working.
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: files[0])) { $0["late"] = "run"; return true }
         XCTAssertEqual(packet.changedSources(), ["S1"])
-        let resolution = try packet.resolveEdits(reply(["edits": [
+        let resolution = try packet.check(reply(["edits": [
             edit("insert_after", block: summary, text: "Новое о запуске [S1].\n\n", sources: ["S1"]),
-            edit("insert_after", block: summary, text: "Экспорт пока план [S2].\n\n", sources: ["S2"])]]), prompt: prompt, marks: store)
+            edit("insert_after", block: summary, text: "Экспорт пока план [S2].\n\n", sources: ["S2"])]]), input: prompt, core: core)
         XCTAssertTrue(resolution.report.accepted, resolution.report.rejection ?? "")
         XCTAssertEqual(outcomes(resolution.report), ["S1": "rejected", "S2": "used"])
         XCTAssertTrue(resolution.report.rejectedEdits?.first?.reason.contains("changed while the model was working") == true)
         XCTAssertEqual(statuses(resolution.plan), ["S2": "applied"])
         // Only a changed source's edits and lists: nothing to apply, but no whole-reply rejection either.
-        let lists = try packet.resolveEdits(reply(["edits": [edit("insert_after", block: summary, text: "Ещё [S1].\n\n", sources: ["S1"])],
-            "done_no_additions": [["source": "S1", "reason": "x"]]]), prompt: prompt, marks: store)
+        let lists = try packet.check(reply(["edits": [edit("insert_after", block: summary, text: "Ещё [S1].\n\n", sources: ["S1"])],
+            "done_no_additions": [["source": "S1", "reason": "x"]]]), input: prompt, core: core)
         XCTAssertNil(lists.report.rejection)
         XCTAssertEqual(outcomes(lists.report)["S1"], "rejected", "a changed source is never marked from its old text")
 
@@ -242,9 +197,9 @@ final class SecretaryPacketEditsTests: XCTestCase {
     func testAReplyIsReportedInAFixedOrder() throws {
         let packet = try prepare()
         let unknown = (900..<930).map { "[S\($0)]" }.shuffled().joined(separator: " ")
-        let resolution = try packet.resolveEdits(reply(["edits": [
+        let resolution = try packet.check(reply(["edits": [
             edit("insert_after", block: block(packet, "Сводка"), text: "Новое [S1] \(unknown).\n\n", sources: ["S1"])]]),
-            prompt: packet.prompt(), marks: store)
+            input: packet.prompt(), core: core)
         XCTAssertTrue(resolution.report.rejection?.contains("unknown source citation S900") == true, resolution.report.rejection ?? "")
         let bytes = try SecretaryJSON.encode(resolution.report)
         XCTAssertEqual(bytes, try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: bytes), options: [.sortedKeys]))
@@ -253,11 +208,11 @@ final class SecretaryPacketEditsTests: XCTestCase {
     func testInvalidEditDropsOnlyItsSourceGroup() throws {
         let packet = try prepare(), prompt = try packet.prompt()
         let fact = try block(packet, "Старый факт"), summary = try block(packet, "Сводка")
-        let resolution = try packet.resolveEdits(reply(["edits": [
+        let resolution = try packet.check(reply(["edits": [
             edit("insert_after", block: summary, text: "Уточнение к запуску [S1].\n\n", sources: ["S1"]),
             edit("insert_after", block: summary, text: "Сводка дополнена [S2].\n\n", sources: ["S2"]),
             edit("replace_block", block: fact, text: "Всё заново [S2].", sources: ["S2"])],
-            "done_no_additions": [["source": "S2", "reason": "x"]]]), prompt: prompt, marks: store)
+            "done_no_additions": [["source": "S2", "reason": "x"]]]), input: prompt, core: core)
         XCTAssertTrue(resolution.report.accepted, resolution.report.rejection ?? "")
         XCTAssertEqual(outcomes(resolution.report), ["S1": "used", "S2": "rejected"], "S2's list entry does not rescue it")
         XCTAssertEqual(resolution.report.rejectedEdits?.map(\.index), [1, 2], "the good S2 edit goes with the bad one")
@@ -275,11 +230,11 @@ final class SecretaryPacketEditsTests: XCTestCase {
     func testSourceGroupsJoinTransitivelyAndAnEmptyRemainderRejectsTheReply() throws {
         let packet = try prepare(), prompt = try packet.prompt()
         let fact = try block(packet, "Старый факт"), summary = try block(packet, "Сводка")
-        let resolution = try packet.resolveEdits(reply(["edits": [
+        let resolution = try packet.check(reply(["edits": [
             edit("insert_after", block: summary, text: "Про первое [S1].\n\n", sources: ["S1"]),
             edit("insert_after", block: summary, text: "Связь [S1] и [S2].\n\n", sources: ["S1", "S2"]),
             edit("replace_block", block: fact, text: "Всё заново [S2].", sources: ["S2"])],
-            "done_no_additions": [["source": "S1", "reason": "x"]]]), prompt: prompt, marks: store)
+            "done_no_additions": [["source": "S1", "reason": "x"]]]), input: prompt, core: core)
         XCTAssertFalse(resolution.report.accepted)
         XCTAssertTrue(resolution.report.rejection?.contains("tidy pass") == true, resolution.report.rejection ?? "accepted")
         XCTAssertEqual(Set(resolution.report.sources.map(\.outcome)), ["rejected"])
@@ -301,7 +256,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
             edit("insert_after", block: summary, text: "Без ссылки.\n\n", sources: ["S2"])]
         let expected = ["tidy pass", "drops references S1", "names S2 without citing", "S99", "cites S1 without naming", "names S2 without citing"]
         for (op, reason) in zip(bad, expected) {
-            let resolution = try packet.resolveEdits(reply(["edits": [good, op], "done_no_additions": [["source": "S1", "reason": "x"]]]), prompt: prompt, marks: store)
+            let resolution = try packet.check(reply(["edits": [good, op], "done_no_additions": [["source": "S1", "reason": "x"]]]), input: prompt, core: core)
             XCTAssertTrue(resolution.report.rejection?.contains(reason) == true, "\(reason): \(resolution.report.rejection ?? "accepted")")
             XCTAssertEqual(Set(resolution.report.sources.map(\.outcome)), ["rejected"])
             XCTAssertTrue(resolution.plan.sourceDecisions.isEmpty && resolution.plan.edits.isEmpty, "nothing of the job survives")
@@ -313,38 +268,38 @@ final class SecretaryPacketEditsTests: XCTestCase {
             .write(to: document, atomically: true, encoding: .utf8)
         let packet = try prepare(), prompt = try packet.prompt()
         let edition = try block(packet, "**Редакция:"), summary = try block(packet, "Сводка")
-        let ok = try packet.resolveEdits(reply(["edits": [
+        let ok = try packet.check(reply(["edits": [
             edit("replace_text", block: edition, match: "3 ноября 2026.** Добавлено [S1].", text: "4 ноября 2026.** Обновлена сводка.", sources: []),
-            edit("insert_after", block: summary, text: "Сводка дополнена [S2].\n\n", sources: ["S2"])]]), prompt: prompt, marks: store)
+            edit("insert_after", block: summary, text: "Сводка дополнена [S2].\n\n", sources: ["S2"])]]), input: prompt, core: core)
         XCTAssertNil(ok.report.rejection)
-        let cited = try packet.resolveEdits(reply(["edits": [
-            edit("replace_text", block: edition, match: "3 ноября 2026.**", text: "4 ноября 2026.** [S2]", sources: [])]]), prompt: prompt, marks: store)
+        let cited = try packet.check(reply(["edits": [
+            edit("replace_text", block: edition, match: "3 ноября 2026.**", text: "4 ноября 2026.** [S2]", sources: [])]]), input: prompt, core: core)
         XCTAssertTrue(cited.report.rejection?.contains("no new citations") == true, cited.report.rejection ?? "accepted")
-        let other = try packet.resolveEdits(reply(["edits": [edit("insert_after", block: summary, text: "Без источника.\n\n", sources: [])]]),
-                                            prompt: prompt, marks: store)
+        let other = try packet.check(reply(["edits": [edit("insert_after", block: summary, text: "Без источника.\n\n", sources: [])]]),
+                                            input: prompt, core: core)
         XCTAssertTrue(other.report.rejection?.contains("must name its packet sources") == true, other.report.rejection ?? "accepted")
     }
 
     func testDeletedTextIsBoundedAndReportedVerbatim() throws {
         let packet = try prepare(), prompt = try packet.prompt()
         let fact = try block(packet, "Старый факт")
-        let ok = try packet.resolveEdits(reply(["edits": [edit("replace_text", block: fact, match: "запуск 12 октября [S1]",
-            text: "запуск 13 октября [S1] [S2]", sources: ["S2"])]]), prompt: prompt, marks: store)
+        let ok = try packet.check(reply(["edits": [edit("replace_text", block: fact, match: "запуск 12 октября [S1]",
+            text: "запуск 13 октября [S1] [S2]", sources: ["S2"])]]), input: prompt, core: core)
         XCTAssertNil(ok.report.rejection)
         XCTAssertEqual(ok.report.edits.first?.deleted, "запуск 12 октября [S1]")
         try (text.replacingOccurrences(of: "Старый факт:", with: "Старый факт: " + String(repeating: "очень ", count: 60))).write(to: document, atomically: true, encoding: .utf8)
         let long = try prepare(), longFact = try block(long, "Старый факт")
         let match = try XCTUnwrap(long.blocks.first { $0.id == longFact }).text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let refused = try long.resolveEdits(reply(["edits": [edit("replace_text", block: longFact, match: match, text: "Коротко [S1] [S2].", sources: ["S2"])]]),
-                                           prompt: long.prompt(), marks: store)
+        let refused = try long.check(reply(["edits": [edit("replace_text", block: longFact, match: match, text: "Коротко [S1] [S2].", sources: ["S2"])]]),
+                                           input: long.prompt(), core: core)
         XCTAssertTrue(refused.report.rejection?.contains("deletes more than 300") == true, refused.report.rejection ?? "")
     }
 
     func testCitationAloneIsNotCompletionAndUnfinishedWins() throws {
         let packet = try prepare(), prompt = try packet.prompt()
         let summary = try block(packet, "Сводка")
-        let resolution = try packet.resolveEdits(reply(["edits": [edit("insert_after", block: summary, text: "Одна тема из трёх [S2].\n\n", sources: ["S2"])],
-            "unfinished": [["source": "S2", "obstacle": "две другие темы ждут раздела «Семья»"]]]), prompt: prompt, marks: store)
+        let resolution = try packet.check(reply(["edits": [edit("insert_after", block: summary, text: "Одна тема из трёх [S2].\n\n", sources: ["S2"])],
+            "unfinished": [["source": "S2", "obstacle": "две другие темы ждут раздела «Семья»"]]]), input: prompt, core: core)
         XCTAssertNil(resolution.report.rejection)
         XCTAssertEqual(outcomes(resolution.report), ["S1": "unmentioned", "S2": "unfinished"])
         XCTAssertTrue(resolution.plan.sourceDecisions.isEmpty, "neither source is acknowledged")
@@ -353,14 +308,14 @@ final class SecretaryPacketEditsTests: XCTestCase {
 
     func testListsWithoutEditsAreNotTrustedForLargePackets() throws {
         let packet = try prepare(), prompt = try packet.prompt()
-        let small = try packet.resolveEdits(reply(["done_no_additions": [["source": "S1", "reason": "a"], ["source": "S2", "reason": "b"]]]), prompt: prompt, marks: store)
+        let small = try packet.check(reply(["done_no_additions": [["source": "S1", "reason": "a"], ["source": "S2", "reason": "b"]]]), input: prompt, core: core)
         XCTAssertEqual(statuses(small.plan), ["S1": "applied", "S2": "noise"])
         XCTAssertFalse(small.report.lazyReply)
-        try makeSources(SecretaryPacket.lazyReplyLimit + 1)
+        try makeSources(6)
         let large = try prepare()
         for key in ["done_no_additions", "unfinished"] {
             let entries = large.selected.map { ["source": $0, "reason": "требует сверки", "obstacle": "требует сверки"] }
-            let lazy = try large.resolveEdits(reply([key: entries]), prompt: large.prompt(), marks: store)
+            let lazy = try large.check(reply([key: entries]), input: large.prompt(), core: core)
             XCTAssertTrue(lazy.report.lazyReply, key)
             XCTAssertTrue(lazy.plan.sourceDecisions.isEmpty)
             XCTAssertEqual(Set(lazy.report.sources.map(\.outcome)), ["unmentioned"])
@@ -368,17 +323,13 @@ final class SecretaryPacketEditsTests: XCTestCase {
     }
 
     func testListsWithReasonsOfTheirOwnAreTrustedWithoutEdits() throws {
-        try makeSources(SecretaryPacket.lazyReplyLimit + 2)
+        try makeSources(7)
         let packet = try prepare()
         let entries = packet.selected.enumerated().map { i, id in ["source": id, "reason": "разговор \(i + 1) уже записан в абзаце о ноябре"] }
-        let careful = try packet.resolveEdits(reply(["done_no_additions": entries]), prompt: packet.prompt(), marks: store)
+        let careful = try packet.check(reply(["done_no_additions": entries]), input: packet.prompt(), core: core)
         XCTAssertFalse(careful.report.lazyReply)
         XCTAssertEqual(Set(careful.report.sources.map(\.outcome)), ["reviewed"])
         XCTAssertEqual(careful.plan.sourceDecisions.count, packet.selected.count)
-        // One-word or repeated reasons are still a shortcut.
-        XCTAssertTrue(SecretaryPacket.isShortcutList(Array(repeating: "повтор", count: 6)))
-        XCTAssertTrue(SecretaryPacket.isShortcutList(["нет", nil, "", "Технические детали Wimm.", "Технические детали Wimm.", "a b"]))
-        XCTAssertFalse(SecretaryPacket.isShortcutList(Array(repeating: "повтор", count: SecretaryPacket.lazyReplyLimit)), "small lists are trusted")
     }
 
     // MARK: Completion of undecided sources
@@ -467,7 +418,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
     func testUnfinishedSourceWaitsUntilItsTextSectionOrQueueChanges() throws {
         let packet = try prepare(), prompt = try packet.prompt()
         let family = try section(packet, "### Маяк", under: "## Семья")
-        let resolution = try packet.resolveEdits(reply(["unfinished": [["source": "S2", "obstacle": "нужен раздел", "section": family]]]), prompt: prompt, marks: store)
+        let resolution = try packet.check(reply(["unfinished": [["source": "S2", "obstacle": "нужен раздел", "section": family]]]), input: prompt, core: core)
         XCTAssertEqual(resolution.report.sources.first { $0.id == "S2" }?.section, "# Документ > ## Семья > ### Маяк")
         try saveReport(resolution.report, "20261031-100000-aaaa")
         let next = try prepare()
@@ -489,7 +440,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
 
     func testSourceUnmentionedTwiceIsSkippedVisiblyUntilItsTextChanges() throws {
         let packet = try prepare(), prompt = try packet.prompt()
-        let resolution = try packet.resolveEdits(reply(["done_no_additions": [["source": "S1", "reason": "повтор"]]]), prompt: prompt, marks: store)
+        let resolution = try packet.check(reply(["done_no_additions": [["source": "S1", "reason": "повтор"]]]), input: prompt, core: core)
         try saveReport(resolution.report, "20261031-100000-aaaa")
         try saveReport(resolution.report, "20261031-110000-bbbb")
         let next = try prepare()
@@ -502,19 +453,19 @@ final class SecretaryPacketEditsTests: XCTestCase {
     }
 
     func testMassOmissionDoesNotPutSourcesOnTheSkippedList() throws {
-        try makeSources(SecretaryPacket.lazyReplyLimit + 2)
+        try makeSources(7)
         let packet = try prepare(), prompt = try packet.prompt()
         let summary = try block(packet, "Сводка")
         // One edit, every other source left out: the model did not work through the packet.
-        let omission = try packet.resolveEdits(reply(["edits": [edit("insert_after", block: summary, text: "План [S2].\n\n", sources: ["S2"])]]),
-                                               prompt: prompt, marks: store)
+        let omission = try packet.check(reply(["edits": [edit("insert_after", block: summary, text: "План [S2].\n\n", sources: ["S2"])]]),
+                                               input: prompt, core: core)
         XCTAssertFalse(omission.report.lazyReply)
         try saveReport(omission.report, "20261119-100000-aaaa")
         try saveReport(omission.report, "20261119-110000-bbbb")
         XCTAssertEqual(try prepare().hostQueues.skipped, 0)
         // Templated lists without edits are a lazy reply: those sources still count.
-        let lazy = try packet.resolveEdits(reply(["done_no_additions": packet.selected.map { ["source": $0, "reason": "повтор"] }]),
-                                           prompt: prompt, marks: store)
+        let lazy = try packet.check(reply(["done_no_additions": packet.selected.map { ["source": $0, "reason": "повтор"] }]),
+                                           input: prompt, core: core)
         XCTAssertTrue(lazy.report.lazyReply)
         try saveReport(lazy.report, "20261119-120000-cccc")
         try saveReport(lazy.report, "20261119-130000-dddd")
@@ -562,7 +513,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: root).write(to: registry)
     }
     private var november10: String {
-        SecretaryPacket.statusDate("2026-11-10", passYear: Calendar(identifier: .gregorian).component(.year, from: Date()))!
+        Calendar(identifier: .gregorian).component(.year, from: Date()) == 2026 ? "10 ноября" : "10 ноября 2026"
     }
     private func statusJob(_ packet: SecretaryPacket, updates: [[String: Any]], extra: [[String: Any]] = []) throws -> [String: Any] {
         ["summary": "Маяк", "edits": [edit("insert_after", block: try block(packet, "Старый факт"),
@@ -570,30 +521,16 @@ final class SecretaryPacketEditsTests: XCTestCase {
          "done_no_additions": [["source": "S1", "reason": "повтор"]], "status_updates": updates]
     }
 
-    func testStatusLabelsAndDates() {
-        let dated = SecretaryPacket.statusLabel("**Состояние на 27 октября (долги родителям).** Текст [S1].\n\n")
-        XCTAssertEqual(dated?.kind, "Состояние на"); XCTAssertEqual(dated?.suffix, " (долги родителям)")
-        XCTAssertEqual(dated?.terminator, "."); XCTAssertEqual(dated?.body, "Текст [S1].")
-        XCTAssertEqual(SecretaryPacket.statusLabel("**Итог на 24 октября:** Работа закончилась.")?.kind, "Итог на")
-        let plain = SecretaryPacket.statusLabel("**Итог периода:** последняя работа.")
-        XCTAssertNil(plain?.kind); XCTAssertEqual(plain?.inner, "Итог периода:")
-        XCTAssertNil(SecretaryPacket.statusLabel("**Редакция: 10 ноября 2026.** Правка."))
-        XCTAssertNil(SecretaryPacket.statusLabel("Состояние на 5 ноября: без выделения."))
-        XCTAssertEqual(SecretaryPacket.statusDate("2026-11-10T17:30:00+01:00", passYear: 2026), "10 ноября")
-        XCTAssertEqual(SecretaryPacket.statusDate("2025-02-03 10:00:00", passYear: 2026), "3 февраля 2025")
-        XCTAssertNil(SecretaryPacket.statusDate("вчера", passYear: 2026))
-    }
-
     func testEditedTopicNamesItsStatusLineAndTakesAWholeRewriteDatedByTheHost() throws {
         try addStatusLine()
         let packet = try prepare(), prompt = try packet.prompt()
         let status = try block(packet, "**Состояние на")
-        let asked = try packet.resolveEdits(reply(try statusJob(packet, updates: [])), prompt: prompt, marks: store)
+        let asked = try packet.check(reply(try statusJob(packet, updates: [])), input: prompt, core: core)
         XCTAssertNil(asked.report.rejection)
         XCTAssertEqual(asked.report.statusNeeded, [status])
         // The new line drops [S1]; the topic's history still cites it, so nothing is lost. The label repeated by the model is ignored.
-        let done = try packet.resolveEdits(reply(try statusJob(packet, updates: [
-            ["block": status, "text": "**Состояние на вчера:** Экспорт Markdown остаётся планом [S2] [W1]."]])), prompt: prompt, marks: store)
+        let done = try packet.check(reply(try statusJob(packet, updates: [
+            ["block": status, "text": "**Состояние на вчера:** Экспорт Markdown остаётся планом [S2] [W1]."]])), input: prompt, core: core)
         XCTAssertNil(done.report.rejection)
         XCTAssertNil(done.report.statusNeeded)
         XCTAssertEqual(done.report.statusUpdates?.map(\.accepted), [true])
@@ -611,7 +548,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let packet = try prepare(), prompt = try packet.prompt()
         let status = try block(packet, "**Состояние на"), other = try block(packet, "Прочее.")
         func reason(_ update: [String: Any]) throws -> String {
-            let result = try packet.resolveEdits(reply(try statusJob(packet, updates: [update])), prompt: prompt, marks: store)
+            let result = try packet.check(reply(try statusJob(packet, updates: [update])), input: prompt, core: core)
             XCTAssertNil(result.report.rejection); XCTAssertEqual(result.report.edits.count, 1, "the edit stands")
             XCTAssertEqual(result.report.statusNeeded, [status])
             XCTAssertFalse(result.plan.edits.contains { $0.operation == "replace_block" })
@@ -628,8 +565,8 @@ final class SecretaryPacketEditsTests: XCTestCase {
         try addStatusLine("**Состояние на 12 октября:** Запуск назначен [S1] [U3].")
         let packet = try prepare(), prompt = try packet.prompt()
         let status = try block(packet, "**Состояние на")
-        let result = try packet.resolveEdits(reply(try statusJob(packet, updates: [["block": status, "text": "Экспорт остаётся планом [S2]."]])),
-                                             prompt: prompt, marks: store)
+        let result = try packet.check(reply(try statusJob(packet, updates: [["block": status, "text": "Экспорт остаётся планом [S2]."]])),
+                                             input: prompt, core: core)
         XCTAssertTrue(result.report.statusUpdates?.first?.reason?.contains("drops U3") == true, result.report.statusUpdates?.first?.reason ?? "accepted")
     }
 
@@ -637,15 +574,14 @@ final class SecretaryPacketEditsTests: XCTestCase {
         try addStatusLine("**Состояние на 12 октября:** Запуск назначен [S1] [W1]. Подробности — в [истории](wimm/history.md).")
         let packet = try prepare(), prompt = try packet.prompt()
         let status = try block(packet, "**Состояние на")
-        let dropped = try packet.resolveEdits(reply(try statusJob(packet, updates: [["block": status, "text": "Экспорт остаётся планом [S2] [W1]."]])),
-                                              prompt: prompt, marks: store)
+        let dropped = try packet.check(reply(try statusJob(packet, updates: [["block": status, "text": "Экспорт остаётся планом [S2] [W1]."]])),
+                                              input: prompt, core: core)
         XCTAssertTrue(dropped.report.statusUpdates?.first?.reason?.contains("drops the link wimm/history.md") == true,
                       dropped.report.statusUpdates?.first?.reason ?? "accepted")
         XCTAssertNil(dropped.report.rejection)
-        let kept = try packet.resolveEdits(reply(try statusJob(packet, updates: [["block": status,
-            "text": "Экспорт остаётся планом [S2] [W1]. Подробности — в [истории](wimm/history.md)."]])), prompt: prompt, marks: store)
+        let kept = try packet.check(reply(try statusJob(packet, updates: [["block": status,
+            "text": "Экспорт остаётся планом [S2] [W1]. Подробности — в [истории](wimm/history.md)."]])), input: prompt, core: core)
         XCTAssertEqual(kept.report.statusUpdates?.first?.accepted, true, kept.report.statusUpdates?.first?.reason ?? "")
-        XCTAssertEqual(SecretaryPacket.linkTargets("<a id=\"car\"></a> и [раздел](#work), [S1]"), ["car", "#work"])
     }
 
     func testStatusRewriteSitsBesideAnInsertionAfterTheSameLine() throws {
@@ -655,7 +591,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let job: [String: Any] = ["summary": "Маяк", "edits": [edit("insert_after", block: status, text: "Сразу после строки [S2] [W1].\n\n", sources: ["S2"])],
             "done_no_additions": [["source": "S1", "reason": "повтор"]],
             "status_updates": [["block": status, "text": "Экспорт остаётся планом [S2] [W1]."]]]
-        let result = try packet.resolveEdits(reply(job), prompt: prompt, marks: store)
+        let result = try packet.check(reply(job), input: prompt, core: core)
         XCTAssertNil(result.report.rejection)
         _ = try result.packet.apply(result.plan, prompt: prompt, marks: store)
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8)
@@ -666,9 +602,9 @@ final class SecretaryPacketEditsTests: XCTestCase {
         try addStatusLine()
         let packet = try prepare(), prompt = try packet.prompt()
         let status = try block(packet, "**Состояние на")
-        let result = try packet.resolveEdits(reply(["edits": [edit("replace_text", block: status, match: "экспорта нет [S1]",
+        let result = try packet.check(reply(["edits": [edit("replace_text", block: status, match: "экспорта нет [S1]",
             text: "экспорт остаётся планом [S1] [S2]", sources: ["S2"])], "done_no_additions": [["source": "S1", "reason": "повтор"]]]),
-            prompt: prompt, marks: store)
+            input: prompt, core: core)
         XCTAssertNil(result.report.rejection, result.report.rejection ?? "")
         XCTAssertNil(result.report.statusNeeded)
     }
@@ -717,19 +653,22 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let family = try section(packet, "### Маяк", under: "## Семья"), familyText = try block(packet, "Семейный маяк")
         input["document_blocks"] = (input["document_blocks"] as! [[String: String]]).filter { $0["id"] != familyText }
         let narrow = String(decoding: try JSONSerialization.data(withJSONObject: input), as: UTF8.self)
+        func needed(_ reply: String, _ input: String) throws -> [String] {
+            try packet.moreSections(for: .reply(reply), input: input, core: core)?.sections ?? []
+        }
         let body = try reply(["edits": [
             edit("insert_under_heading", section: family, text: "a [S2].", sources: ["S2"]),
             edit("insert_after", block: familyText, text: "b [S2].\n\n", sources: ["S2"]),
             edit("insert_after", block: try block(packet, "Сводка"), text: "c [S2].\n\n", sources: ["S2"])]])
-        XCTAssertEqual(packet.missingSections(body, prompt: narrow), [family])
-        XCTAssertEqual(packet.missingSections(body, prompt: try packet.prompt()), [])
+        XCTAssertEqual(try needed(body, narrow), [family])
+        XCTAssertEqual(try needed(body, try packet.prompt()), [])
         // A supplied block is a valid target even when the rest of its section is not in the packet.
         input["document_blocks"] = (try JSONSerialization.jsonObject(with: Data(packet.prompt().utf8)) as! [String: Any])["document_blocks"]
             .flatMap { ($0 as? [[String: String]])?.filter { $0["id"] != family } }
         let headless = String(decoding: try JSONSerialization.data(withJSONObject: input), as: UTF8.self)
         let beside = try reply(["edits": [edit("insert_after", block: familyText, text: "b [S2].\n\n", sources: ["S2"])]])
-        XCTAssertEqual(packet.missingSections(beside, prompt: headless), [])
-        XCTAssertEqual(packet.missingSections(body, prompt: headless), [family], "insert_under_heading still needs the whole section")
+        XCTAssertEqual(try needed(beside, headless), [])
+        XCTAssertEqual(try needed(body, headless), [family], "insert_under_heading still needs the whole section")
     }
 
     func testDispatcherReadsAnUnsuppliedTargetSectionInsteadOfRejecting() async throws {
@@ -808,12 +747,12 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertTrue(packet.contains(note.trimmingCharacters(in: .whitespaces)))
         let body = Data(#"{"done_no_additions":[{"source":"S1","reason":"повтор"}]}"#.utf8)
         let preview = try await SecretaryPacketFiles.apply(runID: id, response: body, dryRun: true,
-                                                            marks: store, recordings: { self.files })
+                                                            core: core, marks: store, recordings: { self.files })
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: preview) as? [String: Any])
         XCTAssertEqual(report["accepted"] as? Bool, true)
         XCTAssertEqual(report["committed"] as? Bool, false)
         do {
-            _ = try await SecretaryPacketFiles.apply(runID: id, response: body, marks: store, recordings: { self.files })
+            _ = try await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: store, recordings: { self.files })
             XCTFail("Packet-only runs must never commit")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("apply --dry-run"))
@@ -832,11 +771,102 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let fake = EditsFakeExecutor(bodies: [#"{"done_no_additions":[]}"#])
         do {
             _ = try await SecretaryPacketFiles.executePacket(runID: id, executor: fake, commit: false,
-                model: "haiku", effort: "high", marks: store)
+                model: "haiku", effort: "high", core: core, marks: store)
             XCTFail("expected a refusal")
         } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 0)
+    }
+
+    func testAMissingCoreStopsThePaidRequest() async throws {
+        let data = try await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
+            sourceKB: 64, core: core, marks: store)
+        let id = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["run_id"] as? String)
+        let fake = EditsFakeExecutor(bodies: [#"{"done_no_additions":[]}"#])
+        do {
+            _ = try await SecretaryPacketFiles.executePacket(runID: id, executor: fake, commit: false, model: "haiku", effort: "high",
+                core: { () throws -> RustCore in throw SecretaryCore.Failure.missing }(), marks: store)
+            XCTFail("expected a refusal")
+        } catch { XCTAssertTrue(error is SecretaryCore.Failure, "\(error)") }
+        let requests = await fake.requests
+        XCTAssertEqual(requests.count, 0)
+    }
+
+    /// `apply` works the document out again, in Swift: a difference from what was checked stops it before any write.
+    func testApplyWritesOnlyTheDocumentThatWasChecked() throws {
+        let packet = try prepare(), prompt = try packet.prompt()
+        let resolution = try packet.check(reply(["edits": [
+            edit("insert_after", block: block(packet, "Сводка"), text: "План [S2].\n\n", sources: ["S2"])]]), input: prompt, core: core)
+        var plan = resolution.plan
+        XCTAssertNotNil(plan.documentSHA)
+        plan.documentSHA = String(repeating: "0", count: 64)
+        let run = task.workspace.runDirectory(task.id), before = try FileManager.default.contentsOfDirectory(atPath: run.path)
+        XCTAssertThrowsError(try resolution.packet.apply(plan, prompt: prompt, marks: store)) {
+            XCTAssertTrue($0.localizedDescription.contains("nothing applied"), $0.localizedDescription)
+        }
+        XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), text)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: run.path), before)
+        _ = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+        XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("План [S2]."))
+    }
+
+    /// Until Rust writes the document too, both must join every text to every document in one way: otherwise a
+    /// good reply that was paid for is refused.
+    func testApplyMakesTheCheckedDocumentHoweverTextsAndBlocksEnd() throws {
+        try markDocument()
+        let marked = try String(contentsOf: document, encoding: .utf8)
+        let queue = root.appendingPathComponent("secretary/review_queue.md"), asked = try Data(contentsOf: queue)
+        let documents = [
+            marked, String(marked.dropLast()), marked + "\n\n",
+            // One block: it must hold no definition, or nothing in it can be edited.
+            marked.replacingOccurrences(of: "\n[S1]: ../recordings/n0.meta.json\n", with: "").replacingOccurrences(of: "\n", with: "\r\n"),
+            marked.replacingOccurrences(of: "\n[S1]: ../recordings/n0.meta.json\n", with: ""),
+            marked.replacingOccurrences(of: "\n[S1]: ../recordings/n0.meta.json\n", with: "").trimmingCharacters(in: .newlines),
+            marked.replacingOccurrences(of: ".\n\n", with: ".  \n \t\n\n"),
+            marked.replacingOccurrences(of: "### Маяк\n\n", with: "### Маяк\n"),
+            marked.replacingOccurrences(of: "Старый факт", with: "Стары\u{0438}\u{0306} факт 👩‍👩‍👧 e\u{301}")]
+        let ends = ["", "\n", "\n\n", "\n\n\n", "  ", "  \n", "\n \t\n", "\r\n", "\r\n\r\n", "\u{2028}"]
+        var applied = 0, sectioned = 0, failures: [String] = [], refused = ""
+        for (number, text) in documents.enumerated() {
+            try Data(text.utf8).write(to: document)
+            let packet = try prepare(), prompt = try packet.prompt()
+            let fact = try block(packet, "октября"), last = try block(packet, "Семейный")
+            // With CR LF, or spaces on an empty line before it, a heading is not a block of its own.
+            let family = try? section(packet, "### Маяк", under: "## Семья"), before = applied
+            if family != nil { sectioned += 1 }
+            var replies: [[String: Any]] = []
+            for (index, end) in ends.enumerated() {
+                let start = ends[(index * 3 + 1) % ends.count], other = ends[(index * 7 + 2) % ends.count]
+                let one = start + "Первый й é 👩‍👩‍👧 [S2]." + end, two = other + "Второй [S2] **[D]**" + end
+                for target in [fact, last] {
+                    for operation in ["insert_after", "insert_before"] {
+                        replies.append(["edits": [edit(operation, block: target, text: one, sources: ["S2"])]])
+                        replies.append(["edits": [edit(operation, block: target, text: one, sources: ["S2"]), edit(operation, block: target, text: two, sources: ["S2"])]])
+                    }
+                }
+                guard let family else { continue }
+                replies.append(["edits": [edit("insert_under_heading", section: family, text: one, sources: ["S2"])]])
+                replies.append(["edits": [edit("insert_under_heading", section: family, text: one, sources: ["S2"]),
+                                          edit("insert_after", block: last, text: two, sources: ["S2"]),
+                                          edit("insert_before", block: last, text: one, sources: ["S2"]),
+                                          edit("replace_text", block: last, match: "Семейный", text: "Семейный [S2]" + end + "и", sources: ["S2"])],
+                                "closed_items": [["item": "D2", "source": "S2"]], "questions": ["Что дальше?"]])
+            }
+            for (index, object) in replies.enumerated() {
+                let resolution = try packet.check(reply(object), input: prompt, core: core)
+                guard resolution.report.accepted, !resolution.plan.edits.isEmpty else { refused = resolution.report.rejection ?? "no edits"; continue }
+                do {
+                    _ = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+                    applied += 1
+                } catch { failures.append("document \(number), reply \(index): \(error.localizedDescription) \(object)") }
+                try Data(text.utf8).write(to: document)
+                try asked.write(to: queue)
+            }
+            XCTAssertGreaterThan(applied - before, 50, "document \(number), last refused: \(refused)")
+        }
+        XCTAssertGreaterThanOrEqual(sectioned, 6)
+        XCTAssertGreaterThan(applied, 700)
+        XCTAssertTrue(failures.isEmpty, "\(failures.count) of \(applied + failures.count)\n" + failures.prefix(12).joined(separator: "\n"))
     }
 
     func testFilePacketReadsAnUnsuppliedSectionOnceThenAsksAgain() async throws {
@@ -858,7 +888,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
             "done_no_additions": [["source": "S1", "reason": "повтор"]]]), as: UTF8.self)
         let fake = EditsFakeExecutor(bodies: [first, second])
         let result = try await SecretaryPacketFiles.executePacket(runID: id, executor: fake, commit: false,
-            model: "haiku", effort: "high", marks: store)
+            model: "haiku", effort: "high", core: core, marks: store)
         let requests = await fake.requests
         guard requests.count == 2 else { return XCTFail("expected two requests, got \(requests.count): \(String(decoding: result, as: UTF8.self).prefix(3000))") }
         XCTAssertFalse(requests[0].prompt.contains("Яблони цветут."))
@@ -901,14 +931,14 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let executor = CodexExecutor(binary: binary)
         do {
             _ = try await SecretaryPacketFiles.codex(runID: id, executor: executor, commit: true,
-                model: "fixture", effort: "medium", marks: store)
+                model: "fixture", effort: "medium", core: core, marks: store)
             XCTFail("Packet-only sessions must refuse apply before sending")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("without --packet-only"))
         }
         let registryBefore = try Data(contentsOf: registry)
         let result = try await SecretaryPacketFiles.codex(runID: id, executor: executor,
-            model: "fixture", effort: "medium", marks: store)
+            model: "fixture", effort: "medium", core: core, marks: store)
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: result) as? [String: Any])
         let validation = try XCTUnwrap(report["validation"] as? [String: Any])
         XCTAssertEqual(validation["accepted"] as? Bool, true)
@@ -977,7 +1007,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
             edit("replace_text", block: fact, match: "Фразы нет в блоке.", text: "Новый факт [S1].", sources: ["S1"])
         ]])
         let mixedData = try await SecretaryPacketFiles.apply(
-            runID: id, response: mixed, dryRun: true, marks: store, recordings: { self.files })
+            runID: id, response: mixed, dryRun: true, core: core, marks: store, recordings: { self.files })
         let mixedPreview = try XCTUnwrap(JSONSerialization.jsonObject(with: mixedData) as? [String: Any])
         XCTAssertEqual(mixedPreview["accepted"] as? Bool, true)
         XCTAssertEqual(mixedPreview["used_sources"] as? [String], ["S2"])
@@ -987,10 +1017,10 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertEqual(rejected.map { $0["index"] as? Int }, [1])
         XCTAssertTrue((rejected.first?["reason"] as? String)?.contains("match is absent") == true)
         let preview = try JSONSerialization.jsonObject(with: await SecretaryPacketFiles.apply(runID: id, response: body, dryRun: true,
-            marks: store, recordings: { self.files })) as! [String: Any]
+            core: core, marks: store, recordings: { self.files })) as! [String: Any]
         XCTAssertEqual(preview["used_sources"] as? [String], ["S2"])
         XCTAssertEqual(try Data(contentsOf: document), before)
-        let applied = try await SecretaryPacketFiles.apply(runID: id, response: body, marks: store, recordings: { self.files })
+        let applied = try await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: store, recordings: { self.files })
         let report = try JSONSerialization.jsonObject(with: applied) as! [String: Any]
         XCTAssertEqual(report["findings"] as? [String], [], String(decoding: applied, as: UTF8.self))
         XCTAssertEqual(Set(report["stored_sources"] as? [String] ?? []), ["S1", "S2"])
@@ -1001,7 +1031,8 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let subtotal = try stages.map { try XCTUnwrap(timings[$0], $0) }.reduce(0, +)
         XCTAssertEqual(try XCTUnwrap(timings["bookkeeping"]), subtotal, accuracy: 0.001)
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("Семейный маяк.\n\nНовый эпизод [S2].\n\n"))
-        let replay = try await SecretaryPacketFiles.apply(runID: id, response: body, marks: store, recordings: { self.files })
+        let replay = try await SecretaryPacketFiles.apply(runID: id, response: body,
+            core: { () throws -> RustCore in throw SecretaryCore.Failure.missing }(), marks: store, recordings: { self.files })
         // The stored report cannot time the save that stores it; everything else is replayed as is.
         var replayed = try JSONSerialization.jsonObject(with: replay) as! [String: Any], first = report
         XCTAssertNil((replayed["timings_ms"] as? [String: Double])?["session_save"])
@@ -1051,8 +1082,8 @@ extension SecretaryPacketEditsTests {
     private var queueFile: URL { root.appendingPathComponent("secretary/review_queue.md") }
     private var written: String { (try? String(contentsOf: document, encoding: .utf8)) ?? "" }
     private var queueWritten: String { (try? String(contentsOf: queueFile, encoding: .utf8)) ?? "" }
-    private func resolve(_ packet: SecretaryPacket, _ object: [String: Any], prompt: String? = nil) throws -> SecretaryPacket.EditsResolution {
-        try packet.resolveEdits(reply(object), prompt: try prompt ?? packet.prompt(), marks: store)
+    private func resolve(_ packet: SecretaryPacket, _ object: [String: Any], prompt: String? = nil) throws -> SecretaryPacket.ReplyCheck {
+        try packet.check(reply(object), input: try prompt ?? packet.prompt(), core: core)
     }
     private func done(_ ids: String...) -> [[String: String]] { ids.map { ["source": $0, "reason": "повтор сказанного раньше"] } }
 
@@ -1250,8 +1281,8 @@ extension SecretaryPacketEditsTests {
         try addStatusLine("**Состояние на 12 октября:** Запуск назначен, экспорта нет [S1] [W1]. **[D1]**")
         let packet = try prepare(), prompt = try packet.prompt()
         let status = try block(packet, "**Состояние на")
-        let resolution = try packet.resolveEdits(reply(try statusJob(packet, updates: [
-            ["block": status, "text": "Экспорт Markdown остаётся планом [S2] [W1]."]])), prompt: prompt, marks: store)
+        let resolution = try packet.check(reply(try statusJob(packet, updates: [
+            ["block": status, "text": "Экспорт Markdown остаётся планом [S2] [W1]."]])), input: prompt, core: core)
         XCTAssertNil(resolution.report.rejection)
         XCTAssertEqual(resolution.report.statusUpdates?.map(\.accepted), [true])
         XCTAssertNil(resolution.report.itemsVanished)
@@ -1268,9 +1299,5 @@ extension SecretaryPacketEditsTests {
         XCTAssertNotNil((codex["properties"] as! [String: Any])["closed_items"])
         let exported = try JSONSerialization.jsonObject(with: Data(SecretaryPacketFiles.editsResponseSchema.utf8)) as! [String: Any]
         XCTAssertNotNil((exported["properties"] as! [String: Any])["closed_items"])
-        let strict = #"{"summary":"x","edits":[],"done_no_additions":[],"not_a_note":[],"unfinished":[],"questions":[],"closed_items":[{"item":"D12","source":"S3"}]}"#
-        XCTAssertEqual(try SecretaryPacket.decodeEdits(strict).closedItems.map(\.item), ["D12"])
-        XCTAssertEqual(try SecretaryPacket.decodeEdits(#"{"edits":[]}"#).closedItems.count, 0)
-        XCTAssertEqual(try SecretaryPacket.decodeEdits(#"{"edits":[],"closed_items":[{"item":12},{"source":"S1"}]}"#).closedItems.map(\.item), ["D12", ""])
     }
 }

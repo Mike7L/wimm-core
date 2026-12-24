@@ -56,9 +56,8 @@
 - Questions live only in `secretary/review_queue.md`. Place `**[Q58]**` beside
   a paragraph. Include marked questions with their block or when a source
   names the number. Always include unmarked ones subject to the queue limit.
-  `packet::questions` (`src/packet.rs`, the packet) and Swift `packetQuestions`
-  (after a reading round) cut and count overflow in that order without failing.
-  Change both, with their limit of 24,000 bytes, together.
+  `packet::questions` (`src/packet.rs`) cuts and counts overflow in that order
+  without failing, for the packet and after a reading round.
   Keep `SecretaryReviewQueue` and web `parseQuestions` aligned on option
   sublists. A tap creates a «По Q… — …» note without queue edits or model calls.
 - Open matters with `**[D]**` in secretary edits. Close via `closed_items`

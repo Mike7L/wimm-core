@@ -116,11 +116,9 @@ final class SecretaryOpenItemsTests: XCTestCase {
         let closed = SecretaryOpenItems.settle(document: document, queue: queue, closing: [.init(number: 2, source: "S57")], date: "2026-11-26").queue
         XCTAssertEqual(SecretaryReviewQueue.lastNumber(in: closed), 4, "a D12 line is not a question number")
         XCTAssertEqual(SecretaryReviewQueue.openQuestions(in: closed).map(\.number), [4])
-        XCTAssertEqual(SecretaryPacket.openQuestions(closed), "## Открытые вопросы\n\n- Q4. Куда записать склад? [S8]\n\n")
         // A queue that lists the journal first still shows only its questions.
         let first = "## Закрытые дела\n\n- D2 · 2026-11-26 · S57 · Ведомства\n\n" + queue
         XCTAssertEqual(SecretaryReviewQueue.openQuestions(in: first).map(\.number), [4])
-        XCTAssertEqual(SecretaryPacket.openQuestions(first), queue)
     }
 
     func testItemsCarryBlockPathTextAndSources() {

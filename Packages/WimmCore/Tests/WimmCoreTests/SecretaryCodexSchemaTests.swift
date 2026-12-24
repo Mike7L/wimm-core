@@ -43,9 +43,7 @@ final class SecretaryCodexSchemaTests: XCTestCase {
         }
     }
 
-    func testNullableTransportFieldsDecodeWithoutWeakeningNativeContract() throws {
-        let body = #"{"summary":"fixture","edits":[{"operation":"insert_after","section":null,"block":"b1","match":null,"text":"Факт [S1].","sources":["S1"]}],"done_no_additions":[],"not_a_note":[],"unfinished":[],"questions":[]}"#
-        _ = try JSONDecoder().decode(SecretaryPacket.EditsReply.self, from: Data(body.utf8))
+    func testTheFileSchemaLeavesTheUnusedTargetNullable() throws {
         let exported = try JSONSerialization.jsonObject(with: Data(SecretaryPacketFiles.editsResponseSchema.utf8)) as! [String: Any]
         let props = exported["properties"] as! [String: Any]
         let items = (props["edits"] as! [String: Any])["items"] as! [String: Any]

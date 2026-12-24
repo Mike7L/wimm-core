@@ -17,6 +17,8 @@ use crate::phone_document;
 use crate::prepare;
 use crate::recall::{self, SearchSnapshot};
 use crate::registry;
+use crate::reply_check;
+use crate::section_round;
 use crate::session_read;
 use crate::share_import;
 use crate::sidecar::Refusal;
@@ -34,7 +36,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Grows with every change that a caller of the secretary's operations must have:
 /// `SecretaryCore.interface` in Swift says what that program needs.
-const SECRETARY_INTERFACE: u32 = 5;
+const SECRETARY_INTERFACE: u32 = 6;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -422,6 +424,16 @@ impl Core {
                 Err(prepare::Refusal::LibraryUnreadable) => Err(Failure::LibraryUnreadable),
                 Err(prepare::Refusal::Nothing) => Err(Failure::Internal),
             },
+            // The workspace is named by the caller; the library itself is not read.
+            "secretary_sections" => Ok(match section_round::read(fields(request)?) {
+                Ok(Some(read)) => json!({"read":read}),
+                Ok(None) => json!({"nothing":true}),
+                Err(reason) => json!({"refused":reason}),
+            }),
+            "secretary_check" => Ok(match reply_check::check(fields(request)?) {
+                Ok(check) => json!({"check":check}),
+                Err(reason) => json!({"refused":reason}),
+            }),
             "model_start" => {
                 let q: model::Start = fields(request)?;
                 Ok(self.models.start(q)?)

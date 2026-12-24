@@ -240,11 +240,12 @@ public enum SecretaryPacketFiles {
         return try timing.finish(reply)
     }
 
-    public static func apply(runID: String, response: Data, dryRun: Bool = false) async throws -> Data {
-        try await apply(runID: runID, response: response, dryRun: dryRun, marks: AgentMarkStore())
+    public static func apply(runID: String, response: Data, dryRun: Bool = false, core: @autoclosure () throws -> RustCore) async throws -> Data {
+        try await apply(runID: runID, response: response, dryRun: dryRun, core: core(), marks: AgentMarkStore())
     }
 
-    static func apply(runID: String, response: Data, dryRun: Bool = false, marks: AgentMarkStore,
+    /// A response that was applied before is answered from the session, without `core`.
+    static func apply(runID: String, response: Data, dryRun: Bool = false, core: @autoclosure () throws -> RustCore, marks: AgentMarkStore,
                       recordings: (() async -> [URL])? = nil, expectedInput: Data? = nil, codexExecution: SecretaryExecution? = nil) async throws -> Data {
         let timing = SecretaryFileTiming(dryRun ? "apply.dry_run" : "apply")
         try requirePublicAccess()
@@ -275,7 +276,7 @@ public enum SecretaryPacketFiles {
             }
             try requireCurrentCodexSources(packet)
         }
-        return try await applyEdits(state: state, packet: packet, response: response, digest: digest, dryRun: dryRun,
+        return try await applyEdits(state: state, packet: packet, response: response, digest: digest, dryRun: dryRun, core: core(),
                                     marks: marks, recordings: recordings, timing: timing, codexExecution: codexExecution)
     }
 
@@ -438,7 +439,7 @@ public enum SecretaryPacketFiles {
     An empty, one-word or looping text for minutes of audio is not empty audio. If its service lines show no finished retranscription, list the source in unfinished with that obstacle and, if the wimm tool request_retranscription is available, queue it: the new text comes in a later packet. If a retranscription is already done and this is what it gave, that text is final: decide from what is there (an edit or done_no_additions), do not leave it unfinished and do not queue it again. Never transcribe it yourself.
     While this packet is open, do not edit the document or its registry directly and do not call mark_notes or set_pass_boundary: the host does all bookkeeping from your response.
     If a section is missing, use secretary read RUN --section with its outline ID. Use --find or --outline to locate it.
-    If a dry run refuses an edit because its block or section was not supplied, the report already carries that section: sections_supplied names it, supplied_blocks holds its new blocks, and they are valid targets from then on. Correct the edit and check again; read_sections_needed lists only sections that did not fit and must be read with --section.
+    If a dry run refuses an edit because its block or section was not supplied, the report already carries that section: sections_supplied names it, supplied_blocks holds its new blocks, and they are valid targets from then on. Correct the edit and check again; read_sections_needed lists only sections that did not fit and must be read with --section. Of a section named in sections_partial only the heading and the last blocks came: add to it with insert_after on a supplied block, or read it with --section.
     To add at the end of a long section, read it with --section ID --tail: one call returns the heading and the last blocks.
     Submit JSON with secretary apply RUN --response FILE; --dry-run validates without edits/marks.
     The host reports which edits it accepted and which sources it counted as used or reviewed.
@@ -515,39 +516,26 @@ public enum SecretaryPacketFiles {
 
 extension SecretaryPacketFiles {
     /// Format 2: every edit checked on its own, source outcomes inferred from accepted citations.
-    static func applyEdits(state original: State, packet: SecretaryPacket, response: Data, digest: String, dryRun: Bool,
+    static func applyEdits(state original: State, packet: SecretaryPacket, response: Data, digest: String, dryRun: Bool, core: RustCore,
                            marks: AgentMarkStore, recordings: (() async -> [URL])?, timing: SecretaryFileTiming, codexExecution: SecretaryExecution?) async throws -> Data {
         var state = original
         let task = packet.task, directory = task.workspace.runDirectory(state.id), prompt = String(decoding: state.input, as: UTF8.self)
-        let reply = try SecretaryPacket.decodeEdits(String(decoding: response, as: UTF8.self))
-        guard reply.readSections.isEmpty else {
+        let resolution = try packet.check(String(decoding: response, as: UTF8.self), lazy: false, input: prompt, core: core)
+        guard !resolution.asksToRead else {
             throw SecretaryPacket.Failure("Read sections with secretary read RUN --section before applying; nothing applied.")
         }
-        let resolution = try packet.resolveEdits(reply, prompt: prompt, marks: marks, checkLazyReply: false)
         timing.checkpoint("edit_validation")
         let boundaryBefore = try marks.pass()?.asOf
-        // Sections an edit could not reach. With a partial rejection only the edits refused for an
-        // unsupplied block count: a citation or wording error needs no further document context.
-        var sectionsNeeded: [String] = []
-        if !resolution.report.accepted {
-            sectionsNeeded = packet.missingSections(reply, prompt: prompt)
-        } else if let rejected = resolution.report.rejectedEdits, !rejected.isEmpty {
-            let unreached = Set(rejected.filter { $0.reason.contains("was not supplied") }.map(\.index))
-            if !unreached.isEmpty { sectionsNeeded = packet.missingSections(reply, prompt: prompt, only: unreached) }
-        }
         // The file transport has no host round, so a check hands the missing sections over at once:
         // their blocks join the packet (within the document read budget) and come back in this report.
-        var sectionsSupplied: [String] = [], suppliedBlocks: [[String: String]] = []
+        var sectionsNeeded = resolution.sectionsNeeded, supplied: SecretaryPacket.MoreSections?
         if dryRun, !sectionsNeeded.isEmpty,
-           let expanded = try? packet.prompt(sections: sectionsNeeded, validationPrompt: prompt),
-           expanded.utf8.count - prompt.utf8.count <= (state.documentReadBudget ?? 96_000) - state.documentReadBytes {
-            let known = Set(((try? object(state.input))?["document_blocks"] as? [[String: String]] ?? []).compactMap { $0["id"] })
-            suppliedBlocks = ((try? object(Data(expanded.utf8)))?["document_blocks"] as? [[String: String]] ?? [])
-                .filter { !known.contains($0["id"] ?? "") }
-            state.documentReadBytes += expanded.utf8.count - prompt.utf8.count
-            state.input = Data(expanded.utf8)
+           let more = try? packet.moreSections(for: .sections(sectionsNeeded), input: prompt, core: core),
+           more.growth <= (state.documentReadBudget ?? 96_000) - state.documentReadBytes {
+            state.documentReadBytes += more.growth
+            state.input = Data(more.input.utf8)
             _ = try export(&state, marks: marks, changedSources: [], timing: timing)
-            sectionsSupplied = sectionsNeeded; sectionsNeeded = []
+            supplied = more; sectionsNeeded = more.notSupplied
             timing.checkpoint("sections_supplied")
         }
         func report(committed: Bool, bookkeeping: SecretaryBookkeepingReport?, findings: [String], remaining: Int? = nil) throws -> Data {
@@ -561,7 +549,9 @@ extension SecretaryPacketFiles {
                 "accepted": resolution.report.accepted, "rejection": resolution.report.rejection ?? NSNull(),
                 // Sections a refused edit needed. A dry run supplies them at once (sections_supplied, with the
                 // new blocks in supplied_blocks); read_sections_needed keeps only what did not fit the budget.
-                "sections_supplied": sectionsSupplied, "supplied_blocks": suppliedBlocks,
+                // Of a section in sections_partial only the heading and the last blocks fit.
+                "sections_supplied": supplied?.supplied ?? [], "sections_partial": supplied?.partial ?? [],
+                "supplied_blocks": supplied?.blocks ?? [],
                 "read_sections_needed": sectionsNeeded,
                 // Edits dropped with their source group; their sources are in queued_sources.
                 "rejected_edits": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(resolution.report.rejectedEdits ?? [])),
@@ -681,22 +671,23 @@ private extension SecretaryTask {
 
 extension SecretaryPacketFiles {
     public static func codex(runID: String, executor: CodexExecutor?, commit: Bool = false,
-                             model: String?, effort: String?) async throws -> Data {
-        try await codex(runID: runID, executor: executor, commit: commit, model: model, effort: effort, marks: AgentMarkStore())
+                             model: String?, effort: String?, core: @autoclosure () throws -> RustCore) async throws -> Data {
+        try await codex(runID: runID, executor: executor, commit: commit, model: model, effort: effort, core: core(), marks: AgentMarkStore())
     }
 
     static func codex(runID: String, executor: CodexExecutor?, commit: Bool = false,
-                      model: String?, effort: String?, marks: AgentMarkStore) async throws -> Data {
-        try await executePacket(runID: runID, executor: executor, commit: commit, model: model, effort: effort, marks: marks)
+                      model: String?, effort: String?, core: @autoclosure () throws -> RustCore, marks: AgentMarkStore) async throws -> Data {
+        try await executePacket(runID: runID, executor: executor, commit: commit, model: model, effort: effort, core: core(), marks: marks)
     }
 
     public static func gemini(runID: String, send: Bool = false, commit: Bool = false,
-                              model: String = "gemini-3.8-flash") async throws -> Data {
+                              model: String = "gemini-3.8-flash", core: @autoclosure () throws -> RustCore) async throws -> Data {
         try await executePacket(runID: runID, executor: send ? GeminiPacketExecutor() : nil,
-                                commit: commit, model: model, effort: nil, marks: AgentMarkStore())
+                                commit: commit, model: model, effort: nil, core: core(), marks: AgentMarkStore())
     }
 
-    public static func claude(runID: String, send: Bool = false, commit: Bool = false, effort: String = "high") async throws -> Data {
+    public static func claude(runID: String, send: Bool = false, commit: Bool = false, effort: String = "high",
+                              core: @autoclosure () throws -> RustCore) async throws -> Data {
         guard ["low", "medium", "high"].contains(effort) else { throw SecretaryPacket.Failure("Unsupported Claude effort.") }
         let executor: ClaudeCodeExecutor?
         if send {
@@ -704,30 +695,32 @@ extension SecretaryPacketFiles {
             executor = ClaudeCodeExecutor(binary: binary)
         } else { executor = nil }
         return try await executePacket(runID: runID, executor: executor, commit: commit,
-                                       model: "haiku", effort: effort, marks: AgentMarkStore())
+                                       model: "haiku", effort: effort, core: core(), marks: AgentMarkStore())
     }
 
     /// Anthropic's Messages API with the owner's key, paid per token; `budgetUSD` bounds one packet.
     public static func claudeAPI(runID: String, send: Bool = false, commit: Bool = false,
                                  model: String = ClaudeAPIExecutor.defaultModel, effort: String? = nil,
-                                 budgetUSD: Double = 1) async throws -> Data {
+                                 budgetUSD: Double = 1, core: @autoclosure () throws -> RustCore) async throws -> Data {
         try await claudeAPI(runID: runID, executor: send ? ClaudeAPIExecutor() : nil, commit: commit, model: model,
-                            effort: effort, budgetUSD: budgetUSD, marks: AgentMarkStore())
+                            effort: effort, budgetUSD: budgetUSD, core: core(), marks: AgentMarkStore())
     }
 
     static func claudeAPI(runID: String, executor: ClaudeAPIExecutor?, commit: Bool, model: String, effort: String?,
-                          budgetUSD: Double, marks: AgentMarkStore, priceTable: PriceTable? = ModelPricing.loadTable(),
+                          budgetUSD: Double, core: @autoclosure () throws -> RustCore, marks: AgentMarkStore,
+                          priceTable: PriceTable? = ModelPricing.loadTable(),
                           recordings: (() async -> [URL])? = nil) async throws -> Data {
         guard model.hasPrefix("claude-"), effort.map({ ClaudeAPIExecutor.efforts.contains($0) }) ?? true, budgetUSD > 0 else {
             throw SecretaryPacket.Failure("The Claude API takes a full claude-… model id, effort low, medium or high and a positive budget.")
         }
         return try await executePacket(runID: runID, executor: executor, commit: commit, model: model, effort: effort,
-                                       marks: marks, priceTable: priceTable, budgetUSD: budgetUSD, recordings: recordings)
+                                       core: core(), marks: marks, priceTable: priceTable, budgetUSD: budgetUSD, recordings: recordings)
     }
 
-    public static func terraAPI(runID: String, send: Bool = false, commit: Bool = false) async throws -> Data {
+    public static func terraAPI(runID: String, send: Bool = false, commit: Bool = false,
+                                core: @autoclosure () throws -> RustCore) async throws -> Data {
         try await executePacket(runID: runID, executor: send ? TerraAPIExecutor() : nil, commit: commit,
-                                model: "openai/gpt-6.1-terra", effort: "medium", marks: AgentMarkStore())
+                                model: "openai/gpt-6.1-terra", effort: "medium", core: core(), marks: AgentMarkStore())
     }
 
     static func priorValidationFeedback(directory: URL, sourceIDs: Set<String>) -> String? {
@@ -755,7 +748,7 @@ extension SecretaryPacketFiles {
     }
 
     static func executePacket(runID: String, executor: (any SecretaryExecutor)?, commit: Bool,
-                                      model: String?, effort: String?, marks: AgentMarkStore,
+                                      model: String?, effort: String?, core: @autoclosure () throws -> RustCore, marks: AgentMarkStore,
                                       priceTable: PriceTable? = ModelPricing.loadTable(),
                                       budgetUSD: Double? = nil,
                                       recordings: (() async -> [URL])? = nil) async throws -> Data {
@@ -774,11 +767,6 @@ extension SecretaryPacketFiles {
         }
         try validateWorkspace(state)
         try requireCurrentCodexSources(packet)
-        // Applying needs the queue and ends in marks: refuse before the model costs anything.
-        if executor != nil {
-            try requireQueue(state)
-            _ = try marks.marks()
-        }
         let policy = SecretaryPacket.editsResponseContract + "\n\nWorkspace semantic policy:\n"
             + String(decoding: state.workspacePolicy, as: UTF8.self)
         let feedback = priorValidationFeedback(directory: workspace.runDirectory(runID), sourceIDs: Set(packet.selected)) ?? ""
@@ -791,6 +779,10 @@ extension SecretaryPacketFiles {
             "sent": executor != nil
         ]
         guard let executor else { return try encodeObject(report) }
+        // The reply needs the core, and applying it the queue and the marks: refuse before the model costs anything.
+        try requireQueue(state)
+        _ = try marks.marks()
+        let library = try core()
         guard !packet.selected.isEmpty || !packet.previewReceipts.isEmpty else {
             throw SecretaryPacket.Failure("The packet contains no source evidence.")
         }
@@ -852,22 +844,15 @@ extension SecretaryPacketFiles {
             // Metered executors never spend again on an unknown cost; Codex reports tokens only.
             guard round == 1, execution.costUSD != nil || executor.name == "codex",
                   executor.name == "codex" || budget - (execution.costUSD ?? 0) >= 0.01,
-                  let reply = try? SecretaryPacket.decodeEdits(text) else { break }
-            let input = String(decoding: session.input, as: UTF8.self)
-            let sections = packet.sectionsToRead(reply, prompt: input)
-            guard !sections.isEmpty,
-                  let expanded = try? packet.prompt(sections: sections, validationPrompt: input,
-                                                    note: SecretaryPacket.sectionsSuppliedNote(sections)) else { break }
-            let added = expanded.utf8.count - input.utf8.count
-            guard added <= (session.documentReadBudget ?? 96_000) - session.documentReadBytes else { break }
+                  let more = try? packet.moreSections(for: .reply(text), input: String(decoding: session.input, as: UTF8.self), core: library),
+                  let note = more.note, more.growth <= (session.documentReadBudget ?? 96_000) - session.documentReadBytes else { break }
             // The second request would be the current one plus the sections and their note.
-            let nextBytes = prompt.utf8.count + added + SecretaryPacket.sectionsSuppliedNote(sections).utf8.count + 2 + systemPrompt.utf8.count
+            let nextBytes = prompt.utf8.count + more.growth + note.utf8.count + 2 + systemPrompt.utf8.count
             guard refusal(nextBytes, budget - (execution.costUSD ?? 0)) == nil else { break }
             try Data(text.utf8).write(to: directory.appendingPathComponent("response-1.json"), options: .atomic)
-            session.input = Data(expanded.utf8); session.documentReadBytes += added
+            session.input = Data(more.input.utf8); session.documentReadBytes += more.growth
             _ = try export(&session, marks: marks, changedSources: [])
-            prompt = try masked(packetPages(session, inlinePolicy: policy).joined(separator: "\n\n")
-                + "\n\n" + SecretaryPacket.sectionsSuppliedNote(sections))
+            prompt = try masked(packetPages(session, inlinePolicy: policy).joined(separator: "\n\n") + "\n\n" + note)
         }
         guard let response = execution.finalText else { throw SecretaryPacket.Failure("The secretary returned no response.") }
         let body = Data(response.utf8)
@@ -878,7 +863,7 @@ extension SecretaryPacketFiles {
         holdsLock = false
         let validation: Data
         do {
-            validation = try await apply(runID: runID, response: body, dryRun: !commit, marks: marks,
+            validation = try await apply(runID: runID, response: body, dryRun: !commit, core: library, marks: marks,
                                          recordings: recordings, expectedInput: session.input, codexExecution: execution)
         } catch {
             throw SecretaryPacket.Failure("Secretary response saved at \(responseURL.path). Processing failed: \(error.localizedDescription)")

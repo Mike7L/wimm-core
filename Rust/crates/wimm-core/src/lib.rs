@@ -28,6 +28,8 @@ pub mod mirror;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod note_edit;
 pub mod ogg;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod open_items;
 pub mod outbox;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod packet;
@@ -48,13 +50,25 @@ pub mod registry;
 #[cfg(target_os = "macos")]
 mod registry_edit;
 pub mod receipts;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod reply;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod reply_check;
 pub mod retranscription;
 pub mod review;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod section_round;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod sent_packet;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod session_read;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod share_import;
 pub mod sidecar;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod splice;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod status_lines;
 pub mod store;
 pub mod trash;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

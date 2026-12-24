@@ -38,7 +38,7 @@ pub(crate) type Row = Map<String, Value>;
 const QUIET: TimeDelta = TimeDelta::hours(1);
 /// Of a note too large for any packet: this much of its beginning and of its end.
 const PREVIEW_BYTES: usize = 2_000;
-const QUESTION_BYTES: usize = 24_000;
+pub(crate) const QUESTION_BYTES: usize = 24_000;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -656,7 +656,7 @@ pub(crate) fn bytes(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// Empty while there is no such file. One that is there and cannot be read is an error.
-fn bytes_if_any(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn bytes_if_any(path: &Path) -> Result<Vec<u8>, String> {
     match fs::read(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(unreadable(path, &error)),
         read => Ok(read.unwrap_or_default()),

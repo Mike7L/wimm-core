@@ -256,8 +256,9 @@ public struct SecretaryDispatcher: Sendable {
         try SecretaryJSON.encode(queues).write(to: runDirectory.appendingPathComponent(SecretaryHostQueues.fileName), options: .atomic)
         onEvent(.init(.info, "kept out of the packet: \(queues.waitingForText) waiting for text, \(queues.waitingForViewing) waiting for viewing, \(queues.skipped) skipped"))
         let maxRounds = 2
-        var validationPrompt = prompt
-        var firstRound: (session: String, prompt: String, directory: URL, cost: Double?)?
+        var firstRound: (session: String, directory: URL, cost: Double?)?
+        /// What the second round adds to the first, for that session.
+        var addition: String?
         // The Claude Code session the last reply came from, with the session total it reported.
         var latestSession: PacketSession?
         let directory = task.workspace.runDirectory(task.id)
@@ -306,8 +307,7 @@ public struct SecretaryDispatcher: Sendable {
             // A read round continues the first round's session with only what it adds: the first
             // request is then a cached prefix instead of a second full-price packet.
             var continuation: String?
-            if round > 1, let first = firstRound { continuation = try? SecretaryPacket.continuation(previous: first.prompt, expanded: prompt) }
-            if let json = continuation {
+            if firstRound != nil, let json = addition {
                 try Data(json.utf8).write(to: roundDirectory.appendingPathComponent("continuation.json"), options: .atomic)
                 continuation = try packetFormat.wireContinuation(json)
                 if packetFormat == .text, let text = continuation {
@@ -342,7 +342,7 @@ public struct SecretaryDispatcher: Sendable {
                 latestSession = PacketSession(started: execution, in: roundDirectory, executor: executor.name)
             }
             if round == 1, executor.name == "claude-code", let session = execution.sessionID, UUID(uuidString: session) != nil {
-                firstRound = (session, prompt, roundDirectory, execution.costUSD)
+                firstRound = (session, roundDirectory, execution.costUSD)
             }
             clock.mark("model_round_\(round)")
             try SecretaryJSON.encode(execution).write(to: roundDirectory.appendingPathComponent("execution.json"), options: .atomic)
@@ -357,44 +357,32 @@ public struct SecretaryDispatcher: Sendable {
             try SecretaryJSON.encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
             if aggregate.isError || execution.exitStatus != 0 { return aggregate }
             do {
-                var reply = try SecretaryPacket.decodeEdits(execution.finalText ?? "")
-                // One simple read round: the requested sections, then a complete answer.
-                if !reply.readSections.isEmpty, round == 1 {
-                    prompt = try packet.prompt(sections: reply.readSections, validationPrompt: validationPrompt)
-                    validationPrompt = prompt
-                    try packetAudit(directory, stage: "sections_read", detail: reply.readSections.joined(separator: ", "))
-                    onEvent(.init(.info, "secretary read sections \(reply.readSections.joined(separator: ", "))"))
+                guard let core else { throw SecretaryCore.Failure.missing }
+                let reply = execution.finalText ?? ""
+                // One read round: the sections the reply asks for, or those it could not reach (an edit next
+                // to an unsupplied section, a source left unfinished for want of one). They are supplied once
+                // and the complete answer is asked for again, rather than rejecting the good edits or
+                // leaving the source queued.
+                if round == 1, let more = try packet.moreSections(for: .reply(reply), input: prompt, core: core) {
+                    prompt = more.input; addition = more.continuation
+                    let ids = more.sections.joined(separator: ", ")
+                    try packetAudit(directory, stage: "sections_read", detail: (more.isAsked ? "" : "implicit: ") + ids)
+                    onEvent(.init(.info, more.isAsked ? "secretary read sections \(ids)" : "edits targeted unsupplied sections \(ids); reading them once"))
                     continue
                 }
-                // An edit next to an unsupplied section, or a source left unfinished for want of one,
-                // is an implicit read request: supply it once and ask again, rather than rejecting
-                // the good edits or leaving the source queued.
-                let missing = round == 1 ? packet.sectionsToRead(reply, prompt: validationPrompt) : []
-                if !missing.isEmpty, let expanded = try? packet.prompt(sections: missing, validationPrompt: validationPrompt,
-                    note: SecretaryPacket.sectionsSuppliedNote(missing)) {
-                    prompt = expanded; validationPrompt = expanded
-                    try packetAudit(directory, stage: "sections_read", detail: "implicit: " + missing.joined(separator: ", "))
-                    onEvent(.init(.info, "edits targeted unsupplied sections \(missing.joined(separator: ", ")); reading them once"))
-                    continue
-                }
-                var resolution = try packet.resolveEdits(reply, prompt: validationPrompt, marks: marks)
+                var resolution = try packet.check(reply, input: prompt, core: core), completion: SecretaryPacket.Completion?
                 if let session = latestSession, let completed = await completeUndecided(
-                    reply: reply, resolution: resolution, packet: packet, validationPrompt: validationPrompt, session: session,
-                    aggregate: &aggregate, directory: directory, marks: marks, clock: clock, onEvent: onEvent) {
-                    reply = completed.reply; resolution = completed.resolution
+                    reply: reply, check: resolution, packet: packet, input: prompt, core: core, session: session,
+                    aggregate: &aggregate, directory: directory, clock: clock, onEvent: onEvent) {
+                    completion = completed.completion; resolution = completed.check
                 }
                 // The edits stand. One more short request (no sources, its own contract) rewrites the
                 // status lines of the topics they touched; whatever goes wrong there, the edits still apply.
                 let spentNow = aggregate.costUSD ?? 0
-                if resolution.report.rejection == nil, reply.statusUpdates.isEmpty, let needed = resolution.report.statusNeeded, !needed.isEmpty,
-                   !PrivateMode.isEnabled, !Task.isCancelled,
+                if let statusPrompt = resolution.statusPrompt, !PrivateMode.isEnabled, !Task.isCancelled,
                    executor.name == "codex" || (aggregate.costUSD != nil && budgetUSD - spentNow >= 0.01) {
                     do {
-                        let accepted = resolution.report.edits.compactMap { outcome -> (target: String, text: String)? in
-                            guard reply.edits.indices.contains(outcome.index) else { return nil }
-                            return (outcome.target, reply.edits[outcome.index].text)
-                        }
-                        let statusPrompt = try packet.statusPrompt(needed: needed, survivors: accepted)
+                        let needed = (resolution.report.statusNeeded ?? []).joined(separator: ", ")
                         if executor.name != "codex", let refusal = SecretaryPacketCostEstimate.refusal(
                             inputBytes: statusPrompt.utf8.count + SecretaryPacket.statusContract.utf8.count, model: model,
                             executor: executor.name, table: priceTable(), remainingUSD: budgetUSD - spentNow) {
@@ -409,8 +397,8 @@ public struct SecretaryDispatcher: Sendable {
                         request.systemPrompt = SecretaryPacket.statusContract
                         request.packetSession = false
                         request.resumeSessionID = nil
-                        try packetAudit(directory, stage: "status_request", detail: "lines=\(needed.joined(separator: ", ")); input_bytes=\(statusPrompt.utf8.count)")
-                        onEvent(.init(.info, "status lines \(needed.joined(separator: ", ")): \(statusPrompt.utf8.count) input bytes"))
+                        try packetAudit(directory, stage: "status_request", detail: "lines=\(needed); input_bytes=\(statusPrompt.utf8.count)")
+                        onEvent(.init(.info, "status lines \(needed): \(statusPrompt.utf8.count) input bytes"))
                         clock.mark("packet_apply")
                         let execution = try await executor.run(request, onEvent: onEvent)
                         clock.mark("model_status")
@@ -422,10 +410,9 @@ public struct SecretaryDispatcher: Sendable {
                         aggregate.turns = aggregate.turns.flatMap { total in execution.turns.map { total + $0 } }
                         try SecretaryJSON.encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
                         guard !execution.isError, execution.exitStatus == 0 else { throw SecretaryPacket.Failure(execution.error ?? "status request failed") }
-                        var merged = reply
-                        merged.statusUpdates = try SecretaryPacket.decodeEdits(execution.finalText ?? "").statusUpdates
-                        let second = try packet.resolveEdits(merged, prompt: validationPrompt, marks: marks)
-                        if second.report.rejection == nil { resolution = second }
+                        let second = try packet.check(reply, completion: completion, status: execution.finalText ?? "", input: prompt, core: core)
+                        if let rejection = second.report.rejection { throw SecretaryPacket.Failure(rejection) }
+                        resolution = second
                         for outcome in second.report.statusUpdates ?? [] where !outcome.accepted {
                             onEvent(.init(.info, "status line \(outcome.block) kept as it was: \(outcome.reason ?? "")"))
                         }
@@ -453,7 +440,7 @@ public struct SecretaryDispatcher: Sendable {
                 if resolution.plan.sourceDecisions.isEmpty, resolution.plan.edits.isEmpty, resolution.plan.questions.isEmpty {
                     result = SecretaryResult(summary: resolution.plan.summary, reviewedSources: [], sourceDecisions: [], changedFiles: [], questions: [])
                 } else {
-                    result = try resolution.packet.apply(resolution.plan, prompt: validationPrompt, marks: marks)
+                    result = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: marks)
                 }
                 try packetAudit(directory, stage: "applied", detail: resolution.plan.summary)
                 try SecretaryJSON.encode(result).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
@@ -496,18 +483,15 @@ public struct SecretaryDispatcher: Sendable {
     /// 2026-11-19/20). The merged reply replaces the first only when it is accepted and leaves every
     /// source the first reply had decided as it was; otherwise the first reply applies unchanged and
     /// the undecided sources stay queued, as before.
-    private func completeUndecided(reply: SecretaryPacket.EditsReply, resolution: SecretaryPacket.EditsResolution,
-                                   packet: SecretaryPacket, validationPrompt: String, session: PacketSession,
-                                   aggregate: inout SecretaryExecution, directory: URL, marks: AgentMarkStore,
+    private func completeUndecided(reply: String, check: SecretaryPacket.ReplyCheck, packet: SecretaryPacket, input: String,
+                                   core: RustCore, session: PacketSession, aggregate: inout SecretaryExecution, directory: URL,
                                    clock: SecretaryStageClock, onEvent: @escaping @Sendable (SecretaryEvent) -> Void) async
-        -> (reply: SecretaryPacket.EditsReply, resolution: SecretaryPacket.EditsResolution)? {
-        let report = resolution.report
-        let undecided = report.sources.filter { $0.outcome == "unmentioned" }.map(\.id)
-        guard report.rejection == nil, !report.lazyReply, !undecided.isEmpty, !PrivateMode.isEnabled, !Task.isCancelled,
+        -> (completion: SecretaryPacket.Completion, check: SecretaryPacket.ReplyCheck)? {
+        guard let prompt = check.completionPrompt, !PrivateMode.isEnabled, !Task.isCancelled,
               let spent = aggregate.costUSD, budgetUSD - spent >= 0.01 else { return nil }
+        let undecided = check.undecided
         do {
-            let prompt = try SecretaryPacket.completionPrompt(undecided: undecided)
-            let packetBytes = try packetFormat.wire(validationPrompt).utf8.count
+            let packetBytes = try packetFormat.wire(input).utf8.count
             if let refusal = SecretaryPacketCostEstimate.refusal(
                 inputBytes: packetBytes + prompt.utf8.count + packetFormat.system(packet.system).utf8.count, model: model,
                 executor: executor.name, table: priceTable(), remainingUSD: budgetUSD - spent) {
@@ -539,19 +523,14 @@ public struct SecretaryDispatcher: Sendable {
             guard !execution.isError, execution.exitStatus == 0 else {
                 throw SecretaryPacket.Failure(execution.error ?? "the completion request failed (exit \(execution.exitStatus))")
             }
-            let completion = try SecretaryPacket.decodeEdits(execution.finalText ?? "")
-            guard completion.readSections.isEmpty else { throw SecretaryPacket.Failure("the completion asked to read sections") }
-            let merged = reply.merging(completion, undecided: Set(undecided))
-            let second = try packet.resolveEdits(merged, prompt: validationPrompt, marks: marks)
-            if let rejection = second.report.rejection { throw SecretaryPacket.Failure("the merged reply was refused: \(rejection)") }
-            let before = Dictionary(uniqueKeysWithValues: report.sources.map { ($0.id, $0.outcome) })
-            if let moved = second.report.sources.first(where: { before[$0.id] != "unmentioned" && before[$0.id] != $0.outcome }) {
-                throw SecretaryPacket.Failure("the completion would change \(moved.id), which the first reply had decided")
-            }
-            let decided = second.report.sources.filter { before[$0.id] == "unmentioned" && $0.outcome != "unmentioned" }.count
+            var completion = SecretaryPacket.Completion(reply: execution.finalText ?? "", undecided: undecided,
+                before: Dictionary(uniqueKeysWithValues: check.report.sources.map { ($0.id, $0.outcome) }))
+            let second = try packet.check(reply, completion: completion, input: input, core: core)
+            completion.before = nil
+            let decided = second.report.sources.filter { undecided.contains($0.id) && $0.outcome != "unmentioned" }.count
             try packetAudit(directory, stage: "completion_merged", detail: "decided \(decided) of \(undecided.count)")
             onEvent(.init(.info, "the follow-up decided \(decided) of \(undecided.count) source(s)"))
-            return (merged, second)
+            return (completion, second)
         } catch {
             try? packetAudit(directory, stage: "completion_skipped", detail: error.localizedDescription)
             onEvent(.init(.info, "undecided sources stay queued: \(error.localizedDescription)"))

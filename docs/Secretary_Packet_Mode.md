@@ -725,10 +725,10 @@ replies with lists only; Wimm turns the block diff into format-2 operations —
   those sections with a `host_note` and asks once more, instead of rejecting
   the reply with its good edits. Two effort-high Haiku replies had been lost
   that way. A source left `unfinished` with a `section` that was not supplied
-  in full counts the same way (`SecretaryPacket.sectionsToRead`).
+  in full counts the same way (`src/section_round.rs`).
   With Claude Code the read round continues the first round's session
   (`--resume`, started in `packet-1/`) and sends only what it adds
-  (`SecretaryPacket.continuation`, saved as `packet-2/continuation.json`);
+  (`src/section_round.rs`, saved as `packet-2/continuation.json`);
   `packet-2/input.json` stays the merged packet that validates the reply. A
   fresh full request had put the new blocks near the start of the JSON, so
   it never read the first round's cache: 7 of 18 packet runs up to
@@ -753,18 +753,19 @@ replies with lists only; Wimm turns the block diff into format-2 operations —
   refuses an edit for an unsupplied block admits that section itself, within
   the document read budget: the report lists it in `sections_supplied` with
   the new blocks in `supplied_blocks`, and `read_sections_needed` keeps only
-  what did not fit. Only edits refused for that reason count; a citation
+  what did not fit. Of a section in `sections_partial` only the heading and
+  the last blocks came. Only edits refused for that reason count; a citation
   error asks for no section. The apply report also carries `pass_boundary`
   (`before`, `after`).
 - **Completion of undecided sources (2026-11-20):** when an accepted reply names
   sources in no edit and no list, the dispatcher asks once more in the same Claude
   Code session (`--resume`, started where the session began) with only
-  `{"undecided_sources": […], "continuation": …}` (`SecretaryPacket.completionPrompt`,
+  `{"undecided_sources": […], "continuation": …}` (`src/reply_check.rs`,
   saved as `packet-completion/continuation.json`). The packet is a cached prefix, so
   this costs what a continued read round does ($0.044–0.066 on Sonnet against
   $0.39–0.47 for the full request). The completion's edits that name only undecided
   sources and its list entries for them are merged into the first reply
-  (`EditsReply.merging`) and the merge is validated as one reply. It replaces the
+  (`Reply::complete` in `src/reply.rs`) and the merge is validated as one reply. It replaces the
   first reply only when it is accepted and leaves every source the first reply
   decided with the same outcome; otherwise the first reply applies as it was and the
   undecided sources stay queued. Its cost is the session total less the session's
@@ -919,7 +920,7 @@ text. «Редакция» and «Последняя известная карт�
   checks saw only S/U/W ids. The old line was restored by hand in `_ME`.
 - **Two fixes after it (same day, unit-tested, not yet tried on a paid pass).**
   A rewrite that drops a Markdown link target or an `<a id>` anchor the topic has nowhere
-  else is refused (`linkTargets`). The request now says that most new paragraphs do not
+  else is refused (`links` in `src/status_lines.rs`). The request now says that most new paragraphs do not
   change a topic's state and `{"status_updates":[]}` is the usual answer; rewrite only
   when a sentence became untrue or the outcome moved; change only that, keep the other
   statements in their words, never retell the new paragraphs, technical details are not
@@ -927,8 +928,9 @@ text. «Редакция» and «Последняя известная карт�
 - **Still open.** Whether Haiku follows the stricter request is unknown until the next
   paid pass. The 16 existing lines were not shortened beforehand.
 
-Tests: `SecretaryPacketEditsTests` (status label/date parsing, accepted and refused
-rewrites incl. a dropped link, dispatcher request and its failure path).
+Tests: `SecretaryPacketEditsTests` (accepted and refused rewrites incl.
+a dropped link, dispatcher request and its failure path) and `tests/reply_parity.rs`
+(label and date parsing).
 
 ## Next steps from first principles (2026-11-04, planned, not built)
 
@@ -959,7 +961,7 @@ rewrites incl. a dropped link, dispatcher request and its failure path).
      (`Note_Place_And_Dates_Decision_2026-11-19.md`).
 
 3. **Targeted retry after a rejected edit group (without clogging the queue):**
-   - Source-group rejection (`resolveEdits`) already commits valid edits and
+   - Source-group rejection (`src/reply_check.rs`) already commits valid edits and
      records failed ones in `rejected_edits`, while `src/earlier_passes.rs`
      (`skipAfterPasses = 2`) moves a source that is `rejected` or `unmentioned`
      twice in a row into `skipped_sources` so it cannot block the queue.

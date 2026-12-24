@@ -48,7 +48,7 @@ final class SecretaryPacketPreviewTests: XCTestCase {
     }
     private func apply(_ id: String, _ reply: [String: Any], dryRun: Bool = false) async throws -> [String: Any] {
         try object(await SecretaryPacketFiles.apply(runID: id, response: JSONSerialization.data(withJSONObject: reply),
-                                                    dryRun: dryRun, marks: marks, recordings: { self.files }))
+                                                    dryRun: dryRun, core: core, marks: marks, recordings: { self.files }))
     }
     private func ids(_ input: [String: Any]) -> (preview: String, source: String) {
         ((input["oversize_previews"] as! [[String: Any]])[0]["source"] as! String,

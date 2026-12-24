@@ -6,7 +6,8 @@
 //! same section ranges and the same result shapes, so an agent can move between
 //! the two servers. Nothing here writes, and no tool takes a path.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
@@ -158,7 +159,7 @@ fn heading(text: &str) -> Option<Heading> {
 pub(crate) const LINE_ENDS: [char; 7] = ['\n', '\u{B}', '\u{C}', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
 
 /// A citation definition: a line that starts `[S12]:` (also U and W).
-fn is_definition(text: &str) -> bool {
+pub(crate) fn is_definition(text: &str) -> bool {
     text.contains("]:")
         && text.split(LINE_ENDS).any(|line| {
             let Some(rest) = line.strip_prefix('[') else { return false };
@@ -188,6 +189,16 @@ pub(crate) fn context_ids(text: &str) -> HashSet<String> {
         i += 1;
     }
     out
+}
+
+/// Sources cited as `[S12]`.
+pub(crate) fn citations(text: &str) -> BTreeSet<String> {
+    let cited = text.match_indices("[S").filter_map(|(at, _)| {
+        let id = &text[at + 1..];
+        let digits = id[1..].bytes().take_while(u8::is_ascii_digit).count();
+        (digits > 0 && id[1 + digits..].starts_with(']')).then(|| id[..1 + digits].to_string())
+    });
+    cited.collect()
 }
 
 /// Words of four letters or more, lowercased, without the filler words.
@@ -251,7 +262,7 @@ pub struct Snapshot {
     pub(crate) parsed: Vec<Option<Heading>>,
     pub(crate) definitions: Vec<bool>,
     /// The headings above every block, outermost first.
-    paths: Vec<String>,
+    pub(crate) paths: Vec<String>,
     index: OnceLock<Index>,
 }
 
@@ -330,6 +341,16 @@ impl Snapshot {
             out.insert("path".into(), json!(self.paths[index]));
         }
         Value::Object(out)
+    }
+
+    pub(crate) fn place(&self, id: &str) -> Option<usize> {
+        self.all.iter().position(|block| block.id == id)
+    }
+
+    /// A heading and its own text: up to the next heading of any level or the citation definitions.
+    pub(crate) fn own_text(&self, heading: usize) -> Range<usize> {
+        let rest = heading + 1..self.all.len();
+        heading..heading + 1 + rest.take_while(|at| self.parsed[*at].is_none() && !self.definitions[*at]).count()
     }
 
     /// The heading and every block up to the next heading of the same or a

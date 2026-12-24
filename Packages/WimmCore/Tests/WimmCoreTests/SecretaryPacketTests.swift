@@ -219,15 +219,6 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("result.json").path))
         XCTAssertTrue(try store.marks().isEmpty, "Only the outer verified run finalizes marks")
     }
-
-    func testEmptyNoneInvokePrefixIsDecodedWithoutAnotherModelRequest() throws {
-        let json = #"{"summary":"Прочитано","edits":[],"done_no_additions":[],"unfinished":[],"not_a_note":[],"questions":[]}"#
-        let plan = try SecretaryPacket.decodeEdits("```json\n" + json + "\n```")
-        XCTAssertEqual(plan.summary, "Прочитано")
-        let plainPlan = try SecretaryPacket.decodeEdits(json)
-        XCTAssertEqual(plainPlan.summary, "Прочитано")
-        XCTAssertThrowsError(try SecretaryPacket.decodeEdits("plain text without json"))
-    }
     func testOldResolvedQuestionHistoryDoesNotInflatePacket() throws {
         let queue = "## Открытые вопросы\n\nQ1. Сейчас?\n\n## Разрешено\n\n" + String(repeating: "Старый вопрос. ", count: 5000)
         try queue.write(to: root.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
@@ -235,48 +226,6 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertTrue(packet.queueData.count > 24_000)
         let supplied = packet.payload["review_queue"] as! String
         XCTAssertTrue(supplied.contains("Q1.")); XCTAssertFalse(supplied.contains("Старый вопрос"))
-    }
-    func testPlacedQuestionTravelsWithItsParagraph() throws {
-        let blocks = SecretaryPacket.blocks("# Документ\n\nКлуб: взнос 150 € **[Q2]**.\n\nМашина снята с учёта **[Q3]**.\n\nДолг Кармен **[Q4]**.\n")
-        let club = Set(blocks.filter { $0.text.contains("Клуб") }.map(\.id))
-        let queue = """
-        ## Открытые вопросы
-
-        ### 1. Текущие дела
-
-        Проходить по одному.
-
-        - **Q1. Деньги.** Страховка ещё действует?
-        - **Q2. Клуб.** Взнос приняли?
-        - **Q3. Машина.** Куда она делась?
-          - a) Продал
-          - b) Сдал
-          - Рекомендую: a — так в письме.
-        - **Q4. Друзья.** Долг вернул?
-
-        ## Разрешено
-
-        - **Q5.** Старый ответ.
-        """
-        let supplied = SecretaryPacket.packetQuestions(queue, blocks: blocks, supplied: club, sources: ["По Q4 — вернул в мае."])
-        XCTAssertTrue(supplied.contains("Q1. Деньги"), "a question without a marker always comes")
-        XCTAssertTrue(supplied.contains("Q2. Клуб"), "its paragraph is in the packet")
-        XCTAssertTrue(supplied.contains("Q4. Друзья"), "a source names its number")
-        XCTAssertFalse(supplied.contains("Q3."), "its paragraph is not in the packet")
-        XCTAssertFalse(supplied.contains("Продал")); XCTAssertFalse(supplied.contains("Рекомендую"))
-        XCTAssertTrue(supplied.contains("### 1. Текущие дела")); XCTAssertTrue(supplied.contains("Проходить по одному."))
-        XCTAssertTrue(supplied.contains("Не показано вопросов: 1."))
-        XCTAssertFalse(supplied.contains("Старый ответ"))
-        let all = SecretaryPacket.packetQuestions(queue, blocks: blocks, supplied: Set(blocks.map(\.id)), sources: [])
-        XCTAssertEqual(all, SecretaryPacket.openQuestions(queue), "nothing left out, nothing rewritten")
-        let spoken = SecretaryPacket.packetQuestions(queue, blocks: blocks, supplied: [], sources: ["по вопросу номер 3 — продал", "по ку 2 да"])
-        XCTAssertTrue(spoken.contains("Q3. Машина")); XCTAssertTrue(spoken.contains("Q2. Клуб")); XCTAssertFalse(spoken.contains("Q4."))
-        XCTAssertEqual(SecretaryPacket.packetQuestions(queue, blocks: SecretaryPacket.blocks("# Документ\n\nБез пометок.\n"), supplied: [], sources: []),
-                       SecretaryPacket.openQuestions(queue), "no markers in the document: the whole open queue, as before")
-        // A queue that does not fit never stops the pass: the paragraph's question first, then the named one.
-        let tight = SecretaryPacket.packetQuestions(queue, blocks: blocks, supplied: club, sources: ["По Q4 — вернул в мае."], limit: 215)
-        XCTAssertTrue(tight.contains("Q2. Клуб")); XCTAssertTrue(tight.contains("Q4. Друзья")); XCTAssertFalse(tight.contains("Q1."))
-        XCTAssertTrue(tight.contains("Не показано вопросов: 1.")); XCTAssertTrue(tight.contains("Не поместилось в пакет вопросов: 1."))
     }
     func testPacketBypassesMCPTruncationAndKeepsPunctuationVariants() throws {
         let body = String(repeating: "x", count: 25_000) + "FULL TAIL"
@@ -450,7 +399,7 @@ final class SecretaryPacketTests: XCTestCase {
         _ = try packet.apply(plan(packet, questions: ["Когда проверка?"]), prompt: packet.prompt(), marks: store)
         let queue = try String(contentsOf: queueURL, encoding: .utf8)
         XCTAssertTrue(queue.contains("Q8.")); XCTAssertTrue(queue.contains("Q7. Старая история."))
-        XCTAssertFalse(SecretaryPacket.openQuestions(queue).contains("Нет."))
+        XCTAssertFalse(queue.contains("Нет."))
     }
     func testPacketExecutorHasNoToolsOrMCPAndRetainsSubscriptionAuthentication() {
         var request = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "P", kind: .pass,
@@ -801,23 +750,12 @@ final class SecretaryPacketTests: XCTestCase {
         ])
         let packet = try SecretaryPacket.prepare(task: task, core: core)
         XCTAssertEqual(packet.selected, ["S2"])
-        let reply = try SecretaryPacket.decodeEdits(#"{"done_no_additions":[{"source":"S1","reason":"повтор"},{"source":"S2","reason":"повтор"}]}"#)
-        let resolution = try packet.resolveEdits(reply, prompt: packet.prompt(), marks: store)
+        let reply = #"{"done_no_additions":[{"source":"S1","reason":"повтор"},{"source":"S2","reason":"повтор"}]}"#
+        let resolution = try packet.check(reply, input: packet.prompt(), core: core)
         XCTAssertTrue(resolution.report.accepted)
         XCTAssertEqual(resolution.report.ignoredSources, ["S1"])
         XCTAssertEqual(resolution.plan.sourceDecisions.map(\.source), ["S2"])
-        XCTAssertThrowsError(try resolution.packet.apply(resolution.plan, prompt: packet.prompt(), marks: store,
-            validationBlocks: []), "Cached preflight data must never authorize writes")
         XCTAssertTrue(try store.marks().isEmpty)
-    }
-
-    func testBlockObjectsStateSectionOnlyWhenItChanges() {
-        let blocks = SecretaryPacket.blocks("## A\n\nx\n\ny\n\n## B\n\nz\n\n")
-        let all = SecretaryPacket.objects(blocks)
-        XCTAssertEqual(all.map { $0["section"] }, [nil, nil, nil, nil, nil], "heading blocks introduce their own section")
-        let withoutHeadings = SecretaryPacket.objects(blocks.filter { !$0.text.hasPrefix("##") })
-        XCTAssertEqual(withoutHeadings.map { $0["section"] }, ["## A", nil, "## B"])
-        XCTAssertEqual(withoutHeadings.map { $0["id"] }, blocks.filter { !$0.text.hasPrefix("##") }.map(\.id))
     }
 
     func testSessionArgumentsKeepToolAndSandboxRestrictions() throws {
