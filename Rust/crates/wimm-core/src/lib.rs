@@ -20,6 +20,8 @@ pub mod marks;
 pub mod mcp;
 #[cfg(target_os = "macos")]
 pub mod mirror;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod note_edit;
 pub mod ogg;
 pub mod outbox;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

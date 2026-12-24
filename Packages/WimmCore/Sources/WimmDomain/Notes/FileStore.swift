@@ -468,14 +468,18 @@ extension FileStore {
             current = json
         }
 
+        let before = current
         guard try mutation(&current) else { return false }
         guard JSONSerialization.isValidJSONObject(current) else {
             throw CocoaError(.propertyListWriteInvalid)
         }
-        let data = try JSONSerialization.data(
-            withJSONObject: current,
-            options: [.prettyPrinted, .sortedKeys]
-        )
+        func written(_ sidecar: [String: Any]) throws -> Data {
+            try JSONSerialization.data(withJSONObject: sidecar, options: [.prettyPrinted, .sortedKeys])
+        }
+        let data = try written(current)
+        // Nothing changed: a write would upload the sidecar and make the
+        // secretary read the note again. Rust's `sidecar::store` does the same.
+        if !existing.isEmpty, try written(before) == data { return false }
         try data.write(to: sidecarURL, options: .atomic)
         return true
     }

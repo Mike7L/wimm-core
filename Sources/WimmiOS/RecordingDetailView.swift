@@ -437,9 +437,9 @@ struct RecordingDetailView: View {
             await Self.history.record(previous: previous, new: text, source: .manual, for: noteBody.file)
         }
         do {
-            self.noteBody = try noteBody.saving(text, title: title)
+            self.noteBody = try noteBody.saving(text, title: title, with: RustCore.shared)
         } catch {
-            saveError = error is NoteBody.SaveError ? L10n.iOS.Recording.changedElsewhere : error.localizedDescription
+            saveError = error as? NoteEdit.Failure == .changedElsewhere ? L10n.iOS.Recording.changedElsewhere : error.localizedDescription
             return false
         }
 

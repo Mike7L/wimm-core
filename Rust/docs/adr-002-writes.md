@@ -111,13 +111,11 @@ Faults of today that moving to Rust neither repairs nor makes worse:
 
 **Stage 8, changes to existing notes**
 
-- Swift hashes a sidecar's path in Apple's spelling (`й` as two characters), Rust
-  as given. With a composed letter in the name or a folder above it they usually
-  hold different locks, and in a test fields were lost. No sidecar on the Mac has
-  such a path today. CoreFoundation gives Rust the same spelling: it agreed with
-  Swift for every character tried.
-- Only a sidecar of zero bytes counts as empty, and its mode is kept. Rust does
-  neither today.
+- Both hash a sidecar's path in Apple's spelling (`й` as two characters), Rust
+  through CoreFoundation. Hashed as given, a composed letter in the name or a folder
+  above it usually gave them different locks, and in a test fields were lost. One
+  table of paths is tested on both sides.
+- Only a sidecar of zero bytes counts as empty, and its mode is kept.
 - A nested object is read and changed inside the lock. A result computed earlier
   is merged into it.
 - Replaced transcripts move to `previousRuns`. A history that cannot be read is
@@ -128,8 +126,10 @@ Faults of today that moving to Rust neither repairs nor makes worse:
 - A change to an existing note is refused without the lock. A note the program is
   just creating is still saved.
 - Errors reach the caller, in Swift too.
-- To be answered: whether the iPhone app and its extensions share a lock folder,
-  the lock for moves to and from Trash, a lock on Windows, and the short moments
+- The iPhone app and its extensions probably have separate lock folders. That is
+  accepted: an extension writes only sidecars of notes it is making, and
+  `note_edit` runs only in the app.
+- To be answered: the lock for moves to and from Trash, a lock on Windows, and the short moments
   during an upload or install in which sync misses a write.
 - `scripts/backfill_file_extension.py` writes sidecars without a lock. It goes,
   together with step 2 of [the mirror guide](windows-mirror.md).

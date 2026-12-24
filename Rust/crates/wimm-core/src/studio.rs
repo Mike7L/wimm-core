@@ -7,11 +7,13 @@
 //! error's text is fixed by its code, so it never carries note text, a path, an
 //! ID or the request.
 use crate::library::{SnapshotError, StudioLibrary};
+use crate::note_edit;
 use crate::phone::{self, PhoneError};
 use crate::phone_create::{self, Moment};
 use crate::phone_document;
 use crate::recall::{self, SearchSnapshot};
 use crate::share_import;
+use crate::sidecar::Refusal;
 use crate::Store;
 use chrono::{DateTime, FixedOffset, Local, Utc};
 use serde::Deserialize;
@@ -56,6 +58,10 @@ enum Failure {
     PhoneSnapshotNotWritten,
     CreateDisabled,
     NoteNotSaved,
+    NoteMissing,
+    NoteLocked,
+    NoteUnreadable,
+    NoteChanged,
     Internal,
 }
 
@@ -75,6 +81,18 @@ impl From<PhoneError> for Failure {
     }
 }
 
+impl From<Refusal> for Failure {
+    fn from(refusal: Refusal) -> Failure {
+        match refusal {
+            Refusal::Missing => Failure::NoteMissing,
+            Refusal::Locked => Failure::NoteLocked,
+            Refusal::Unreadable => Failure::NoteUnreadable,
+            Refusal::Changed => Failure::NoteChanged,
+            Refusal::NotSaved => Failure::NoteNotSaved,
+        }
+    }
+}
+
 impl Failure {
     fn code(self) -> &'static str {
         match self {
@@ -90,6 +108,10 @@ impl Failure {
             Failure::PhoneSnapshotNotWritten => "phone_snapshot_not_written",
             Failure::CreateDisabled => "create_disabled",
             Failure::NoteNotSaved => "note_not_saved",
+            Failure::NoteMissing => "note_missing",
+            Failure::NoteLocked => "note_locked",
+            Failure::NoteUnreadable => "note_unreadable",
+            Failure::NoteChanged => "note_changed",
             Failure::Internal => "internal",
         }
     }
@@ -108,6 +130,10 @@ impl Failure {
             Failure::PhoneSnapshotNotWritten => "the notes for the extension could not be written",
             Failure::CreateDisabled => "saving is switched off on the phone",
             Failure::NoteNotSaved => "the note could not be saved",
+            Failure::NoteMissing => "the note is not in the library",
+            Failure::NoteLocked => "the note cannot be locked for a change",
+            Failure::NoteUnreadable => "the note could not be read, so it was not changed",
+            Failure::NoteChanged => "the note changed meanwhile",
             Failure::Internal => "the operation failed",
         }
     }
@@ -275,9 +301,12 @@ impl Core {
             drop(released);
             return Ok(json!({}));
         }
-        // Nor does it matter to a file that the user adds: this reads no notes and sends nothing.
+        // Nor does it matter to what the user adds or writes: these give out no notes and send nothing.
         if op == "share_import" {
             return Ok(share_import::import(&self.store, fields(request)?)?);
+        }
+        if op == "note_edit" {
+            return Ok(note_edit::edit(&self.store, fields(request)?)?);
         }
         // Before the library is touched: only a stated `false` lets a read through.
         if request.remove("private") != Some(Value::Bool(false)) {
@@ -787,6 +816,24 @@ mod tests {
             let mut wrong = import.clone();
             wrong[key] = value;
             assert_eq!(client.code(wrong), "invalid_request", "{key}");
+        }
+    }
+
+    #[test]
+    fn a_note_is_edited_in_private_mode_too() {
+        let (dir, folder) = library(&[("a.md", "один")]);
+        let client = Client::open(dir.path());
+        let edit = json!({"op":"note_edit", "file":"a.md", "text":"два", "typed_was":"один", "title":"Два", "summary":"два",
+                          "retitle":true, "edited_at":788270400.5});
+        assert_eq!(client.ok(edit.clone()), json!({"is_file_behind":false}));
+        assert_eq!(fs::read_to_string(folder.join("a.md")).unwrap(), "два");
+        for (key, value, expected) in [
+            ("text", json!("три"), "note_changed"), ("file", json!("../a.md"), "note_missing"),
+            ("edited_at", json!("сейчас"), "invalid_request"), ("private", json!(false), "invalid_request"),
+        ] {
+            let mut wrong = edit.clone();
+            wrong[key] = value;
+            assert_eq!(client.code(wrong), expected, "{key}");
         }
     }
 

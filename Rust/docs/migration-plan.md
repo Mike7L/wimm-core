@@ -125,8 +125,16 @@ with its exact answer in `tests/document_differences.json`.
   note for 98 invented files in each of four time zones. The sidecar is now written
   once, after the file is claimed, and a file whose sidecar cannot be written
   goes back to the inbox. The old copy `.metadata.json` is no longer made.
-- Left: changes to existing notes, and the app's own imports (paste, photos,
-  files: `QuickImport.swift`), which write the same sidecar in Swift.
+- The user's edit of a note's text goes through Rust, in Studio and in the iPhone's
+  editor (`src/note_edit.rs`, `NoteEdit.swift`). It changes the card, and the file of a
+  typed note only when the editor showed all of it. An edit made from a text that
+  is no longer there is refused.
+  For 6,480 invented notes, texts and changes made meanwhile, the old
+  Swift writer and Rust left the same file and the same card or refused both
+  (2026-12-24). Swift and Rust wrote one sidecar at once without losing a change.
+- Left: the other changes to existing notes (transcripts, marks of the recorder,
+  sync, Trash), which stay in Swift until their stages, and the app's own imports
+  (paste, photos, files: `QuickImport.swift`), which write the same sidecar in Swift.
 
 ## Constraints found while planning
 

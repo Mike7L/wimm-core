@@ -146,6 +146,31 @@ final class SidecarWriterTests: XCTestCase {
         XCTAssertEqual(lockURL, SidecarFileLock.lockFileURL(forSidecar: viaPrivate))
     }
 
+    /// The same table as in Rust's `sidecar.rs`: both must take one lock for one sidecar.
+    func testSwiftAndRustTakeTheSameLock() {
+        for (path, number) in [
+            ("/Nowhere/Recordings/Wimm_2026.meta.json", 42),
+            ("/Nowhere/Записи/Чай.meta.json", 18),
+            ("/Nowhere/Мой ёж/Чай и ёлка.meta.json", 29),
+            ("/Nowhere/Größe/Café.meta.json", 32),
+        ] {
+            for spelling in [path.precomposedStringWithCanonicalMapping, path.decomposedStringWithCanonicalMapping] {
+                XCTAssertEqual(SidecarFileLock.lockFileURL(forSidecar: URL(fileURLWithPath: spelling)).lastPathComponent,
+                               "sidecar-\(number).lock", path)
+            }
+        }
+    }
+
+    func testASidecarThatWouldSayTheSameIsNotWritten() throws {
+        let url = tempDir.appendingPathComponent("same.meta.json")
+        let text = #"{"duration":60.0,"isComplete":true,"noteCard":{"tags":[1]}}"#
+        try Data(text.utf8).write(to: url)
+        try FileStore.mutateSidecar(at: url) { $0["duration"] = 60; $0["noteCard"] = ["tags": [1]]; return true }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+        try FileStore.mutateSidecar(at: url) { $0["isComplete"] = 1; return true }
+        XCTAssertNotEqual(try String(contentsOf: url, encoding: .utf8), text)
+    }
+
     /// Each holder opens its own descriptor, as a separate process does, and
     /// skips the in-process `NSLock`; the `flock` alone must serialize them.
     func testIndependentLockHoldersOnOneSidecarSerialize() {

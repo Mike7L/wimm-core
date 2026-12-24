@@ -8,8 +8,6 @@ import WimmDomain
 /// file is rewritten only when the editor showed all of it, and never when
 /// somebody else changed it meanwhile. Otherwise an edit changes only the card.
 public struct NoteBody: Sendable, Equatable {
-    public enum SaveError: Error { case changedElsewhere }
-
     public let file: URL
     /// What the note shows: the card's text, or else `source`.
     public let text: String
@@ -91,39 +89,12 @@ public struct NoteBody: Sendable, Equatable {
 
     /// Saves `new` and returns the body to continue from. `title` names a typed
     /// note after its text, and a note that has no card yet.
-    public func saving(_ new: String, title: String, now: Date = Date()) throws -> NoteBody {
-        guard isEditable else { throw CocoaError(.fileReadUnknown) }
+    public func saving(_ new: String, title: String, with core: RustCore?, now: Date = Date()) throws -> NoteBody {
+        guard isEditable else { throw NoteEdit.Failure.notSaved(code: "note_unreadable") }
         let rewritesFile = isFileBehind || fileText.map { Self.trimmed($0) == Self.trimmed(text) } ?? false
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { sidecar in
-            var card = sidecar["noteCard"] as? [String: Any] ?? [:]
-            guard !card.isEmpty || sidecar["noteCard"].map({ $0 is NSNull || $0 is [String: Any] }) ?? true else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            // The new text may be there already: an earlier try got that far.
-            let onDisk = Self.refinedText(card)
-            guard onDisk == refined || onDisk == new else { throw SaveError.changedElsewhere }
-            if rewritesFile {
-                let current = Self.typedText(of: file)
-                guard current == fileText || current == new else { throw SaveError.changedElsewhere }
-                // A copy of the file, which would become a second text of the note.
-                if sidecar["transcription"] is String { sidecar["transcription"] = new }
-            } else if sidecar.isEmpty, !FileManager.default.fileExists(atPath: file.path) {
-                throw SaveError.changedElsewhere
-            }
-            let isNew = card.isEmpty
-            if isNew {
-                card = ["schema": Schemas.noteCard, "note_file": file.lastPathComponent, "processed_at": NSNull()]
-            }
-            if isTyped || isNew {
-                card["title"] = title
-                card["summary"] = new
-            }
-            card["refined_text"] = new
-            card["refined_edited_at"] = now.timeIntervalSinceReferenceDate
-            sidecar["noteCard"] = card
-            return true
-        }
-        guard rewritesFile, (try? Data(new.utf8).write(to: file, options: .atomic)) != nil else {
+        let saved = try NoteEdit(file: file, text: new, refinedWas: refined, typedWas: rewritesFile ? fileText : nil,
+                                 title: title, summary: new, retitle: isTyped, now: now).save(with: core)
+        guard rewritesFile, !saved.is_file_behind else {
             return NoteBody(file: file, text: new, source: source, refined: new, fileText: fileText,
                             isFileBehind: rewritesFile)
         }

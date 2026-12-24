@@ -31,7 +31,7 @@ checkout and refuse in worktrees and [build slots](AGENTS-TESTING.MD#build-slots
   (`scripts/build_ios_core.sh`, the target `WimmRustCore` in `project.yml`).
   The app and its notification and share extensions link it and depend on it.
   It needs `rustup target add aarch64-apple-ios` once. A simulator build skips
-  it: Алёна there cannot read notes, only the document, and shared files wait
-  in `ShareInbox/`.
+  it: Алёна there cannot read notes, only the document, shared files wait
+  in `ShareInbox/`, and an edited note is not saved.
 - For an app update, archive Release, upload to App Store Connect and
   distribute through TestFlight. Device testing is separate from delivery.

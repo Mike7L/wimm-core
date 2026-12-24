@@ -1,6 +1,7 @@
 import Foundation
 import WimmDomain
 import WimmInfrastructure
+import WimmSecretary
 
 /// Only the opened note retains its full texts. The timeline stays a compact projection.
 struct StudioNoteContent: Sendable {
@@ -157,31 +158,16 @@ struct StudioNoteContent: Sendable {
     }
 }
 
-enum StudioNoteEditError: LocalizedError {
-    case changedElsewhere
-    var errorDescription: String? { "Заметка изменилась в другом окне. Скопируйте свою правку и откройте заметку заново." }
-}
-
 enum StudioNoteWriter {
-    /// Merge just the edited fields under the sidecar lock; never replace an entire card.
-    static func save(_ text: String, content: StudioNoteContent, history: NoteVersionStore) async throws -> [NoteVersion] {
+    /// The bundled Rust core on the library; the search keeps its own.
+    static let core = RustStudioSearch.bundled.flatMap { RustCore($0.functions, base: StoragePaths.baseDirectory()) }
+
+    /// Changes only the card, and in it only the edited fields: a typed note's file stays the original.
+    static func save(_ text: String, content: StudioNoteContent, history: NoteVersionStore,
+                     core: RustCore? = Self.core) async throws -> [NoteVersion] {
         let file = content.note.fileURL
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
-            var card = metadata["noteCard"] as? [String: Any] ?? [:]
-            guard card["refined_text"] as? String == content.expectedRefinedText else {
-                throw StudioNoteEditError.changedElsewhere
-            }
-            guard text != content.bodyText else { return false }
-            if card.isEmpty {
-                card = ["schema": Schemas.noteCard, "note_file": file.lastPathComponent,
-                        "title": content.note.title ?? "", "summary": content.note.summary ?? "",
-                        "processed_at": NSNull()]
-            }
-            card["refined_text"] = text
-            card["refined_edited_at"] = Date().timeIntervalSinceReferenceDate
-            metadata["noteCard"] = card
-            return true
-        }
+        try NoteEdit(file: file, text: text, refinedWas: content.expectedRefinedText,
+                     title: content.note.title ?? "", summary: content.note.summary ?? "").save(with: core)
         return await history.record(previous: content.bodyText, new: text, source: .manual, for: file)
     }
 }

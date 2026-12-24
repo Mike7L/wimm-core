@@ -48,7 +48,7 @@ public actor RustStudioSearch {
 
     private struct Found: Decodable, Sendable { let note: RecallNote? }
 
-    private let functions: Functions
+    public nonisolated let functions: Functions
     private let idleSeconds: TimeInterval
     private var cache: RustCore?
     private var root: URL?
