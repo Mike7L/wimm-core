@@ -86,7 +86,7 @@ public struct SecretaryReadReceipt: Codable, Sendable {
     public func append(to url: URL) throws {
         // A new MCP process can start during the same run; append under the shared lock.
         try AgentStateLock.withLock(in: url.deletingLastPathComponent(), name: url.lastPathComponent) {
-            let line = try JSONEncoder().encode(self) + Data([10])
+            let line = try SecretaryJSON.encode(self) + Data([10])
             if !FileManager.default.fileExists(atPath: url.path) {
                 try Data().write(to: url, options: .atomic)
             }

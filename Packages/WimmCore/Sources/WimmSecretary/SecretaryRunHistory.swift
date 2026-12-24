@@ -144,29 +144,6 @@ public enum SecretaryRunHistory {
     }
 }
 
-/// Which reply shape packet passes ask for. Format 2 is the only supported format (Format 1 has been removed).
-public enum SecretaryResponseFormatSetting {
-    public static func current(_ workspace: SecretaryWorkspace) -> Int { 2 }
-
-    /// Format 2 is available when its protocol exists in one of the two places.
-    public static func isAvailable(_ workspace: SecretaryWorkspace) -> Bool {
-        FileManager.default.fileExists(atPath: policy(workspace).path) || FileManager.default.fileExists(atPath: parked(workspace).path)
-    }
-
-    public static func set(_ format: Int, in workspace: SecretaryWorkspace) throws {
-        guard format == 2 else {
-            throw SecretaryPacket.Failure("Only response format 2 is supported; format 1 has been removed.")
-        }
-        let from = parked(workspace), to = policy(workspace)
-        guard FileManager.default.fileExists(atPath: from.path) else { return }
-        if FileManager.default.fileExists(atPath: to.path) { try FileManager.default.removeItem(at: to) }
-        try FileManager.default.moveItem(at: from, to: to)
-    }
-
-    static func policy(_ workspace: SecretaryWorkspace) -> URL { workspace.root.appendingPathComponent(SecretaryPacket.editsPolicyPath) }
-    static func parked(_ workspace: SecretaryWorkspace) -> URL { workspace.root.appendingPathComponent(SecretaryPacket.editsPolicyPath + ".off") }
-}
-
 /// Reasoning effort for runs started from the app. Empty means automatic: the agent's own
 /// default, except format-2 packet passes on Haiku, which run at high (`packetEffort`).
 public enum SecretaryEffortSetting {

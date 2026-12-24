@@ -44,8 +44,8 @@ final class SecretaryPacketTests: XCTestCase {
     private func prepare(sourceLimit: Int = 64_000, docLimit: Int = 24_000) throws -> SecretaryPacket {
         try SecretaryPacket.prepare(task: task, library: library, marks: store, sourceByteLimit: sourceLimit, documentByteLimit: docLimit)
     }
-    private func plan(_ packet: SecretaryPacket, edit: SecretaryPacket.Edit? = nil, status: String = "pending", questions: [String] = [], needs: [String] = []) -> SecretaryPacket.Plan {
-        .init(summary: "Проверил источник", sourceDecisions: packet.selected.map { .init(source: $0, status: status, reason: "План, ещё не исполнено") }, edits: edit.map { [$0] } ?? [], questions: questions, needsContext: needs)
+    private func plan(_ packet: SecretaryPacket, edit: SecretaryPacket.Edit? = nil, status: String = "pending", questions: [String] = []) -> SecretaryPacket.Plan {
+        .init(summary: "Проверил источник", sourceDecisions: packet.selected.map { .init(source: $0, status: status, reason: "План, ещё не исполнено") }, edits: edit.map { [$0] } ?? [], questions: questions)
     }
 
     func testExplicitUserHoldSkipsWholeSourceWithoutReceiptAndReleaseRestoresIt() throws {
@@ -139,9 +139,6 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertTrue(supplied.allAvailableTextSupplied)
         let packet = try prepare()
         XCTAssertEqual(packet.fullSourcesByID["S1"], compact.text)
-        XCTAssertTrue(packet.projectedSourceIDs.isEmpty)
-        XCTAssertNoThrow(try packet.requireValidatedProjection())
-
     }
     func testCompactImageReadOmitsOnlyHostRosterFromCoverage() throws {
         let image = root.appendingPathComponent("recordings/photo.jpg")
@@ -198,15 +195,6 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertEqual(packet.selected, [])
         let blocked = packet.payload["blocked_sources"] as? [[String: String]] ?? []
         XCTAssertEqual(blocked.map { $0["source"] }, ["S1"])
-        XCTAssertTrue(try store.marks().isEmpty)
-    }
-    func testVisualRequestCannotApplyOrAcknowledgeTextOnlyPacket() throws {
-        let packet=try prepare()
-        var result=plan(packet,status:"applied")
-        result.needsImages=["S1"]
-        let before=try Data(contentsOf:document)
-        XCTAssertThrowsError(try packet.apply(result,prompt:packet.prompt(),marks:store))
-        XCTAssertEqual(try Data(contentsOf:document),before)
         XCTAssertTrue(try store.marks().isEmpty)
     }
     func testLongFirstSourceGetsCompleteSoloPacketWithoutSkippingIt() throws {
@@ -294,12 +282,12 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: registry), before)
         XCTAssertTrue(try store.marks().isEmpty)
     }
-    func testDefaultBudgetKeepsLargeSourceAndFullExpansion() throws {
+    func testDefaultBudgetKeepsLargeSourceWhole() throws {
         try (String(repeating: "x", count: 400_000) + "FULL_END").write(to: media, atomically: true, encoding: .utf8)
         let packet = try SecretaryPacket.prepare(task: task, library: library, marks: store)
         XCTAssertEqual(packet.selected, ["S1"])
         XCTAssertEqual(packet.payload["solo_large_source"] as? Bool, false)
-        XCTAssertTrue(try packet.prompt(extra: ["full:S1"]).contains("FULL_END"))
+        XCTAssertTrue(try packet.prompt().contains("FULL_END"))
         XCTAssertTrue(packet.receipts.allSatisfy(\.allAvailableTextSupplied))
     }
 
@@ -493,16 +481,9 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertThrowsError(try packet.apply(plan(packet, edit: .init(block: "b999", text: "oops")), prompt: prompt, marks: store))
         let block = packet.blocks[0]
         XCTAssertThrowsError(try packet.apply(plan(packet, edit: .init(block: block.id, text: "Unknown [S999].")), prompt: prompt, marks: store))
-        let missing = SecretaryPacket.Plan(summary: "empty", sourceDecisions: [], edits: [], questions: [], needsContext: [])
+        let missing = SecretaryPacket.Plan(summary: "empty", sourceDecisions: [], edits: [], questions: [])
         XCTAssertThrowsError(try packet.apply(missing, prompt: prompt, marks: store))
         XCTAssertEqual(try Data(contentsOf: document), before)
-    }
-    func testContextRequestDoesNotWriteAndExpansionIsBounded() throws {
-        let packet = try prepare(docLimit: 80), before = try Data(contentsOf: document)
-        XCTAssertThrowsError(try packet.apply(plan(packet, needs: ["Маяк"]), prompt: packet.prompt(), marks: store))
-        let expanded = try packet.prompt(extra: ["Маяк"])
-        XCTAssertTrue(expanded.contains("Старый факт")); XCTAssertTrue(expanded.contains("context_expansion"))
-        XCTAssertEqual(try Data(contentsOf: document), before); XCTAssertTrue(try store.marks().isEmpty)
     }
     func testContextExpansionFindsShortNamesOutsideInitialSelection() throws {
         let original = try String(contentsOf: document, encoding: .utf8)
@@ -510,7 +491,8 @@ final class SecretaryPacketTests: XCTestCase {
         try (original + filler + "## Люди\n\nИван Петров — старый знакомый.\n\n").write(to: document, atomically: true, encoding: .utf8)
         let packet = try prepare(docLimit: 1000)
         XCTAssertFalse(try packet.prompt().contains("Иван Петров —"))
-        XCTAssertTrue(try packet.prompt(extra: ["Иван"]).contains("Иван Петров —"))
+        let found = SecretaryPacket.contextSelection(blocks: packet.blocks, requests: ["Иван"], existing: [], limit: 48_000)
+        XCTAssertTrue(found.blocks.contains { $0.text.contains("Иван Петров —") })
     }
     func testCitationContextOutranksUnrelatedBoilerplate() {
         let blocks = SecretaryPacket.blocks("# Документ\n\n" + String(repeating: "Ненужный общий фон.\n\n", count: 50)
@@ -585,18 +567,13 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertLessThanOrEqual(result.blocks.reduce(0) { $0 + $1.text.utf8.count }, 120)
     }
 
-    func testExpansionReportsNotFoundAndAlreadySuppliedContext() throws {
+    func testExpansionReportsNotFoundAndAlreadySuppliedContext() {
         let blocks = SecretaryPacket.blocks("## Маяк\n\nИзвестный факт.\n\n")
         let result = SecretaryPacket.contextSelection(blocks: blocks, requests: ["Маяк", "НесуществующийГород"], existing: Set(blocks.map(\.id)), limit: 0)
         XCTAssertTrue(result.blocks.isEmpty)
         XCTAssertEqual(result.reports[0].status, "matched")
         XCTAssertEqual(result.reports[0].suppliedBlocks.count, 2)
         XCTAssertEqual(result.reports[1].status, "not_found")
-        let packet = try prepare()
-        let input = try JSONSerialization.jsonObject(with: Data(packet.prompt(extra: ["S943"]).utf8)) as! [String: Any]
-        XCTAssertNotNil(input["context_report"])
-        XCTAssertEqual((input["sources"] as? [[String: Any]])?.count, packet.selected.count)
-        XCTAssertThrowsError(try packet.prompt(extra: ["full:S943"]))
     }
 
     func testNewSourceGetsStableIDAndHostMarksOnlyAfterDecision() async throws {
@@ -897,11 +874,6 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertEqual(packet.receipts[0].localVariantSupplied, true)
         XCTAssertTrue(initial.contains("REALTIMEREDUNDANTBODY"))
         XCTAssertFalse(initial.contains("omitted in packet"))
-
-        // A full-source request reuses the same complete snapshot.
-        let expanded = try packet.prompt(extra: ["S1"])
-        XCTAssertTrue(expanded.contains("LOCALREDUNDANTBODY"))
-        XCTAssertTrue(expanded.contains("REALTIMEREDUNDANTBODY"))
     }
     func testAudioPacketPreservesSupplementaryTailWhenLowerTierHasMoreWords() throws {
         let audioURL = root.appendingPathComponent("recordings/tail.m4a")
@@ -950,21 +922,6 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertFalse(packet.system.contains("highest-tier healthy"))
     }
 
-    func testUnavailableFullSourceRequestsFailLocally() throws {
-        let packet = try prepare()
-        XCTAssertThrowsError(try packet.prompt(extra: ["full:S999"]))
-        // Bare IDs search document mentions; they never admit additional raw source evidence.
-        XCTAssertNoThrow(try packet.prompt(extra: ["S999"]))
-        XCTAssertThrowsError(try packet.prompt(extra: ["full:invalid"]))
-        // Ordinary search phrases beginning with S are not source IDs.
-        XCTAssertNoThrow(try packet.prompt(extra: ["Settings"]))
-        try String(repeating: "x", count: 260_001).write(to: media, atomically: true, encoding: .utf8)
-        let large = try prepare(sourceLimit: 200_000)
-        // Already admitted full evidence is reused, without another read or an old 256 KB cap.
-        XCTAssertNoThrow(try large.prompt(extra: ["full:S1"]))
-        XCTAssertTrue(try store.marks().isEmpty)
-    }
-
     func testPartialReadCannotProduceAReviewMarkAndLegacyReceiptsHaveUnknownScope() async throws {
         try String(repeating: "long body ", count: 4000).write(to: media, atomically: true, encoding: .utf8)
         let notes = library
@@ -1007,12 +964,6 @@ final class SecretaryPacketTests: XCTestCase {
         ])
         return RecallLibrary([library[0], RecallNote(id: "second", date: Date(), kind: "text", title: nil, summary: nil,
             text: "Отдельная тема требует уточнения", filePath: second.path, updated: Date())])
-    }
-
-    private func workTask(_ id: String, source: String, state: String = "ready", edits: [SecretaryPacket.Edit] = [],
-                          needs: [String] = [], depends: [String] = [], reads: [String] = []) -> SecretaryPacket.WorkTask {
-        .init(id: id, state: state, sources: [source], dependsOn: depends, readBlocks: reads,
-              edits: edits, questions: [], needsContext: needs, reason: "Причина и следующий шаг")
     }
 
     /// 2026-11-15: five notes marked `failed` while their transcript was empty got text from a
@@ -1081,17 +1032,6 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertEqual((packet.payload["no_text_sources"] as? [[String: String]])?.count, 210)
     }
 
-    func testRemovedReferenceRequeuesItsNote() throws {
-        let fresh = Date().addingTimeInterval(3600)
-        try store.update(["note.txt": AgentMarkStore.Mark(status: .applied, source: "S1", markedAt: Date(), noteId: "note", text: "t", analysis: "a")])
-        try store.setPass(.init(asOf: fresh, cursor: nil, comment: "ahead of the note", setAt: Date()))
-        let requeued = SecretaryBookkeeping.requeue(["S1", "U7", "S99"], workspace: task.workspace, store: store)
-        XCTAssertEqual(requeued, ["note.txt"], "only registered S… sources map to notes")
-        XCTAssertNil(try store.mark(forFile: "note.txt"))
-        XCTAssertLessThan(try XCTUnwrap(store.pass()).asOf, Date(), "the boundary moves back so the note is a candidate again")
-        XCTAssertEqual(try SecretaryPacket.prepare(task: task, library: library, marks: store).selected, ["S1"])
-    }
-
     func testBlockReplacementKeepsTheParagraphSeparator() throws {
         let packet = try prepare()
         let block = try XCTUnwrap(packet.blocks.first { $0.text.contains("Сводка") })
@@ -1112,97 +1052,14 @@ final class SecretaryPacketTests: XCTestCase {
         ])
         let packet = try SecretaryPacket.prepare(task: task, library: notes, marks: store)
         XCTAssertEqual(packet.selected, ["S2"])
-        var output = SecretaryPacket.Plan(summary: "Проверено", sourceDecisions: ["S1", "S2"].map {
-            .init(source: $0, status: "pending", reason: "Проверено")
-        }, edits: [], questions: [], needsContext: [])
-        output.tasks = [workTask("held", source: "S1"), workTask("real", source: "S2")]
-        let resolution = try packet.resolveTasks(output, prompt: packet.prompt(), marks: store)
-        XCTAssertEqual(resolution.ignoredSources, ["S1"])
-        XCTAssertEqual(resolution.readyCount, 1)
+        let reply = try SecretaryPacket.decodeEdits(#"{"done_no_additions":[{"source":"S1","reason":"повтор"},{"source":"S2","reason":"повтор"}]}"#)
+        let resolution = try packet.resolveEdits(reply, prompt: packet.prompt(), marks: store)
+        XCTAssertTrue(resolution.report.accepted)
+        XCTAssertEqual(resolution.report.ignoredSources, ["S1"])
         XCTAssertEqual(resolution.plan.sourceDecisions.map(\.source), ["S2"])
-
-        var flat = output; flat.tasks = nil
-        XCTAssertNoThrow(try packet.apply(flat, prompt: packet.prompt(), marks: store, validateOnly: true))
-
-        var asks = output
-        asks.tasks = [.init(id: "held", state: "ready", sources: ["S1"], dependsOn: [], readBlocks: [], edits: [],
-                            questions: ["Что на снимке?"], needsContext: [], reason: "Вопрос"), workTask("real", source: "S2")]
-        XCTAssertThrowsError(try packet.resolveTasks(asks, prompt: packet.prompt(), marks: store)) {
-            XCTAssertTrue($0.localizedDescription.contains("not supplied"))
-        }
-        var unknown = output
-        unknown.tasks = [workTask("ghost", source: "S9"), workTask("real", source: "S2")]
-        unknown = .init(summary: "x", sourceDecisions: unknown.sourceDecisions + [.init(source: "S9", status: "pending", reason: "x")],
-                        edits: [], questions: [], needsContext: [])
-        unknown.tasks = [workTask("ghost", source: "S9"), workTask("real", source: "S2")]
-        XCTAssertThrowsError(try packet.resolveTasks(unknown, prompt: packet.prompt(), marks: store), "Unlisted sources still fail")
-        XCTAssertTrue(try store.marks().isEmpty)
-    }
-
-    func testDroppedReferencesAreLoggedUnlessTheyMove() throws {
-        try "# Документ\n\nСводка: проект Маяк [S1].\n\n## Вопросы\n\n1. Маяк: когда запуск? [S1]\n2. Кто такой Давид? [U7]\n\n## Маяк\n\nСтарый факт: запуск 12 октября [S1].\n\n[S1]: ../recordings/note.meta.json\n"
-            .write(to: document, atomically: true, encoding: .utf8)
-        let packet = try prepare()
-        let questions = try XCTUnwrap(packet.blocks.first { $0.text.contains("Кто такой Давид") })
-        let topic = try XCTUnwrap(packet.blocks.first { $0.text.contains("Старый факт") })
-        func resolve(_ edits: [SecretaryPacket.Edit]) throws -> SecretaryPacket.TaskResolution {
-            var output = plan(packet); output.tasks = [workTask("t", source: "S1", edits: edits)]
-            return try packet.resolveTasks(output, prompt: packet.prompt(), marks: store)
-        }
-        // A whole-block rewrite that keeps only the answered question loses U7: allowed, but logged.
-        let dropped = try resolve([.init(block: questions.id, text: "1. Маяк: запуск 30 октября [S1].\n\n")])
-        XCTAssertEqual(dropped.readyCount, 1)
-        XCTAssertEqual(dropped.reports[0].droppedReferences, ["U7"])
-        // Moving the reference into another edited block of the same task is not a drop.
-        let moved = try resolve([.init(block: questions.id, text: "1. Маяк: запуск 30 октября [S1].\n\n"),
-                                 .init(block: topic.id, text: "Старый факт: запуск 12 октября [S1]. Давид — вопрос открыт [U7].\n\n")])
-        XCTAssertEqual(moved.readyCount, 1)
-        XCTAssertNil(moved.reports[0].droppedReferences)
-        // Narrow operations keep the rest of the block, so they pass.
-        let narrow = try resolve([.init(block: questions.id, text: "30 октября", operation: "replace_text", match: "когда запуск?")])
-        XCTAssertEqual(narrow.readyCount, 1)
-    }
-
-    func testTaskValidationIsLocalAndResolutionDoesNotWrite() throws {
-        let notes = try twoTaskSources(), before = try Data(contentsOf: document)
-        let packet = try SecretaryPacket.prepare(task: task, library: notes, marks: store)
-        var output = SecretaryPacket.Plan(summary: "Проверено", sourceDecisions: packet.selected.map {
-            .init(source: $0, status: $0 == "S1" ? "invalid" : "pending", reason: "Проверено")
-        }, edits: [], questions: [], needsContext: [])
-        output.tasks = [workTask("bad", source: "S1"), workTask("good", source: "S2")]
-        let resolution = try packet.resolveTasks(output, prompt: packet.prompt(), marks: store)
-        XCTAssertEqual(resolution.readyCount, 1)
-        XCTAssertEqual(resolution.plan.sourceDecisions.map(\.source), ["S2"])
-        XCTAssertEqual(resolution.reports.first?.state, "deferred")
         XCTAssertThrowsError(try resolution.packet.apply(resolution.plan, prompt: packet.prompt(), marks: store,
-            validationRows: [:], validationBlocks: []), "Cached preflight data must never authorize writes")
-        XCTAssertEqual(try Data(contentsOf: document), before)
+            validationBlocks: []), "Cached preflight data must never authorize writes")
         XCTAssertTrue(try store.marks().isEmpty)
-    }
-
-    func testTaskConflictsCyclesAndDeferredDependenciesCannotApply() throws {
-        let notes = try twoTaskSources()
-        let packet = try SecretaryPacket.prepare(task: task, library: notes, marks: store)
-        let block = try XCTUnwrap(packet.blocks.first { $0.text.contains("Старый факт") })
-        let edit = SecretaryPacket.Edit(block: block.id, text: "Новая версия [S1].")
-        let cases: [[SecretaryPacket.WorkTask]] = [
-            [workTask("one", source: "S1", edits: [edit]), workTask("two", source: "S2", edits: [edit])],
-            [workTask("one", source: "S1", depends: ["two"]), workTask("two", source: "S2", depends: ["one"])],
-            [workTask("one", source: "S1", depends: ["two"]), workTask("two", source: "S2", state: "deferred", needs: ["Маяк"])],
-            [workTask("one", source: "S1", edits: [.init(block: block.id, text: "Новое утверждение [S2].")]), workTask("two", source: "S2", state: "deferred", needs: ["Маяк"])],
-            [workTask("one", source: "S1", edits: [edit]), workTask("two", source: "S2", reads: [block.id])]
-        ]
-        for tasks in cases {
-            var output = plan(packet); output.tasks = tasks
-            let resolution = try packet.resolveTasks(output, prompt: packet.prompt(), marks: store)
-            XCTAssertEqual(resolution.readyCount, 0)
-            XCTAssertTrue(resolution.plan.sourceDecisions.isEmpty)
-        }
-        // A source in no task is simply not acknowledged; naming one twice is invalid.
-        var partial = plan(packet); partial.tasks = [workTask("one", source: "S1")]
-        XCTAssertEqual(try packet.resolveTasks(partial, prompt: packet.prompt(), marks: store).plan.sourceDecisions.map(\.source), ["S1"])
-        var invalid = plan(packet); invalid.tasks = [workTask("one", source: "S1"), workTask("two", source: "S1")]
-        XCTAssertThrowsError(try packet.resolveTasks(invalid, prompt: packet.prompt(), marks: store))
     }
 
     func testBlockObjectsStateSectionOnlyWhenItChanges() {
@@ -1372,7 +1229,6 @@ private actor PacketContinuationExecutor: SecretaryExecutor {
 
 private actor PacketSessionExecutor: SecretaryExecutor {
     nonisolated let name = "codex"
-    nonisolated let supportsPacketSessions = true
     nonisolated static let sessionID = "00000000-0000-4000-8000-000000000001"
     let bodies: [String]
     let changeSession: Bool

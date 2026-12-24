@@ -2,24 +2,8 @@ import Foundation
 import WimmDomain
 import WimmInfrastructure
 
-extension SecretaryPacket.Plan {
-    // Read-only turns do not need provisional semantic decisions or edits.
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
-        sourceDecisions = try c.decodeIfPresent([SecretaryResult.SourceDecision].self, forKey: .sourceDecisions) ?? []
-        edits = try c.decodeIfPresent([SecretaryPacket.Edit].self, forKey: .edits) ?? []
-        questions = try c.decodeIfPresent([String].self, forKey: .questions) ?? []
-        needsContext = try c.decodeIfPresent([String].self, forKey: .needsContext) ?? []
-        needsImages = try c.decodeIfPresent([String].self, forKey: .needsImages)
-        tasks = try c.decodeIfPresent([SecretaryPacket.WorkTask].self, forKey: .tasks)
-        readRequests = try c.decodeIfPresent([SecretaryPacket.ReadRequest].self, forKey: .readRequests)
-    }
-}
-
 extension SecretaryPacket {
-
-    struct ReadRequest: Codable {
+    struct ReadRequest {
         let id: String
         let operation: String
         let query: String
@@ -40,7 +24,6 @@ extension SecretaryPacket {
                        marks: AgentMarkStore, sourceLimit: Int, documentLimit: Int,
                        includeExisting: Bool = false, outputLimit: Int = 24_000) throws -> ReadTurn {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
-        try requireValidatedProjection()
         guard !requests.isEmpty, requests.count <= 5, Set(requests.map(\.id)).count == requests.count,
               requests.allSatisfy({ !$0.id.isEmpty && $0.id.count <= 80 && $0.query.count <= 200
                 && !$0.purpose.isEmpty && $0.purpose.count <= 500 && ($0.offset ?? 0) >= 0
@@ -140,7 +123,7 @@ extension SecretaryPacket {
                 }
                 result["status"] = selection.reports.first?.status ?? "not_found"
                 result["scope"] = "complete_document_text_excluding_definitions"
-                result["report"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(selection.reports))
+                result["report"] = try JSONSerialization.jsonObject(with: SecretaryJSON.encode(selection.reports))
             }
             results.append(result)
         }
@@ -190,7 +173,7 @@ extension SecretaryPacket {
         }
         var sources = fullSourcesByID; sources[id] = read.text
         let packet = SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queueData,
-            blocks: blocks, selected: selected + [id], receipts: receipts + [receipt], projectedSourceIDs: projectedSourceIDs,
+            blocks: blocks, selected: selected + [id], receipts: receipts + [receipt],
             newSources: newSources, fullSourcesByID: sources, payload: payload, system: system)
         return (packet, ["status": "supplied", "source": id, "full_text": read.text])
     }

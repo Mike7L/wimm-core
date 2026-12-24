@@ -282,7 +282,7 @@ struct Secretary: AsyncParsableCommand {
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
             if !relinkSourceIDs.isEmpty { setenv("WIMM_SECRETARY_RELINK_SOURCES", relinkSourceIDs.joined(separator: ","), 1) }
             let report = try await SecretaryDispatcher.reconcile(document: url, apply: apply)
-            let data = try JSONEncoder().encode(report)
+            let data = try SecretaryJSON.encode(report)
             print(String(decoding: data, as: UTF8.self))
             if !apply { print("Dry run: no changes. Use --apply for the reported local repairs.") }
             if !report.findings.isEmpty { throw ExitCode(1) }

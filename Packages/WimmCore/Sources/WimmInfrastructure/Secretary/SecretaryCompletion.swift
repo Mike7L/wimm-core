@@ -57,7 +57,7 @@ public enum SecretaryCompletion {
             let handle = try FileHandle(forWritingTo: url)
             defer { try? handle.close() }
             try handle.seekToEnd()
-            try handle.write(contentsOf: JSONEncoder().encode(receipt) + Data([10]))
+            try handle.write(contentsOf: SecretaryJSON.encode(receipt) + Data([10]))
         }
     }
 

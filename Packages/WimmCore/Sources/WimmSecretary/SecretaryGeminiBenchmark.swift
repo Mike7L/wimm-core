@@ -49,7 +49,7 @@ public enum SecretaryGeminiBenchmark {
             ids.append(id)
         }
         reg["sources"] = rows
-        let registryData = try JSONSerialization.data(withJSONObject: reg)
+        let registryData = try JSONSerialization.data(withJSONObject: reg, options: [.sortedKeys])
         try registryData.write(to: document.deletingPathExtension().appendingPathExtension("sources.json"), options: .atomic)
         let marks = AgentMarkStore(directory: output.appendingPathComponent("unused-marks"))
         let task = SecretaryTask(id: "captured-benchmark", kind: .pass, workspace: SecretaryWorkspace(document: document)!, threads: [], wimmCLI: "", createdAt: Date(), packetMode: true)
@@ -59,7 +59,7 @@ public enum SecretaryGeminiBenchmark {
         input["response_format"] = 2
         let packet = SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queue,
             blocks: blocks, selected: ids, receipts: try ids.map { guard let r = receiptByID[$0] else { throw SecretaryPacket.Failure("Incomplete fixture read.") }; return r },
-            projectedSourceIDs: [], newSources: [], fullSourcesByID: fullSourcesByID,
+            newSources: [], fullSourcesByID: fullSourcesByID,
             payload: input, system: "")
         let prompt = try String(contentsOf: promptFile, encoding: .utf8)
         var report: [String: Any] = ["committed": false, "sent": send, "model": model,
@@ -76,11 +76,11 @@ public enum SecretaryGeminiBenchmark {
             let execution: SecretaryExecution
             do { execution = try await GeminiPacketExecutor(temperature: 0, maxOutputTokens: nil).run(request) { _ in } }
             catch {
-                try JSONEncoder().encode(SecretaryExecution(exitStatus: -1, isError: true, model: model, error: error.localizedDescription)).write(to: directory.appendingPathComponent("execution.json"), options: .atomic)
+                try SecretaryJSON.encode(SecretaryExecution(exitStatus: -1, isError: true, model: model, error: error.localizedDescription)).write(to: directory.appendingPathComponent("execution.json"), options: .atomic)
                 throw error
             }
             report["seconds"] = Date().timeIntervalSince(started)
-            try JSONEncoder().encode(execution).write(to: directory.appendingPathComponent("execution.json"), options: .atomic)
+            try SecretaryJSON.encode(execution).write(to: directory.appendingPathComponent("execution.json"), options: .atomic)
             guard !execution.isError, execution.exitStatus == 0, let text = execution.finalText else { throw SecretaryPacket.Failure("Benchmark model failed; see execution.json.") }
             response = text
             try Data(text.utf8).write(to: output.appendingPathComponent("response.json"), options: .atomic)
@@ -95,8 +95,8 @@ public enum SecretaryGeminiBenchmark {
             try encoded.write(to: output.appendingPathComponent("report.json"), options: .atomic)
             return encoded
         }
-        let validation = try packet.resolveEdits(reply, prompt: String(decoding: JSONSerialization.data(withJSONObject: input), as: UTF8.self), marks: marks, checkLazyReply: false)
-        report["validation"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(validation.report))
+        let validation = try packet.resolveEdits(reply, prompt: String(decoding: JSONSerialization.data(withJSONObject: input, options: [.sortedKeys]), as: UTF8.self), marks: marks, checkLazyReply: false)
+        report["validation"] = try JSONSerialization.jsonObject(with: SecretaryJSON.encode(validation.report))
         let encoded = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         try encoded.write(to: output.appendingPathComponent("report.json"), options: .atomic)
         return encoded

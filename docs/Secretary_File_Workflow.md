@@ -173,50 +173,26 @@ performed. `notes_built: 1` identifies a targeted refresh;
 count, not a claim about how many sidecars were rebuilt. Usage tokens/cost remain
 unknown; these timings do not estimate model billing.
 
-## Independent work and response
+## Response
 
-The exported schema documents the envelope; semantic validation is stricter than
-the JSON schema. For example, with admitted source S1 and supplied block B1:
+The reply is format 2: `edits`, `done_no_additions`, `unfinished`, `not_a_note`,
+`questions`, `status_updates` and `closed_items`. The exported
+`response.schema.json` documents it and validation is stricter; the rules are in
+[Secretary_Packet_Mode.md](Secretary_Packet_Mode.md#response-format-2-edits-plus-explicit-lists-2026-10-31-enabled-in-_me-the-same-evening).
+The first format's `tasks`, `source_decisions` and `needs_context` are refused,
+and the code that resolved them was deleted on 2026-12-24.
 
-```json
-{
-  "summary": "Plan represented in the document",
-  "source_decisions": [
-    {"source": "S1", "status": "applied", "reason": "The statement is a plan"}
-  ],
-  "tasks": [{
-    "id": "episode-1", "state": "ready", "sources": ["S1"],
-    "depends_on": [], "read_blocks": ["B1"],
-    "edits": [{"block": "B1", "text": "A planned action [S1].\n\n"}],
-    "questions": [], "needs_context": [], "reason": "Represent the plan as a plan"
-  }],
-  "edits": [], "questions": [], "needs_context": []
-}
-```
-
-Use actual block IDs/text from the packet, not the illustrative B1. Tasks must
-partition the admitted sources exactly. Separate independent episodes even within
-one project. Declare real task dependencies and all relied-on document blocks.
-Overlapping edits, read/write coupling, cycles and references to deferred work
-prevent unsafe partial application. A task needing evidence is `deferred` with
-no edits/questions. A legacy flat response is treated as one atomic task.
-Unresolved top-level read/image requests are refused.
-
-If one source changes after preparation, only tasks relying on that version are
-deferred. Reports include exact `staleSources` IDs. Refresh and reconsider before
-the first commit, or prepare another session for deferred work after committing
-the ready tasks. The packet's own instructions tell the editor to do that in a
-new conversation or a fresh subagent (one packet per conversation), because
-sources already read stay in the editor's history. The editor's global summary is not reused: the host constructs
-a summary from admitted tasks and counts, avoiding claims about rejected work.
+If a source changes after preparation, its edits are refused with their source
+group and it stays queued. Refresh and reconsider it before the first commit, or
+prepare another session. Prefer one packet per conversation: sources already read
+stay in the editor's history.
 
 The JSON report distinguishes `committed`, `applied_sources`, `stored_sources`,
-`bookkeeping_complete`, task states and `findings`. `committed` means document
+`bookkeeping_complete`, source outcomes and `findings`. `committed` means document
 application occurred; it does not guarantee all subsequent bookkeeping succeeded.
-`stored_sources` names only marks actually stored. Dry runs report ready/deferred
-tasks without claiming a commit. The audit `packet-task-report.json` records
-applied/deferred tasks after successful finalization. Nonempty findings cause CLI
-exit status 1; normal task deferrals are reported as successful command execution.
+`stored_sources` names only marks actually stored. A dry run claims no commit.
+Nonempty findings cause CLI exit status 1; sources left queued are reported as
+successful command execution.
 
 ## Consistency and recovery
 
@@ -368,6 +344,10 @@ development checks also encountered competing release builds holding the shared
 included in these smoke measurements.
 
 ## Two-call editor bundle (2026-10-30)
+
+> **2026-12-24:** `brief` still prints its bundle, but its contract asks for the
+> first response format (`source_decisions`, `tasks`), which `apply` refuses. Use
+> `prepare`. Whether `brief` is repaired or removed is open.
 
 The preferred path for an already-running secretary is now:
 

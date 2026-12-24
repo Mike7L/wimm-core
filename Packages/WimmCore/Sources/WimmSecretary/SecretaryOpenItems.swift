@@ -98,11 +98,6 @@ public enum SecretaryOpenItems {
         return found
     }
 
-    /// The highest number ever given: markers in the document and the journal; 0 for none.
-    public static func lastNumber(document: String, queue: String) -> Int {
-        max(numbers(in: document).max() ?? 0, closedNumbers(in: queue).max() ?? 0)
-    }
-
     // MARK: - Settle
 
     /// Brings markers and journal into step, without a model:

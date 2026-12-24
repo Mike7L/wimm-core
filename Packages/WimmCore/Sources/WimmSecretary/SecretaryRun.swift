@@ -348,7 +348,8 @@ public struct SecretaryRunRecord: Codable, Sendable, Equatable {
     public var findings: [String] = []
     /// Host scan after bookkeeping, not the agent’s estimate; nil means unknown.
     public var remainingNotes: Int?
-    /// Notes put back into the queue because an applied edit removed their references.
+    /// Only in records of runs before response format 2: notes put back into the queue because an
+    /// applied edit removed their references.
     public var requeuedNotes: [String]?
     /// Sources the packet kept out: waiting for text, waiting for viewing, skipped.
     public var hostQueues: SecretaryHostQueues? = nil

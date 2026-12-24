@@ -2,6 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import SQLite3
+import WimmInfrastructure
 import os
 
 /// File-session state is immutable evidence between saves. Keep a small atomic manifest
@@ -468,7 +469,7 @@ enum SecretarySessionStorage {
                 try update("INSERT INTO chunks(sha,size,data) VALUES(?,?,?)", text: key, size: part.count, bytes: compressed)
                 let id = sqlite3_last_insert_rowid(handle); chunkIDs[key] = id; ids.append(id)
             }
-            let map = try JSONEncoder().encode(ids)
+            let map = try SecretaryJSON.encode(ids)
             let refs = try (map as NSData).compressed(using: .lzfse) as Data
             try update("INSERT INTO blobs(sha,size,refs) VALUES(?,?,?)", text: sha, size: bytes.count, bytes: refs)
             blobHashes.insert(sha)

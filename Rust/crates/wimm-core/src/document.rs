@@ -579,7 +579,8 @@ impl Snapshot {
                     }
                 }
                 let needle = swift_trim(&lower);
-                let query: Vec<String> = query.into_iter().collect();
+                let mut query: Vec<String> = query.into_iter().collect();
+                query.sort(); // A sum's last bit depends on the order, and it decides ties.
                 let query_blocks: Vec<Arc<HashSet<usize>>> = query.iter().map(|stem| matching(stem)).collect();
                 let weights: Vec<f64> = query_blocks
                     .iter()

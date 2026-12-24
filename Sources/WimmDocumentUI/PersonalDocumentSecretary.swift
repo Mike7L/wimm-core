@@ -98,12 +98,8 @@ public final class PersonalDocumentSecretary {
     @ObservationIgnored public var core: RustCore?
     private static let logLimit = 500
 
-    /// Starts a comments run on `document`; `onFinish` reloads the window.
-    public func answerComments(document: URL, onFinish: @escaping @MainActor () async -> Void) {
-        start(.comments, document: document, onFinish: onFinish)
-    }
-
     /// Starts a run of `kind`: a comments run, or a full pass started by hand.
+    /// `onFinish` reloads the window.
     public func start(_ kind: SecretaryRunKind, document: URL, onFinish: @escaping @MainActor () async -> Void) {
         guard !isRunning else { return }
         phase = .running

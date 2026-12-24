@@ -77,7 +77,6 @@ final class SecretaryOpenItemsTests: XCTestCase {
         XCTAssertTrue(again.queue.hasSuffix("## Закрытые дела\n\n- D1 · 2026-11-27 · без источника · Деньги\n- D2 · 2026-11-26 · S57 · Ведомства › Машина\n"))
         XCTAssertTrue(again.queue.hasPrefix(queue))
         XCTAssertEqual(SecretaryOpenItems.closedNumbers(in: again.queue), [1, 2])
-        XCTAssertEqual(SecretaryOpenItems.lastNumber(document: again.document, queue: again.queue), 2)
         // A closed number is never given again.
         let next = SecretaryOpenItems.settle(document: again.document + "\nНовое [S60] **[D]**\n", queue: again.queue, date: "2026-11-28")
         XCTAssertEqual(next.opened, [3])

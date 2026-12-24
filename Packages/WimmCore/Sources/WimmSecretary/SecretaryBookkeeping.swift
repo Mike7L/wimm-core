@@ -19,45 +19,10 @@ public struct SecretaryBookkeepingReport: Codable, Sendable, Equatable {
 /// The registry remains authoritative for semantic status. Only explicitly reviewed
 /// sources with a matching get_note receipt are copied into Wimm. No backlog re-marking.
 enum SecretaryBookkeeping {
-    /// Sources whose references an applied pass removed from the document go back into the
-    /// queue: their mark is cleared and the pass boundary moves back to them if it had passed
-    /// them, so the next pass reads them again and restores what was lost (2026-10-31: one
-    /// rewrite dropped ten facts that the previous pass had added).
-    @discardableResult
-    static func requeue(_ references: [String], workspace: SecretaryWorkspace,
-                        store: AgentMarkStore = AgentMarkStore()) -> [String] {
-        let ids = Set(references.filter { $0.hasPrefix("S") })
-        guard !ids.isEmpty,
-              let data = try? Data(contentsOf: workspace.document.deletingPathExtension().appendingPathExtension("sources.json")),
-              let registry = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rows = registry["sources"] as? [[String: Any]] else { return [] }
-        let recordings = workspace.root.appendingPathComponent("recordings")
-        var files: [String] = [], earliest = Date.distantFuture
-        for row in rows {
-            guard let id = row["source_id"] as? String, ids.contains(id), let file = row["note_file"] as? String else { continue }
-            files.append(file)
-            let media = recordings.appendingPathComponent(file)
-            for url in [media, FileStore.metadataURL(forRecordingURL: media)] {
-                if let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date {
-                    earliest = min(earliest, date)
-                }
-            }
-        }
-        guard !files.isEmpty else { return [] }
-        do {
-            try store.update(Dictionary(files.map { ($0, AgentMarkStore.Mark?.none) }, uniquingKeysWith: { first, _ in first }))
-            if let pass = try store.pass(), earliest < pass.asOf {
-                try store.setPass(.init(asOf: earliest.addingTimeInterval(-1), cursor: nil,
-                                        comment: "moved back to requeue sources a pass removed from the document", setAt: Date()))
-            }
-        } catch { return [] }
-        return files.sorted()
-    }
-
     static func finish(task: SecretaryTask, result: SecretaryResult,
                        store: AgentMarkStore = AgentMarkStore(),
                        recordings: (() async -> [URL])? = nil, applyChanges: Bool = true,
-                       deferredPendingSources: Set<String> = [], reconcileMediaAliases: Bool = false, timing: SecretaryFileTiming? = nil) async -> SecretaryBookkeepingReport {
+                       reconcileMediaAliases: Bool = false, timing: SecretaryFileTiming? = nil) async -> SecretaryBookkeepingReport {
         var report = SecretaryBookkeepingReport()
         guard result.reviewedSources != nil || result.sourceDecisions != nil else {
             report.findings = ["result.json must contain reviewed_sources or source_decisions (an empty array is allowed)."]
@@ -208,7 +173,7 @@ enum SecretaryBookkeeping {
             for (file, mark) in changes { projectedMarks[file] = mark }
             report.findings += try checkDocument(task: task, sources: nextSources,
                 marks: applyChanges ? store.marks() : projectedMarks,
-                documentData: applyChanges ? nil : references.data, deferredPendingSources: deferredPendingSources)
+                documentData: applyChanges ? nil : references.data)
             timing?.checkpoint("final_document_check", subtotal: "bookkeeping")
         } catch { report.findings.append(error.localizedDescription) }
         return report
@@ -223,8 +188,7 @@ enum SecretaryBookkeeping {
         return (directory ?? task.workspace.document.deletingLastPathComponent()).appendingPathComponent(path).standardizedFileURL
     }
 
-    private static func checkDocument(task: SecretaryTask, sources: [[String: Any]], marks: [String: AgentMarkStore.Mark], documentData: Data? = nil,
-                                      deferredPendingSources: Set<String> = []) throws -> [String] {
+    private static func checkDocument(task: SecretaryTask, sources: [[String: Any]], marks: [String: AgentMarkStore.Mark], documentData: Data? = nil) throws -> [String] {
         var findings: [String] = []
         let document = try documentData.map { String(decoding: $0, as: UTF8.self) } ?? String(contentsOf: task.workspace.document, encoding: .utf8)
         let definitions = try NSRegularExpression(pattern: #"^\[([SUW][0-9]+)\]:\s*(\S+)"#, options: .anchorsMatchLines)
@@ -261,28 +225,7 @@ enum SecretaryBookkeeping {
                 findings.append("[\(id)] references a missing file.")
             }
         }
-        // A host-scoped deferred pending source is deliberately unacknowledged. Its absent
-        // mark is queue state, not a finalization error; all other registry checks still run.
-        // Explicit host-resolved deferrals may have changed since their receipt. They
-        // remain pending without a mark; this never authorizes acknowledging them.
-        var deferred = deferredPendingSources
-        let taskReportURL = task.workspace.runDirectory(task.id).appendingPathComponent("packet-task-report.json")
-        if task.packetMode, let data = try? Data(contentsOf: taskReportURL), data.count <= 1_000_000,
-           let reports = try? JSONDecoder().decode([SecretaryPacket.TaskReport].self, from: data) {
-            for report in reports where report.state == "deferred" {
-                for source in report.sources {
-                    let media = URL(fileURLWithPath: source.file)
-                    guard let path = sourcePaths[source.id]?.removingPercentEncoding,
-                          task.workspace.document.deletingLastPathComponent().appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
-                            == FileStore.metadataURL(forRecordingURL: media).standardizedFileURL.resolvingSymlinksInPath(),
-                          let sidecar = RecallSidecar.load(forRecordingURL: media), digest(sidecar.data) == source.sha256 else { continue }
-                    let fingerprint = NoteFingerprint.read(forRecordingURL: media)
-                    guard fingerprint.text == source.text, fingerprint.analysis == source.analysis else { continue }
-                    deferred.insert(source.id)
-                }
-            }
-        }
-        let marksBySource = Dictionary(grouping: marks.compactMap { file, mark in mark.source.map { ($0, file, mark) } }, by: { $0.0 })
+        let marksBySource = Dictionary(grouping: marks.sorted { $0.key < $1.key }.compactMap { file, mark in mark.source.map { ($0, file, mark) } }, by: { $0.0 })
         for source in sources {
             guard let id = source["source_id"] as? String else { throw Failure("Registry source without a source_id.") }
             if flag(source["removed_from_wimm"]) { continue }
@@ -293,8 +236,7 @@ enum SecretaryBookkeeping {
             if !FileManager.default.fileExists(atPath: sidecar.path) { findings.append("\(id): registry source file is missing.") }
             guard let want = source["status"] as? String else { findings.append("\(id): registry status is missing."); continue }
             let matches = marksBySource[id] ?? []
-            let awaitingTask = want == "pending" && matches.isEmpty && deferred.contains(id)
-            if !awaitingTask && (matches.count != 1 || matches.first?.2.status.rawValue != (want == "duplicate" ? "applied" : want)) {
+            if matches.count != 1 || matches.first?.2.status.rawValue != (want == "duplicate" ? "applied" : want) {
                 findings.append("\(id): Wimm mark does not match registry status.")
             }
             if let file = matches.first?.1,

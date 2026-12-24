@@ -33,7 +33,7 @@ public struct SecretaryExecutionRequest: Sendable {
         if let reviewBackup {
             let context = SecretaryCompletion.ReviewContext(document: workspaceRoot.appendingPathComponent(reviewDocument), backup: reviewBackup,
                 log: SecretaryReadReceipt.logURL(runID: runDirectory.lastPathComponent).appendingPathExtension("review"))
-            if let data = try? JSONEncoder().encode(context) {
+            if let data = try? SecretaryJSON.encode(context) {
                 environment[SecretaryCompletion.reviewEnvironmentKey] = String(decoding: data, as: UTF8.self)
             }
         }
@@ -87,7 +87,6 @@ public struct SecretaryExecution: Codable, Sendable, Equatable {
 /// backup, verification); an executor only starts the agent and reports.
 public protocol SecretaryExecutor: Sendable {
     var name: String { get }
-    var supportsPacketSessions: Bool { get }
     func run(_ request: SecretaryExecutionRequest,
              onEvent: @escaping @Sendable (SecretaryEvent) -> Void) async throws -> SecretaryExecution
     /// The command a run would start, for a dry run; empty when not meaningful.
@@ -95,7 +94,6 @@ public protocol SecretaryExecutor: Sendable {
 }
 
 public extension SecretaryExecutor {
-    var supportsPacketSessions: Bool { false }
     func previewCommand(for request: SecretaryExecutionRequest) -> [String] { [] }
 }
 
@@ -103,7 +101,6 @@ public extension SecretaryExecutor {
 /// an explicit allow list (`docs/Secretary_Dispatcher.md` §4).
 public struct ClaudeCodeExecutor: SecretaryExecutor {
     public let name = "claude-code"
-    public let supportsPacketSessions = true
     public let binary: URL
 
     public init(binary: URL) { self.binary = binary }
@@ -136,7 +133,7 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
             .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
         for version in versions {
             let versionURL = base.appendingPathComponent(version, isDirectory: true)
-            for build in (try? fm.contentsOfDirectory(atPath: versionURL.path)) ?? [] {
+            for build in ((try? fm.contentsOfDirectory(atPath: versionURL.path)) ?? []).sorted() {
                 let binary = versionURL.appendingPathComponent("\(build)/claude.app/Contents/MacOS/claude")
                 if fm.isExecutableFile(atPath: binary.path) { return binary }
             }

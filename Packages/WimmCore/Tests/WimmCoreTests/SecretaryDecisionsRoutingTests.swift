@@ -105,7 +105,7 @@ final class SecretaryDecisionsRoutingTests: XCTestCase {
             let payload = try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent(tag + "-final-input.json"))) as! [String: Any]
             let allowed = Set((payload["document_blocks"] as! [[String: Any]]).map { $0["id"] as! String })
             let packet = SecretaryPacket(task: task, documentData: Data(doc.utf8), registryData: Data(), queueData: Data(),
-                blocks: blocks, selected: [], receipts: [], projectedSourceIDs: [], newSources: [], fullSourcesByID: [:], payload: payload, system: "")
+                blocks: blocks, selected: [], receipts: [], newSources: [], fullSourcesByID: [:], payload: payload, system: "")
             let operations = reply["edits"] as! [[String: Any]]
             let literal = operations.map { op -> SecretaryPacket.Edit in
                 SecretaryPacket.Edit(block: op["block"] as! String, text: op["text"] as! String,

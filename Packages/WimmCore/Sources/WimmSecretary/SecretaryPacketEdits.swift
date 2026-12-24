@@ -83,8 +83,6 @@ extension SecretaryPacket {
 
     var responseFormat: Int { (payload["response_format"] as? NSNumber)?.intValue ?? 2 }
 
-    static func responseFormat(root: URL) -> Int { 2 }
-
     /// Placeholders are angle-bracketed on purpose: with literal ids ("b40") four zero-thinking Haiku
     /// replies (2026-10-31) returned the read_sections example verbatim.
     static let editsResponseContract = """
@@ -400,12 +398,10 @@ extension SecretaryPacket {
 
     /// No writes. One invalid edit rejects its source group (see above); a reply-level fault, an
     /// overlap between surviving edits, or a reply whose every edit failed rejects every edit and
-    /// every list, and all its sources stay queued. `rejecting` refuses a reply the host could not turn into
-    /// edits (an edited work copy, `SecretaryPacketDiff`) with the same report.
-    func resolveEdits(_ reply: EditsReply, prompt: String, marks: AgentMarkStore, rejecting: String? = nil,
+    /// every list, and all its sources stay queued.
+    func resolveEdits(_ reply: EditsReply, prompt: String, marks: AgentMarkStore,
                       checkLazyReply: Bool = true) throws -> EditsResolution {
         guard responseFormat == 2 else { throw Failure("Run was prepared for response format \(responseFormat).") }
-        try requireValidatedProjection()
         guard receipts.allSatisfy(\.allAvailableTextSupplied) else { throw Failure("Packet has incomplete text coverage; nothing applied.") }
         let original = String(decoding: documentData, as: UTF8.self)
         let queueDigest = SecretaryBookkeeping.digest(queueData)
@@ -427,7 +423,6 @@ extension SecretaryPacket {
             }
         }
         do {
-            if let rejecting { throw Failure(rejecting) }
             guard reply.readSections.isEmpty else { throw Failure("A second read request; sections can be read once per pass.") }
             guard reply.questions.count <= 20, reply.questions.allSatisfy({ !$0.isEmpty && $0.count <= 2000 }),
                   reply.summary.count <= 2000, reply.edits.count <= 60 else { throw Failure("Invalid edits/questions/summary size.") }
@@ -475,7 +470,7 @@ extension SecretaryPacket {
                     if let preview = added.intersection(previewed).sorted().first {
                         throw Failure("cites \(preview), a partial preview that allows only not_a_note")
                     }
-                    if let unknown = added.first(where: { !known.contains($0) }) { throw Failure("unknown source citation \(unknown)") }
+                    if let unknown = added.sorted().first(where: { !known.contains($0) }) { throw Failure("unknown source citation \(unknown)") }
                     if let unnamed = added.intersection(selected).subtracting(named).sorted().first { throw Failure("cites \(unnamed) without naming it") }
                     if let silent = Set(named).subtracting(cited(edit.text)).sorted().first { throw Failure("names \(silent) without citing it") }
                     checked.append((index, op, edit, deleted, Set(named)))
@@ -625,8 +620,8 @@ extension SecretaryPacket {
                 + (rejectedBy.isEmpty ? "" : "; отклонено правок \(rejectedBy.count), их источников \(counts["rejected"] ?? 0) осталось в очереди")
                 + (items.opened.isEmpty && items.closed.isEmpty ? "" : "; дел открыто \(items.opened.count), закрыто \(items.closed.count)")
                 + ". " + String(reply.summary.prefix(1500))
-            var plan = Plan(summary: summary, sourceDecisions: decisions, edits: edits, questions: reply.questions, needsContext: [])
-            plan.closedItems = closings.isEmpty ? nil : closings
+            let plan = Plan(summary: summary, sourceDecisions: decisions, edits: edits, questions: reply.questions,
+                            closedItems: closings.isEmpty ? nil : closings)
             _ = try packet.apply(plan, prompt: prompt, marks: marks, validateOnly: true, validationBlocks: allowed.union(anchors))
             report.accepted = true; report.summary = summary
             return EditsResolution(packet: packet, plan: plan, report: report)
@@ -639,9 +634,17 @@ extension SecretaryPacket {
             report.itemsOpened = nil; report.itemsClosed = nil; report.itemsVanished = nil; report.itemsRejected = nil
             report.sources = outcomes { _ in ("rejected", nil) }
             report.summary = "Ответ отклонён целиком: \(error.localizedDescription)"
-            let plan = Plan(summary: report.summary, sourceDecisions: [], edits: [], questions: [], needsContext: [])
+            let plan = Plan(summary: report.summary, sourceDecisions: [], edits: [], questions: [])
             return EditsResolution(packet: selectingSources([]), plan: plan, report: report)
         }
+    }
+
+    func selectingSources(_ ids: Set<String>, keepingNewSources: Set<String> = []) -> SecretaryPacket {
+        let pairs = zip(selected, receipts).filter { ids.contains($0.0) }
+        return SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queueData,
+            blocks: blocks, selected: pairs.map(\.0), receipts: pairs.map(\.1),
+            newSources: newSources.filter { ids.contains($0["source_id"] as? String ?? "") || keepingNewSources.contains($0["source_id"] as? String ?? "") },
+            fullSourcesByID: fullSourcesByID.filter { ids.contains($0.key) }, payload: payload, system: system, hostAnchors: hostAnchors)
     }
 
     func withHostAnchors(_ anchors: Set<String>) -> SecretaryPacket {
@@ -655,7 +658,6 @@ extension SecretaryPacket {
         guard !added.isEmpty else { return self }
         return SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queueData,
             blocks: blocks, selected: selected + added, receipts: receipts + added.map { original.previewReceipts[$0]! },
-            projectedSourceIDs: projectedSourceIDs,
             newSources: newSources + original.newSources.filter { row in
                 let id = row["source_id"] as? String ?? ""
                 return added.contains(id) && !newSources.contains { $0["source_id"] as? String == id }

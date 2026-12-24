@@ -2,10 +2,7 @@ import Foundation
 
 /// The whole packet as plain Markdown pages, so a conversational secretary reads files in order
 /// instead of parsing input.json with its own scripts. Source evidence is copied whole.
-/// Attention notes are taken only from Wimm's own header lines, never from user text.
 extension SecretaryPacketFiles {
-    static let packetPageBytes = 24_000
-
     static func packetPages(_ state: State, inlinePolicy: String? = nil) throws -> [String] {
         let packet = try state.packet()
         let input = try JSONSerialization.jsonObject(with: state.input) as? [String: Any] ?? [:]
@@ -152,22 +149,5 @@ extension SecretaryPacketFiles {
             lines.append(String(line))
         }
         return lines
-    }
-
-    private static func value(of key: String, in header: [String]) -> String? {
-        header.first { $0.hasPrefix(key + ": ") }.map { String($0.dropFirst(key.count + 2)) }
-    }
-
-    static func attention(_ header: [String]) -> [String] {
-        var notes: [String] = []
-        if value(of: "speech", in: header)?.hasPrefix("no_speech") == true { notes.append("speech: no_speech") }
-        if let retry = value(of: "retranscription", in: header), retry.contains("no_speech") { notes.append("перерасшифровка: no_speech") }
-        if let file = value(of: "audio_file", in: header) {
-            notes.append("audio_file: " + (file.components(separatedBy: " — ").first ?? file))
-        }
-        if let coverage = value(of: "coverage", in: header) {
-            notes.append("coverage: " + (coverage.components(separatedBy: " — ").first ?? coverage))
-        }
-        return notes
     }
 }

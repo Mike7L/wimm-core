@@ -127,8 +127,6 @@ public enum SecretaryDocumentReader {
             return block
         }
 
-        public var blockCount: Int { all.count }
-
         public func outline() -> [Heading] {
             all.indices.filter { parsed[$0] != nil }.map(heading)
         }

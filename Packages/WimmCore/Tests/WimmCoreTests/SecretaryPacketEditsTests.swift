@@ -241,6 +241,19 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertFalse(written.contains("Новое о запуске"))
     }
 
+    /// Swift walks a set and an unsorted encoder in another order in every process: what is written
+    /// or said must not depend on it.
+    func testAReplyIsReportedInAFixedOrder() throws {
+        let packet = try prepare()
+        let unknown = (900..<930).map { "[S\($0)]" }.shuffled().joined(separator: " ")
+        let resolution = try packet.resolveEdits(reply(["edits": [
+            edit("insert_after", block: block(packet, "Сводка"), text: "Новое [S1] \(unknown).\n\n", sources: ["S1"])]]),
+            prompt: packet.prompt(), marks: store)
+        XCTAssertTrue(resolution.report.rejection?.contains("unknown source citation S900") == true, resolution.report.rejection ?? "")
+        let bytes = try SecretaryJSON.encode(resolution.report)
+        XCTAssertEqual(bytes, try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: bytes), options: [.sortedKeys]))
+    }
+
     func testInvalidEditDropsOnlyItsSourceGroup() throws {
         let packet = try prepare(), prompt = try packet.prompt()
         let fact = try block(packet, "Старый факт"), summary = try block(packet, "Сводка")
@@ -819,7 +832,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let order = try XCTUnwrap(manifest["read_order"] as? [String])
         XCTAssertEqual(order.count, 1)
         let packet = try String(contentsOfFile: XCTUnwrap(order.first), encoding: .utf8)
-        XCTAssertGreaterThan(packet.utf8.count, SecretaryPacketFiles.packetPageBytes)
+        XCTAssertGreaterThan(packet.utf8.count, 24_000)
         XCTAssertTrue(packet.contains(note.trimmingCharacters(in: .whitespaces)))
         let body = Data(#"{"done_no_additions":[{"source":"S1","reason":"повтор"}]}"#.utf8)
         let preview = try await SecretaryPacketFiles.apply(runID: id, response: body, dryRun: true,

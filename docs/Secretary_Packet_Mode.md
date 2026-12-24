@@ -270,7 +270,7 @@ Removed from the model input after a review of the real packet:
   Recorded diagnostics are printed as before.
 - **`blocked_sources`/`held_sources` leave the model input** (`prompt()`).
   They stay in the packet payload, the file manifest and the file session
-  (`State.unadmitted`), so `withoutUnadmittedDecisions` still sees them.
+  (`State.unadmitted`). A decision about one is ignored and reported.
 - **`section` on document blocks** is given only when it changes from the
   previous block in the list and the block is not that heading itself.
 
@@ -334,7 +334,8 @@ dropped four other open questions and their citations [S571], [S7090],
 facts and citations, but nothing enforces it. Artifacts:
 `_ME/secretary/runs/context-sample-20261031/per-source-blocks-haiku-001/`.
 
-**Handled the same day, by user decision as a log rather than a block.**
+**Handled the same day, by user decision as a log rather than a block.** (History:
+format 1 only, deleted on 2026-12-24. Format 2 refuses such an edit.)
 `droppedReferences` lists every S…/U…/W… reference (bracketed or bare) that an
 edited block had and no edited block of the same task still has. A move between
 edited blocks is not a drop. The task still applies. The IDs go to the task
@@ -478,6 +479,8 @@ in `packet-validation.jsonl`, and announces the report in live events before the
 second model request. No additional expansion round or model call is added.
 
 ## Independent packet tasks, stage 1 (2026-10-30)
+
+> History: task envelopes belong to response format 1. Their code was deleted on 2026-12-24.
 
 The packet contract now prefers a `tasks` envelope. Top-level source decisions
 still cover every supplied source exactly once. Tasks uniquely partition these
@@ -652,6 +655,9 @@ findings. Two quality problems remain:
 
 ### Requeue on dropped references (2026-10-31, user decision)
 
+> History: only task envelopes could drop references this way. Format 2 refuses an edit that
+> loses one, except on the edition line. The requeue was deleted with them on 2026-12-24; old run records keep the field.
+
 Logging alone left the lost facts out of the document. After an applied pass
 with no findings, `SecretaryBookkeeping.requeue` takes the S… IDs in the
 applied tasks' `droppedReferences` and maps them to notes through the
@@ -682,10 +688,9 @@ replies with lists only; Wimm turns the block diff into format-2 operations —
 
 - **Opt-in per workspace:** `secretary/protocol/packet-edits.md` selects format 2
   and is the model policy (draft: `Secretary_Packet_Edits_Protocol_DRAFT.md`).
-  Without it nothing changes. The input carries `response_format: 2`; a saved
-  run is decoded in the format it was prepared with. `tasks`,
+  Without it nothing changes. The input carries `response_format: 2`; `tasks`,
   `source_decisions`, `needs_context` and the first shape's `nothing_to_add`
-  are refused; format 1 decodes as before.
+  are refused.
 - **Reply:** `edits` (each with `sources`), `done_no_additions`
   `[{source, reason}]`, `unfinished` `[{source, obstacle, section?}]`,
   `questions`, or only `read_sections` (up to three outline ids, once per pass).

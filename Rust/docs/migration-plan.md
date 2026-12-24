@@ -185,10 +185,10 @@ dispatcher's packet in memory (Studio, `secretary run`) and the file session
 | # | Slice | Note |
 |---|---|---|
 | 1 | `wimm-cli` loads the core; `secretary registry` | Done: `src/registry.rs`, Swift's answers in `tests/swift_registry.json` |
-| 2 | Swift only: delete dead code, make every order of output fixed | |
+| 2 | Swift only: delete dead code, make every order of output fixed | Done: the first response format's tasks and requeue are gone; every record is written with sorted keys; sums that rank blocks add in a fixed order, in Rust too |
 | 3 | What waits for a pass | Also returns the bytes of text, on which Studio's offer and the price on the iPhone depend. Measure a repeated scan |
 | 4 | Registry writer, with `hold`, `release`, `reason`, `undo` | First settle who holds the run lock: the dispatcher has it for the whole run. Two merge commands write the registry without it. `release` also moves the pass boundary. The snapshot is LZFSE |
-| 5 | Preparing a packet | Both kinds, with a mode that writes nothing |
+| 5 | Preparing a packet | Both kinds, with a mode that writes nothing. `brief` asks for a reply `apply` refuses, so first decide whether it stays |
 | 6 | Reading inside a session | |
 | 7 | Checking a reply | A dry run may add sections to the session and save it |
 | 8 | Applying a reply | With backup, `git` check and run record, which stand in the middle of it. An interrupted apply is refused as today, not resumed |

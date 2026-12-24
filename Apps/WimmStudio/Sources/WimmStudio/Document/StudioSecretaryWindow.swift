@@ -83,8 +83,6 @@ struct SecretaryWindowView: View {
 
     @State private var history: [SecretaryRunSummary] = []
     @State private var selectedRunID: String?
-    @State private var format = 1
-    @State private var formatAvailable = false
     @State private var settingsError: String?
     @State private var showsLog = true
     @State private var expandedPasses: Set<String> = []
@@ -579,10 +577,8 @@ struct SecretaryWindowView: View {
     // MARK: Pieces
 
     private func reload() {
-        guard let workspace else { history = []; formatAvailable = false; return }
+        guard let workspace else { history = []; return }
         history = SecretaryRunHistory.recent(workspace)
-        format = SecretaryResponseFormatSetting.current(workspace)
-        formatAvailable = SecretaryResponseFormatSetting.isAvailable(workspace)
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {

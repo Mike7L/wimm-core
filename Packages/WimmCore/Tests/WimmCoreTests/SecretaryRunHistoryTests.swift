@@ -128,22 +128,6 @@ final class SecretaryRunHistoryTests: XCTestCase {
         XCTAssertNil(SecretaryRunHistory.load(workspace.runDirectory("missing")).digest)
     }
 
-    func testFormatSwitchParksAndRestoresTheProtocol() throws {
-        XCTAssertFalse(SecretaryResponseFormatSetting.isAvailable(workspace))
-        let policy = root.appendingPathComponent(SecretaryPacket.editsPolicyPath)
-        try "Протокол правок.".write(to: policy, atomically: true, encoding: .utf8)
-        XCTAssertEqual(SecretaryResponseFormatSetting.current(workspace), 2)
-        XCTAssertTrue(SecretaryResponseFormatSetting.isAvailable(workspace))
-
-        XCTAssertThrowsError(try SecretaryResponseFormatSetting.set(1, in: workspace)) { error in
-            XCTAssertTrue(error.localizedDescription.contains("format 1 has been removed"))
-        }
-
-        try SecretaryResponseFormatSetting.set(2, in: workspace)
-        XCTAssertEqual(SecretaryResponseFormatSetting.current(workspace), 2)
-        XCTAssertEqual(try String(contentsOf: policy, encoding: .utf8), "Протокол правок.")
-    }
-
     func testEffortPreferenceIgnoresUnknownValues() {
         let defaults = UserDefaults(suiteName: "effort-\(UUID().uuidString)")!
         XCTAssertEqual(SecretaryEffortSetting.preferred(defaults: defaults), "")

@@ -110,8 +110,7 @@ public struct SecretaryDispatcher: Sendable {
         let packet = try SecretaryPacket.prepare(task: task, library: library, sourceByteLimit: packetSourceBytes)
         let prompt = try packetFormat.wire(packet.prompt())
         let solo = packet.payload["solo_large_source"] as? Bool == true ? " Solo packet for a complete long source." : ""
-        let scope = packet.projectedSourceIDs.isEmpty ? "complete sources" : "experimental projected sources (coverage unvalidated; preview only)"
-        return "Packet: \(packet.selected.count) \(scope) (\(packet.selected.joined(separator: ", "))); \(prompt.utf8.count) input bytes (\(packetFormat.rawValue)) + \(packetFormat.system(packet.system).utf8.count) policy bytes; \(packet.payload["remaining"] ?? "?") left.\(solo) No model call or workspace changes."
+        return "Packet: \(packet.selected.count) complete sources (\(packet.selected.joined(separator: ", "))); \(prompt.utf8.count) input bytes (\(packetFormat.rawValue)) + \(packetFormat.system(packet.system).utf8.count) policy bytes; \(packet.payload["remaining"] ?? "?") left.\(solo) No model call or workspace changes."
     }
 
     /// Runs a prepared task. Throws only before the agent starts (private
@@ -214,16 +213,6 @@ public struct SecretaryDispatcher: Sendable {
             record.outcome = .cancelled
             record.error = "Cancelled"
         }
-        if task.kind == .pass, record.outcome == .succeeded, record.findings.isEmpty,
-           let data = try? Data(contentsOf: directory.appendingPathComponent("packet-task-report.json")),
-           let reports = try? JSONDecoder().decode([SecretaryPacket.TaskReport].self, from: data) {
-            let dropped = reports.filter { $0.state == "applied" }.flatMap { $0.droppedReferences ?? [] }
-            let requeued = SecretaryBookkeeping.requeue(dropped, workspace: workspace)
-            if !requeued.isEmpty {
-                record.requeuedNotes = requeued
-                onEvent(.init(.info, "requeued \(requeued.count) notes whose references this pass removed"))
-            }
-        }
         if let data = try? Data(contentsOf: directory.appendingPathComponent(SecretaryHostQueues.fileName)) {
             record.hostQueues = try? JSONDecoder().decode(SecretaryHostQueues.self, from: data)
         }
@@ -265,13 +254,12 @@ public struct SecretaryDispatcher: Sendable {
         clock.mark("library_load")
         defer { clock.mark("packet_apply") } // Whatever follows the last model reply: decode, validate, apply.
         var packet = try SecretaryPacket.prepare(task: task, library: loaded, marks: marks, sourceByteLimit: packetSourceBytes)
-        try packet.requireValidatedProjection() // Refuse before spending on an unacknowledgeable projection.
         var prompt = try packet.prompt(), aggregate = SecretaryExecution(exitStatus: 0, costUSD: 0)
         let system = packetFormat.system(packet.system)
         clock.mark("packet_prepare")
         let queues = packet.hostQueues, runDirectory = task.workspace.runDirectory(task.id)
         try FileManager.default.createDirectory(at: runDirectory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(queues).write(to: runDirectory.appendingPathComponent(SecretaryHostQueues.fileName), options: .atomic)
+        try SecretaryJSON.encode(queues).write(to: runDirectory.appendingPathComponent(SecretaryHostQueues.fileName), options: .atomic)
         onEvent(.init(.info, "kept out of the packet: \(queues.waitingForText) waiting for text, \(queues.waitingForViewing) waiting for viewing, \(queues.skipped) skipped"))
         let maxRounds = 2
         var validationPrompt = prompt
@@ -347,7 +335,7 @@ public struct SecretaryDispatcher: Sendable {
                 // A session that could not be continued and reports a zero cost: send the whole packet
                 // as before. Unknown cost is not zero, so that failure stands.
                 if execution.isError || execution.exitStatus != 0, execution.costUSD == 0 {
-                    try JSONEncoder().encode(execution).write(to: roundDirectory.appendingPathComponent("continuation-execution.json"), options: .atomic)
+                    try SecretaryJSON.encode(execution).write(to: roundDirectory.appendingPathComponent("continuation-execution.json"), options: .atomic)
                     try packetAudit(directory, stage: "continuation_failed", detail: execution.error ?? "exit \(execution.exitStatus)")
                     onEvent(.init(.info, "could not continue the first round's session; sending the whole packet"))
                     execution = try await executor.run(request(wire, resume: nil), onEvent: onEvent)
@@ -363,7 +351,7 @@ public struct SecretaryDispatcher: Sendable {
                 firstRound = (session, prompt, roundDirectory, execution.costUSD)
             }
             clock.mark("model_round_\(round)")
-            try JSONEncoder().encode(execution).write(to: roundDirectory.appendingPathComponent("execution.json"), options: .atomic)
+            try SecretaryJSON.encode(execution).write(to: roundDirectory.appendingPathComponent("execution.json"), options: .atomic)
             aggregate.exitStatus = execution.exitStatus; aggregate.isError = execution.isError
             aggregate.finalText = execution.finalText; aggregate.error = execution.error; aggregate.model = execution.model
             aggregate.sessionID = execution.sessionID
@@ -372,7 +360,7 @@ public struct SecretaryDispatcher: Sendable {
             aggregate.tokensOut = round == 1 ? execution.tokensOut : aggregate.tokensOut.flatMap { total in execution.tokensOut.map { total + $0 } }
             aggregate.turns = round == 1 ? execution.turns : aggregate.turns.flatMap { total in execution.turns.map { total + $0 } }
             // Persist each paid round before decoding/applying; failures must retain their cost.
-            try JSONEncoder().encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
+            try SecretaryJSON.encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
             if aggregate.isError || execution.exitStatus != 0 { return aggregate }
             do {
                 var reply = try SecretaryPacket.decodeEdits(execution.finalText ?? "")
@@ -432,13 +420,13 @@ public struct SecretaryDispatcher: Sendable {
                         clock.mark("packet_apply")
                         let execution = try await executor.run(request, onEvent: onEvent)
                         clock.mark("model_status")
-                        try JSONEncoder().encode(execution).write(to: statusDirectory.appendingPathComponent("execution.json"), options: .atomic)
+                        try SecretaryJSON.encode(execution).write(to: statusDirectory.appendingPathComponent("execution.json"), options: .atomic)
                         // The main reply's text and status stay the run's; only the usage adds up.
                         aggregate.costUSD = aggregate.costUSD.flatMap { total in execution.costUSD.map { total + $0 } }
                         aggregate.tokensIn = aggregate.tokensIn.flatMap { total in execution.tokensIn.map { total + $0 } }
                         aggregate.tokensOut = aggregate.tokensOut.flatMap { total in execution.tokensOut.map { total + $0 } }
                         aggregate.turns = aggregate.turns.flatMap { total in execution.turns.map { total + $0 } }
-                        try JSONEncoder().encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
+                        try SecretaryJSON.encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
                         guard !execution.isError, execution.exitStatus == 0 else { throw SecretaryPacket.Failure(execution.error ?? "status request failed") }
                         var merged = reply
                         merged.statusUpdates = try SecretaryPacket.decodeEdits(execution.finalText ?? "").statusUpdates
@@ -452,14 +440,14 @@ public struct SecretaryDispatcher: Sendable {
                         onEvent(.init(.info, "status lines not refreshed: \(error.localizedDescription)"))
                     }
                 }
-                let data = try JSONEncoder().encode(resolution.report)
+                let data = try SecretaryJSON.encode(resolution.report)
                 try data.write(to: directory.appendingPathComponent(SecretaryPacket.editsReportName), options: .atomic)
                 try packetAudit(directory, stage: "edits_validated", detail: String(decoding: data, as: UTF8.self))
                 if let rejection = resolution.report.rejection {
                     try packetAudit(directory, stage: "blocked", detail: rejection)
                     onEvent(.init(.error, "packet reply rejected as a whole: \(rejection)"))
                     aggregate.isError = true; aggregate.error = rejection
-                    try JSONEncoder().encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
+                    try SecretaryJSON.encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
                     return aggregate
                 }
                 onEvent(.init(.info, resolution.plan.summary.prefix(300) + (resolution.report.lazyReply ? " (lists without edits not trusted)" : "")))
@@ -474,13 +462,13 @@ public struct SecretaryDispatcher: Sendable {
                     result = try resolution.packet.apply(resolution.plan, prompt: validationPrompt, marks: marks)
                 }
                 try packetAudit(directory, stage: "applied", detail: resolution.plan.summary)
-                try JSONEncoder().encode(result).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
+                try SecretaryJSON.encode(result).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
                 return aggregate
             } catch {
                 try packetAudit(directory, stage: "blocked", detail: error.localizedDescription)
                 onEvent(.init(.error, "packet blocked: \(error.localizedDescription)"))
                 aggregate.isError = true; aggregate.error = error.localizedDescription
-                try JSONEncoder().encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
+                try SecretaryJSON.encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
                 return aggregate
             }
         }
@@ -548,12 +536,12 @@ public struct SecretaryDispatcher: Sendable {
             clock.mark("model_completion")
             // The session total less what the session had cost before; a total that does not add up is unknown.
             if let total = execution.costUSD { execution.costUSD = total >= session.total ? total - session.total : nil }
-            try JSONEncoder().encode(execution).write(to: completionDirectory.appendingPathComponent("execution.json"), options: .atomic)
+            try SecretaryJSON.encode(execution).write(to: completionDirectory.appendingPathComponent("execution.json"), options: .atomic)
             aggregate.costUSD = aggregate.costUSD.flatMap { total in execution.costUSD.map { total + $0 } }
             aggregate.tokensIn = aggregate.tokensIn.flatMap { total in execution.tokensIn.map { total + $0 } }
             aggregate.tokensOut = aggregate.tokensOut.flatMap { total in execution.tokensOut.map { total + $0 } }
             aggregate.turns = aggregate.turns.flatMap { total in execution.turns.map { total + $0 } }
-            try JSONEncoder().encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
+            try SecretaryJSON.encode(aggregate).write(to: directory.appendingPathComponent("packet-execution.json"), options: .atomic)
             guard !execution.isError, execution.exitStatus == 0 else {
                 throw SecretaryPacket.Failure(execution.error ?? "the completion request failed (exit \(execution.exitStatus))")
             }

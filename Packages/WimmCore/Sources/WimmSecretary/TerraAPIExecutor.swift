@@ -22,7 +22,7 @@ public struct TerraAPIExecutor: SecretaryExecutor {
             "messages": [["role": "system", "content": request.systemPrompt!], ["role": "user", "content": request.prompt]],
             "reasoning": ["effort": request.effort ?? "medium"], "max_tokens": 65536,
             "response_format": ["type": "json_object"], "usage": ["include": true]]
-        let body = try JSONSerialization.data(withJSONObject: payload)
+        let body = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         req.httpBody = body
         try body.write(to: request.runDirectory.appendingPathComponent("request.json"), options: .atomic)
         let (data, response) = try await LLMTransport.send(req, provider: "openrouter", session: session)

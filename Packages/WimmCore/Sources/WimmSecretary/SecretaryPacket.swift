@@ -17,24 +17,14 @@ struct SecretaryPacket {
         var operation: String? = nil
         var match: String? = nil
     }
-    struct Plan: Codable {
+    struct Plan {
         let summary: String
         let sourceDecisions: [SecretaryResult.SourceDecision]
         let edits: [Edit]
         let questions: [String]
-        let needsContext: [String]
-        var needsImages: [String]? = nil
-        var tasks: [WorkTask]? = nil
-        var readRequests: [ReadRequest]? = nil
-        /// Open matters the host accepted for closing (`resolveEdits`). Never decoded from a
-        /// model's reply: a closing reaches `apply` only through validation.
+        /// Open matters the host accepted for closing (`resolveEdits`): a closing
+        /// reaches `apply` only through validation.
         var closedItems: [SecretaryOpenItems.Closing]? = nil
-        enum CodingKeys: String, CodingKey {
-            case summary, edits, questions, tasks
-            case readRequests = "read_requests"
-            case sourceDecisions = "source_decisions", needsContext = "needs_context"
-            case needsImages = "needs_images"
-        }
     }
     struct Failure: LocalizedError {
         let errorDescription: String?
@@ -59,7 +49,6 @@ struct SecretaryPacket {
     let blocks: [Block]
     let selected: [String]
     let receipts: [SecretaryReadReceipt]
-    let projectedSourceIDs: [String]
     let newSources: [[String: Any]]
     let fullSourcesByID: [String: String]
     let payload: [String: Any]
@@ -142,8 +131,6 @@ struct SecretaryPacket {
         var noteObjects: [[String: Any]] = [], receipts: [SecretaryReadReceipt] = [], newSources: [[String: Any]] = []
         var fullSourcesByID: [String: String] = [:]
         var selected: [String] = [], bytes = 0
-        // Sources are always supplied whole; the field remains for packets built elsewhere (benchmarks).
-        let projectedSourceIDs: [String] = []
         var selectedFiles = Set<String>()
         var blockedSources: [[String: String]] = []
         var heldSources: [[String: String]] = []
@@ -352,7 +339,7 @@ struct SecretaryPacket {
         var payload: [String: Any] = ["run": task.id, "as_of": SecretaryClock.stamp(task.createdAt), "document": task.workspace.doc,
             "sources": noteObjects, "selected_count": selected.count, "remaining": SecretaryPassPlanner.remaining(of: waitingNotes, afterPortion: selectedFiles),
             "document_blocks": objects(supplied), "outline": outlineEntries, "outline_truncated": false,
-            "source_text_truncated": !projectedSourceIDs.isEmpty, "solo_large_source": bytes > sourceByteLimit,
+            "source_text_truncated": false, "solo_large_source": bytes > sourceByteLimit,
             "response_format": 2, "blocked_sources": blockedSources, "held_sources": heldSources, "no_text_sources": noTextSources,
             "viewing_sources": viewingSources, "skipped_sources": skippedSources, "unfinished_sources": unfinishedSources,
             "oversize_previews": previews, "session_journals_waiting": journalsWaiting]
@@ -386,7 +373,7 @@ struct SecretaryPacket {
                                              sources: selected.compactMap { fullSourcesByID[$0] })
         payload["review_queue"] = openQueue
         return SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queue,
-            blocks: blocks, selected: selected, receipts: receipts, projectedSourceIDs: projectedSourceIDs, newSources: newSources, fullSourcesByID: fullSourcesByID, payload: payload,
+            blocks: blocks, selected: selected, receipts: receipts, newSources: newSources, fullSourcesByID: fullSourcesByID, payload: payload,
             system: editsContract + "\n" + policy, previewReceipts: previewReceipts, waiting: waitingNotes)
     }
 
@@ -665,7 +652,8 @@ struct SecretaryPacket {
         for index in candidates { for word in tokens[index] { postings[word, default: []].append(index) } }
         func hits(_ words: Set<String>) -> [Int: [String]] {
             var out: [Int: [String]] = [:]
-            for word in words { for index in postings[word] ?? [] { out[index, default: []].append(word) } }
+            // In a fixed order: the weights are added up as listed, and a sum's last bit decides ties.
+            for word in words.sorted() { for index in postings[word] ?? [] { out[index, default: []].append(word) } }
             return out
         }
         let pooled = uncommon(terms)
@@ -945,7 +933,7 @@ struct SecretaryPacket {
                 var ranked: [(Int, Int)] = []
                 let needle = lower.trimmingCharacters(in: .whitespacesAndNewlines)
                 let needleBytes = plainNeedle(needle)
-                let stems = Array(query)
+                let stems = query.sorted() // A sum's last bit depends on the order, and it decides ties.
                 let queryBlocks = stems.map(matching)
                 let weights = queryBlocks.map { index.weight(matchingBlocks: $0.count) }
                 let totalWeight = max(weights.reduce(0, +), .leastNonzeroMagnitude)
@@ -1032,69 +1020,11 @@ struct SecretaryPacket {
             return ["id": block.id, "section": block.section, "text": block.text]
         }
     }
-    func prompt(extra: [String] = []) throws -> String {
+    func prompt() throws -> String {
         var input = payload
-        if !extra.isEmpty {
-            guard extra.count <= 5, extra.allSatisfy({ !$0.isEmpty && $0.count <= 200 }) else { throw Failure("Invalid packet context request.") }
-            var requestedSources = Set<String>()
-            for request in extra {
-                let explicit = request.hasPrefix("full:")
-                let id = explicit ? String(request.dropFirst(5)) : request
-                if explicit || (selected.contains(id) && id.range(of: #"^S[0-9]+$"#, options: .regularExpression) != nil) {
-                    guard selected.contains(id), fullSourcesByID[id] != nil else {
-                        throw Failure("Requested source \(id) is outside this packet; use the regular workflow for additional sources.")
-                    }
-                    requestedSources.insert(id)
-                } else if explicit { throw Failure("Invalid full-source request: \(request)") }
-            }
-            guard var current = payload["document_blocks"] as? [[String: String]] else { throw Failure("Packet input has no document blocks.") }
-            let ids = Set(current.compactMap { $0["id"] })
-            let selection = Self.contextSelection(blocks: blocks, requests: extra, existing: ids, limit: 48_000)
-            current += Self.objects(selection.blocks)
-            input["context_report"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(selection.reports))
-            input["context_document_sha256"] = SecretaryBookkeeping.digest(documentData)
-            input["context_searched_blocks"] = blocks.filter { !Self.isDefinition($0.text) }.count
-            input["context_report_scope"] = "Search covers the complete versioned document, excluding citation definitions. Clause exactMatches distinguish missing literal text from existing text omitted for budget. No exact match does not rule out paraphrases or an event. Lexical document matches only, not proof of semantic sufficiency. Omitted blocks did not fit the expansion budget. Referenced source IDs locate document mentions; no additional raw sources were read. Use full:S… only for sources already in this packet."
-            if !requestedSources.isEmpty, var sources = input["sources"] as? [[String: Any]] {
-                for i in sources.indices {
-                    if let id = sources[i]["source"] as? String, requestedSources.contains(id) {
-                        guard let expanded = fullSourcesByID[id], expanded == sources[i]["full_text"] as? String else {
-                            throw Failure("Full source \(id) is not the admitted complete snapshot; nothing expanded.")
-                        }
-                        sources[i]["full_text"] = expanded
-                    }
-                }
-                input["sources"] = sources
-            }
-            input["document_blocks"] = current; input["context_expansion"] = extra
-        }
         // Unadmitted sources are host bookkeeping (manifest/report); listing them invited decisions.
         for key in ["blocked_sources", "held_sources", "no_text_sources", "viewing_sources", "skipped_sources", "unfinished_sources", "session_journals_waiting"] { input.removeValue(forKey: key) }
         return String(decoding: try JSONSerialization.data(withJSONObject: input, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
-    }
-
-    static func decode(_ text: String) throws -> Plan {
-        var json = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Observed with tool-free Claude: an empty or dummy pseudo-call
-        // (<invoke name="none"></invoke> or <invoke name="bash">true</invoke>)
-        // and/or brief prose ("Here is the JSON result.") precedes an otherwise valid plan.
-        let harmlessInvoke = try NSRegularExpression(
-            pattern: #"\A\s*(?:<invoke name="none">\s*</invoke>|<invoke name="(?i:bash)">\s*<parameter name="command">\s*true\s*</parameter>\s*</invoke>)\s*(?:Here is the JSON result\.?\s*)?"#
-        )
-        if let match = harmlessInvoke.firstMatch(in: json, range: NSRange(json.startIndex..., in: json)),
-           let range = Range(match.range, in: json) {
-            json.removeSubrange(range)
-        }
-        if json.hasPrefix("```"), let first = json.firstIndex(of: "\n"), let end = json.range(of: "```", options: .backwards), first < end.lowerBound {
-            json = String(json[json.index(after: first)..<end.lowerBound])
-        }
-        return try JSONDecoder().decode(Plan.self, from: Data(json.utf8))
-    }
-
-    func requireValidatedProjection() throws {
-        guard projectedSourceIDs.isEmpty else {
-            throw Failure("Experimental source projection has no validated text-coverage receipts (\(projectedSourceIDs.joined(separator: ", "))). Preview/offline benchmarks only; use L0 for a regular pass.")
-        }
     }
 
     /// Packet sources whose sidecar, text or analysis no longer match their receipt, in packet order.
@@ -1109,17 +1039,11 @@ struct SecretaryPacket {
     }
 
     func apply(_ plan: Plan, prompt: String, marks: AgentMarkStore = AgentMarkStore(), validateOnly: Bool = false,
-               validationRows: [String: [String: Any]]? = nil, validationBlocks: Set<String>? = nil) throws -> SecretaryResult {
+               validationBlocks: Set<String>? = nil) throws -> SecretaryResult {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
         // What is written here is marked right after, so it is not written while marks cannot be read.
         if !validateOnly { _ = try marks.marks() }
-        let plan = try withoutUnadmittedDecisions(plan).plan
-        guard (plan.readRequests ?? []).isEmpty else { throw Failure("Unresolved addressed reads; nothing applied.") }
-        guard plan.tasks == nil else { throw Failure("Task envelope must be resolved before application.") }
-        guard validateOnly || (validationRows == nil && validationBlocks == nil) else { throw Failure("Cached validation cannot authorize writes.") }
-        try requireValidatedProjection()
-        guard plan.needsContext.isEmpty else { throw Failure("Packet still needs context; nothing applied.") }
-        guard (plan.needsImages ?? []).isEmpty else { throw Failure("Original images are disabled for secretary passes (\((plan.needsImages ?? []).joined(separator:", "))). Nothing applied; a separate explicit user instruction is required.") }
+        guard validateOnly || validationBlocks == nil else { throw Failure("Cached validation cannot authorize writes.") }
         guard receipts.allSatisfy(\.allAvailableTextSupplied) else {
             throw Failure("Packet has incomplete text coverage; nothing applied.")
         }
@@ -1147,9 +1071,7 @@ struct SecretaryPacket {
         guard try Data(contentsOf: task.workspace.document) == documentData, try Data(contentsOf: registryURL) == registryData,
               try (ExistingFile.data(at: queueURL) ?? Data()) == queueData else { throw Failure("Packet workspace changed while model was working; nothing applied.") }
         // Validate statuses/duplicate targets before any workspace mutation.
-        let rowByID: [String: [String: Any]]
-        if let validationRows { rowByID = validationRows }
-        else { rowByID = try SecretaryRegistry.parse(registryData).indexed(adding: newSources) }
+        let rowByID = try SecretaryRegistry.parse(registryData).indexed(adding: newSources)
         let citation = try NSRegularExpression(pattern: #"\[(S[0-9]+)\]"#)
         for edit in edits {
             let text = edit.text as NSString

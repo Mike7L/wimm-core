@@ -12,7 +12,6 @@ import WimmInfrastructure
 /// MCP server is limited to the read-only tools.
 public struct CodexExecutor: SecretaryExecutor {
     public let name = "codex"
-    public let supportsPacketSessions = true
     public let binary: URL
 
     public init(binary: URL) { self.binary = binary }

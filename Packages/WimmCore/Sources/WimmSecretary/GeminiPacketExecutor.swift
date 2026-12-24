@@ -41,7 +41,7 @@ public struct GeminiPacketExecutor: SecretaryExecutor {
             "generationConfig": generation
         ]
         if let system = request.systemPrompt, !system.isEmpty { body["systemInstruction"] = ["parts": [["text": system]]] }
-        let payload = try JSONSerialization.data(withJSONObject: body)
+        let payload = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         req.httpBody = payload
         try payload.write(to: request.runDirectory.appendingPathComponent("request.json"), options: .atomic)
         // One call per attempt. Persist the complete response before interpreting it.

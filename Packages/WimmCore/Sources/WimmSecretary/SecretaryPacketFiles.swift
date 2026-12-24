@@ -131,7 +131,7 @@ public enum SecretaryPacketFiles {
                                      wimmCLI: cli.path, createdAt: createdAt, packetMode: true)
             return SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queueData,
                 blocks: SecretaryPacket.blocks(String(decoding: documentData, as: UTF8.self)), selected: ids, receipts: receipts,
-                projectedSourceIDs: [], newSources: added,
+                newSources: added,
                 fullSourcesByID: Dictionary(uniqueKeysWithValues: sources.map { ($0["source"] as! String, $0["full_text"] as! String) }),
                 payload: payload, system: policy, previewReceipts: previewReceipts ?? [:])
         }
@@ -221,7 +221,6 @@ public enum SecretaryPacketFiles {
                                                sourceByteLimit: sourceKB * 1000,
                                                documentByteLimit: secretaryBundle ? 64_000 : documentBudget,
                                                secretaryBundle: secretaryBundle, sampleSourceIDs: selectedIDs, requireAllSamples: !unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources)
-        try packet.requireValidatedProjection()
         timing.checkpoint("packet_build")
         let workspacePolicy = try policyData(workspace, format: packet.responseFormat)
         let policyText = String(decoding: workspacePolicy, as: UTF8.self)
@@ -490,7 +489,7 @@ public enum SecretaryPacketFiles {
             "skipped_sources": packet.payload["skipped_sources"] ?? [],
             "unfinished_sources": packet.payload["unfinished_sources"] ?? [],
             "oversize_previews": (packet.payload["oversize_previews"] as? [[String: Any]] ?? []).compactMap { $0["source"] },
-            "host_queues": try JSONSerialization.jsonObject(with: JSONEncoder().encode(packet.hostQueues)),
+            "host_queues": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(packet.hostQueues)),
             "response_format": 2, "dry_run_only": state.packetOnly == true,
             "policy_bytes": state.policy.utf8.count, "document_read_bytes": state.documentReadBytes,
             "document_read_budget_bytes": state.documentReadBudget ?? 96_000, "solo_large_source": packet.payload["solo_large_source"] ?? false,
@@ -513,7 +512,7 @@ public enum SecretaryPacketFiles {
             try Data(editsResponseSchema.utf8).write(to: directory.appendingPathComponent("response.schema.json"), options: .atomic)
             timing?.count("export_files_written", 2)
         }
-        for (id, text) in packet.fullSourcesByID where changedSources == nil || changedSources!.contains(id) {
+        for (id, text) in packet.fullSourcesByID.sorted(by: { $0.key < $1.key }) where changedSources == nil || changedSources!.contains(id) {
             try Data(masked(text).utf8).write(to: directory.appendingPathComponent("sources/\(id).txt"), options: .atomic)
             timing?.count("export_files_written", 1)
         }
@@ -530,7 +529,7 @@ public enum SecretaryPacketFiles {
         for (index, page) in pages.enumerated() {
             try Data(masked(page).utf8).write(to: directory.appendingPathComponent(pageName(index + 1)), options: .atomic)
         }
-        for stale in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for stale in ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).sorted()
         where stale.hasPrefix("packet-") && stale.hasSuffix(".md") && !(1...pages.count).map(pageName).contains(stale) {
             try FileManager.default.removeItem(at: directory.appendingPathComponent(stale))
         }
@@ -711,17 +710,17 @@ extension SecretaryPacketFiles {
                 "sections_supplied": sectionsSupplied, "supplied_blocks": suppliedBlocks,
                 "read_sections_needed": sectionsNeeded,
                 // Edits dropped with their source group; their sources are in queued_sources.
-                "rejected_edits": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resolution.report.rejectedEdits ?? [])),
+                "rejected_edits": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(resolution.report.rejectedEdits ?? [])),
                 // Status lines («Состояние на …») of the topics the accepted edits touched and that this
                 // response did not rewrite: answer with status_updates for them, or leave them as they are.
                 "status_refresh_needed": (resolution.report.statusNeeded ?? []).map { id in
                     ["block": id, "current": packet.blocks.first { $0.id == id }?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""] },
-                "status_updates": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resolution.report.statusUpdates ?? [])),
+                "status_updates": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(resolution.report.statusUpdates ?? [])),
                 // Open matters (`**[D12]**` markers): numbers the placeholders get, markers closed with a source,
                 // markers found erased without one, and closed_items entries that were not applied, with the reason.
                 "items_opened": resolution.report.itemsOpened ?? [], "items_closed": resolution.report.itemsClosed ?? [],
                 "items_vanished": resolution.report.itemsVanished ?? [],
-                "items_rejected": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resolution.report.itemsRejected ?? [])),
+                "items_rejected": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(resolution.report.itemsRejected ?? [])),
                 "used_sources": outcomes["used"] ?? [], "reviewed_sources": outcomes["reviewed"] ?? [],
                 // Partial previews: "not_a_note" (marked noise) or "left_blocked" (unacknowledged, back next pass).
                 "previews": (resolution.report.previews ?? []).map { ["source": $0.id, "file": $0.file, "outcome": $0.outcome, "reason": $0.reason ?? ""] },
@@ -730,11 +729,11 @@ extension SecretaryPacketFiles {
                 // Sources the response named in no edit and no list: decide them before applying.
                 "undecided_sources": outcomes["unmentioned"] ?? [],
                 "lazy_reply": resolution.report.lazyReply, "ignored_sources": resolution.report.ignoredSources,
-                "edits": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resolution.report.edits)),
+                "edits": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(resolution.report.edits)),
                 "status_counts": Dictionary(grouping: resolution.plan.sourceDecisions, by: \.status).mapValues(\.count),
-                "host_queues": try JSONSerialization.jsonObject(with: JSONEncoder().encode(packet.hostQueues)),
+                "host_queues": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(packet.hostQueues)),
                 "stored_sources": bookkeeping?.storedSources ?? [], "summary": resolution.plan.summary,
-                "bookkeeping": try bookkeeping.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } ?? NSNull(),
+                "bookkeeping": try bookkeeping.map { try JSONSerialization.jsonObject(with: SecretaryJSON.encode($0)) } ?? NSNull(),
                 "findings": findings,
                 "usage": ["tokens_in": codexExecution?.tokensIn.map { $0 as Any } ?? NSNull(),
                           "tokens_out": codexExecution?.tokensOut.map { $0 as Any } ?? NSNull(),
@@ -746,7 +745,7 @@ extension SecretaryPacketFiles {
             return try timing.finish(report(committed: false, bookkeeping: nil, findings: []))
         }
         // The outcome log counts toward the skipped list even when nothing was accepted.
-        try JSONEncoder().encode(resolution.report).write(to: directory.appendingPathComponent(SecretaryPacket.editsReportName), options: .atomic)
+        try SecretaryJSON.encode(resolution.report).write(to: directory.appendingPathComponent(SecretaryPacket.editsReportName), options: .atomic)
         guard !(resolution.plan.sourceDecisions.isEmpty && resolution.plan.edits.isEmpty && resolution.plan.questions.isEmpty) else {
             return try timing.finish(report(committed: false, bookkeeping: nil, findings: []))
         }
@@ -813,7 +812,7 @@ extension SecretaryPacketFiles {
             let queued = resolution.report.sources.contains { $0.outcome != "used" && $0.outcome != "reviewed" }
             record.outcome = record.findings.isEmpty ? ((queued || (record.remainingNotes ?? 0) > 0) ? .incomplete : .succeeded) : .failed
             record.finishedAt = SecretaryClock.stamp(Date())
-            try JSONEncoder().encode(result).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
+            try SecretaryJSON.encode(result).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
             try SecretaryDispatcher.write(record, to: directory)
             SecretaryDispatcher.log(record)
             let data = try timing.finish(report(committed: true, bookkeeping: record.bookkeeping, findings: record.findings, remaining: record.remainingNotes))
@@ -840,14 +839,6 @@ private extension SecretaryTask {
 }
 
 extension SecretaryPacket {
-    func staleSourceIDs() -> [String] {
-        zip(selected, receipts).compactMap { id, receipt in
-            let url = URL(fileURLWithPath: receipt.file)
-            guard let loaded = RecallSidecar.load(forRecordingURL: url), SecretaryBookkeeping.digest(loaded.data) == receipt.sha256 else { return id }
-            let fingerprint = NoteFingerprint.read(forRecordingURL: url)
-            return fingerprint.text == receipt.text && fingerprint.analysis == receipt.analysis ? nil : id
-        }
-    }
     func refreshingSource(_ id: String, library: RecallLibrary, sourceLimit: Int) throws -> SecretaryPacket {
         guard let index = selected.firstIndex(of: id) else { throw Failure("Only an admitted source can be refreshed.") }
         let original = receipts[index]
@@ -866,7 +857,7 @@ extension SecretaryPacket {
         guard texts.values.reduce(0, { $0 + $1.utf8.count }) <= sourceLimit else { throw Failure("Refreshed source exceeds the original packet budget; prepare a new packet.") }
         var updated = receipts; updated[index] = receipt
         return SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queueData,
-            blocks: blocks, selected: selected, receipts: updated, projectedSourceIDs: [], newSources: newSources,
+            blocks: blocks, selected: selected, receipts: updated, newSources: newSources,
             fullSourcesByID: texts, payload: payload, system: system)
     }
 }
@@ -936,11 +927,11 @@ extension SecretaryPacketFiles {
         let execution: SecretaryExecution
         do { execution = try await GeminiPacketExecutor().run(request) { _ in } }
         catch {
-            try JSONEncoder().encode(SecretaryExecution(exitStatus: -1, isError: true, model: model,
+            try SecretaryJSON.encode(SecretaryExecution(exitStatus: -1, isError: true, model: model,
                 error: error.localizedDescription)).write(to: directory.appendingPathComponent("execution.json"), options: .atomic)
             throw error
         }
-        try JSONEncoder().encode(execution).write(to: directory.appendingPathComponent("execution.json"), options: .atomic)
+        try SecretaryJSON.encode(execution).write(to: directory.appendingPathComponent("execution.json"), options: .atomic)
         guard !execution.isError, execution.exitStatus == 0, let response = execution.finalText else {
             throw SecretaryPacket.Failure("Replay model failed; see attempt/execution.json.")
         }
@@ -955,7 +946,7 @@ extension SecretaryPacketFiles {
         guard reply.readSections.isEmpty else { throw SecretaryPacket.Failure("Replay requested additional context; no second call or writes.") }
         let resolution = try packet.resolveEdits(reply, prompt: String(decoding: original.input, as: UTF8.self),
             marks: AgentMarkStore(directory: output.appendingPathComponent("unused-marks")), checkLazyReply: false)
-        let validation = try JSONEncoder().encode(resolution.report)
+        let validation = try SecretaryJSON.encode(resolution.report)
         try validation.write(to: output.appendingPathComponent("validation.json"), options: .atomic)
         let allowed = Set((try object(original.input)["document_blocks"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
         if resolution.report.accepted {
@@ -1114,10 +1105,10 @@ extension SecretaryPacketFiles {
                 current = try await executor.run(request) { _ in }
             } catch {
                 let failed = SecretaryExecution(exitStatus: -1, isError: true, model: model, error: error.localizedDescription)
-                try JSONEncoder().encode(failed).write(to: directory.appendingPathComponent(round == 1 ? "execution.json" : "execution-\(round).json"), options: .atomic)
+                try SecretaryJSON.encode(failed).write(to: directory.appendingPathComponent(round == 1 ? "execution.json" : "execution-\(round).json"), options: .atomic)
                 throw error
             }
-            if round > 1 { try JSONEncoder().encode(current).write(to: directory.appendingPathComponent("execution-\(round).json"), options: .atomic) }
+            if round > 1 { try SecretaryJSON.encode(current).write(to: directory.appendingPathComponent("execution-\(round).json"), options: .atomic) }
             // Unknown cost or tokens stay unknown in the total.
             execution = SecretaryExecution(exitStatus: current.exitStatus, isError: current.isError, finalText: current.finalText,
                 costUSD: execution.costUSD.flatMap { total in current.costUSD.map { total + $0 } },
@@ -1126,7 +1117,7 @@ extension SecretaryPacketFiles {
                 turns: round == 1 ? current.turns : execution.turns.flatMap { total in current.turns.map { total + $0 } },
                 sessionID: current.sessionID, model: current.model, error: current.error)
             execution.executor = executor.name
-            try JSONEncoder().encode(execution).write(to: executionURL, options: .atomic)
+            try SecretaryJSON.encode(execution).write(to: executionURL, options: .atomic)
             guard execution.exitStatus == 0, !execution.isError, let text = execution.finalText else {
                 throw SecretaryPacket.Failure("The secretary did not return a successful response. See \(executionURL.path)")
             }
@@ -1174,7 +1165,7 @@ extension SecretaryPacketFiles {
     }
 
     private static func requireCurrentCodexSources(_ packet: SecretaryPacket) throws {
-        let stale = packet.staleSourceIDs()
+        let stale = packet.changedSources()
         guard stale.isEmpty else {
             throw SecretaryPacket.Failure("Source versions changed: \(stale.joined(separator: ", ")). Refresh them with secretary read or prepare a new packet.")
         }

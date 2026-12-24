@@ -29,14 +29,14 @@ enum SecretaryRegistryRevision {
     }
 
     static func validate(snapshot: Snapshot, current: [String: Any], sources: [String: [String: Any]], runID: String) throws {
-        for (id, before) in snapshot.sources {
+        for (id, before) in snapshot.sources.sorted(by: { $0.key < $1.key }) {
             guard let after = sources[id] else { throw Failure("\(id): source removed during the agent run.") }
             if !equal(before, after), (after["host_review"] as? [String: Any])?["run_id"] as? String != runID {
                 throw Failure("\(id): existing registry row was edited during the agent run; use source_decisions.")
             }
         }
         let writable = Set(["sources", "counts", "source_count", "updated_on", "period_end", "batches", "supplementary_context", "wiki_integration"])
-        for (key, value) in snapshot.root where !writable.contains(key) {
+        for (key, value) in snapshot.root.sorted(by: { $0.key < $1.key }) where !writable.contains(key) {
             guard let after = current[key], NSDictionary(dictionary: ["value": value]).isEqual(to: ["value": after]) else {
                 throw Failure("Registry metadata \(key) was edited during the agent run.")
             }
@@ -92,7 +92,7 @@ enum SecretaryRegistryRevision {
         row["host_review"] = ["run_id": task.id, "read_sha256": receipt.sha256,
                               "text_fingerprint": receipt.text, "analysis_fingerprint": receipt.analysis,
                               "text_scope": row["read_scope"]!,
-                              "supplied_text": try receipt.suppliedText.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } ?? NSNull()]
+                              "supplied_text": try receipt.suppliedText.map { try JSONSerialization.jsonObject(with: SecretaryJSON.encode($0)) } ?? NSNull()]
         return row
     }
 

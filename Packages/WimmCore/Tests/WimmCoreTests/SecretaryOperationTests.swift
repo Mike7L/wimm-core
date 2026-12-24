@@ -13,7 +13,7 @@ final class SecretaryOperationTests: XCTestCase {
         let workspace = try XCTUnwrap(SecretaryWorkspace(document: document))
         let task = SecretaryTask(id: "operations", kind: .pass, workspace: workspace, threads: [], wimmCLI: "/unused", createdAt: Date(), packetMode: true)
         return SecretaryPacket(task: task, documentData: Data(text.utf8), registryData: Data(), queueData: Data(),
-            blocks: SecretaryPacket.blocks(text), selected: [], receipts: [], projectedSourceIDs: [], newSources: [],
+            blocks: SecretaryPacket.blocks(text), selected: [], receipts: [], newSources: [],
             fullSourcesByID: [:], payload: [:], system: "")
     }
 

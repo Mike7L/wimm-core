@@ -88,14 +88,4 @@ extension SecretaryPacket {
         }
         return range
     }
-
-    /// References (S…, U…, W…) that edited blocks had and no edited block of the same plan
-    /// still has. A move between edited blocks is not a drop. Dropping is allowed but logged
-    /// in the task report: a whole-block replacement once erased four open questions with
-    /// their citations unnoticed (2026-10-31).
-    func droppedReferences(_ edits: [Edit]) -> [String] {
-        let originals = Dictionary(uniqueKeysWithValues: blocks.map { ($0.id, $0.text) })
-        let kept = edits.reduce(into: Set<String>()) { $0.formUnion(Self.contextIDs($1.text)) }
-        return Set(edits.flatMap { Self.contextIDs(originals[$0.block] ?? "").subtracting(kept) }).sorted()
-    }
 }

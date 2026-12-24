@@ -414,9 +414,6 @@ public struct SecretaryPhoneWorkspace: Sendable {
             let key = root.standardizedFileURL.path
             busy.withLock { _ = $0.remove(key) }
         }
-        func isBusy(_ root: URL) -> Bool { busy.withLock { $0.contains(root.standardizedFileURL.path) } }
     }
     private static let activity = Activity()
-
-    public var isRunning: Bool { Self.activity.isBusy(root) }
 }
