@@ -66,18 +66,18 @@ pub fn configured(store: &Store) -> Option<PathBuf> {
 
 // MARK: - Blocks
 
-struct Block {
-    id: String,
-    section: String,
-    text: String,
+pub(crate) struct Block {
+    pub(crate) id: String,
+    pub(crate) section: String,
+    pub(crate) text: String,
 }
 
-struct Heading {
+pub(crate) struct Heading {
     /// `## Работа`
-    line: String,
+    pub(crate) line: String,
     /// `работа`
     title: String,
-    depth: usize,
+    pub(crate) depth: usize,
 }
 
 /// A paragraph ends with its blank line (`\n[ \t]*\n`), the last one with the text.
@@ -120,7 +120,7 @@ fn skip_blank(text: &str) -> &str {
     text.trim_start_matches([' ', '\t'])
 }
 
-fn is_word(c: char) -> bool {
+pub(crate) fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
@@ -155,7 +155,7 @@ fn heading(text: &str) -> Option<Heading> {
 }
 
 /// Where Swift's `(?m)^` starts a line: after any of these.
-const LINE_ENDS: [char; 7] = ['\n', '\u{B}', '\u{C}', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
+pub(crate) const LINE_ENDS: [char; 7] = ['\n', '\u{B}', '\u{C}', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
 
 /// A citation definition: a line that starts `[S12]:` (also U and W).
 fn is_definition(text: &str) -> bool {
@@ -191,7 +191,7 @@ fn context_ids(text: &str) -> HashSet<String> {
 }
 
 /// Words of four letters or more, lowercased, without the filler words.
-fn terms(text: &str) -> HashSet<String> {
+pub(crate) fn terms(text: &str) -> HashSet<String> {
     compose(text)
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -213,7 +213,7 @@ fn query_stem(word: &str) -> String {
 /// `**[D12]**` numbers in order, each once, as Swift's `\*\*\[D(\d+)\]\*\*` finds them:
 /// a marker is taken whole, so its closing `**` never opens the next one, and the
 /// number is a Swift `Int`.
-fn open_numbers(text: &str) -> Vec<i64> {
+pub(crate) fn open_numbers(text: &str) -> Vec<i64> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find("**[D") {
@@ -247,9 +247,9 @@ struct Index {
 
 /// One document version parsed once.
 pub struct Snapshot {
-    all: Vec<Block>,
-    parsed: Vec<Option<Heading>>,
-    definitions: Vec<bool>,
+    pub(crate) all: Vec<Block>,
+    pub(crate) parsed: Vec<Option<Heading>>,
+    pub(crate) definitions: Vec<bool>,
     /// The headings above every block, outermost first.
     paths: Vec<String>,
     index: OnceLock<Index>,

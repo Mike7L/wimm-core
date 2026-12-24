@@ -59,14 +59,13 @@ pub fn scan(store: &Store, document: &Path, from_start: bool) -> Result<Option<W
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
         // The library lists the small copy of a recording that is gone. Swift does not, so no
         // pass offers it.
-        let base = file_base(&path);
-        if NoteKind::of(&path) == NoteKind::Audio && strip_derived_audio_suffix(&base) != base {
+        if is_derived_audio(&path) {
             continue;
         }
         let sidecar = file.sidecar().map_or_else(|| sidecar_path(&path), Path::to_path_buf);
         let changed = [&path, &sidecar].into_iter().filter_map(|path| modified(path)).max();
         let Some(changed) = changed.filter(|changed| *changed >= since) else { continue };
-        if holds.has(name, &sidecar) {
+        if holds.of_note(name, &sidecar).is_some() {
             continue;
         }
         file.set_sidecar(Some(sidecar));
@@ -80,6 +79,11 @@ pub fn scan(store: &Store, document: &Path, from_start: bool) -> Result<Option<W
     Ok(Some(waiting))
 }
 
+pub(crate) fn is_derived_audio(path: &Path) -> bool {
+    let base = file_base(path);
+    NoteKind::of(path) == NoteKind::Audio && strip_derived_audio_suffix(&base) != base
+}
+
 /// A link's own time, as Swift takes it.
 pub(crate) fn modified(path: &Path) -> Option<DateTime<Utc>> {
     fs::symlink_metadata(path).and_then(|meta| meta.modified()).ok().map(DateTime::from)
@@ -89,17 +93,25 @@ pub(crate) fn modified(path: &Path) -> Option<DateTime<Utc>> {
 fn pending_bytes(path: &Path, file: &NoteFile, mark: Option<&Mark>, since: DateTime<Utc>) -> Option<usize> {
     let kind = NoteKind::of(path);
     let source = Source::of_file(path, kind);
+    waits(&source, path, file, mark, since).then(|| source.body_bytes(kind))
+}
+
+/// Whether a note that changed after `since` is work for a pass.
+pub(crate) fn waits(source: &Source, path: &Path, file: &NoteFile, mark: Option<&Mark>, since: DateTime<Utc>) -> bool {
     // A note that cannot be read now waits, whatever its mark says.
-    let waits = || match mark {
+    let is_new = || match mark {
         Some(mark) if file.is_readable() => {
-            // A sync, a new title or late picture text moves the time too, and wakes no pass.
-            let kinds = ChangeKind::of_source(&source, path, kind, since);
-            kinds.iter().any(|kind| matches!(kind, ChangeKind::Transcript | ChangeKind::Edited))
-                && mark.needs_pass(&Fingerprint::of_source(&source))
+            has_new_words(source, path, NoteKind::of(path), since) && mark.needs_pass(&Fingerprint::of_source(source))
         }
         _ => true,
     };
-    (!source.is_canceled() && waits()).then(|| source.body_bytes(kind))
+    !source.is_canceled() && is_new()
+}
+
+/// A sync, a new title or late picture text moves a note's time too, and wakes no pass.
+pub(crate) fn has_new_words(source: &Source, path: &Path, kind: NoteKind, since: DateTime<Utc>) -> bool {
+    let kinds = ChangeKind::of_source(source, path, kind, since);
+    kinds.iter().any(|kind| matches!(kind, ChangeKind::Transcript | ChangeKind::Edited))
 }
 
 #[cfg(test)]

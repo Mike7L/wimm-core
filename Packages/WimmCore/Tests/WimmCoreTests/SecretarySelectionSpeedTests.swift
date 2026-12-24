@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import WimmSecretary
 
-/// The fast paths of block selection must give exactly what the plain definitions give.
+/// The fast paths of the search in blocks must give exactly what the plain definitions give.
 final class SecretarySelectionSpeedTests: XCTestCase {
     private func reference(_ text: String) -> Set<String> {
         let stop: Set<String> = ["только", "потом", "который", "которые", "потому", "сейчас", "запись", "заметка", "transcript", "source", "document", "refined", "current", "fallback"]
@@ -24,13 +24,6 @@ final class SecretarySelectionSpeedTests: XCTestCase {
             let text = String((0..<Int.random(in: 0...120, using: &generator)).map { _ in alphabet.randomElement(using: &generator)! })
             XCTAssertEqual(SecretaryPacket.terms(text), reference(text), text)
         }
-    }
-
-    func testCitationsAreFoundWithoutLowercasingWholeBlocks() {
-        let blocks = SecretaryPacket.blocks("# Doc\n\nAbout [S7] here.\n\nOther [s70] and [S8 ].\n\n[S7]: ../recordings/a.meta.json\n")
-        let chosen = SecretaryPacket.select(blocks: blocks, sourceIDs: ["S7"], terms: [], limit: 10_000)
-        XCTAssertTrue(chosen.contains { $0.text.contains("About [S7]") })
-        XCTAssertFalse(chosen.contains { $0.text.hasPrefix("[S7]:") }, "definitions are never context")
     }
 
     /// The byte path must answer exactly as the two string checks it replaces, and

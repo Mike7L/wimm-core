@@ -48,7 +48,7 @@ pub(crate) struct Registry {
     pub(crate) rows: Vec<Map<String, Value>>,
     counts: BTreeMap<String, i64>,
     /// The highest `S<n>` in use, 0 for an empty registry.
-    max_number: i64,
+    pub(crate) max_number: i64,
 }
 
 impl Registry {
@@ -109,15 +109,25 @@ impl Registry {
     }
 }
 
-/// Notes the user put on hold: their media file's name and their sidecar. A pass never offers one.
+/// Notes the user put on hold, by their media file's name. A pass never offers one.
 #[derive(Default)]
-pub(crate) struct Holds(HashMap<String, String>);
+pub(crate) struct Holds(HashMap<String, Hold>);
+
+pub(crate) struct Hold {
+    pub(crate) source: String,
+    pub(crate) reason: String,
+    sidecar: String,
+}
 
 impl Holds {
     /// A registry that cannot be read holds nothing: the note then counts and the boundary waits.
     pub(crate) fn read(document: &Path) -> Holds {
         let registry = fs::read(path(document)).ok().and_then(|bytes| Registry::parse(&bytes).ok());
-        let Some((registry, folder)) = registry.zip(document.parent()) else { return Holds::default() };
+        registry.zip(document.parent()).map(|(registry, folder)| Holds::of(&registry, folder)).unwrap_or_default()
+    }
+
+    /// `folder` is the document's.
+    pub(crate) fn of(registry: &Registry, folder: &Path) -> Holds {
         let mut rows: HashMap<Cow<str>, Vec<&Map<String, Value>>> = HashMap::new();
         for row in registry.rows.iter().filter(|row| is_held(row)) {
             rows.entry(nfc(row.get("note_file").and_then(Value::as_str).unwrap_or_default())).or_default().push(row);
@@ -125,14 +135,24 @@ impl Holds {
         // Two rows for one file and neither says which note is meant.
         let held = rows.into_iter().filter(|(file, rows)| !file.is_empty() && rows.len() == 1);
         Holds(held.filter_map(|(file, rows)| {
-            let sidecar = percent_decoded(rows[0].get("path")?.as_str()?)?;
-            Some((file.into_owned(), spelled(&without_dots(&folder.join(sidecar.trim_start_matches('/'))))))
+            let text = |of: &Map<String, Value>, key: &str| Some(of.get(key)?.as_str()?.to_string());
+            let hold = Hold {
+                source: text(rows[0], "source_id")?,
+                reason: text(rows[0].get("user_exclusion")?.as_object()?, "reason")?,
+                sidecar: place(folder, rows[0].get("path")?.as_str()?)?,
+            };
+            Some((file.into_owned(), hold))
         }).collect())
     }
 
-    pub(crate) fn has(&self, file: &str, sidecar: &Path) -> bool {
-        self.0.get(nfc(file).as_ref()).is_some_and(|held| *held == spelled(sidecar))
+    pub(crate) fn of_note(&self, file: &str, sidecar: &Path) -> Option<&Hold> {
+        self.0.get(nfc(file).as_ref()).filter(|hold| hold.sidecar == spelled(sidecar))
     }
+}
+
+/// The file a row's `path` names, to compare with `spelled`.
+pub(crate) fn place(folder: &Path, path: &str) -> Option<String> {
+    Some(spelled(&without_dots(&folder.join(percent_decoded(path)?.trim_start_matches('/')))))
 }
 
 /// Only what the user asked for in so many words, as `SecretaryUserHold` writes it.
@@ -156,7 +176,7 @@ fn without_dots(path: &Path) -> PathBuf {
     })
 }
 
-fn spelled(path: &Path) -> String {
+pub(crate) fn spelled(path: &Path) -> String {
     nfc(&resolve(path).to_string_lossy()).into_owned()
 }
 

@@ -58,16 +58,4 @@ public enum SessionJournal {
     public static func hasJournalOrigin(_ sidecar: [String: Any]) -> Bool {
         RecallSidecar(sidecar).originSource == Self.originSource
     }
-
-    /// How long a journal must stay unchanged before the secretary is offered it.
-    public static let quietSeconds: TimeInterval = 3600
-
-    /// A journal the importer rewrote less than `quietSeconds` ago: its session may still be
-    /// running, and every rewrite put it back into the pass queue (user decision 2026-11-16:
-    /// offer a journal after an hour of quiet). It still counts as pending for the pass boundary.
-    public static func isStillChanging(_ mediaURL: URL, now: Date = Date()) -> Bool {
-        guard let modified = (try? mediaURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-              now.timeIntervalSince(modified) < quietSeconds else { return false }
-        return isJournal(mediaURL)
-    }
 }

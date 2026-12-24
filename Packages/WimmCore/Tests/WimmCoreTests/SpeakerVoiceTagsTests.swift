@@ -51,19 +51,4 @@ final class SpeakerVoiceTagsTests: XCTestCase {
         XCTAssertEqual(MCPRecallServer.voicesLine(split(voices: [])), "voices: 2, not compared with voice profiles")
     }
 
-    func testVoiceCardsNameOnlyTheIdsOfThePacket() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let people: [String: Any] = ["cards": [
-            ["id": "P000", "canonical": "Михаил", "relation": "автор заметок"],
-            ["id": "P003", "canonical": "Анна", "relation": "мать"],
-            ["id": "P004", "canonical": "Пётр"],
-        ]]
-        try JSONSerialization.data(withJSONObject: people).write(to: dir.appendingPathComponent("me.people.json"))
-        let source = "date: 2026-11-12\nvoices: Голос 1 = [P000] 0.57; Голос 2 = [P003] 0.66 — on-device\n\n--- transcript ---\n[P004]: слова пользователя"
-        XCTAssertEqual(SecretaryPacket.voiceCards(in: [source], document: dir.appendingPathComponent("me.md")),
-                       ["P000": "Михаил — автор заметок", "P003": "Анна — мать"])
-        XCTAssertEqual(SecretaryPacket.voiceCards(in: ["date: x\n\ntext"], document: dir.appendingPathComponent("me.md")), [:])
-    }
 }

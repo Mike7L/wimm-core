@@ -89,10 +89,8 @@ final class SecretaryUserHoldTests: XCTestCase {
         _ = try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt"], reason: "user said hold", apply: true, core: core())
         let task = SecretaryTask(id: "hold-prepare", kind: .pass, workspace: SecretaryWorkspace(document: document)!,
                                  threads: [], wimmCLI: "/usr/bin/true", createdAt: Date(), packetMode: true)
-        let library = RecallLibrary([RecallNote(id: "lost", date: Date(), kind: "text", title: nil, summary: nil,
-                                                text: "x", filePath: media.path, updated: Date())])
-        let store = AgentMarkStore(directory: root.appendingPathComponent("state"))
-        XCTAssertThrowsError(try SecretaryPacket.prepare(task: task, library: library, marks: store)) {
+        let store = AgentMarkStore(directory: root.appendingPathComponent("library/AgentState"))
+        XCTAssertThrowsError(try SecretaryPacket.prepare(task: task, core: core())) {
             XCTAssertTrue($0.localizedDescription.contains("explicitly held"), $0.localizedDescription)
         }
         XCTAssertTrue(try store.marks().isEmpty)
@@ -125,10 +123,6 @@ final class SecretaryUserHoldTests: XCTestCase {
                             "status": "noise", "reason": "old"]])
         let core = try core()
         _ = try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt"], reason: "user said hold", apply: true, core: core)
-        let workspace = try XCTUnwrap(SecretaryWorkspace(document: document))
-        let held = SecretaryUserHold.heldNotes(workspace: workspace)
-        XCTAssertTrue(held(media))
-        XCTAssertFalse(held(root.appendingPathComponent("recordings/other.txt")))
 
         let library = root.appendingPathComponent("library")
         let store = AgentMarkStore(directory: library.appendingPathComponent("AgentState"))
@@ -152,7 +146,6 @@ final class SecretaryUserHoldTests: XCTestCase {
                                               ofItemAtPath: FileStore.metadataURL(forRecordingURL: media).path)
         let released = try SecretaryUserHold.perform(.release, document: document, files: ["lost.txt"], reason: "user resumed", apply: true, core: core)
         XCTAssertEqual(released.held, ["S1": "lost.txt"])
-        XCTAssertFalse(SecretaryUserHold.heldNotes(workspace: workspace)(media))
         XCTAssertEqual(try store.pass()?.asOf, LibraryRecallSource.lastChange(of: media))
         XCTAssertLessThan(try XCTUnwrap(store.pass()?.asOf), started)
     }

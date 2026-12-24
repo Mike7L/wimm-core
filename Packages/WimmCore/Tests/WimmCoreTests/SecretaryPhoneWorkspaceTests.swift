@@ -84,12 +84,6 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         return file
     }
 
-    private var library: RecallLibrary {
-        RecallLibrary(files.enumerated().map { i, file in
-            RecallNote(id: "n\(i)", date: Date(), kind: "text", title: nil, summary: nil, text: "cache", filePath: file.path, updated: Date())
-        })
-    }
-
     /// A reply that files S2 under «Маяк» and calls every other offered source a repeat.
     private func answerWithAnEdit(text: String = "Экспорт Markdown пока только план [S2].", source: String = "S2") {
         ClaudeFixtureProtocol.set { prompt in
@@ -104,10 +98,11 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     }
 
     private func pass() async throws -> SecretaryPhoneWorkspace.PassReport {
-        let files = files, prices = prices
+        // The phone's own library lists them by its own folder.
+        let files = files.map { phone.appendingPathComponent("Recordings").appendingPathComponent($0.lastPathComponent) }, prices = prices
         return try await copy.runPass(sourceKB: 64,
             executor: ClaudeAPIExecutor(session: session, apiKey: "fixture-not-a-real-key", priceTable: { prices }),
-            library: library, recordings: { files })
+            core: XCTUnwrap(RustCore(builtCoreFunctions(), base: phone)), recordings: { files })
     }
 
     // MARK: - Archive

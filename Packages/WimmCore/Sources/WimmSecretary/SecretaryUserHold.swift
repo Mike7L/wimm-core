@@ -12,36 +12,6 @@ import WimmInfrastructure
 /// and other flags (`wimm_unindexed`) are not touched; releasing the hold is a
 /// separate, explicit user decision. Dry run unless `apply`.
 public enum SecretaryUserHold {
-    /// An active explicit user hold on this registry row, as preparation honours it.
-    static func isActive(_ row: [String: Any]) -> Bool {
-        guard let hold = row["user_exclusion"] as? [String: Any] else { return false }
-        return hold["active"] as? Bool == true && hold["authority"] as? String == "user"
-            && hold["scope"] as? String == "source" && hold["resume"] as? String == "explicit_user_release"
-            && !(hold["reason"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// Notes preparation skips as held (`held_sources`): the exact media file is named by exactly
-    /// one active hold whose row points at that note's sidecar. The Rust core counts what waits by the
-    /// same rule (`Holds` in `src/registry.rs`), so a hold does not pin the pass boundary; an unreadable
-    /// registry holds nothing (the boundary waits).
-    static func heldNotes(workspace: SecretaryWorkspace) -> (URL) -> Bool {
-        guard let data = try? Data(contentsOf: SecretaryRegistry.url(document: workspace.document)),
-              let registry = try? SecretaryRegistry.parse(data) else { return { _ in false } }
-        let documentDirectory = workspace.document.deletingLastPathComponent()
-        var resolver = SecretaryPathResolver()
-        var sidecarByFile: [String: String] = [:]
-        for (file, rows) in Dictionary(grouping: registry.rows.filter(isActive), by: { $0["note_file"] as? String ?? "" }) {
-            guard !file.isEmpty, rows.count == 1, let raw = rows[0]["path"] as? String,
-                  let path = raw.utf8.contains(UInt8(ascii: "%")) ? raw.removingPercentEncoding : raw else { continue }
-            sidecarByFile[file] = resolver.resolve(path, relativeTo: documentDirectory)
-        }
-        guard !sidecarByFile.isEmpty else { return { _ in false } }
-        return { url in
-            guard let sidecar = sidecarByFile[url.lastPathComponent] else { return false }
-            return FileStore.metadataURL(forRecordingURL: url).resolvingSymlinksInPath().path == sidecar
-        }
-    }
-
     /// `src/holds.rs` in the Rust core says what each one does to the registry.
     public enum Action: String, Encodable, Sendable {
         case hold, release

@@ -8,6 +8,8 @@ pub mod audio;
 pub mod audio;
 pub mod changes;
 pub mod document;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod earlier_passes;
 pub mod evidence;
 pub mod fingerprint;
 pub mod helper;
@@ -28,12 +30,16 @@ mod note_edit;
 pub mod ogg;
 pub mod outbox;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+mod packet;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod phone;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod phone_create;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod phone_document;
 pub mod pictures;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod prepare;
 pub mod privacy;
 pub mod recall;
 #[cfg(any(target_os = "macos", windows))]
@@ -55,7 +61,8 @@ mod studio;
 pub mod transcribe;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod waiting;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 mod workspace;
 
 pub use identity::RecordingIdentity;

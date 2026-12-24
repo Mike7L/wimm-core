@@ -28,15 +28,9 @@ The regular workflow remains available for very long sources and cases that
 need broader research. No fallback silently spends another full agent budget.
 
 
-Packet preparation requests optional content fingerprints from the existing
-`mcp-build` load (`WIMM_RECALL_FINGERPRINTS=1` in that child only; the internal
-CLI also accepts `mcp-build --fingerprints`). The build computes them from its
-already-parsed sidecar and passes only hashes plus input file stamps through
-the existing transient library format. Ordinary search loads do not compute
-them. Both the recording and sidecar stamps (inode, size, nanosecond mtime and
-ctime) must match before reuse; changes during capture or before selection,
-missing inputs, or an older CLI without these fields fall back to a fresh read.
-This adds no persistent index and does not change source selection or receipts.
+Since 2026-12-24 the Rust core prepares the packet (`src/prepare.rs`): it lists the
+library, reads the notes that changed and computes their fingerprints from what it
+reads. No child process and no cache of the library take part.
 
 Candidates follow the existing changed_notes policy: same pass boundary,
 fingerprints and transcript/edited change kinds. No engine-equivalence skip or
@@ -809,7 +803,7 @@ replies with lists only; Wimm turns the block diff into format-2 operations —
   decided source fell from $0.019–0.026 to $0.004–0.005.
 - **Mass omissions do not skip (2026-11-21):** a report whose non-lazy reply left more
   than half of a packet of more than five sources unmentioned neither extends nor ends
-  a source's skipped streak (`skippedSnapshots`). It released the 97 notes stuck since
+  a source's skipped streak (`src/earlier_passes.rs`). It released the 97 notes stuck since
   the two runs of 19 November; the pass above took them in.
   The file transport has no host round: its dry-run report lists `undecided_sources`
   and the contract asks the editor to decide them before applying. The editor
@@ -946,7 +940,7 @@ rewrites incl. a dropped link, dispatcher request and its failure path).
      and include each ancestor heading **plus its own introductory paragraphs**
      (blocks between that heading and its first subheading) if not already
      supplied. Currently `SecretaryPacketPages.sectionLabels` prints the
-     heading breadcrumb (`Раздел b… · H1 → H2 → H3`), but `SecretaryPacket.select`
+     heading breadcrumb (`Раздел b… · H1 → H2 → H3`), but `packet::choose` (`src/packet.rs`)
      only admits flat neighbours `[index - 1, index + 1]` and omits ancestor
      introductory paragraphs.
    - Keep on-demand section reads (`read_sections` / `secretary read RUN --section`)
@@ -966,10 +960,10 @@ rewrites incl. a dropped link, dispatcher request and its failure path).
 
 3. **Targeted retry after a rejected edit group (without clogging the queue):**
    - Source-group rejection (`resolveEdits`) already commits valid edits and
-     records failed ones in `rejected_edits`, while `skippedSnapshots`
+     records failed ones in `rejected_edits`, while `src/earlier_passes.rs`
      (`skipAfterPasses = 2`) moves a source that is `rejected` or `unmentioned`
      twice in a row into `skipped_sources` so it cannot block the queue.
-   - Missing link for attempt #2: when `SecretaryPacket.prepare` admits a
+   - Missing link for attempt #2: when `src/prepare.rs` admits a
      source whose previous format-2 run ended in `rejected` with a target
      block/section in `rejected_edits`, automatically include that target
      section in the new packet's `document_blocks` (just as format 1 used

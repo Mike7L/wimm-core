@@ -11,7 +11,8 @@ final class SecretaryPacketTests: XCTestCase {
 
     private var root: URL!
     private var store: AgentMarkStore!
-    private var media: URL { root.appendingPathComponent("recordings/note.txt") }
+    private var core: RustCore!
+    private var media: URL { root.appendingPathComponent("library/Recordings/note.txt") }
     private var document: URL { root.appendingPathComponent("docs/me.md") }
     private var registry: URL { document.deletingPathExtension().appendingPathExtension("sources.json") }
     private var task: SecretaryTask {
@@ -24,10 +25,10 @@ final class SecretaryPacketTests: XCTestCase {
     }
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("packet-test-\(UUID().uuidString)")
-        for name in ["recordings", "docs", "secretary/protocol", "secretary/runs/packet-test"] {
+        for name in ["docs", "secretary/protocol", "secretary/runs/packet-test"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
-        store = AgentMarkStore(directory: root.appendingPathComponent("state"))
+        (store, core) = try makeLinkedLibrary(in: root)
         try "Маяк: экспорт Markdown пока только план. Срок 30 октября, 15:00.".write(to: media, atomically: true, encoding: .utf8)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: media)) { $0["recordingId"] = "note"; return true }
         try "# Документ\n\nСводка: проект Маяк [S1].\n\n## Маяк\n\nСтарый факт: запуск 12 октября [S1].\n\n[S1]: ../recordings/note.meta.json\n".write(to: document, atomically: true, encoding: .utf8)
@@ -42,70 +43,10 @@ final class SecretaryPacketTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: ["sources": sources, "source_count": sources.count, "counts": counts, "batches": [["original": true]]]).write(to: registry)
     }
     private func prepare(sourceLimit: Int = 64_000, docLimit: Int = 24_000) throws -> SecretaryPacket {
-        try SecretaryPacket.prepare(task: task, library: library, marks: store, sourceByteLimit: sourceLimit, documentByteLimit: docLimit)
+        try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: sourceLimit, documentByteLimit: docLimit)
     }
     private func plan(_ packet: SecretaryPacket, edit: SecretaryPacket.Edit? = nil, status: String = "pending", questions: [String] = []) -> SecretaryPacket.Plan {
         .init(summary: "Проверил источник", sourceDecisions: packet.selected.map { .init(source: $0, status: status, reason: "План, ещё не исполнено") }, edits: edit.map { [$0] } ?? [], questions: questions)
-    }
-
-    func testExplicitUserHoldSkipsWholeSourceWithoutReceiptAndReleaseRestoresIt() throws {
-        let hold: [String: Any] = ["active": true, "authority": "user", "scope": "source",
-            "resume": "explicit_user_release", "reason": "Temporarily ignore these screenshots"]
-        let row: [String: Any] = ["source_id": "S1", "path": "../recordings/note.meta.json",
-            "note_file": "note.txt", "status": "noise", "reason": "user request", "user_exclusion": hold]
-        try writeRegistry(sources: [row])
-        XCTAssertThrowsError(try prepare()) { XCTAssertTrue($0.localizedDescription.contains("explicitly held")) }
-        XCTAssertTrue(try store.marks().isEmpty)
-        var released = row, inactive = hold; inactive["active"] = false; released["user_exclusion"] = inactive
-        try writeRegistry(sources: [released])
-        XCTAssertEqual(try prepare().selected, ["S1"])
-        var malformed = hold; malformed["authority"] = "model"; released["user_exclusion"] = malformed
-        try writeRegistry(sources: [released])
-        XCTAssertEqual(try prepare().selected, ["S1"])
-        var alias = row; alias["note_file"] = "another-image.heic"
-        try writeRegistry(sources: [alias])
-        XCTAssertEqual(try prepare().selected, ["S1"])
-        let otherFile = root.appendingPathComponent("recordings/other.txt")
-        try "Independent source".write(to: otherFile, atomically: true, encoding: .utf8)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: otherFile)) { $0["recordingId"] = "other"; return true }
-        try writeRegistry(sources: [row, ["source_id": "S2", "path": "../recordings/other.meta.json",
-            "note_file": "other.txt", "status": "pending", "reason": "unread"]])
-        let other = RecallNote(id: "other", date: Date(), kind: "text", title: nil, summary: nil,
-                              text: "cache", filePath: otherFile.path, updated: Date())
-        let independent = try SecretaryPacket.prepare(task: task, library: RecallLibrary([library[0], other]), marks: store)
-        XCTAssertEqual(independent.selected, ["S2"])
-        XCTAssertNil(independent.fullSourcesByID["S1"])
-        XCTAssertEqual(independent.receipts.count, 1)
-        XCTAssertEqual((independent.payload["held_sources"] as? [[String: String]])?.first?["source"], "S1")
-        // Host bookkeeping only: the model input never lists unadmitted sources.
-        let modelInput = try JSONSerialization.jsonObject(with: Data(independent.prompt().utf8)) as! [String: Any]
-        XCTAssertNil(modelInput["held_sources"]); XCTAssertNil(modelInput["blocked_sources"])
-    }
-
-    /// Imported agent chat logs are offered like any other note (user decision 2026-11-16),
-    /// once they have been quiet for an hour: a running session's journal waits.
-    func testSessionJournalsAreOfferedToTheSecretaryAfterAnHourOfQuiet() throws {
-        func note(_ name: String, _ text: String, origin: String? = nil, age: TimeInterval = 7_200) throws -> RecallNote {
-            let url = root.appendingPathComponent("recordings/\(name).txt")
-            try text.write(to: url, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: url.path)
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: url)) {
-                $0["recordingId"] = name
-                if let origin { $0["origin"] = ["source": origin] }
-                return true
-            }
-            return RecallNote(id: name, date: Date(), kind: "text", title: nil, summary: nil, text: "cache", filePath: url.path, updated: Date())
-        }
-        let id = "1F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F9"
-        let tagged = try note("tagged", "# Codex — Сборка\n\nСессия Codex \(id.lowercased())\n\n## Пользователь\n\nсобери", origin: SessionJournal.originSource)
-        let legacy = try note("legacy", "# Cursor — Старый импорт\n\nСессия Cursor \(id)\n\n## Пользователь\n\nпривет")
-        let quoted = try note("quoted", "Мысль про импорт.\n\n# Claude — пример\nСессия Claude \(id)", age: 0)
-        let running = try note("running", "# Claude — Идёт сейчас\n\nСессия Claude \(id.lowercased())\n\n## Пользователь\n\nработаем", origin: SessionJournal.originSource, age: 600)
-        try writeRegistry(sources: [["source_id": "S1", "path": "../recordings/note.meta.json", "note_file": "note.txt", "status": "pending", "reason": "old"]])
-        let packet = try SecretaryPacket.prepare(task: task, library: RecallLibrary([library[0], tagged, legacy, quoted, running]), marks: store)
-        XCTAssertEqual(packet.receipts.map { URL(fileURLWithPath: $0.file).deletingPathExtension().lastPathComponent }.sorted(), ["legacy", "note", "quoted", "tagged"])
-        XCTAssertEqual(packet.payload["session_journals_waiting"] as? Int, 1)
-        XCTAssertFalse(try packet.prompt().contains("session_journals_waiting"))
     }
 
     func testPacketHasFreshFullTextRegistryAndBoundedDocumentWithoutWritingMarks() throws {
@@ -141,7 +82,7 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertEqual(packet.fullSourcesByID["S1"], compact.text)
     }
     func testCompactImageReadOmitsOnlyHostRosterFromCoverage() throws {
-        let image = root.appendingPathComponent("recordings/photo.jpg")
+        let image = root.appendingPathComponent("library/Recordings/photo.jpg")
         try Data("fixture; no raster decoding needed".utf8).write(to: image)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: image)) {
             $0["recordingId"] = "photo"; return true
@@ -190,86 +131,28 @@ final class SecretaryPacketTests: XCTestCase {
         }
         XCTAssertFalse(input.contains("use get_note_image"))
     }
+    /// The user's reason for a hold, and what else stayed out, is not sent to a model.
+    func testWhatStayedOutOfThePacketIsNotInThePrompt() throws {
+        _ = try twoTaskSources()
+        let hold: [String: Any] = ["active": true, "authority": "user", "scope": "source", "resume": "explicit_user_release", "reason": "причина удержания"]
+        try writeRegistry(sources: [
+            ["source_id": "S1", "path": "../recordings/note.meta.json", "note_file": "note.txt", "status": "pending"],
+            ["source_id": "S2", "path": "../recordings/task-second.meta.json", "note_file": "task-second.txt", "status": "noise", "user_exclusion": hold]
+        ])
+        let packet = try prepare()
+        XCTAssertEqual((packet.payload["held_sources"] as? [[String: Any]])?.first?["reason"] as? String, "причина удержания")
+        let input = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(packet.prompt().utf8)) as? [String: Any])
+        for key in ["blocked_sources", "held_sources", "no_text_sources", "viewing_sources", "skipped_sources", "unfinished_sources", "session_journals_waiting"] {
+            XCTAssertNotNil(packet.payload[key], key)
+            XCTAssertNil(input[key], key)
+        }
+        XCTAssertFalse(try packet.prompt().contains("причина удержания"))
+    }
     func testOversizedSourceFailsWithoutTruncatingOrMarking() throws {
         let packet = try prepare(sourceLimit: 10)
         XCTAssertEqual(packet.selected, [])
         let blocked = packet.payload["blocked_sources"] as? [[String: String]] ?? []
         XCTAssertEqual(blocked.map { $0["source"] }, ["S1"])
-        XCTAssertTrue(try store.marks().isEmpty)
-    }
-    func testLongFirstSourceGetsCompleteSoloPacketWithoutSkippingIt() throws {
-        let body = String(repeating: "x", count: 70_000) + "COMPLETE TAIL"
-        try body.write(to: media, atomically: true, encoding: .utf8)
-        let other = root.appendingPathComponent("recordings/next.txt")
-        try "Next short note".write(to: other, atomically: true, encoding: .utf8)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: other)) { $0["recordingId"] = "next"; return true }
-        let queued = RecallLibrary([library[0], RecallNote(id: "next", date: Date(), kind: "text", title: nil, summary: nil,
-            text: "Next short note", filePath: other.path, updated: Date().addingTimeInterval(-60))])
-        let packet = try SecretaryPacket.prepare(task: task, library: queued, marks: store, sourceByteLimit: 64_000)
-        XCTAssertEqual(packet.selected, ["S1"])
-        XCTAssertTrue(packet.newSources.isEmpty)
-        XCTAssertEqual(packet.payload["remaining"] as? Int, 1)
-        XCTAssertEqual(packet.payload["solo_large_source"] as? Bool, true)
-        XCTAssertTrue(try packet.prompt().contains("COMPLETE TAIL"))
-        XCTAssertFalse(try packet.prompt().contains("[truncated,"))
-        XCTAssertTrue(try store.marks().isEmpty)
-    }
-    func testSourceThatDoesNotFitTheRestWaitsWhileSmallerOnesFillThePacket() throws {
-        try "First short note".write(to: media, atomically: true, encoding: .utf8)
-        func add(_ name: String, _ body: String, age: TimeInterval) throws -> RecallNote {
-            let url = root.appendingPathComponent("recordings/\(name).txt")
-            try body.write(to: url, atomically: true, encoding: .utf8)
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: url)) { $0["recordingId"] = name; return true }
-            return RecallNote(id: name, date: Date(), kind: "text", title: nil, summary: nil,
-                              text: body, filePath: url.path, updated: Date().addingTimeInterval(-age))
-        }
-        let half = try add("half", String(repeating: "y", count: 40_000), age: 30)
-        let big = try add("big", String(repeating: "x", count: 40_000), age: 60)
-        let small = try add("small", "Later short note", age: 120)
-        let packet = try SecretaryPacket.prepare(task: task, library: RecallLibrary([library[0], half, big, small]), marks: store, sourceByteLimit: 64_000)
-        XCTAssertEqual(packet.selected.count, 3)
-        XCTAssertEqual(packet.payload["remaining"] as? Int, 1)
-        XCTAssertEqual(packet.payload["solo_large_source"] as? Bool, false)
-        let prompt = try packet.prompt()
-        XCTAssertTrue(prompt.contains("First short note") && prompt.contains("Later short note"))
-        XCTAssertFalse(prompt.contains(String(repeating: "x", count: 1_000)))
-        XCTAssertTrue((packet.payload["blocked_sources"] as? [[String: String]] ?? []).isEmpty)
-    }
-    func testSoloSizeSourceBehindAFewNewerNotesTakesThePacket() throws {
-        try "Newest short note".write(to: media, atomically: true, encoding: .utf8)
-        func add(_ name: String, _ body: String, age: TimeInterval) throws -> RecallNote {
-            let url = root.appendingPathComponent("recordings/\(name).txt")
-            try body.write(to: url, atomically: true, encoding: .utf8)
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: url)) { $0["recordingId"] = name; return true }
-            return RecallNote(id: name, date: Date(), kind: "text", title: nil, summary: nil,
-                              text: body, filePath: url.path, updated: Date().addingTimeInterval(-age))
-        }
-        let big = try add("big", String(repeating: "x", count: 70_000) + "BIG TAIL", age: 60)
-        let small = try add("small", "Later short note", age: 120)
-        let packet = try SecretaryPacket.prepare(task: task, library: RecallLibrary([library[0], big, small]), marks: store, sourceByteLimit: 64_000)
-        XCTAssertEqual(packet.selected.count, 1)
-        XCTAssertEqual(packet.payload["remaining"] as? Int, 2)
-        XCTAssertEqual(packet.payload["solo_large_source"] as? Bool, true)
-        let prompt = try packet.prompt()
-        XCTAssertTrue(prompt.contains("BIG TAIL"))
-        XCTAssertFalse(prompt.contains("Newest short note") || prompt.contains("Later short note"))
-        XCTAssertTrue(try store.marks().isEmpty)
-    }
-    func testSourceBeyondSoloLimitIsReportedAndDoesNotBlockTheQueue() throws {
-        try String(repeating: "x", count: 130_000).write(to: media, atomically: true, encoding: .utf8)
-        let other = root.appendingPathComponent("recordings/next.txt")
-        try "Next short note".write(to: other, atomically: true, encoding: .utf8)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: other)) { $0["recordingId"] = "next"; return true }
-        let queued = RecallLibrary([library[0], RecallNote(id: "next", date: Date(), kind: "text", title: nil, summary: nil,
-            text: "Next short note", filePath: other.path, updated: Date().addingTimeInterval(-60))])
-        let packet = try SecretaryPacket.prepare(task: task, library: queued, marks: store, sourceByteLimit: 64_000)
-        XCTAssertEqual(packet.selected.count, 1)
-        XCTAssertNotEqual(packet.selected, ["S1"])
-        let blocked = packet.payload["blocked_sources"] as? [[String: String]] ?? []
-        XCTAssertEqual(blocked.map { $0["source"] }, ["S1"])
-        XCTAssertTrue(blocked[0]["reason"]?.contains("solo packet limit") == true)
-        let previews = packet.payload["oversize_previews"] as? [[String: Any]] ?? []
-        XCTAssertEqual(previews.compactMap { $0["source"] as? String }, ["S1"])
         XCTAssertTrue(try store.marks().isEmpty)
     }
     func testSourceBeyondSoloLimitIsBlockedBeforeAnyWrite() throws {
@@ -284,29 +167,11 @@ final class SecretaryPacketTests: XCTestCase {
     }
     func testDefaultBudgetKeepsLargeSourceWhole() throws {
         try (String(repeating: "x", count: 400_000) + "FULL_END").write(to: media, atomically: true, encoding: .utf8)
-        let packet = try SecretaryPacket.prepare(task: task, library: library, marks: store)
+        let packet = try SecretaryPacket.prepare(task: task, core: core)
         XCTAssertEqual(packet.selected, ["S1"])
         XCTAssertEqual(packet.payload["solo_large_source"] as? Bool, false)
         XCTAssertTrue(try packet.prompt().contains("FULL_END"))
         XCTAssertTrue(packet.receipts.allSatisfy(\.allAvailableTextSupplied))
-    }
-
-    func testByteBudgetCanSelectMoreThanTwentyCompleteNotes() throws {
-        var notes = [library[0]]
-        for i in 1...24 {
-            let file = root.appendingPathComponent("recordings/extra-\(i).txt")
-            try "Complete note \(i)".write(to: file, atomically: true, encoding: .utf8)
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) {
-                $0["recordingId"] = "extra-\(i)"; return true
-            }
-            notes.append(RecallNote(id: "extra-\(i)", date: Date(), kind: "text", title: nil, summary: nil,
-                                    text: "", filePath: file.path, updated: Date()))
-        }
-        let packet = try SecretaryPacket.prepare(task: task, library: RecallLibrary(notes), marks: store)
-        XCTAssertEqual(packet.selected.count, 25)
-        XCTAssertEqual(packet.payload["remaining"] as? Int, 0)
-        XCTAssertTrue(packet.receipts.allSatisfy(\.allAvailableTextSupplied))
-        XCTAssertTrue(try store.marks().isEmpty)
     }
 
     func testCodexPacketUsesReadOnlyNoToolsAndNoMCP() {
@@ -342,12 +207,13 @@ final class SecretaryPacketTests: XCTestCase {
         let body = #"{"summary":"Read","edits":[],"done_no_additions":[{"source":"S1","reason":"Needs review"}],"unfinished":[],"not_a_note":[],"questions":[]}"#
         var dispatcher = SecretaryDispatcher(executor: PacketFakeExecutor(body: body, cost: nil),
                                              wimmCLI: URL(fileURLWithPath: "/cli"))
+        dispatcher.core = core
         dispatcher.packetSourceKB = 64
-        let blocked = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        let blocked = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
         XCTAssertTrue(blocked.isError, "A 400 KB source cannot fit the 64 KB budget or its solo exception")
         XCTAssertTrue(try store.marks().isEmpty)
         dispatcher.packetSourceKB = 512
-        let execution = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
         XCTAssertFalse(execution.isError)
         XCTAssertNil(execution.costUSD)
         XCTAssertTrue(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("result.json").path))
@@ -361,13 +227,6 @@ final class SecretaryPacketTests: XCTestCase {
         let plainPlan = try SecretaryPacket.decodeEdits(json)
         XCTAssertEqual(plainPlan.summary, "Прочитано")
         XCTAssertThrowsError(try SecretaryPacket.decodeEdits("plain text without json"))
-    }
-    func testPacketRecognizesOwnedDirectoryCaseAliases() throws {
-        let alias = root.appendingPathComponent("Recordings/note.txt")
-        guard FileManager.default.fileExists(atPath: alias.path) else { throw XCTSkip("case-sensitive filesystem") }
-        let aliased = RecallLibrary([RecallNote(id: "note", date: Date(), kind: "text", title: nil, summary: nil,
-            text: "cached", filePath: alias.path, updated: Date())])
-        XCTAssertEqual(try SecretaryPacket.prepare(task: task, library: aliased, marks: store).selected, ["S1"])
     }
     func testOldResolvedQuestionHistoryDoesNotInflatePacket() throws {
         let queue = "## Открытые вопросы\n\nQ1. Сейчас?\n\n## Разрешено\n\n" + String(repeating: "Старый вопрос. ", count: 5000)
@@ -469,7 +328,7 @@ final class SecretaryPacketTests: XCTestCase {
             XCTAssertThrowsError(try packet.apply(plan(packet, edit: edit, status: "applied"), prompt: prompt, marks: store), name) {
                 XCTAssertTrue($0 is CocoaError, "\(name): \($0)")
             }
-            XCTAssertThrowsError(try prepare(), name) { XCTAssertTrue($0 is CocoaError, "\(name): \($0)") }
+            XCTAssertThrowsError(try prepare(), name) { XCTAssertTrue($0.localizedDescription.contains(name), "\(name): \($0)") }
             XCTAssertEqual(try Data(contentsOf: document), text, name)
             XCTAssertEqual(try Data(contentsOf: registry), rows, name)
             XCTAssertEqual(try fm.contentsOfDirectory(atPath: task.workspace.runDirectory(task.id).path), [], name)
@@ -494,18 +353,12 @@ final class SecretaryPacketTests: XCTestCase {
         let found = SecretaryPacket.contextSelection(blocks: packet.blocks, requests: ["Иван"], existing: [], limit: 48_000)
         XCTAssertTrue(found.blocks.contains { $0.text.contains("Иван Петров —") })
     }
-    func testCitationContextOutranksUnrelatedBoilerplate() {
-        let blocks = SecretaryPacket.blocks("# Документ\n\n" + String(repeating: "Ненужный общий фон.\n\n", count: 50)
-            + "## Нужная тема\n\nСущественный старый факт [S42].\n\n")
-        let selected = SecretaryPacket.select(blocks: blocks, sourceIDs: ["S42"], terms: [], limit: 160)
-        XCTAssertTrue(selected.contains { $0.text.contains("Существенный старый факт") })
-    }
 
     func testHeadingRequestIncludesBodyThroughSubheadings() {
         let text = "# Документ\n\n## Люди\n\nВводная.\n\n### Давид\n\nБлизкий родственник.\n\n### Иван\n\nКоллега.\n\n## Работа\n\nЧужая тема.\n\n"
         let blocks = SecretaryPacket.blocks(text)
-        let selected = SecretaryPacket.select(blocks: blocks, sourceIDs: [], terms: [], limit: 240,
-            phrases: ["Люди — действующие содержательные абзацы о знакомых"])
+        let selected = SecretaryPacket.contextSelection(blocks: blocks, requests: ["Люди — действующие содержательные абзацы о знакомых"],
+            existing: [], limit: 240).blocks
         XCTAssertTrue(selected.contains { $0.text.contains("Близкий родственник") })
         XCTAssertTrue(selected.contains { $0.text.contains("Коллега") })
     }
@@ -514,8 +367,8 @@ final class SecretaryPacketTests: XCTestCase {
         let blocks = SecretaryPacket.blocks("# Документ\n\n## Люди\n\nДавид — родственник.\n\nИван — коллега.\n\n")
         let existing = Set(blocks.prefix(2).map(\.id))
         let remaining = blocks.dropFirst(2).reduce(0) { $0 + $1.text.utf8.count }
-        let selected = SecretaryPacket.select(blocks: blocks, sourceIDs: [], terms: [], limit: remaining,
-            phrases: ["Люди — все содержательные абзацы"], excluding: existing)
+        let selected = SecretaryPacket.contextSelection(blocks: blocks, requests: ["Люди — все содержательные абзацы"],
+            existing: existing, limit: remaining).blocks
         XCTAssertEqual(Set(selected.map(\.id)), Set(blocks.dropFirst(2).map(\.id)))
     }
 
@@ -537,8 +390,6 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertTrue(result.blocks.contains { $0.text.contains("Синхронизация приложения") })
         XCTAssertFalse(result.blocks.contains { $0.text.contains("private/path") })
         XCTAssertEqual(result.reports[0].referencedSources, ["S195", "S196"])
-        let initial = SecretaryPacket.select(blocks: blocks, sourceIDs: ["S195"], terms: [], limit: 1000)
-        XCTAssertFalse(initial.contains { $0.text.contains("private/path") })
     }
 
     func testContextSearchMatchesWordsByStem() {
@@ -598,38 +449,10 @@ final class SecretaryPacketTests: XCTestCase {
         try store.update([media.lastPathComponent: .init(status: .pending, source: "S1", markedAt: Date(), noteId: "note", text: fp.text, analysis: fp.analysis)])
         XCTAssertThrowsError(try prepare()) { XCTAssertEqual($0 as? SecretaryError, .nothingToDo) }
     }
-    func testLargeDocumentSelectionPreservesBlocksAndLeavesUnknownEditsUnavailable() throws {
+    func testALargeDocumentIsSplitWithoutLoss() throws {
         let text = "# Test\n\n" + (0..<300).map { "## Section \($0)\n\n" + String(repeating: "old background ", count: 100) + "\n\n" }.joined()
         let blocks = SecretaryPacket.blocks(text)
         XCTAssertEqual(blocks.map(\.text).joined(), text)
-        let selected = SecretaryPacket.select(blocks: blocks, sourceIDs: [], terms: [], limit: 1000)
-        XCTAssertLessThanOrEqual(selected.reduce(0) { $0 + $1.text.utf8.count }, 1000)
-        XCTAssertLessThan(selected.count, blocks.count)
-    }
-    func testRequiredSummaryBlocksBeatRepeatedBoilerplate() {
-        let text = "# Документ\n\nВводная.\n\n" + (0..<80).map { "## Раздел \($0)\n\nНет существенных сведений; прежний фон.\n\n" }.joined()
-            + "## Вопросы и наблюдения\n\nОткрытых вопросов нет.\n\n## Основания\n\nУчтён один источник.\n\n"
-        let selected = SecretaryPacket.select(blocks: SecretaryPacket.blocks(text), sourceIDs: [], terms: ["сведений"], limit: 2000)
-        XCTAssertTrue(selected.contains { $0.text.contains("Открытых вопросов нет.") })
-        XCTAssertTrue(selected.contains { $0.text.contains("Учтён один источник.") })
-        XCTAssertLessThan(selected.filter { $0.text.contains("прежний фон") }.count, 5)
-    }
-    func testShortSourceKeepsItsOwnTopicAgainstALargeOCRSource() {
-        // Forty interface blocks share words with a large screenshot OCR; one section matches only
-        // the short voice note, in another inflection ("балета", "Варвары" vs "балет", "Варвара").
-        // Distinct words per block keep them "uncommon", as varied screenshot text is in practice.
-        let uiWords = (0..<40).map { i in ["alpha", "bravo", "charlie", "delta", "echo"].map { "\(i)\($0)" }.joined(separator: " ") }
-        let ui = uiWords.enumerated().map { "#### Экран \($0.offset)\n\n\($0.element).\n\n" }.joined()
-        let text = "# Документ\n\nВводная.\n\n" + ui + "#### Недатированный поход на балет\n\nВарвары после балета было страшно.\n\n"
-        let blocks = SecretaryPacket.blocks(text)
-        let ocr = SecretaryPacket.terms(uiWords.joined(separator: " "))
-        let voice = SecretaryPacket.terms("Это сказала Варвара, что больше на балет не пойдёт, испугалась")
-        let pooled = SecretaryPacket.select(blocks: blocks, sourceIDs: [], terms: ocr.union(voice), limit: 600)
-        XCTAssertFalse(pooled.contains { $0.text.contains("балета") }, "pooled ranking alone lets OCR crowd it out")
-        let own = SecretaryPacket.select(blocks: blocks, sourceIDs: [], terms: ocr.union(voice), limit: 600, sourceTerms: [ocr, voice])
-        XCTAssertTrue(own.contains { $0.text.contains("Варвары после балета") })
-        XCTAssertTrue(own.contains { $0.text.contains("поход на балет") }, "the heading comes along as a neighbour")
-        XCTAssertLessThanOrEqual(own.reduce(0) { $0 + $1.text.utf8.count }, 600)
     }
     func testFirstQuestionRemovesEmptyQueuePlaceholderWithoutChangingResolvedHistory() throws {
         let queueURL = root.appendingPathComponent("secretary/review_queue.md")
@@ -700,9 +523,10 @@ final class SecretaryPacketTests: XCTestCase {
     func testPacketRequestOverTheEstimateIsRefusedBeforeItIsSent() async throws {
         let executor = PacketRepairExecutor(bodies: ["not JSON"])
         var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 0.10, model: "haiku")
+        dispatcher.core = core
         dispatcher.priceTable = { Self.haikuPrices }
         let log = PacketEventLog()
-        let execution = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { log.append($0) })
+        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { log.append($0) })
         let events = log.events
         let requests = await executor.requests
         XCTAssertTrue(requests.isEmpty)
@@ -718,27 +542,30 @@ final class SecretaryPacketTests: XCTestCase {
     func testPacketRequestRunsWhenTheEstimateFitsOrThePriceIsUnknown() async throws {
         let fits = PacketRepairExecutor(bodies: ["not JSON"])
         var dispatcher = SecretaryDispatcher(executor: fits, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2, model: "haiku")
+        dispatcher.core = core
         dispatcher.priceTable = { Self.haikuPrices }
-        _ = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        _ = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
         let sent = await fits.requests
         XCTAssertEqual(sent.count, 1)
 
         let unknown = PacketRepairExecutor(bodies: ["not JSON"])
         var unpriced = SecretaryDispatcher(executor: unknown, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 0.10, model: "sonnet")
+        unpriced.core = core
         unpriced.priceTable = { Self.haikuPrices }
-        _ = try await unpriced.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        _ = try await unpriced.runPacket(task: task, marks: store, onEvent: { _ in })
         let unpricedRequests = await unknown.requests
         XCTAssertEqual(unpricedRequests.count, 1, "an unknown price is not a reason to refuse")
     }
     func testContextExpansionStopsAfterTwoRequestsAndKeepsAllPaidCosts() async throws {
         let body = "{\"summary\":\"Нужен контекст\",\"read_sections\":[\"b2\"]}"
         let executor = PacketFakeExecutor(body: body, cost: 0.03)
-        let dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 0.10)
+        var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 0.10)
+        dispatcher.core = core
         let before = try Data(contentsOf: document)
         let clock = SecretaryStageClock()
-        let execution = try await dispatcher.runPacket(task: task, library: library, marks: store, clock: clock, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, marks: store, clock: clock, onEvent: { _ in })
         XCTAssertTrue(execution.isError); XCTAssertEqual(execution.costUSD, 0.06)
-        XCTAssertEqual(Set(clock.durations().keys), ["total", "library_load", "packet_prepare", "packet_apply", "model_round_1", "model_round_2"])
+        XCTAssertEqual(Set(clock.durations().keys), ["total", "packet_prepare", "packet_apply", "model_round_1", "model_round_2"])
         XCTAssertEqual(try Data(contentsOf: document), before); XCTAssertTrue(try store.marks().isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("packet-2/input.json").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("packet-3/input.json").path))
@@ -746,8 +573,9 @@ final class SecretaryPacketTests: XCTestCase {
     func testReadRoundContinuesTheFirstSessionWithOnlyTheAddedSections() async throws {
         let read = "{\"summary\":\"Нужен контекст\",\"read_sections\":[\"b2\"]}"
         let executor = PacketContinuationExecutor(bodies: [read, "not JSON"])
-        let dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
-        let execution = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
+        dispatcher.core = core
+        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
         let sent = await executor.requests
         XCTAssertEqual(sent.count, 2)
         let run = task.workspace.runDirectory(task.id)
@@ -775,8 +603,9 @@ final class SecretaryPacketTests: XCTestCase {
         let read = "{\"summary\":\"Нужен контекст\",\"read_sections\":[\"b2\"]}"
         let executor = PacketContinuationExecutor(bodies: [read, "not JSON"])
         var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
+        dispatcher.core = core
         dispatcher.packetFormat = .text
-        _ = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        _ = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
         let sent = await executor.requests
         XCTAssertEqual(sent.count, 2)
         XCTAssertNil(try? JSONSerialization.jsonObject(with: Data(sent[0].prompt.utf8)), "the wire form is text")
@@ -794,8 +623,9 @@ final class SecretaryPacketTests: XCTestCase {
     func testReadRoundSendsTheWholePacketWhenTheSessionCannotBeContinued() async throws {
         let read = "{\"summary\":\"Нужен контекст\",\"read_sections\":[\"b2\"]}"
         let executor = PacketContinuationExecutor(bodies: [read, "not JSON"], failResume: true)
-        let dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
-        let execution = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
+        dispatcher.core = core
+        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
         let sent = await executor.requests
         XCTAssertEqual(sent.count, 3)
         XCTAssertNotNil(sent[1].resumeSessionID)
@@ -807,28 +637,32 @@ final class SecretaryPacketTests: XCTestCase {
     func testReadRoundWithUnknownCostOfAFailedContinuationIsNotRetried() async throws {
         let read = "{\"summary\":\"Нужен контекст\",\"read_sections\":[\"b2\"]}"
         let executor = PacketContinuationExecutor(bodies: [read, "not JSON"], failResume: true, failedResumeCost: nil)
-        let dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
-        let execution = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
+        dispatcher.core = core
+        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
         let sent = await executor.requests
         XCTAssertEqual(sent.count, 2, "unknown cost is not zero")
         XCTAssertTrue(execution.isError)
     }
     func testMalformedResultRetainsCostAndDoesNotTouchWorkspace() async throws {
-        let dispatcher = SecretaryDispatcher(executor: PacketFakeExecutor(body: "not JSON", cost: 0.04), wimmCLI: URL(fileURLWithPath: "/usr/bin/true"))
+        var dispatcher = SecretaryDispatcher(executor: PacketFakeExecutor(body: "not JSON", cost: 0.04), wimmCLI: URL(fileURLWithPath: "/usr/bin/true"))
+        dispatcher.core = core
         let before = try Data(contentsOf: registry)
-        let execution = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
         XCTAssertTrue(execution.isError); XCTAssertEqual(execution.costUSD, 0.04)
         XCTAssertEqual(try Data(contentsOf: registry), before)
     }
     func testUnknownCostRefusesPaidContextExpansion() async throws {
         let body = "{\"summary\":\"Нужен контекст\",\"source_decisions\":[],\"edits\":[],\"questions\":[],\"needs_context\":[\"Маяк\"]}"
-        let dispatcher = SecretaryDispatcher(executor: PacketFakeExecutor(body: body, cost: nil), wimmCLI: URL(fileURLWithPath: "/usr/bin/true"))
-        let execution = try await dispatcher.runPacket(task: task, library: library, marks: store, onEvent: { _ in })
+        var dispatcher = SecretaryDispatcher(executor: PacketFakeExecutor(body: body, cost: nil), wimmCLI: URL(fileURLWithPath: "/usr/bin/true"))
+        dispatcher.core = core
+        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
         XCTAssertTrue(execution.isError); XCTAssertNil(execution.costUSD)
         XCTAssertFalse(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("packet-2").path))
     }
     func testAudioPacketKeepsAllDistinctTranscriptsAndExactReadCoverage() throws {
-        let audioURL = root.appendingPathComponent("recordings/voice.m4a")
+        for url in [media, FileStore.metadataURL(forRecordingURL: media)] { try FileManager.default.removeItem(at: url) }
+        let audioURL = root.appendingPathComponent("library/Recordings/voice.m4a")
         try Data("audio".utf8).write(to: audioURL)
         let cloudWords = (1...2400).map { "облако\($0)" }.joined(separator: " ") + " CLOUDONLYFACT"
         let localWords = (1...2300).map { "локально\($0)" }.joined(separator: " ") + " LOCALREDUNDANTBODY"
@@ -854,19 +688,16 @@ final class SecretaryPacketTests: XCTestCase {
             return true
         }
         try writeRegistry(sources: [["source_id": "S1", "path": "../recordings/voice.meta.json", "note_file": "voice.m4a", "status": "pending", "reason": "audio"]])
-        let audioLib = RecallLibrary([RecallNote(id: "voice", date: Date(), kind: "audio",
-            title: "Звонок", summary: nil, text: localWords, filePath: audioURL.path, duration: 2365.6, speech: "speech", updated: Date())])
         // Full evidence exceeds the normal solo limit: placed in blocked_sources in format 2.
-        let blocked = try SecretaryPacket.prepare(task: task, library: audioLib, marks: store, sourceByteLimit: 64_000)
+        let blocked = try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: 64_000)
         let blockedList = blocked.payload["blocked_sources"] as? [[String: String]] ?? []
         XCTAssertEqual(blockedList.map { $0["source"] }, ["S1"])
-        let packet = try SecretaryPacket.prepare(task: task, library: audioLib, marks: store, sourceByteLimit: 128_000)
+        let packet = try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: 128_000)
         let initial = try packet.prompt()
         let cloudStamp = MCPRecallServer.iso("2026-10-20T21:08:00Z")
-        let noteStamp = MCPRecallServer.iso(audioLib[0].date)
         XCTAssertTrue(initial.contains("earlier cloud transcript (gemini/gemini-2.5-flash, \(cloudStamp), 2401 words)"))
-        XCTAssertTrue(initial.contains("primary transcript (parakeet/ultra, \(noteStamp), 2301 words) ---"))
-        XCTAssertTrue(initial.contains("realtime transcript (\(noteStamp), 1101 words) ---"))
+        XCTAssertTrue(initial.contains("primary transcript (parakeet/ultra, ") && initial.contains(", 2301 words) ---"))
+        XCTAssertTrue(initial.contains("realtime transcript (") && initial.contains(", 1101 words) ---"))
         XCTAssertTrue(initial.contains("CLOUDONLYFACT"))
         XCTAssertTrue(initial.contains("REFINEDSUMMARY"))
         XCTAssertTrue(initial.contains("LOCALREDUNDANTBODY"))
@@ -876,7 +707,8 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertFalse(initial.contains("omitted in packet"))
     }
     func testAudioPacketPreservesSupplementaryTailWhenLowerTierHasMoreWords() throws {
-        let audioURL = root.appendingPathComponent("recordings/tail.m4a")
+        for url in [media, FileStore.metadataURL(forRecordingURL: media)] { try FileManager.default.removeItem(at: url) }
+        let audioURL = root.appendingPathComponent("library/Recordings/tail.m4a")
         try Data("audio".utf8).write(to: audioURL)
         let sharedPrefix = (1...60).map { "слово\($0)" }.joined(separator: " ")
         let droppedTail = (61...110).map { "хвост\($0)" }.joined(separator: " ") + " DROPPEDTAILFACT"
@@ -892,18 +724,16 @@ final class SecretaryPacketTests: XCTestCase {
             return true
         }
         try writeRegistry(sources: [["source_id": "S1", "path": "../recordings/tail.meta.json", "note_file": "tail.m4a", "status": "pending", "reason": "audio"]])
-        let audioLib = RecallLibrary([RecallNote(id: "tail", date: Date(), kind: "audio",
-            title: nil, summary: nil, text: sharedPrefix, filePath: audioURL.path, duration: 180.0, speech: "speech", updated: Date())])
-        let input = try SecretaryPacket.prepare(task: task, library: audioLib, marks: store).prompt()
-        let tailStamp = MCPRecallServer.iso(audioLib[0].date)
-        XCTAssertTrue(input.contains("primary transcript (gemini/gemini-2.5-flash, \(tailStamp), 60 words)"))
-        XCTAssertTrue(input.contains("realtime transcript (\(tailStamp), 111 words)"))
+        let input = try SecretaryPacket.prepare(task: task, core: core).prompt()
+        XCTAssertTrue(input.contains("primary transcript (gemini/gemini-2.5-flash, ") && input.contains(", 60 words)"))
+        XCTAssertTrue(input.contains("realtime transcript (") && input.contains(", 111 words)"))
         XCTAssertFalse(input.contains("[supplementary diff"))
         XCTAssertTrue(input.contains(sharedPrefix))
         XCTAssertTrue(input.contains("DROPPEDTAILFACT"))
     }
     func testShortConflictingVariantAndReorderedPassagesRemainVerbatim() throws {
-        let audio = root.appendingPathComponent("recordings/conflict.m4a")
+        for url in [media, FileStore.metadataURL(forRecordingURL: media)] { try FileManager.default.removeItem(at: url) }
+        let audio = root.appendingPathComponent("library/Recordings/conflict.m4a")
         try Data().write(to: audio)
         let a = "Я не хочу продавать машину. Завтра я сначала позвоню в банк. Потом вечером я подпишу договор."
         let b = "Потом вечером я подпишу договор. Завтра я сначала позвоню в банк. Я хочу продавать машину."
@@ -912,9 +742,7 @@ final class SecretaryPacketTests: XCTestCase {
                                   "previousRuns": [["transcript": b, "provider": "parakeet", "model": "ultra"]]]
             return true
         }
-        let notes = RecallLibrary([RecallNote(id: "conflict", date: Date(), kind: "audio", title: nil,
-            summary: nil, text: a, filePath: audio.path, duration: 60, speech: "speech", updated: Date())])
-        let packet = try SecretaryPacket.prepare(task: task, library: notes, marks: store)
+        let packet = try SecretaryPacket.prepare(task: task, core: core)
         let supplied = (packet.payload["sources"] as! [[String: Any]])[0]["full_text"] as! String
         XCTAssertTrue(supplied.contains(a)); XCTAssertTrue(supplied.contains(b))
         XCTAssertFalse(supplied.contains("supplementary diff"))
@@ -955,7 +783,7 @@ final class SecretaryPacketTests: XCTestCase {
     }
 
     private func twoTaskSources() throws -> RecallLibrary {
-        let second = root.appendingPathComponent("recordings/task-second.txt")
+        let second = root.appendingPathComponent("library/Recordings/task-second.txt")
         try "Отдельная тема требует уточнения".write(to: second, atomically: true, encoding: .utf8)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: second)) { $0["recordingId"] = "second"; return true }
         try writeRegistry(sources: [
@@ -964,72 +792,6 @@ final class SecretaryPacketTests: XCTestCase {
         ])
         return RecallLibrary([library[0], RecallNote(id: "second", date: Date(), kind: "text", title: nil, summary: nil,
             text: "Отдельная тема требует уточнения", filePath: second.path, updated: Date())])
-    }
-
-    /// 2026-11-15: five notes marked `failed` while their transcript was empty got text from a
-    /// parakeet re-run (`changes: transcript`) but never came back into a packet.
-    func testFailedNoteWithNewTranscriptReturnsToThePacket() throws {
-        let audio = root.appendingPathComponent("recordings/retried.m4a")
-        try Data().write(to: audio)
-        let sidecar = FileStore.metadataURL(forRecordingURL: audio)
-        let markedAt = Date().addingTimeInterval(-7200)
-        try FileStore.mutateSidecar(at: sidecar) {
-            $0["recordingId"] = "retried"
-            $0["transcription"] = ["speechStatus": "failed", "transcript": "", "startedAt": ISO8601.string(from: markedAt.addingTimeInterval(-60))]
-            return true
-        }
-        let before = NoteFingerprint.read(forRecordingURL: audio)
-        try store.update(["retried.m4a": .init(status: .failed, source: "S2", markedAt: markedAt, noteId: "retried",
-                                               text: before.text, analysis: before.analysis, wording: before.wording)])
-        try store.setPass(.init(asOf: markedAt, cursor: nil, comment: nil, setAt: markedAt))
-        try writeRegistry(sources: [["source_id": "S2", "path": "../recordings/retried.meta.json", "note_file": "retried.m4a",
-                                     "status": "failed", "reason": "empty transcript"]])
-        try FileStore.mutateSidecar(at: sidecar) {
-            $0["transcription"] = ["speechStatus": "speech", "provider": "parakeet", "model": "parakeet:ultra",
-                                   "transcript": "Начать сначала, идея для бота услуг.",
-                                   "startedAt": ISO8601.string(from: Date())]
-            return true
-        }
-        let notes = RecallLibrary([RecallNote(id: "retried", date: markedAt, kind: "audio", title: nil, summary: nil,
-            text: "Начать сначала, идея для бота услуг.", filePath: audio.path, speech: "speech", updated: Date())])
-        let packet = try SecretaryPacket.prepare(task: task, library: notes, marks: store)
-        XCTAssertEqual(packet.selected, ["S2"])
-    }
-
-    func testNoteWithoutTextStaysOutOfThePacket() throws {
-        let silent = root.appendingPathComponent("recordings/silent.m4a")
-        try Data().write(to: silent)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: silent)) {
-            $0["recordingId"] = "silent"; $0["transcription"] = ["speechStatus": "failed"]; return true
-        }
-        let notes = RecallLibrary([library[0], RecallNote(id: "silent", date: Date(), kind: "audio", title: nil, summary: nil,
-                                                          text: "", filePath: silent.path, speech: "failed", updated: Date())])
-        let packet = try SecretaryPacket.prepare(task: task, library: notes, marks: store)
-        XCTAssertEqual(packet.selected, ["S1"])
-        XCTAssertEqual((packet.payload["no_text_sources"] as? [[String: String]])?.first?["file"], "silent.m4a")
-        XCTAssertFalse(try packet.prompt().contains("silent.m4a"), "host bookkeeping, not model input")
-        XCTAssertThrowsError(try SecretaryPacket.prepare(task: task, library: RecallLibrary([notes[1]]), marks: store)) {
-            XCTAssertTrue($0.localizedDescription.contains("without text"))
-        }
-    }
-
-    /// 2026-11-14: 172 of the 200 newest changes had no transcript, so a 1000 KB
-    /// budget yielded 15 sources while 1016 waited. The byte budget, not a
-    /// candidate page, ends selection.
-    func testNotesWithoutTextDoNotHideOlderSourcesFromTheBudget() throws {
-        var notes = [library[0]]
-        for i in 0..<210 {
-            let silent = root.appendingPathComponent("recordings/silent-\(i).m4a")
-            try Data().write(to: silent)
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: silent)) {
-                $0["recordingId"] = "silent-\(i)"; $0["transcription"] = ["speechStatus": "failed"]; return true
-            }
-            notes.append(RecallNote(id: "silent-\(i)", date: Date(), kind: "audio", title: nil, summary: nil, text: "",
-                                    filePath: silent.path, speech: "failed", updated: Date().addingTimeInterval(3600 + Double(i))))
-        }
-        let packet = try SecretaryPacket.prepare(task: task, library: RecallLibrary(notes), marks: store)
-        XCTAssertEqual(packet.selected, ["S1"])
-        XCTAssertEqual((packet.payload["no_text_sources"] as? [[String: String]])?.count, 210)
     }
 
     func testBlockReplacementKeepsTheParagraphSeparator() throws {
@@ -1043,14 +805,14 @@ final class SecretaryPacketTests: XCTestCase {
     }
 
     func testDecisionsAboutListedButUnadmittedSourcesAreDroppedNotFatal() throws {
-        let notes = try twoTaskSources()
+        _ = try twoTaskSources()
         let hold: [String: Any] = ["active": true, "authority": "user", "scope": "source",
             "resume": "explicit_user_release", "reason": "Temporarily ignore"]
         try writeRegistry(sources: [
             ["source_id": "S1", "path": "../recordings/note.meta.json", "note_file": "note.txt", "status": "noise", "user_exclusion": hold],
             ["source_id": "S2", "path": "../recordings/task-second.meta.json", "note_file": "task-second.txt", "status": "pending"]
         ])
-        let packet = try SecretaryPacket.prepare(task: task, library: notes, marks: store)
+        let packet = try SecretaryPacket.prepare(task: task, core: core)
         XCTAssertEqual(packet.selected, ["S2"])
         let reply = try SecretaryPacket.decodeEdits(#"{"done_no_additions":[{"source":"S1","reason":"повтор"},{"source":"S2","reason":"повтор"}]}"#)
         let resolution = try packet.resolveEdits(reply, prompt: packet.prompt(), marks: store)
@@ -1083,10 +845,10 @@ final class SecretaryPacketTests: XCTestCase {
 
     func testAddressedReadsArePaginatedAndNeverTruncateSourceEvidence() throws {
         let notes = try twoTaskSources()
-        let secondFile = root.appendingPathComponent("recordings/task-second.txt")
+        let secondFile = root.appendingPathComponent("library/Recordings/task-second.txt")
         let fp = NoteFingerprint.read(forRecordingURL: secondFile)
         try store.update([secondFile.lastPathComponent: .init(status: .pending, source: "S2", markedAt: Date(), noteId: "second", text: fp.text, analysis: fp.analysis)])
-        let packet = try SecretaryPacket.prepare(task: task, library: notes, marks: store)
+        let packet = try SecretaryPacket.prepare(task: task, core: core)
         let requests = [SecretaryPacket.ReadRequest(id: "read", operation: "source", query: "S2", purpose: "Check evidence")]
         let turn = try packet.addressedRead(requests, validationPrompt: packet.prompt(), library: notes, marks: store, sourceLimit: 1, documentLimit: 1)
         XCTAssertEqual(turn.packet.selected, ["S1"])
@@ -1094,7 +856,7 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertFalse(turn.reply.contains("Отдельная тема требует уточнения"))
         let oversized = "# Документ\n\n## Большой раздел\n\n" + String(repeating: "Большой абзац ", count: 2000)
         try oversized.write(to: document, atomically: true, encoding: .utf8)
-        let fresh = try SecretaryPacket.prepare(task: task, library: notes, marks: store, documentByteLimit: 1)
+        let fresh = try SecretaryPacket.prepare(task: task, core: core, documentByteLimit: 1)
         let section = try fresh.addressedRead([.init(id: "section", operation: "section", query: "Большой раздел", purpose: "Read complete paragraph")],
             validationPrompt: fresh.prompt(), library: notes, marks: store, sourceLimit: 64_000, documentLimit: 200)
         XCTAssertTrue(section.reply.contains("next_offset"))
@@ -1118,7 +880,7 @@ final class SecretaryPacketTests: XCTestCase {
     }
 
     func testRunQualityIsProjectedWithoutCurrentMetricsLeakingIntoOtherVariants() throws {
-        let audio = root.appendingPathComponent("recordings/quality.m4a")
+        let audio = root.appendingPathComponent("library/Recordings/quality.m4a")
         try Data().write(to: audio)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: audio)) {
             $0["transcription"] = ["transcript": "Местная запись", "provider": "parakeet", "model": "ultra",

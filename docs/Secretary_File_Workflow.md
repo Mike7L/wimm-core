@@ -110,7 +110,7 @@ writes and are retained. Export files remain untrusted, including when they are
 not rewritten; edit validation always uses the authoritative snapshot.
 
 Successful command JSON includes `timings_ms` and `work_counts`. Durations use
-the monotonic clock in milliseconds. Prepare measures `library_load`, workspace
+the monotonic clock in milliseconds. Prepare measures workspace
 validation, packet build and export. Reads measure state load, workspace checks,
 source build/read or context read/save. Apply separates task validation, backup
 and snapshot, document application, verification, bookkeeping, queue scan and
@@ -282,7 +282,7 @@ needed for these checks.
 
 The workflow removes nested agent/provider startup, repeated full packet output
 and repeated library builds for cached reads and selected-source refresh.
-Prepare and new-source admission still load the note library; model/editor reasoning time is external.
+Only the admission of a new source still loads the note library; model/editor reasoning time is external.
 No end-to-end speedup factor or model quality improvement is claimed. Use a
 freshly built CLI: an older installed app-bundle binary will not expose these
 commands.
@@ -347,13 +347,16 @@ included in these smoke measurements.
 > `benchmark-gemini` were removed. `brief` asked for the first response format,
 > which `apply` refuses. Use `prepare` and `apply`.
 
-## Rebuildable local prewarm
+## Rebuildable local cache
 
-`secretary warm` builds a private local snapshot in
-`AgentState/SecretaryRecallCache/recall-v3.stream`; each `prepare` loads
-it and rebuilds changed notes. This is the existing recall projection, not a
+> **2026-12-24:** `prepare` no longer uses this cache: the Rust core lists the library
+> and reads the notes that changed. `secretary warm` was removed with it. The cache
+> serves `read --source` for a note the packet does not carry.
+
+`AgentState/SecretaryRecallCache/recall-v3.stream` is a private local snapshot;
+a load rebuilds changed notes. This is the existing recall projection, not a
 fact/entity/vector index or a second canonical store. It contains raw personal
-text: directory mode 0700, file mode 0600. Private mode refuses `warm`.
+text: directory mode 0700, file mode 0600.
 Cache version, library root, builder version and fingerprint mode must match.
 The builder version (`LibraryRecallSource.cacheBuilderVersion`) is raised by hand
 when an unchanged note file would be built into different content; the cache is
@@ -372,12 +375,11 @@ next load rebuilds it. There is no automatic retention/cleanup policy yet.
 
 Studio no longer prewarms this cache (removed 2026-12-07: a child process
 restored and often rewrote the 229 MB file after every note to save seconds
-of a pass that takes minutes). `wimm-cli secretary warm` remains a manual
-command; a pass builds what changed itself.
+of a pass that takes minutes).
 
 ### Minute target and its limits
 
-Apply reports `pass_wall_ms` from before library preparation through audit write,
+Apply reports `pass_wall_ms` from before packet preparation through audit write,
 `editor_target_ms: 60000`, `all_tasks_committed`, and `minute_target_met`. The
 latter requires all submitted tasks committed, no verification findings and
 elapsed wall time within the target. Backlog size/remaining notes and deferred

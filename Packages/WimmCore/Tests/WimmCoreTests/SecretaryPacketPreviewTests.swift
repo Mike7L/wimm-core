@@ -9,26 +9,21 @@ import XCTest
 final class SecretaryPacketPreviewTests: XCTestCase {
     private var root: URL!
     private var marks: AgentMarkStore!
+    private var core: RustCore!
     private var document: URL { root.appendingPathComponent("docs/me.md") }
     private var registry: URL { document.deletingPathExtension().appendingPathExtension("sources.json") }
-    private var big: URL { root.appendingPathComponent("recordings/app.txt") }
-    private var short: URL { root.appendingPathComponent("recordings/short.txt") }
+    private var big: URL { root.appendingPathComponent("library/Recordings/app.txt") }
+    private var short: URL { root.appendingPathComponent("library/Recordings/short.txt") }
     private var included: [URL] = []
     private var files: [URL] { included }
     private let originalDocument = "# Документ\n\n## Переписка\n\nСтарое.\n\n"
-    private var library: RecallLibrary {
-        RecallLibrary(included.enumerated().map { i, file in
-            RecallNote(id: "n\(i)", date: Date(timeIntervalSince1970: 1_700_000_000), kind: "text", title: nil, summary: nil,
-                       text: "cache", filePath: file.path, updated: Date())
-        })
-    }
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("packet-preview-\(UUID().uuidString)")
-        for path in ["docs", "recordings", "secretary/protocol"] {
+        for path in ["docs", "secretary/protocol"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(path), withIntermediateDirectories: true)
         }
-        marks = AgentMarkStore(directory: root.appendingPathComponent("state"))
+        (marks, core) = try makeLinkedLibrary(in: root)
         try originalDocument.write(to: document, atomically: true, encoding: .utf8)
         try "Старый протокол.".write(to: root.appendingPathComponent("secretary/protocol/packet.md"), atomically: true, encoding: .utf8)
         try "Пиши только сказанное.".write(to: root.appendingPathComponent(SecretaryPacket.editsPolicyPath), atomically: true, encoding: .utf8)
@@ -48,7 +43,7 @@ final class SecretaryPacketPreviewTests: XCTestCase {
     private func object(_ data: Data) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]) }
     private func prepare() async throws -> (id: String, manifest: [String: Any], input: [String: Any]) {
         let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-                                                              sourceKB: 64, library: library, marks: marks))
+                                                              sourceKB: 64, core: core, marks: marks))
         return (m["run_id"] as! String, m, try object(Data(contentsOf: URL(fileURLWithPath: m["input"] as! String))))
     }
     private func apply(_ id: String, _ reply: [String: Any], dryRun: Bool = false) async throws -> [String: Any] {
@@ -108,6 +103,7 @@ final class SecretaryPacketPreviewTests: XCTestCase {
 
     func testPreviewOnlyQueueStillPrepares() async throws {
         included = [big]
+        for url in [short, FileStore.metadataURL(forRecordingURL: short)] { try FileManager.default.removeItem(at: url) }
         let (_, manifest, input) = try await prepare()
         let order = try XCTUnwrap(manifest["read_order"] as? [String])
         let pages = try order.map { try String(contentsOfFile: $0, encoding: .utf8) }.joined()

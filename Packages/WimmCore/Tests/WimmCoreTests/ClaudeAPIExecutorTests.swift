@@ -96,17 +96,17 @@ final class ClaudeAPIExecutorTests: XCTestCase {
 
     /// A whole packet: prepare, one paid request, the host's validation and bookkeeping.
     func testPacketIsAppliedAndRecordedUnderItsOwnExecutorName() async throws {
-        for name in ["recordings", "docs", "secretary/protocol", "secretary/runs"] {
+        for name in ["docs", "secretary/protocol", "secretary/runs"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
         let document = root.appendingPathComponent("docs/me.md")
-        let store = AgentMarkStore(directory: root.appendingPathComponent("state"))
+        let (store, core) = try makeLinkedLibrary(in: root)
         try "# Документ\n\nСводка [S1].\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1].\n\n[S1]: ../recordings/n0.meta.json\n"
             .write(to: document, atomically: true, encoding: .utf8)
         try "Пиши только сказанное.".write(to: root.appendingPathComponent("secretary/protocol/packet.md"), atomically: true, encoding: .utf8)
         try "Пиши только сказанное.".write(to: root.appendingPathComponent(SecretaryPacket.editsPolicyPath), atomically: true, encoding: .utf8)
         try "## Открытые вопросы\n\nНет.\n".write(to: root.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
-        let files = (0..<2).map { root.appendingPathComponent("recordings/n\($0).txt") }
+        let files = (0..<2).map { root.appendingPathComponent("library/Recordings/n\($0).txt") }
         var rows: [[String: Any]] = []
         for (i, file) in files.enumerated() {
             try "Заметка \(i): Маяк, экспорт Markdown пока только план.".write(to: file, atomically: true, encoding: .utf8)
@@ -115,11 +115,8 @@ final class ClaudeAPIExecutorTests: XCTestCase {
         }
         try JSONSerialization.data(withJSONObject: ["sources": rows, "source_count": rows.count, "counts": ["pending": rows.count], "batches": []])
             .write(to: document.deletingPathExtension().appendingPathExtension("sources.json"))
-        let library = RecallLibrary(files.enumerated().map { i, file in
-            RecallNote(id: "n\(i)", date: Date(), kind: "text", title: nil, summary: nil, text: "cache", filePath: file.path, updated: Date())
-        })
         let prepared = try await SecretaryPacketFiles.prepare(document: document,
-            cli: URL(fileURLWithPath: "/unused-cli"), sourceKB: 64, library: library, marks: store)
+            cli: URL(fileURLWithPath: "/unused-cli"), sourceKB: 64, core: core, marks: store)
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: prepared) as? [String: Any])
         let id = try XCTUnwrap(manifest["run_id"] as? String)
         let input = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(manifest["input"] as? String)))) as? [String: Any])
@@ -151,22 +148,21 @@ final class ClaudeAPIExecutorTests: XCTestCase {
 
     func testRequestOverTheBudgetIsNotSent() async throws {
         // Reuses the packet fixture of the test above only as far as `prepare`.
-        for name in ["recordings", "docs", "secretary/protocol", "secretary/runs"] {
+        for name in ["docs", "secretary/protocol", "secretary/runs"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
         let document = root.appendingPathComponent("docs/me.md")
-        let store = AgentMarkStore(directory: root.appendingPathComponent("state"))
+        let (store, core) = try makeLinkedLibrary(in: root)
         try "# Документ\n\nТекст.\n".write(to: document, atomically: true, encoding: .utf8)
         try "Политика.".write(to: root.appendingPathComponent("secretary/protocol/packet.md"), atomically: true, encoding: .utf8)
         try "Политика.".write(to: root.appendingPathComponent(SecretaryPacket.editsPolicyPath), atomically: true, encoding: .utf8)
-        let file = root.appendingPathComponent("recordings/n0.txt")
+        let file = root.appendingPathComponent("library/Recordings/n0.txt")
         try "Заметка про маяк.".write(to: file, atomically: true, encoding: .utf8)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { $0["recordingId"] = "n0"; return true }
         try JSONSerialization.data(withJSONObject: ["sources": [["source_id": "S1", "path": "../recordings/n0.meta.json", "note_file": "n0.txt", "status": "pending", "reason": "unread"]],
             "source_count": 1, "counts": ["pending": 1], "batches": []]).write(to: document.deletingPathExtension().appendingPathExtension("sources.json"))
-        let library = RecallLibrary([RecallNote(id: "n0", date: Date(), kind: "text", title: nil, summary: nil, text: "cache", filePath: file.path, updated: Date())])
         let prepared = try await SecretaryPacketFiles.prepare(document: document,
-            cli: URL(fileURLWithPath: "/unused-cli"), sourceKB: 64, library: library, marks: store)
+            cli: URL(fileURLWithPath: "/unused-cli"), sourceKB: 64, core: core, marks: store)
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: prepared) as? [String: Any])
         let id = try XCTUnwrap(manifest["run_id"] as? String)
         do {

@@ -10,10 +10,14 @@ Secretary file transport: from the root, run the following with a temporary libr
 
 ```sh
 source scripts/build_budget.sh
+export WIMM_TEST_SEARCH_DYLIB="$(scripts/build_core_library.sh)" WIMM_CORE_LIBRARY="$WIMM_TEST_SEARCH_DYLIB"
 WIMM_TEST_SCOPE=core WIMM_TEST_MODE=1 WIMM_BASE_DIR=/private/tmp/wimm-file-session-tests \
   wimm_swift test --filter 'Secretary(Packet|Bookkeeping|Dispatcher)'
 python3 scripts/test_secretary_files_cli.py --cli .build/debug/WimmCLI
 ```
+
+Since 2026-12-24 the Rust core prepares the packet: without the library the packet
+tests are skipped, not failed. Look at the number of skipped tests.
 
 On 2026-10-30: 124 selected tests passed (0 failures), the updated CLI compiled
 and linked, and the CLI smoke passed through prepare, bounded reads, dry-run,

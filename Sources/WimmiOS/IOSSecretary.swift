@@ -137,7 +137,7 @@ final class IOSSecretaryModel: ObservableObject {
             // A shortcut can start recording while the workspace is syncing.
             guard canStartPass(isRecording: isRecording()) else { return }
             let report = try await Task.detached(priority: .utility) {
-                try await workspace.runPass(model: model, budgetUSD: budget)
+                try await workspace.runPass(model: model, budgetUSD: budget, core: RustCore.shared)
             }.value
             lastReport = report
             if report.committed { documentRevision += 1 }

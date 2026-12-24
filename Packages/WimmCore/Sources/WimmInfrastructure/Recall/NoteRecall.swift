@@ -173,14 +173,6 @@ public struct RecallLibrary: Sendable {
 
     public var count: Int { entries.count }
 
-    /// Path to the fingerprint captured while this library was built. The byte-buffer
-    /// entries stay inside the module.
-    public func fingerprintSnapshotsByPath() -> [String: NoteFingerprintSnapshot] {
-        Dictionary(entries.compactMap { entry in
-            entry.fingerprintSnapshot.map { (string(entry.path), $0) }
-        }, uniquingKeysWith: { _, latest in latest })
-    }
-
     public func indexOfSidecar(matching target: URL) -> Int? {
         entries.indices.first { index in
             let file = URL(fileURLWithPath: string(entries[index].path))

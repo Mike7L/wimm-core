@@ -9,16 +9,8 @@ struct Secretary: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "secretary",
         abstract: "Run the secretary (an outside agent) on a workspace document",
-        subcommands: [WarmLibrary.self, PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, ClaudePacket.self, TerraAPI.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, CoreCheck.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
+        subcommands: [PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, ClaudePacket.self, TerraAPI.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, CoreCheck.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
     )
-
-    struct WarmLibrary: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(commandName: "warm", abstract: "Prewarm the local secretary library cache; no model, marks or packet")
-        func run() async throws {
-            guard let cli = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
-            print(String(decoding: try await SecretaryPacketFiles.warm(cli: cli), as: UTF8.self))
-        }
-    }
 
     struct PrepareFiles: AsyncParsableCommand {
         static let configuration = CommandConfiguration(commandName: "prepare", abstract: "Export a versioned source packet for the current secretary; no model or agent is started")
@@ -38,7 +30,7 @@ struct Secretary: AsyncParsableCommand {
             guard packetOnly || sourceIDs.isEmpty else { throw ValidationError("--source-id needs --packet-only.") }
             if admitImages { setenv("WIMM_SECRETARY_ADMIT_IMAGES", "1", 1) }
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            let data = try await SecretaryPacketFiles.prepare(document: url, cli: cli, sourceKB: packetKB,
+            let data = try await SecretaryPacketFiles.prepare(document: url, cli: cli, core: RustCoreLibrary.open(), sourceKB: packetKB,
                                                               packetOnly: packetOnly, sampleSourceIDs: Set(sourceIDs), unreadPending: unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources ?? (unreadPending ? 32 : nil), excludedSourceIDs: Set(excludedSourceIDs), contextKB: contextKB)
             print(String(decoding: data, as: UTF8.self))
         }

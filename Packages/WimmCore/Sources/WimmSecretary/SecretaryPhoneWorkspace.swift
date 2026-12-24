@@ -272,7 +272,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
     /// sections), validated and applied by the host code. Started only by the user.
     public func runPass(model: String = ClaudeAPIExecutor.defaultModel, effort: String? = nil, budgetUSD: Double = 1,
                         sourceKB: Int = SecretaryPhoneWorkspace.defaultSourceKB,
-                        executor: ClaudeAPIExecutor = ClaudeAPIExecutor(), library: RecallLibrary? = nil,
+                        executor: ClaudeAPIExecutor = ClaudeAPIExecutor(), core: RustCore?,
                         recordings listing: (() async -> [URL])? = nil, now: Date = Date()) async throws -> PassReport {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
         guard var state = loadState(), let workspace = workspace(state) else { throw Failure.noWorkspace }
@@ -280,13 +280,8 @@ public struct SecretaryPhoneWorkspace: Sendable {
         _ = try baseMarks() // Without them the finished pass could not be sent to the Mac.
         try Self.activity.begin(root)
         defer { Self.activity.end(root) }
-        let loaded: RecallLibrary
-        if let library { loaded = library } else {
-            loaded = await LibraryRecallSource(buildMode: .inProcess, includeFingerprints: true,
-                cacheDirectory: marks.directory.appendingPathComponent("SecretaryRecallCache")).load()
-        }
         let prepared = try await SecretaryPacketFiles.prepare(document: workspace.document, cli: URL(fileURLWithPath: "/dev/null"),
-            sourceKB: sourceKB, library: loaded, marks: marks, now: now)
+            sourceKB: sourceKB, core: core, marks: marks, now: now)
         guard let manifest = try JSONSerialization.jsonObject(with: prepared) as? [String: Any],
               let id = manifest["run_id"] as? String else { throw SecretaryPacket.Failure("The packet was prepared without a run id.") }
         defer { cleanUp(workspace: workspace) }

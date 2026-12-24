@@ -107,8 +107,7 @@ public struct SecretaryDispatcher: Sendable {
 
     /// Read-only local estimate; no prompt, receipt, mark or model call is written.
     public func packetPreview(_ task: SecretaryTask) async throws -> String {
-        let library = await loadLibrary(marks: AgentMarkStore())
-        let packet = try SecretaryPacket.prepare(task: task, library: library, sourceByteLimit: packetSourceBytes)
+        let packet = try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: packetSourceBytes)
         let prompt = try packetFormat.wire(packet.prompt())
         let solo = packet.payload["solo_large_source"] as? Bool == true ? " Solo packet for a complete long source." : ""
         return "Packet: \(packet.selected.count) complete sources (\(packet.selected.joined(separator: ", "))); \(prompt.utf8.count) input bytes (\(packetFormat.rawValue)) + \(packetFormat.system(packet.system).utf8.count) policy bytes; \(packet.payload["remaining"] ?? "?") left.\(solo) No model call or workspace changes."
@@ -243,22 +242,12 @@ public struct SecretaryDispatcher: Sendable {
         return record
     }
 
-    /// The same disk cache as `secretary prepare` and Studio's warm-up, so a
-    /// Studio pass rebuilds only changed notes instead of the whole library.
-    private func loadLibrary(marks: AgentMarkStore) async -> RecallLibrary {
-        await LibraryRecallSource(buildMode: .subprocess(executable: wimmCLI, arguments: ["mcp-build"]), includeFingerprints: true,
-                                  cacheDirectory: marks.directory.appendingPathComponent("SecretaryRecallCache")).load()
-    }
-
-    func runPacket(task: SecretaryTask, library: RecallLibrary? = nil, marks: AgentMarkStore = AgentMarkStore(),
+    /// `core` stands on the library that `marks` belongs to.
+    func runPacket(task: SecretaryTask, marks: AgentMarkStore = AgentMarkStore(),
                    clock: SecretaryStageClock = SecretaryStageClock(),
                    onEvent: @escaping @Sendable (SecretaryEvent) -> Void) async throws -> SecretaryExecution {
-        let loaded: RecallLibrary
-        if let library { loaded = library }
-        else { loaded = await loadLibrary(marks: marks) }
-        clock.mark("library_load")
         defer { clock.mark("packet_apply") } // Whatever follows the last model reply: decode, validate, apply.
-        var packet = try SecretaryPacket.prepare(task: task, library: loaded, marks: marks, sourceByteLimit: packetSourceBytes)
+        var packet = try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: packetSourceBytes)
         var prompt = try packet.prompt(), aggregate = SecretaryExecution(exitStatus: 0, costUSD: 0)
         let system = packetFormat.system(packet.system)
         clock.mark("packet_prepare")

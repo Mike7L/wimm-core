@@ -34,15 +34,27 @@ pub struct Coverage {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadReceipt {
-    file: String,
+    pub(crate) file: String,
     sidecar: String,
     #[serde(rename = "noteID")]
     note_id: String,
     /// Of the sidecar's bytes.
-    sha256: String,
-    text: String,
-    analysis: String,
-    supplied_text: Vec<Coverage>,
+    pub(crate) sha256: String,
+    pub(crate) text: String,
+    pub(crate) analysis: String,
+    pub(crate) supplied_text: Vec<Coverage>,
+    /// Only the beginning and the end were shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) partial_view: Option<PartialView>,
+}
+
+/// In UTF-8 bytes.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PartialView {
+    pub(crate) total_bytes: usize,
+    pub(crate) head_bytes: usize,
+    pub(crate) tail_bytes: usize,
 }
 
 impl ReadReceipt {
@@ -75,6 +87,7 @@ impl ReadReceipt {
             text,
             analysis,
             supplied_text,
+            partial_view: None,
         })
     }
 }

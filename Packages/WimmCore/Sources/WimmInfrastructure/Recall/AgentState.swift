@@ -317,20 +317,6 @@ public struct NoteFingerprint: Sendable, Equatable, Codable {
         make(RecallSidecar(sidecar), typed: nil)
     }
 
-    /// Whether a marked note's content differs from its mark the way the pass
-    /// packet counts it: a settled (noise/applied) note whose re-run only moved
-    /// punctuation stays settled. The Rust core counts what waits by the same rule
-    /// (`Mark::needs_pass` in `src/marks.rs`): change both together, or the boundary
-    /// waits for a note no packet will offer, or passes one nobody read.
-    public static func needsPass(mark: AgentMarkStore.Mark, now: NoteFingerprint) -> Bool {
-        if settled(mark), sameWording(mark, now) { return false }
-        return mark.text != now.text || mark.analysis != now.analysis
-    }
-
-    private static func settled(_ mark: AgentMarkStore.Mark) -> Bool {
-        mark.status == .noise || mark.status == .applied
-    }
-
     private static func typedText(at mediaURL: URL) -> String? {
         // The file is read only for a text note; its sidecar copy is no typed text.
         NoteContent.load(anchor: mediaURL, sidecar: [:]).fileText

@@ -7,65 +7,6 @@ import WimmInfrastructure
 public enum SecretaryPacketFiles {
     static let packetOnlyDocumentBudget = 30_000
 
-    /// `retranscribedFailed(note_file)`: a `failed` row whose note got new text since its mark.
-    /// The failure was about the old (empty) text, so its read flag says nothing about the new one.
-    static func unreadPendingSourceIDs(_ sources: [[String: Any]], excluding: Set<String> = [],
-                                       retranscribedFailed: (String) -> Bool = { _ in false }) -> Set<String> {
-        Set(sources.compactMap { row in
-            let status = row["status"] as? String
-            guard status == "pending" && !SecretaryBookkeeping.flag(row["primary_text_read"])
-                    || status == "failed" && (row["note_file"] as? String).map(retranscribedFailed) == true,
-                  !SecretaryBookkeeping.flag(row["removed_from_wimm"]),
-                  !SecretaryBookkeeping.flag(row["wimm_unindexed"]),
-                  let file = row["note_file"] as? String, !file.isEmpty else { return nil }
-            if let hold = row["user_exclusion"] as? [String: Any],
-               hold["active"] as? Bool == true, hold["authority"] as? String == "user" { return nil }
-            guard let id = row["source_id"] as? String, !excluding.contains(id) else { return nil }
-            return id
-        })
-    }
-
-    /// A `failed` mark whose note has a new transcript (or a human edit) after the mark and text that
-    /// differs from it. Unlike noise/applied, a punctuation-only change also counts: the mark recorded
-    /// a failure to read, not a decision about the words.
-    static func retranscribedSinceFailedMark(_ media: URL, marks: AgentMarkStore) -> Bool {
-        guard let mark = try? marks.mark(forFile: media.lastPathComponent), mark.status == .failed,
-              FileManager.default.fileExists(atPath: media.path) else { return false }
-        let kinds = NoteChangeKind.kinds(forRecordingURL: media, since: mark.markedAt)
-        guard kinds.contains(.transcript) || kinds.contains(.edited) else { return false }
-        return NoteFingerprint.read(forRecordingURL: media).text != mark.text
-    }
-
-    /// Explicit pending registry entries may be attachments hidden by the grouped journal.
-    /// Reuse the native builder and receipts; never invent a media file or admit a PDF preview.
-    static func supplementSelectedFiles(_ library: RecallLibrary, rows: [[String: Any]], ids: Set<String>, root: URL, documentDirectory: URL) async throws -> RecallLibrary {
-        try requirePublicAccess()
-        let owned = root.appendingPathComponent("recordings").resolvingSymlinksInPath()
-        var resolver = SecretaryPathResolver()
-        let present = Set((0..<library.count).map { resolver.resolve(absolute: library[$0].filePath) })
-        var files: [URL] = []
-        for row in rows {
-            guard let id = row["source_id"] as? String, ids.contains(id),
-                  let name = row["note_file"] as? String, (name as NSString).lastPathComponent == name,
-                  let path = (row["path"] as? String)?.removingPercentEncoding else { continue }
-            let file = owned.appendingPathComponent(name).resolvingSymlinksInPath()
-            let sidecar = documentDirectory.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
-            guard !present.contains(file.path), SecretaryLibraryReconciliation.sameDirectory(file.deletingLastPathComponent(), owned),
-                  FileStore.metadataURL(forRecordingURL: file).resolvingSymlinksInPath() == sidecar,
-                  (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                  !FileStore.isDerivedAudioFile(file),
-                  FileStore.supportedDocumentExtensions.contains(file.pathExtension.lowercased())
-                    || FileStore.supportedAudioExtensions.contains(file.pathExtension.lowercased()) else { continue }
-            if let base = FileStore.previewImageSessionBase(file),
-               (["pdf"] + Array(FileStore.supportedAudioExtensions)).contains(where: { FileManager.default.fileExists(atPath: owned.appendingPathComponent(base + "." + $0).path) }) { continue }
-            files.append(file)
-        }
-        guard !files.isEmpty else { return library }
-        let extra = await LibraryRecallSource.loadFiles(files, includeFingerprints: true)
-        guard extra.count > 0 else { return library }
-        return RecallLibrary((0..<library.count).map { library[$0] } + (0..<extra.count).map { extra[$0] })
-    }
-
     static func bookkeepingFiles(_ packet: SecretaryPacket, recordings: (() async -> [URL])?) async -> [URL] {
         var files = await (recordings ?? { await FileRepository().recordings() })()
         var known = Set(files.map { $0.standardizedFileURL.path })
@@ -137,7 +78,7 @@ public enum SecretaryPacketFiles {
         }
     }
 
-    public static func prepare(document: URL, cli: URL, sourceKB: Int = 512,
+    public static func prepare(document: URL, cli: URL, core: RustCore?, sourceKB: Int = 512,
                                packetOnly: Bool = false, sampleSourceIDs: Set<String> = [], unreadPending: Bool = false, retryUnfinished: Bool = false, maxSources: Int? = nil, excludedSourceIDs: Set<String> = [], contextKB: Int = 96) async throws -> Data {
         let timing = SecretaryFileTiming("prepare")
         let startedAt = Date()
@@ -147,28 +88,9 @@ public enum SecretaryPacketFiles {
         }
         guard SecretaryWorkspace(document: document) != nil else { throw SecretaryError.notAWorkspace(document.path) }
         let marks = AgentMarkStore()
-        let loader = LibraryRecallSource(buildMode: .subprocess(executable: cli, arguments: ["mcp-build"]),
-            includeFingerprints: true, cacheDirectory: marks.directory.appendingPathComponent("SecretaryRecallCache"))
-        let library = await loader.load()
-        timing.count("notes_built", await loader.rebuiltNoteCount)
-        timing.count("library_cache_restored", await loader.restoredFromDisk ? 1 : 0)
-        timing.count("library_note_count", library.count); timing.checkpoint("library_load")
-        let result = try await prepare(document: document, cli: cli, sourceKB: sourceKB, library: library, marks: marks,
+        let result = try await prepare(document: document, cli: cli, sourceKB: sourceKB, core: core, marks: marks,
                                        timing: timing, packetOnly: packetOnly, sampleSourceIDs: sampleSourceIDs, startedAt: startedAt, unreadPending: unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources, excludedSourceIDs: excludedSourceIDs, contextKB: contextKB)
         return try compactPrepareOutput(result)
-    }
-
-    /// Local prewarm; no packet, source decision, review mark or model call.
-    public static func warm(cli: URL) async throws -> Data {
-        guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
-        let started = DispatchTime.now().uptimeNanoseconds
-        let marks = AgentMarkStore()
-        let source = LibraryRecallSource(buildMode: .subprocess(executable: cli, arguments: ["mcp-build"]),
-            includeFingerprints: true, cacheDirectory: marks.directory.appendingPathComponent("SecretaryRecallCache"))
-        let library = await source.load()
-        return try JSONSerialization.data(withJSONObject: ["library_note_count": library.count,
-            "notes_built": await source.rebuiltNoteCount, "cache_restored": await source.restoredFromDisk,
-            "elapsed_ms": Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000], options: [.sortedKeys])
     }
 
     static func compactPrepareOutput(_ data: Data) throws -> Data {
@@ -179,7 +101,8 @@ public enum SecretaryPacketFiles {
         return try encodeObject(result)
     }
 
-    static func prepare(document: URL, cli: URL, sourceKB: Int, library: RecallLibrary,
+    /// `core` stands on the library that `marks` belongs to.
+    static func prepare(document: URL, cli: URL, sourceKB: Int, core: RustCore?,
                         marks: AgentMarkStore, now: Date = Date(), timing suppliedTiming: SecretaryFileTiming? = nil,
                         packetOnly: Bool = false, sampleSourceIDs: Set<String> = [], startedAt: Date? = nil, unreadPending: Bool = false, retryUnfinished: Bool = false, maxSources: Int? = nil, excludedSourceIDs: Set<String> = [], contextKB: Int = 96) async throws -> Data {
         let timing = suppliedTiming ?? SecretaryFileTiming("prepare")
@@ -212,26 +135,11 @@ public enum SecretaryPacketFiles {
         }
         timing.checkpoint("workspace_validation")
         let task = SecretaryTask(id: id, kind: .pass, workspace: workspace, threads: [], cli: cli, date: now)
-        let selectedIDs: Set<String>
-        if unreadPending {
-            let data = try Data(contentsOf: document.deletingPathExtension().appendingPathExtension("sources.json"))
-            let recordings = workspace.root.appendingPathComponent("recordings")
-            selectedIDs = unreadPendingSourceIDs(try object(data)["sources"] as? [[String: Any]] ?? [], excluding: excludedSourceIDs) { file in
-                (file as NSString).lastPathComponent == file
-                    && Self.retranscribedSinceFailedMark(recordings.appendingPathComponent(file), marks: marks)
-            }
-            guard !selectedIDs.isEmpty else { throw SecretaryError.nothingToDo }
-        } else { selectedIDs = sampleSourceIDs }
-        let packetLibrary: RecallLibrary
-        if unreadPending {
-            let rows = try object(Data(contentsOf: document.deletingPathExtension().appendingPathExtension("sources.json")))["sources"] as? [[String: Any]] ?? []
-            packetLibrary = try await supplementSelectedFiles(library, rows: rows, ids: selectedIDs, root: workspace.root, documentDirectory: document.deletingLastPathComponent())
-        } else { packetLibrary = library }
-        let documentBudget = packetOnly ? Self.packetOnlyDocumentBudget : SecretaryPacket.documentBudget
-        let packet = try SecretaryPacket.prepare(task: task, library: packetLibrary, marks: marks,
-                                               sourceByteLimit: sourceKB * 1000,
-                                               documentByteLimit: documentBudget,
-                                               sampleSourceIDs: selectedIDs, requireAllSamples: !unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources)
+        let offer: SecretaryPacket.Offer = unreadPending ? .unread(without: excludedSourceIDs)
+            : sampleSourceIDs.isEmpty ? .changed : .samples(sampleSourceIDs)
+        let packet = try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: sourceKB * 1000,
+                                                 documentByteLimit: packetOnly ? Self.packetOnlyDocumentBudget : SecretaryPacket.documentBudget,
+                                                 offer: offer, retryUnfinished: retryUnfinished, maxSources: maxSources)
         timing.checkpoint("packet_build")
         let workspacePolicy = try policyData(workspace, format: packet.responseFormat)
         let policyText = String(decoding: workspacePolicy, as: UTF8.self)

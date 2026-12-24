@@ -38,11 +38,6 @@ final class SecretaryOpenItemsTests: XCTestCase {
         XCTAssertNil(SecretaryOpenItems.number("D"))
     }
 
-    func testNumbersANoteNames() {
-        XCTAssertEqual(SecretaryOpenItems.named(in: "По D12 — сделано. И Д7 тоже, а по дэ 3 ещё нет."), [12, 7, 3])
-        XCTAssertEqual(SecretaryOpenItems.named(in: "По делу 19 позвонили, код ABCD12, [S12]"), [])
-    }
-
     func testTwoPlaceholdersGetTheNextNumbersTopDown() {
         let text = document.replacingOccurrences(of: "Старая запись без дел [S3].", with: "Записаться в сервис [S3] **[D]**")
             + "\nЕщё одно [S9] **[D]**\n"

@@ -30,9 +30,6 @@ extension SecretaryPacket {
     static let editsReportName = "packet-edit-report.json"
     /// The review queue as it was before the pass wrote its questions.
     static let queueBeforeName = "packet-queue-before.md"
-    /// Two passes in a row without a mention or with a rejected reply move a source to the
-    /// visible skipped list until its text changes.
-    static let skipAfterPasses = 2
     /// A reply without edits that declares more sources than this done or unfinished, with no
     /// reason of their own (`isShortcutList`), is not trusted (Haiku, 2026-10-31: four
     /// zero-thinking replies waved through 19–45 sources each); they count as unmentioned instead.
@@ -785,82 +782,12 @@ extension SecretaryPacket {
         return String(decoding: try JSONSerialization.data(withJSONObject: added, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
     }
 
-    /// Format-2 run reports, newest first, keyed by source snapshot: the latest record decides.
-    private static func recentReports(root: URL) -> [EditsReport] {
-        let runs = root.appendingPathComponent("secretary/runs")
-        return ((try? FileManager.default.contentsOfDirectory(at: runs, includingPropertiesForKeys: nil)) ?? [])
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }.prefix(20).compactMap { directory in
-                let url = directory.appendingPathComponent(editsReportName)
-                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 2_000_000,
-                      let data = try? Data(contentsOf: url) else { return nil }
-                return try? JSONDecoder().decode(EditsReport.self, from: data)
-            }
-    }
-
-    /// Snapshots unmentioned (or in a rejected reply) in the last `skipAfterPasses` runs in a row.
-    static func skippedSnapshots(root: URL) -> [String: Int] {
-        var streak: [String: Int] = [:], settled = Set<String>()
-        for report in recentReports(root: root) {
-            // A reply that left most of a large packet undecided shows the model did not work
-            // through it, not that these sources are hard (78 of 100 and 97 of 113 on 2026-11-19;
-            // asked again, the same session decided all 78 with five real edits). Its unmentioned
-            // sources neither extend nor end a streak. A lazy reply still counts.
-            let unmentioned = report.sources.filter { $0.outcome == "unmentioned" }.count
-            let massOmission = !report.lazyReply && report.sources.count > lazyReplyLimit && unmentioned * 2 > report.sources.count
-            for source in report.sources {
-                let key = snapshotKey(file: source.file, sha256: source.sha256, text: source.text, analysis: source.analysis)
-                guard !settled.contains(key), !(massOmission && source.outcome == "unmentioned") else { continue }
-                if ["unmentioned", "rejected"].contains(source.outcome) { streak[key, default: 0] += 1 } else { settled.insert(key) }
-            }
-        }
-        return streak
-    }
-
-    /// Unfinished work whose source text, named section and review queue are all unchanged since:
-    /// re-offering the same material would only repeat the same obstacle.
-    static func waitingSnapshots(root: URL, document: String, queue: Data) -> [String: SourceOutcome] {
-        var latest: [String: SourceOutcome] = [:]
-        for report in recentReports(root: root) {
-            for source in report.sources {
-                let key = snapshotKey(file: source.file, sha256: source.sha256, text: source.text, analysis: source.analysis)
-                if latest[key] == nil { latest[key] = source }
-            }
-        }
-        let queueDigest = SecretaryBookkeeping.digest(queue)
-        return latest.filter { _, source in
-            guard source.outcome == "unfinished", source.queueSHA256 == queueDigest else { return false }
-            guard let section = source.section else { return true }
-            return sectionDigest(document: document, heading: section) == source.sectionSHA256
-        }
-    }
-
-    static func snapshotKey(file: String, sha256: String, text: String, analysis: String) -> String {
-        [URL(fileURLWithPath: file).lastPathComponent, sha256, text, analysis].joined(separator: "|")
-    }
-
-    /// An image note whose supplied evidence has almost no words of its own: nothing a text-only
-    /// secretary can claim. It waits for viewing instead of entering the packet; never noise.
+    /// A note that is a picture with almost no words waits for viewing, unless the secretary can look at it itself.
     /// Set by `wimm-cli secretary prepare --admit-images` (environment, so a child packet builder inherits it).
     static var admitImagesForViewing: Bool {
         ProcessInfo.processInfo.environment["WIMM_SECRETARY_ADMIT_IMAGES"] == "1"
     }
 
-    /// An audio note whose current transcript is an empty `no_speech` verdict is admitted so the secretary
-    /// can close it as silence, instead of waiting for text forever. Local (Parakeet) verdicts count
-    /// too (2026-11-18, user decision; was cloud-only behind `--admit-silent` since 2026-11-14): the user
-    /// restores or trashes a misjudged note. A failed or pending transcription still waits.
-    /// Read-only sidecar check.
-    static func admitsVerifiedSilence(sidecar: String) -> Bool {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: sidecar)),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let transcription = object["transcription"] as? [String: Any] else { return false }
-        let text = (transcription["transcript"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty && transcription["speechStatus"] as? String == "no_speech"
-    }
-
-    static func waitsForViewing(kind: String, text: String) -> Bool {
-        kind == "image" && evidenceTerms(text).count < 3
-    }
 }
 
 // MARK: - Status lines («Состояние на …», «Итог»)

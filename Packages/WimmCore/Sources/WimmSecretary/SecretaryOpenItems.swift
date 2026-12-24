@@ -73,10 +73,6 @@ public enum SecretaryOpenItems {
         return anyMarker.stringByReplacingMatches(in: markdown, range: NSRange(location: 0, length: (markdown as NSString).length), withTemplate: "")
     }
 
-    /// Matter numbers a note names: «D12», «Д12», «по дэ 12». The word «дело» is
-    /// not a sign: "по делу 19" in the user's text is about something else.
-    public static func named(in text: String) -> Set<Int> { Set(captures(namedNumber, in: text)) }
-
     /// "D12" or "12" → 12.
     public static func number(_ item: String) -> Int? {
         let trimmed = item.trimmingCharacters(in: .whitespaces)
@@ -202,7 +198,6 @@ public enum SecretaryOpenItems {
     private static let placeholder = regex(#"\*\*\[D\]\*\*"#)
     private static let anyMarker = regex(#"[ \t]*\*\*\[D\d*\]\*\*"#)
     private static let journalLine = regex(#"^[ \t]*-[ \t]+D(\d+)\b"#)
-    private static let namedNumber = regex(#"(?<![\p{L}\p{N}])(?:D|Д|дэ)\s?(\d+)\b"#, [.caseInsensitive])
     private static let citation = regex(#"\[(S\d+)\]"#)
 
     private static func captures(_ regex: NSRegularExpression, in text: String) -> [Int] {

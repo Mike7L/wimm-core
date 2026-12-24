@@ -75,7 +75,7 @@ final class SecretaryPassPlannerTests: XCTestCase {
             ("comma", "Маяк, лодка.", 300, "Маяк лодка", .noise), ("waits", "Маяк, лодка.", 700, "Маяк лодка", .pending),
             ("held", "Удержано.", 200, nil, .applied),
         ]
-        var rows: [[String: Any]] = [], marks: [String: AgentMarkStore.Mark?] = [:], library: [RecallNote] = []
+        var rows: [[String: Any]] = [], marks: [String: AgentMarkStore.Mark?] = [:]
         for (index, note) in notes.enumerated() {
             let file = recordings.appendingPathComponent(note.name + ".md"), sidecar = FileStore.metadataURL(forRecordingURL: file)
             try Data(#"{"recordingId":"\#(note.name)"}"#.utf8).write(to: sidecar)
@@ -94,7 +94,6 @@ final class SecretaryPassPlannerTests: XCTestCase {
                 row["user_exclusion"] = ["active": true, "authority": "user", "scope": "source", "resume": "explicit_user_release", "reason": "не сейчас"]
             }
             rows.append(row)
-            library.append(RecallNote(id: note.name, date: changed, kind: "text", title: nil, summary: nil, text: note.text, filePath: file.path, updated: changed))
         }
         try JSONSerialization.data(withJSONObject: ["sources": rows, "source_count": rows.count, "counts": ["pending": rows.count], "batches": []])
             .write(to: SecretaryRegistry.url(document: document))
@@ -113,7 +112,7 @@ final class SecretaryPassPlannerTests: XCTestCase {
                                    pendingBytes: notes.filter { expected.contains($0.name) }.reduce(0) { $0 + $1.text.utf8.count }))
         let task = SecretaryTask(id: UUID().uuidString, kind: .pass, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)),
                                  threads: [], wimmCLI: "", createdAt: Date())
-        let packet = try SecretaryPacket.prepare(task: task, library: RecallLibrary(library), marks: store)
+        let packet = try SecretaryPacket.prepare(task: task, core: core)
         let queued = try XCTUnwrap(packet.waiting)
         XCTAssertEqual(Set(queued.map(\.file)), Set(expected.map { $0 + ".md" }))
         XCTAssertEqual(queued.map(\.changed).min(), scan.oldestPending)

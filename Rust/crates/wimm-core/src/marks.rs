@@ -61,8 +61,8 @@ pub struct Mark {
     pub marked_at: DateTime<Local>,
     pub note_id: String,
     /// The note's `Fingerprint` when the mark was set.
-    text: String,
-    analysis: String,
+    pub(crate) text: String,
+    pub(crate) analysis: String,
     /// Absent on marks older than this hash.
     wording: Option<String>,
     /// Not used here. Another type in it and Swift reads none of the marks.
@@ -209,11 +209,18 @@ pub(crate) fn unreadable(reason: &str) -> String {
 /// The lines about its mark and its newest retranscription request for one note's answer. The
 /// note's text does not depend on these files: an unreadable one costs only its line.
 pub fn note_lines(store: &Store, note: &Note) -> impl Iterator<Item = String> {
-    let mark = match Marks::read(store) {
+    state_lines(&Marks::read(store), &Queue::read(store), note)
+}
+
+/// `note_lines` for many notes: both files are read once.
+pub(crate) fn state_lines(
+    marks: &Result<Marks, String>, requests: &Result<Queue, String>, note: &Note,
+) -> impl Iterator<Item = String> + use<> {
+    let mark = match marks {
         Ok(marks) => marks.of(note).map(|mark| mark.line(note)),
         Err(error) => Some(format!("mark: unknown ({error})")),
     };
-    let request = match Queue::read(store) {
+    let request = match requests {
         Ok(queue) => queue.line(note),
         Err(error) => Some(format!("retranscription: unknown ({error})")),
     };

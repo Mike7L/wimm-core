@@ -14,6 +14,7 @@ use crate::note_edit;
 use crate::phone::{self, PhoneError};
 use crate::phone_create::{self, Moment};
 use crate::phone_document;
+use crate::prepare;
 use crate::recall::{self, SearchSnapshot};
 use crate::registry;
 use crate::share_import;
@@ -32,7 +33,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Grows with every change that a caller of the secretary's operations must have:
 /// `SecretaryCore.interface` in Swift says what that program needs.
-const SECRETARY_INTERFACE: u32 = 3;
+const SECRETARY_INTERFACE: u32 = 4;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -401,6 +402,13 @@ impl Core {
                     Err(reason) => json!({"refused":reason}),
                 })
             }
+            "secretary_packet" => match prepare::prepare(&self.store, &fields(request)?) {
+                Ok(packet) => Ok(json!({"packet":packet})),
+                Err(prepare::Refusal::Nothing) => Ok(json!({"nothing":true})),
+                Err(prepare::Refusal::Because(reason)) => Ok(json!({"refused":reason})),
+                Err(prepare::Refusal::LibraryMissing) => Err(Failure::LibraryMissing),
+                Err(prepare::Refusal::LibraryUnreadable) => Err(Failure::LibraryUnreadable),
+            },
             "model_start" => {
                 let q: model::Start = fields(request)?;
                 Ok(self.models.start(q)?)
@@ -925,6 +933,42 @@ mod tests {
         fs::create_dir_all(dir.path().join("AgentState")).unwrap();
         fs::write(dir.path().join("AgentState/marks.json"), "{").unwrap();
         assert!(client.ok(ask)["refused"].as_str().unwrap().starts_with("AgentState/marks.json cannot be read ("));
+    }
+
+    #[test]
+    fn a_packet_is_refused_in_private_mode_and_its_refusal_is_an_answer() {
+        let (dir, folder) = library(&[("a.md", "Маяк покрасили.")]);
+        let client = Client::open(dir.path());
+        let workspace = tempfile::tempdir().unwrap();
+        for folder in ["secretary", "docs"] {
+            fs::create_dir(workspace.path().join(folder)).unwrap();
+        }
+        std::os::unix::fs::symlink(&folder, workspace.path().join("recordings")).unwrap();
+        let document = workspace.path().join("docs/me.md");
+        let ask = json!({"op":"secretary_packet", "private":false, "document":document, "name":"docs/me.md", "run":"r1",
+            "now":Utc::now().timestamp_millis(), "source_bytes":64_000, "document_bytes":50_000, "offer":"changed",
+            "retry":false, "max_sources":null, "admit_images":false});
+        let mut private = ask.clone();
+        private["private"] = json!(true);
+        assert_eq!(client.code(private), "private_mode");
+        assert!(client.ok(ask.clone())["refused"].as_str().unwrap().contains("me.sources.json"));
+        fs::write(workspace.path().join("docs/me.sources.json"), r#"{"sources":[],"source_count":0,"counts":{}}"#).unwrap();
+        fs::write(&document, "# Документ\n\nСводка.\n").unwrap();
+        assert_eq!(client.ok(ask.clone()), json!({"nothing":true}), "a note without a sidecar has no version to answer for");
+        fs::write(folder.join("a.meta.json"), r#"{"recordingId":"a"}"#).unwrap();
+        let answer = client.ok(ask.clone());
+        let packet = answer["packet"].clone();
+        assert!(packet.is_object(), "{answer}");
+        let payload: Value = serde_json::from_str(packet["payload"].as_str().unwrap()).unwrap();
+        assert_eq!((&payload["sources"][0]["source"], &payload["remaining"]), (&json!("S1"), &json!(0)));
+        assert!(payload["sources"][0]["full_text"].as_str().unwrap().contains("Маяк покрасили."));
+        assert_eq!((&packet["waiting"][0]["file"], packet["receipts"].as_array().unwrap().len()), (&json!("a.md"), 1));
+        let mut picked = ask.clone();
+        picked["offer"] = json!({"unread":[]});
+        assert_eq!(client.ok(picked), json!({"nothing":true}));
+        let mut unknown = ask;
+        unknown["offer"] = json!("all");
+        assert_eq!(client.code(unknown), "invalid_request");
     }
 
     #[cfg(target_os = "macos")]

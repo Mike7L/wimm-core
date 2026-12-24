@@ -90,25 +90,14 @@ final class SecretaryPrepareBenchmarkTests: XCTestCase {
         print("BENCH setup: \(count) notes, document \(document.utf8.count / 1000) KB, registry \(rows.count) rows")
         if keepFixture { print("BENCH fixture: \(documentURL.path)"); return }
 
-        let cache = marks.directory.appendingPathComponent("SecretaryRecallCache")
-        var t = Date()
-        _ = await LibraryRecallSource(includeFingerprints: true, cacheDirectory: cache).load()
-        print("BENCH cold library build: \(Int(Date().timeIntervalSince(t) * 1000)) ms"); fflush(stdout)
-
+        let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: root))
         for run in 1...(Int(ProcessInfo.processInfo.environment["WIMM_PREPARE_BENCH_RUNS"] ?? "") ?? 3) {
-            t = Date()
-            let loader = LibraryRecallSource(includeFingerprints: true, cacheDirectory: cache)
-            let library = await loader.load()
-            let restored = await loader.restoredFromDisk, rebuilt = await loader.rebuiltNoteCount
-            let loadMS = Int(Date().timeIntervalSince(t) * 1000)
-            XCTAssertTrue(restored); XCTAssertEqual(rebuilt, 0)
-            t = Date()
+            let t = Date()
             let data = try await SecretaryPacketFiles.prepare(document: documentURL, cli: URL(fileURLWithPath: "/unused-cli"),
-                                                              sourceKB: 64, library: library, marks: marks)
-            let prepareMS = Int(Date().timeIntervalSince(t) * 1000)
+                                                              sourceKB: 64, core: core, marks: marks)
             let result = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             let timings = (result["timings_ms"] as? [String: Double] ?? [:]).mapValues { Int($0) }
-            print("BENCH run \(run): library_load \(loadMS) ms, prepare \(prepareMS) ms, total \(loadMS + prepareMS) ms, sources \(result["source_count"] ?? 0), stages \(timings.sorted { $0.key < $1.key })")
+            print("BENCH run \(run): prepare \(Int(Date().timeIntervalSince(t) * 1000)) ms, sources \(result["source_count"] ?? 0), stages \(timings.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))"); fflush(stdout)
         }
     }
 }

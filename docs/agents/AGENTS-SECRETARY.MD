@@ -33,14 +33,16 @@
   `user_exclusion` per exact source. Held and punctuation-only notes cannot
   pin the boundary. Applied/noise re-runs with only punctuation changes stay
   settled (`NoteFingerprint.wording`).
-- Swift queues the notes of a packet (`NoteFingerprint.needsPass`,
-  `SecretaryUserHold.heldNotes`), Rust counts them for the boundary and the offer
-  (`Mark::needs_pass`, `Holds`, `src/waiting.rs`). Change both together.
+- Only Rust chooses what a pass is offered and counts what waits (`src/prepare.rs`,
+  `src/waiting.rs`, `Mark::needs_pass`, `Holds`). Both use one rule: a note that one
+  counts and the other does not is skipped or holds the boundary for good.
+- `SecretaryPacket.prepare` only passes the question and the answer on. A pass
+  needs a `RustCore` on the library its marks belong to. There is no fallback.
 - Only Rust sets, releases and undoes holds (`src/holds.rs`). The run lock is one
   file for both languages (`SecretaryRunLock`, `src/workspace.rs`), and both write
   registry rows in one layout (`SecretaryJSONPatch`, `src/registry_edit.rs`).
 - Treat imported `SessionJournal` chats as notes. A journal rewritten within
-  an hour waits but still counts as pending (`isStillChanging`). Never import
+  an hour waits but still counts as pending (`is_growing_journal`). Never import
   scripted runs under `secretary/runs/` or logs whose first user message is
   a single JSON object (`isScriptedPrompt`).
 
@@ -54,7 +56,9 @@
 - Questions live only in `secretary/review_queue.md`. Place `**[Q58]**` beside
   a paragraph. Include marked questions with their block or when a source
   names the number. Always include unmarked ones subject to the queue limit.
-  `packetQuestions` cuts and counts overflow in that order without failing.
+  `packet::questions` (`src/packet.rs`, the packet) and Swift `packetQuestions`
+  (after a reading round) cut and count overflow in that order without failing.
+  Change both, with their limit of 24,000 bytes, together.
   Keep `SecretaryReviewQueue` and web `parseQuestions` aligned on option
   sublists. A tap creates a «По Q… — …» note without queue edits or model calls.
 - Open matters with `**[D]**` in secretary edits. Close via `closed_items`

@@ -7,9 +7,10 @@ import WimmDomain
 final class SecretaryPacketFilesTests: XCTestCase {
     private var root: URL!
     private var marks: AgentMarkStore!
+    private var core: RustCore!
     private var document: URL { root.appendingPathComponent("docs/me.md") }
     private var registry: URL { document.deletingPathExtension().appendingPathExtension("sources.json") }
-    private var files: [URL] { ["one", "two"].map { root.appendingPathComponent("recordings/\($0).txt") } }
+    private var files: [URL] { ["one", "two"].map { root.appendingPathComponent("library/Recordings/\($0).txt") } }
     private var library: RecallLibrary {
         RecallLibrary(files.enumerated().map { index, file in
             RecallNote(id: "note-\(index)", date: Date(), kind: "text", title: "Маяк", summary: nil,
@@ -18,10 +19,10 @@ final class SecretaryPacketFilesTests: XCTestCase {
     }
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("secretary-files-\(UUID().uuidString)")
-        for path in ["docs", "recordings", "secretary/protocol"] {
+        for path in ["docs", "secretary/protocol"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(path), withIntermediateDirectories: true)
         }
-        marks = AgentMarkStore(directory: root.appendingPathComponent("state"))
+        (marks, core) = try makeLinkedLibrary(in: root)
         for (i, file) in files.enumerated() {
             try "Источник \(i): «Ёж 🦔»; это план, не исполненное действие.\n".write(to: file, atomically: true, encoding: .utf8)
             try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { $0["recordingId"] = "note-\(i)"; return true }
@@ -39,21 +40,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
     private func object(_ data: Data) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]) }
     private func prepare() async throws -> [String: Any] {
         try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: library, marks: marks))
-    }
-
-    func testUnreadPendingSelectionExcludesReadSettledHeldAndRemovedSources() {
-        func row(_ id: String, _ fields: [String: Any] = [:]) -> [String: Any] {
-            ["source_id": id, "note_file": "\(id).txt", "status": "pending", "primary_text_read": false]
-                .merging(fields) { _, new in new }
-        }
-        let rows = [row("S1"), row("S2", ["primary_text_read": true]), row("S3", ["status": "applied"]),
-                    row("S4", ["user_exclusion": ["active": true, "authority": "user"]]),
-                    row("S5", ["removed_from_wimm": true]), row("S6", ["wimm_unindexed": true]),
-                    row("S7", ["status": "noise"])]
-        XCTAssertEqual(SecretaryPacketFiles.unreadPendingSourceIDs(rows), ["S1"])
-        XCTAssertTrue(SecretaryPacketFiles.unreadPendingSourceIDs(rows, excluding: ["S1"]).isEmpty)
-        XCTAssertEqual(SecretaryPacketFiles.unreadPendingSourceIDs(rows), ["S1"], "sweep exclusions never settle or mutate a source")
+            sourceKB: 64, core: core, marks: marks))
     }
 
     func testUnreadPendingAdmitsOldUnchangedMarkedNoteWithoutReopeningReadNote() async throws {
@@ -68,58 +55,11 @@ final class SecretaryPacketFilesTests: XCTestCase {
             noteId: "note-0", text: fp.text, analysis: fp.analysis)])
         try marks.setPass(.init(asOf: .distantFuture, cursor: nil, comment: nil, setAt: Date()))
         let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: library, marks: marks, unreadPending: true))
+            sourceKB: 64, core: core, marks: marks, unreadPending: true))
         XCTAssertEqual(m["source_count"] as? Int, 1)
         let input = try object(Data(contentsOf: URL(fileURLWithPath: m["input"] as! String)))
         XCTAssertEqual((input["sources"] as? [[String: Any]])?.compactMap { $0["source"] as? String }, ["S1"])
         XCTAssertEqual(try marks.mark(forFile: files[0].lastPathComponent)?.status, .pending)
-    }
-
-    /// 2026-11-15: notes marked `failed` on an empty transcript got parakeet text later; the
-    /// registry sweep picked only `pending` rows, so they could never come back.
-    func testUnreadPendingAdmitsFailedNoteOnlyAfterANewTranscript() async throws {
-        let retried = root.appendingPathComponent("recordings/retried.m4a")
-        let still = root.appendingPathComponent("recordings/still.m4a")
-        let markedAt = Date().addingTimeInterval(-7200)
-        for file in [retried, still] {
-            try Data().write(to: file)
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) {
-                $0["recordingId"] = file.deletingPathExtension().lastPathComponent
-                $0["transcription"] = ["speechStatus": "failed", "transcript": "",
-                                       "startedAt": ISO8601.string(from: markedAt.addingTimeInterval(-60))]
-                return true
-            }
-            let fp = NoteFingerprint.read(forRecordingURL: file)
-            try marks.update([file.lastPathComponent: .init(status: .failed, source: nil, markedAt: markedAt,
-                noteId: file.deletingPathExtension().lastPathComponent, text: fp.text, analysis: fp.analysis, wording: fp.wording)])
-        }
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: retried)) {
-            $0["transcription"] = ["speechStatus": "speech", "provider": "parakeet", "model": "parakeet:ultra",
-                                   "transcript": "Начать сначала, идея для бота услуг.", "startedAt": ISO8601.string(from: Date())]
-            return true
-        }
-        var data = try object(Data(contentsOf: registry))
-        var rows = (data["sources"] as! [[String: Any]]).map { $0.merging(["primary_text_read": true]) { _, new in new } }
-        rows += [["source_id": "S3", "path": "../recordings/retried.meta.json", "note_file": "retried.m4a",
-                  "status": "failed", "reason": "empty transcript", "primary_text_read": true],
-                 ["source_id": "S4", "path": "../recordings/still.meta.json", "note_file": "still.m4a",
-                  "status": "failed", "reason": "empty transcript", "primary_text_read": true]]
-        data["sources"] = rows; data["source_count"] = 4; data["counts"] = ["pending": 2, "failed": 2]
-        try JSONSerialization.data(withJSONObject: data).write(to: registry)
-        try marks.setPass(.init(asOf: .distantFuture, cursor: nil, comment: nil, setAt: Date()))
-
-        let ids = SecretaryPacketFiles.unreadPendingSourceIDs(rows) {
-            SecretaryPacketFiles.retranscribedSinceFailedMark(self.root.appendingPathComponent("recordings/\($0)"), marks: self.marks)
-        }
-        XCTAssertEqual(ids, ["S3"], "a failed note without new text stays out; read pending rows stay out")
-        XCTAssertTrue(SecretaryPacketFiles.unreadPendingSourceIDs(rows).isEmpty, "failed rows need the transcript check")
-
-        let notes = RecallLibrary([RecallNote(id: "retried", date: markedAt, kind: "audio", title: nil, summary: nil,
-            text: "Начать сначала, идея для бота услуг.", filePath: retried.path, speech: "speech", updated: Date())])
-        let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: notes, marks: marks, unreadPending: true))
-        XCTAssertEqual(m["source_ids"] as? [String], ["S3"])
-        XCTAssertEqual(try marks.mark(forFile: "retried.m4a")?.status, .failed, "prepare never re-marks")
     }
 
     func testUnreadPendingLeavesOverflowForLaterPackets() async throws {
@@ -127,7 +67,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
             try String(repeating: "A", count: 45_000).write(to: file, atomically: true, encoding: .utf8)
         }
         let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: library, marks: marks, unreadPending: true))
+            sourceKB: 64, core: core, marks: marks, unreadPending: true))
         XCTAssertEqual(m["source_count"] as? Int, 1)
         XCTAssertTrue(try marks.marks().isEmpty)
         let rows = try object(Data(contentsOf: registry))["sources"] as! [[String: Any]]
@@ -139,7 +79,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
             try String(repeating: "A", count: 99_000).write(to: file, atomically: true, encoding: .utf8)
         }
         let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 200, library: library, marks: marks, unreadPending: true))
+            sourceKB: 200, core: core, marks: marks, unreadPending: true))
         XCTAssertEqual(m["source_budget_bytes"] as? Int, 200_000)
         XCTAssertEqual(m["source_count"] as? Int, 2)
         XCTAssertGreaterThan(m["source_text_bytes"] as! Int, 192_000)
@@ -151,7 +91,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         try ("# Document\n\n## Long section\n\n" + paragraphs + "\n").write(to: document, atomically: true, encoding: .utf8)
         let original = try Data(contentsOf: document)
         let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: library, marks: marks, contextKB: 256))
+            sourceKB: 64, core: core, marks: marks, contextKB: 256))
         XCTAssertEqual(m["document_read_budget_bytes"] as? Int, 256_000)
         let id = m["run_id"] as! String
         var offset = 0, complete = false
@@ -169,25 +109,24 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: document), original)
     }
 
-    func testExplicitPendingAttachmentUsesNativeReaderWithoutAdmittingPDFPreview() async throws {
-        let attachment = root.appendingPathComponent("recordings/one_Attach_Text.txt")
+    func testAnUnreadAttachmentIsOfferedAndMarkedAsItself() async throws {
+        let attachment = root.appendingPathComponent("library/Recordings/one_Attach_Text.txt")
         try "Полный текст вложения, который журнал группирует с родителем.".write(to: attachment, atomically: true, encoding: .utf8)
         let sidecar = FileStore.metadataURL(forRecordingURL: attachment)
         try FileStore.mutateSidecar(at: sidecar) { $0["recordingId"] = "attachment-fixture"; return true }
-        let pdf = root.appendingPathComponent("recordings/preview.pdf"), preview = root.appendingPathComponent("recordings/preview.heic")
-        try Data("fixture".utf8).write(to: pdf); try Data("fixture".utf8).write(to: preview)
-        let rows: [[String: Any]] = [
-            ["source_id": "S3", "note_file": attachment.lastPathComponent, "path": "../recordings/" + sidecar.lastPathComponent],
-            ["source_id": "S4", "note_file": preview.lastPathComponent, "path": "../recordings/preview.meta.json"]]
-        let built = try await SecretaryPacketFiles.supplementSelectedFiles(library, rows: rows, ids: ["S3", "S4"], root: root, documentDirectory: document.deletingLastPathComponent())
-        XCTAssertEqual(built.count, library.count + 1)
-        XCTAssertTrue((0..<built.count).contains { built[$0].filePath == attachment.path })
-        XCTAssertFalse((0..<built.count).contains { built[$0].filePath == preview.path })
+        let row: [String: Any] = ["source_id": "S3", "note_file": attachment.lastPathComponent,
+                                  "path": "../recordings/" + sidecar.lastPathComponent, "status": "pending"]
+        // A picture of a PDF's page is no source of its own, even with a row.
+        for name in ["preview.pdf", "preview.heic"] {
+            try Data("invented".utf8).write(to: root.appendingPathComponent("library/Recordings/\(name)"))
+        }
+        try FileStore.mutateSidecar(at: root.appendingPathComponent("library/Recordings/preview.meta.json")) { $0["recordingId"] = "preview"; return true }
+        let page: [String: Any] = ["source_id": "S4", "note_file": "preview.heic", "path": "../recordings/preview.meta.json", "status": "pending"]
         let packetRows = try object(Data(contentsOf: registry))["sources"] as! [[String: Any]]
-        try JSONSerialization.data(withJSONObject: ["sources": packetRows + [rows[0].merging(["status": "pending"]) { _, b in b }], "source_count": 3, "counts": ["pending": 3], "batches": []]).write(to: registry)
+        try JSONSerialization.data(withJSONObject: ["sources": packetRows + [row, page], "source_count": 4, "counts": ["pending": 4], "batches": []]).write(to: registry)
         let result = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: library, marks: marks, unreadPending: true))
-        XCTAssertTrue((result["source_ids"] as! [String]).contains("S3"))
+            sourceKB: 64, core: core, marks: marks, unreadPending: true))
+        XCTAssertEqual(Set(result["source_ids"] as! [String]), ["S1", "S2", "S3"])
         XCTAssertTrue(try marks.marks().isEmpty)
         let body = try JSONSerialization.data(withJSONObject: ["done_no_additions": ["S1", "S2", "S3"].map { ["source": $0, "reason": "Повтор."] }])
         let applied = try object(await SecretaryPacketFiles.apply(runID: result["run_id"] as! String, response: body,
@@ -195,7 +134,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertEqual(Set(applied["stored_sources"] as! [String]), ["S1", "S2", "S3"])
         XCTAssertEqual(try marks.marks()[attachment.lastPathComponent]?.source, "S3")
         XCTAssertEqual(try marks.marks()[files[0].lastPathComponent]?.source, "S1")
-        XCTAssertTrue((applied["findings"] as! [String]).isEmpty)
+        XCTAssertEqual(applied["findings"] as! [String], ["S4: Wimm mark does not match registry status."], "the page has no mark of its own")
     }
 
     func testRetryFeedbackIsBoundToItsSourcesAndNeverAppliesRejectedEdits() async throws {
@@ -221,7 +160,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let paragraphs = (0..<count).map { "Entry \($0): " + String(repeating: "long document context ", count: 200) }.joined(separator: "\n\n")
         try ("# Document\n\n## Long section\n\n" + paragraphs + "\n").write(to: document, atomically: true, encoding: .utf8)
         let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: library, marks: marks))
+            sourceKB: 64, core: core, marks: marks))
         return m["run_id"] as! String
     }
     private func sectionResult(_ value: [String: Any]) -> (item: [String: Any], ids: [String], texts: [String]) {
@@ -326,7 +265,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
     /// The queue is computed once, by `prepare`, from the library; `apply` only subtracts what it marked.
     /// A canceled recording is in no library, so it is neither offered nor left waiting.
     func testApplyTakesTheQueueFromPrepareAndACanceledRecordingDoesNotPinTheBoundary() async throws {
-        let canceled = root.appendingPathComponent("recordings/canceled.m4a")
+        let canceled = root.appendingPathComponent("library/Recordings/canceled.m4a")
         try Data([0]).write(to: canceled)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: canceled)) { $0["isCanceled"] = true; return true }
         let hourAgo = Date().addingTimeInterval(-3600)
@@ -353,11 +292,9 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let row = ["source_id": "S1", "path": "../recordings/one.meta.json", "note_file": "one.txt", "status": "pending", "reason": "unread"]
         try JSONSerialization.data(withJSONObject: ["sources": [row], "source_count": 1, "counts": ["pending": 1], "batches": []]).write(to: registry)
         let older = Date().addingTimeInterval(-600)
-        let library = RecallLibrary([
-            RecallNote(id: "note-0", date: Date(), kind: "text", title: "Маяк", summary: nil, text: "", filePath: files[0].path, updated: Date()),
-            RecallNote(id: "note-1", date: older, kind: "text", title: "Маяк", summary: nil, text: "", filePath: files[1].path, updated: older)])
+        try setChanged(files[1], older)
         let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: library, marks: marks, maxSources: 1)), id = m["run_id"] as! String
+            sourceKB: 64, core: core, marks: marks, maxSources: 1)), id = m["run_id"] as! String
         let state = try SecretaryPacketFiles.loadTracked(id, marks: marks).state
         XCTAssertEqual(try state.packet().selected, ["S1"])
         XCTAssertEqual(state.waiting?.map(\.file).sorted(), ["one.txt", "two.txt"])
@@ -381,7 +318,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
     /// The header's "ждут после этой порции" is the saved queue without this portion, the number
     /// `apply` reports next. A held note is in neither (2026-11-17: the header said 52, apply 50).
     func testPacketHeaderPromisesWhatApplyReportsAndAHeldNoteDoesNotCount() async throws {
-        let heldFile = root.appendingPathComponent("recordings/held.txt")
+        let heldFile = root.appendingPathComponent("library/Recordings/held.txt")
         try "Удержанная запись.\n".write(to: heldFile, atomically: true, encoding: .utf8)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: heldFile)) { $0["recordingId"] = "note-held"; return true }
         try "# Личный документ\n\n## Маяк\n\nСтарый факт [S1].\n\n[S1]: ../recordings/one.meta.json\n".write(to: document, atomically: true, encoding: .utf8)
@@ -391,15 +328,12 @@ final class SecretaryPacketFilesTests: XCTestCase {
              "user_exclusion": ["active": true, "authority": "user", "scope": "source", "resume": "explicit_user_release", "reason": "не сейчас"]]]
         try JSONSerialization.data(withJSONObject: ["sources": rows, "source_count": 2, "counts": ["pending": 2], "batches": []]).write(to: registry)
         let older = Date().addingTimeInterval(-600)
-        func note(_ id: String, _ file: URL, _ at: Date) -> RecallNote {
-            RecallNote(id: id, date: at, kind: "text", title: "Маяк", summary: nil, text: "", filePath: file.path, updated: at)
-        }
         // The hold's own bookkeeping mark is older than the note's text, so the note is in the pass queue.
         try marks.update(["held.txt": .init(status: .pending, source: "S3", markedAt: older, noteId: "note-held",
                                             text: "old", analysis: "old", wording: "old")])
-        let library = RecallLibrary([note("note-held", heldFile, Date()), note("note-0", files[0], older.addingTimeInterval(300)), note("note-1", files[1], older)])
+        try setChanged(files[0], older.addingTimeInterval(300)); try setChanged(files[1], older)
         let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, library: library, marks: marks, maxSources: 1)), id = m["run_id"] as! String
+            sourceKB: 64, core: core, marks: marks, maxSources: 1)), id = m["run_id"] as! String
         let state = try SecretaryPacketFiles.loadTracked(id, marks: marks).state
         XCTAssertEqual(try state.packet().selected, ["S1"])
         XCTAssertEqual(state.waiting?.map(\.file).sorted(), ["one.txt", "two.txt"])
@@ -578,8 +512,6 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertThrowsError(try SecretaryPacketFiles.checkpointSnapshot(file: root.appendingPathComponent("unused.json.lzfse")))
         do { _ = try await SecretaryPacketFiles.apply(runID: id, response: Data("{}".utf8), marks: marks); XCTFail("private apply accepted") }
         catch { XCTAssertEqual(error as? SecretaryError, .privateMode) }
-        do { _ = try await SecretaryPacketFiles.warm(cli: URL(fileURLWithPath: "/unused")); XCTFail("private warm accepted") }
-        catch { XCTAssertEqual(error as? SecretaryError, .privateMode) }
         XCTAssertTrue(try marks.marks().isEmpty)
     }
 
@@ -655,7 +587,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let m = try await prepare(), id = m["run_id"] as! String
         let state = try SecretaryPacketFiles.load(id, marks: marks)
         // An unrelated malformed sidecar must not be parsed during refresh.
-        try "not json".write(to: root.appendingPathComponent("recordings/unrelated.meta.json"), atomically: true, encoding: .utf8)
+        try "not json".write(to: root.appendingPathComponent("library/Recordings/unrelated.meta.json"), atomically: true, encoding: .utf8)
         try "Refreshed typed text".write(to: files[0], atomically: true, encoding: .utf8)
         let one = try await SecretaryPacketFiles.libraryForRefresh(state, source: "S1")
         XCTAssertEqual(one.count, 1); XCTAssertEqual(one[0].filePath, files[0].path)
@@ -671,7 +603,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let m = try await prepare(), id = m["run_id"] as! String
         let state = try SecretaryPacketFiles.load(id, marks: marks)
         let alias = root.appendingPathComponent("recordings-alias")
-        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root.appendingPathComponent("recordings"))
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root.appendingPathComponent("library/Recordings"))
         let original = library[0]
         let aliased = RecallNote(id: original.id, date: original.date, kind: original.kind, title: original.title,
             summary: original.summary, text: original.text, filePath: alias.appendingPathComponent(files[0].lastPathComponent).path)
