@@ -11,7 +11,8 @@ struct RecordingDetailView: View {
     let recording: Recording
     @EnvironmentObject private var appState: AppState
     @State private var player = AudioPlayerController()
-    @State private var transcription: String = ""
+    /// The text shown and edited; nil until it is read, and then there is no editing.
+    @State private var noteBody: NoteBody?
     @State private var detailImage: UIImage?
     @State private var showPhotoViewer = false
     @State private var card: NoteCard?
@@ -25,6 +26,8 @@ struct RecordingDetailView: View {
     /// screen, or the app going to the background, hands it to iCloud once.
     @State private var hasUnsyncedEdit = false
     @State private var showsSaved = false
+    /// The note was read again while its editor was open.
+    @State private var needsReload = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var reprocessError: String?
     @State private var transcriptVariants: [NoteTranscriptVariant] = []
@@ -48,15 +51,9 @@ struct RecordingDetailView: View {
         knownFileExists ?? FileManager.default.fileExists(atPath: recording.fileURL.path)
     }
 
-    /// The note body shown front and center: refined text when present,
-    /// otherwise the raw transcription acts as the editable base. The first
-    /// manual edit promotes it into refined_text.
-    private var bodyText: String {
-        if let refined = card?.refined_text, !refined.isEmpty {
-            return refined
-        }
-        return transcription
-    }
+    /// The note body shown front and center (`NoteBody`). The first manual
+    /// edit promotes it into refined_text.
+    private var bodyText: String { noteBody?.text ?? "" }
 
     private var isUserEdited: Bool {
         card?.refined_edited_at != nil
@@ -72,10 +69,12 @@ struct RecordingDetailView: View {
     }
 
     /// Pasted text is saved as transcription, summary and refined_text at
-    /// once — showing identical cards helps nobody.
+    /// once, a long file's start as its summary — showing the same text twice
+    /// helps nobody.
     private var summaryText: String? {
         guard let summary = card?.summary, !summary.isEmpty else { return nil }
-        return summary == bodyText ? nil : summary
+        if summary == bodyText { return nil }
+        return bodyText.hasPrefix(summary.trimmingCharacters(in: .whitespacesAndNewlines)) ? nil : summary
     }
 
     private var navigationTitle: String {
@@ -188,6 +187,7 @@ struct RecordingDetailView: View {
                         Image(systemName: "pencil")
                     }
                     .accessibilityLabel(L10n.iOS.Recording.edit)
+                    .disabled(noteBody?.isEditable != true)
                 }
                 ShareLink(item: recording.fileURL)
             }
@@ -239,6 +239,10 @@ struct RecordingDetailView: View {
             player.stop()
             // Leaving mid-edit keeps what was typed.
             flushEdit()
+            // This screen is gone, and its own alert with it.
+            if isEditing, let saveError {
+                appState.refusedEdit = RefusedEdit(text: bodyDraft, reason: saveError)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             // iOS may end a backgrounded app without another callback.
@@ -277,13 +281,13 @@ struct RecordingDetailView: View {
         let url = recording.fileURL
         // One sidecar parse gives the card and the fields below.
         let (metadata, sidecarCard) = await MetadataRepository().metadataAndNoteCard(for: url)
-        card = sidecarCard ?? recording.note
-        // Kept for its exact rules (and the legacy `.metadata.json` migration),
-        // off the main thread.
-        if let text = await Task.detached(priority: .userInitiated, operation: {
-            (try? RecordingMetadata.load(for: url))?.transcription
-        }).value {
-            transcription = text
+        let loaded = await Task.detached(priority: .userInitiated) { NoteBody.load(url) }.value
+        // An open editor goes on from the text it showed.
+        if !isEditing {
+            card = sidecarCard ?? recording.note
+            noteBody = loaded
+        } else {
+            needsReload = true
         }
         knownFileExists = FileManager.default.fileExists(atPath: url.path)
         originText = NoteOrigin.displayString(
@@ -350,9 +354,13 @@ struct RecordingDetailView: View {
                     }
                     .font(.subheadline)
                 } else {
-                    Text(bodyText)
-                        .font(.body)
-                        .textSelection(.enabled)
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array((noteBody?.pieces ?? []).enumerated()), id: \.offset) { _, piece in
+                            Text(piece)
+                                .font(.body)
+                                .textSelection(.enabled)
+                        }
+                    }
 
                     if isUserEdited {
                         Label(L10n.iOS.Recording.edited, systemImage: "pencil")
@@ -387,17 +395,32 @@ struct RecordingDetailView: View {
 
     /// «Done»: write what is left, leave the editor, then sync once.
     private func finishEditing() {
-        autosave?.cancel()
-        writeBody(bodyDraft)
+        writeRest()
+        // A refused text stays in the editor, to be copied.
+        guard saveError == nil else { return }
         isEditing = false
         publishEdit()
+        if needsReload {
+            needsReload = false
+            Task { await reloadNote() }
+        }
     }
 
     private func flushEdit() {
-        autosave?.cancel()
-        if isEditing { writeBody(bodyDraft) }
+        if isEditing { writeRest() }
         publishEdit()
     }
+
+    private func writeRest() {
+        autosave?.cancel()
+        writeBody(bodyDraft)
+        // Sync may have put another text over one that was already saved.
+        if hasUnsyncedEdit, saveError == nil, let noteBody, NoteBody.load(noteBody.file).text != noteBody.text {
+            saveError = L10n.iOS.Recording.changedElsewhere
+        }
+    }
+
+    private static let history = NoteVersionStore()
 
     /// Writes the body locally; a cleared editor never replaces the text.
     /// Returns whether anything was written.
@@ -405,43 +428,29 @@ struct RecordingDetailView: View {
     private func writeBody(_ text: String) -> Bool {
         // Nothing changed — don't promote an untouched transcription into
         // refined_text and don't lock it against reprocessing.
-        guard text != bodyText,
+        guard let noteBody, text != bodyText || noteBody.isFileBehind,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
 
+        let title = Self.extractTitle(from: text)
+        // Before saving, so that a refused text is on the phone too, though no screen shows it.
+        Task { [previous = bodyText] in
+            await Self.history.record(previous: previous, new: text, source: .manual, for: noteBody.file)
+        }
+        do {
+            self.noteBody = try noteBody.saving(text, title: title)
+        } catch {
+            saveError = error is NoteBody.SaveError ? L10n.iOS.Recording.changedElsewhere : error.localizedDescription
+            return false
+        }
+
+        var newCard = card ?? NoteCard(
+            note_file: noteBody.file.lastPathComponent, lang: nil, title: title, summary: text)
+        newCard.refined_text = text
+        newCard.refined_edited_at = Date()
         if kind == .text {
-            do {
-                try text.write(to: recording.fileURL, atomically: true, encoding: .utf8)
-                var metadata = try RecordingMetadata.load(for: recording.fileURL)
-                metadata.transcription = text
-                try metadata.save()
-                transcription = text
-            } catch {
-                saveError = error.localizedDescription
-                return false
-            }
+            newCard.title = title
+            newCard.summary = text
         }
-
-        var newCard: NoteCard
-        if var existing = card ?? recording.note {
-            existing.refined_text = text
-            existing.refined_edited_at = Date()
-            if kind == .text {
-                existing.title = Self.extractTitle(from: text)
-                existing.summary = text
-            }
-            newCard = existing
-        } else {
-            newCard = NoteCard(
-                note_file: recording.fileURL.lastPathComponent,
-                lang: nil,
-                title: Self.extractTitle(from: text),
-                summary: text,
-                refined_text: text,
-                refined_edited_at: Date()
-            )
-        }
-
-        NoteMeta.upsertNoteCard(for: recording.fileURL, card: newCard, lang: newCard.lang)
         card = newCard
         hasUnsyncedEdit = true
         return true
@@ -484,10 +493,11 @@ struct RecordingDetailView: View {
     private var sources: [NoteSource] {
         var result: [NoteSource] = []
 
-        let raw = transcription.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = (noteBody?.source ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let hasRefined = !(card?.refined_text ?? "").isEmpty
         let shownAsVariant = kind == .audio && !visibleVariants.isEmpty
-        if !raw.isEmpty, hasRefined, raw != bodyText, !isPlaceholder(raw), !shownAsVariant {
+        if !raw.isEmpty, hasRefined, !isPlaceholder(raw), !shownAsVariant,
+           raw != bodyText.trimmingCharacters(in: .whitespacesAndNewlines) {
             let (icon, title): (String, String)
             switch kind {
             case .audio:
@@ -615,7 +625,8 @@ struct RecordingDetailView: View {
 
     /// The first words of the note; nothing for a photo or scan without text.
     private var lead: String? {
-        let text = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Not the whole text: this runs at every keystroke of the editor.
+        let text = bodyText.prefix(400).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isPlaceholder(text) else { return nil }
         let line = text.replacingOccurrences(of: "\n", with: " ")
         return line.count > 160 ? String(line.prefix(160)) + "…" : line

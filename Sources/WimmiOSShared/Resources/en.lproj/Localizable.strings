@@ -831,6 +831,7 @@
 "ios.recording.save" = "Save";
 "ios.recording.cancel" = "Cancel";
 "ios.recording.edited" = "Edited";
+"ios.recording.changed_elsewhere" = "The note was changed elsewhere in the meantime. Copy your edit and open the note again.";
 "ios.recording.sources" = "Sources";
 "ios.recording.source_ocr" = "Recognized Text";
 "ios.recording.source_document" = "Document Text";

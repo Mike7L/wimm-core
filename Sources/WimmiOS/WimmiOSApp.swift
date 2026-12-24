@@ -76,6 +76,15 @@ struct WimmiOSApp: App {
             ContentView()
                 .environmentObject(appState)
                 .environment(\.locale, AppLanguage(storedValue: appLanguageRaw).locale)
+                .alert(L10n.iOS.NewNote.saveFailed, isPresented: Binding(
+                    get: { appState.refusedEdit != nil },
+                    set: { if !$0 { appState.refusedEdit = nil } }
+                ), presenting: appState.refusedEdit) { edit in
+                    Button(L10n.Common.copy) { UIPasteboard.general.string = edit.text }
+                    Button(L10n.Common.cancel, role: .cancel) {}
+                } message: { edit in
+                    Text(edit.reason)
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -113,6 +122,12 @@ struct WimmiOSApp: App {
     }
 }
 
+/// What was typed into a note and could not be saved when its screen was left.
+struct RefusedEdit {
+    let text: String
+    let reason: String
+}
+
 /// Coordinates capture, background services and the root iOS presentation.
 @MainActor
 class AppState: ObservableObject, ProcessingPerformer {
@@ -120,6 +135,7 @@ class AppState: ObservableObject, ProcessingPerformer {
     var recordings: [Recording] { recordingList.recordings }
 
     @Published var recoveryMessage: String?
+    @Published var refusedEdit: RefusedEdit?
     @Published var showCapture = false
     /// Bumped by an AirPods press while recording; the open capture screen splits
     /// the note (closes it and records on into a new one), as its own split button.
