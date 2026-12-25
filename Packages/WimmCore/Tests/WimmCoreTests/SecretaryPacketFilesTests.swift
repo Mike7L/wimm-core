@@ -245,7 +245,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
             "unfinished": [],
             "not_a_note": [],
             "questions": []
-        ])
+        ], options: .sortedKeys)
     }
 
     /// A canceled recording is in no library, so it is neither offered nor left waiting.

@@ -671,8 +671,7 @@ for the complete command and recovery contract. `apply` commits by default;
 
 ### Packet wire format (2026-11-22)
 
-`SecretaryDispatcher.packetFormat` (`SecretaryPacketFormat`, Studio «Формат пакета», defaults key
-`Secretary.packetFormat`) picks what a packet request sends: `json` (default) or `text`. The text form
+A packet request sends text; the choice of JSON ended on 2026-12-25. The text form
 (`SecretaryPacketText.render`) lists the outline, `§b<id>` document blocks, the review queue, voice cards
 and `§S<id> <date> [kind]` sources with their service lines and labelled `~ <label>:` evidence blocks. It
 drops the JSON wrapper, host-only fields (`previous`, `mark`, update stamps), `[[Wimm_…]]` links and

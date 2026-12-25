@@ -22,16 +22,12 @@ final class SecretaryDispatcherTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         XCTAssertEqual(SecretaryAgent.claude.resolvedModel(override: nil, defaults: defaults), "sonnet")
         XCTAssertNil(SecretaryAgent.codex.resolvedModel(override: nil, defaults: defaults))
-        XCTAssertEqual(SecretaryAgent.gemini.resolvedModel(override: nil, defaults: defaults), "gemini-flash-latest")
         defaults.set(" opus ", forKey: SecretaryAgent.claude.modelDefaultsKey)
         XCTAssertEqual(SecretaryAgent.claude.resolvedModel(override: nil, defaults: defaults), "opus")
         XCTAssertEqual(SecretaryAgent.claude.resolvedModel(override: "  ", defaults: defaults), "opus")
         XCTAssertEqual(SecretaryAgent.claude.resolvedModel(override: " haiku ", defaults: defaults), "haiku")
         defaults.set(" ", forKey: SecretaryAgent.claude.modelDefaultsKey)
         XCTAssertEqual(SecretaryAgent.claude.resolvedModel(override: nil, defaults: defaults), "sonnet")
-        defaults.set(" gemini-pro-latest ", forKey: SecretaryAgent.gemini.modelDefaultsKey)
-        XCTAssertEqual(SecretaryAgent.gemini.resolvedModel(override: nil, defaults: defaults), "gemini-pro-latest")
-        XCTAssertEqual(SecretaryAgent.gemini.resolvedModel(override: " gemini-flash-latest ", defaults: defaults), "gemini-flash-latest")
     }
 
     private func addComment(_ text: String) async throws -> DocumentCommentStore {
@@ -524,13 +520,37 @@ final class SecretaryDispatcherTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "secretary-test-\(UUID().uuidString)")!
         XCTAssertEqual(CodexExecutor.locate(environment: ["PATH": app.path], defaults: defaults, home: root)?.path, binary.path)
         XCTAssertEqual(CodexExecutor.locate(environment: ["WIMM_CODEX_PATH": binary.path], defaults: defaults, home: root)?.path, binary.path)
-        XCTAssertEqual(SecretaryAgent.allCases.map(\.rawValue), ["codex", "claude", "gemini"])
+        XCTAssertEqual(SecretaryAgent.allCases.map(\.rawValue), ["codex", "claude"])
         XCTAssertEqual(SecretaryAgent.codex.displayName, "ChatGPT (Codex)")
         XCTAssertEqual(try SecretaryAgent.codex.executor(environment: ["WIMM_CODEX_PATH": binary.path]).name, "codex")
-        XCTAssertEqual(SecretaryAgent.gemini.displayName, "Gemini")
-        XCTAssertEqual(try SecretaryAgent.gemini.executor().name, "gemini")
-        XCTAssertEqual(SecretaryAgent.gemini.defaultModel, "gemini-flash-latest")
-        XCTAssertTrue(SecretaryAgent.gemini.modelOptions.contains(where: { $0.id == "gemini-flash-latest" }))
+    }
+
+    /// U+2028 is allowed inside a JSON string, so it does not end a line of the stream; the last line may lack its end.
+    func testAProcessLineEndsOnlyAtANewline() async throws {
+        let agent = root.appendingPathComponent("agent")
+        try "#!/bin/sh\ncat\nprintf 'last'\n".write(to: agent, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agent.path)
+        var lines: [String] = []
+        let outcome = try await SecretaryProcessRunner.run(binary: agent, arguments: [], environment: [:], request: processRequest(timeout: 20),
+                                                           stdin: "one\u{2028}still one\n\ntwo\n", onEvent: { _ in }, parse: { lines.append($0) })
+        XCTAssertEqual(outcome.status, 0)
+        XCTAssertEqual(lines, ["one\u{2028}still one", "", "two", "last"])
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("transcript.jsonl"), encoding: .utf8), "one\u{2028}still one\n\ntwo\nlast\n")
+    }
+
+    func testAnAgentThatIgnoresTheRequestToStopIsKilled() async throws {
+        let agent = root.appendingPathComponent("agent")
+        try "#!/bin/sh\ntrap '' TERM\necho started\nwhile :; do :; done\n".write(to: agent, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agent.path)
+        var lines: [String] = []
+        let outcome = try await SecretaryProcessRunner.run(binary: agent, arguments: [], environment: [:], request: processRequest(timeout: 1),
+                                                           stdin: "", onEvent: { _ in }, parse: { lines.append($0) })
+        XCTAssertTrue(outcome.signaled)
+        XCTAssertEqual(lines, ["started"])
+    }
+
+    private func processRequest(timeout: TimeInterval) -> SecretaryExecutionRequest {
+        SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "", kind: .pass, wimmCLI: "", budgetUSD: 0, model: nil, timeout: timeout)
     }
 
     func testWimmCLINeverResolvesToTheCopyInsideTheApp() throws {

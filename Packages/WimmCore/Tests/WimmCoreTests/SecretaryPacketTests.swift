@@ -359,20 +359,6 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertNil(SecretaryPacketCostEstimate.estimate(inputBytes: 1, model: "haiku", executor: "claude-code", table: template),
                      "zero template rows are unfilled, not free")
     }
-    func testGeminiPacketCostComesFromUsageMetadata() {
-        let table = PriceTable(version: "test", models: ["gemini-9-flash": ModelPrice(input: 1, output: 4, cachedInput: 0.1)])
-        let usage: [String: Any] = ["promptTokenCount": 1_000_000, "cachedContentTokenCount": 400_000,
-                                    "candidatesTokenCount": 100_000, "thoughtsTokenCount": 50_000]
-        // 600k text × $1 + 400k cached × $0.10 + (100k + 50k thinking) × $4
-        XCTAssertEqual(GeminiPacketExecutor.cost(usage: usage, model: "gemini-9-flash-preview", table: table) ?? 0,
-                       0.6 + 0.04 + 0.6, accuracy: 1e-9)
-        XCTAssertNil(GeminiPacketExecutor.cost(usage: nil, model: "gemini-9-flash", table: table), "no counters: unknown")
-        XCTAssertNil(GeminiPacketExecutor.cost(usage: ["candidatesTokenCount": 5], model: "gemini-9-flash", table: table))
-        XCTAssertNil(GeminiPacketExecutor.cost(usage: usage, model: "gemini-8-pro", table: table), "unpriced model: unknown")
-        XCTAssertNil(GeminiPacketExecutor.cost(usage: usage, model: "gemini-9-flash", table: nil))
-        XCTAssertNil(GeminiPacketExecutor.cost(usage: usage, model: "gemini-9-flash",
-                                               table: ModelPricing.template(models: ["gemini-9-flash"])), "zero template rows are unfilled")
-    }
     func testPacketRequestOverTheEstimateIsRefusedBeforeItIsSent() async throws {
         let executor = PacketRepairExecutor(bodies: ["not JSON"])
         var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 0.10, model: "haiku")
@@ -438,10 +424,10 @@ final class SecretaryPacketTests: XCTestCase {
         // Claude Code finds a session by the directory it was started in.
         XCTAssertEqual(sent[1].workspaceRoot.standardizedFileURL, run.appendingPathComponent("packet-1").standardizedFileURL)
         XCTAssertEqual(sent[1].runDirectory.standardizedFileURL, run.appendingPathComponent("packet-2").standardizedFileURL)
-        let added = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(sent[1].prompt.utf8)) as? [String: Any])
+        let added = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: run.appendingPathComponent("packet-2/continuation.json"))) as? [String: Any])
         XCTAssertNil(added["sources"], "the packet itself is the cached prefix, not resent")
         XCTAssertEqual(added["read_sections_supplied"] as? [String], ["b2"])
-        let first = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(sent[0].prompt.utf8)) as? [String: Any])
+        let first = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: run.appendingPathComponent("packet-1/input.json"))) as? [String: Any])
         let firstIDs = Set((first["document_blocks"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
         let addedIDs = (added["document_blocks"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         XCTAssertTrue(firstIDs.isDisjoint(with: addedIDs), "only blocks the first request lacked")
@@ -457,7 +443,6 @@ final class SecretaryPacketTests: XCTestCase {
         let executor = PacketContinuationExecutor(bodies: [read, "not JSON"])
         var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
         dispatcher.core = core
-        dispatcher.packetFormat = .text
         _ = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         let sent = await executor.requests
         XCTAssertEqual(sent.count, 2)
@@ -483,7 +468,7 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertEqual(sent.count, 3)
         XCTAssertNotNil(sent[1].resumeSessionID)
         XCTAssertNil(sent[2].resumeSessionID); XCTAssertFalse(sent[2].packetSession)
-        XCTAssertNotNil((try JSONSerialization.jsonObject(with: Data(sent[2].prompt.utf8)) as? [String: Any])?["sources"])
+        XCTAssertTrue(sent[2].prompt.contains("§S1 "))
         XCTAssertEqual(execution.costUSD, 0.06)
         XCTAssertTrue(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("packet-2/continuation-execution.json").path))
     }

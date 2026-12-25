@@ -491,8 +491,10 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertFalse(execution.isError, execution.error ?? "")
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 2)
-        XCTAssertTrue(requests[1].prompt.contains("read_sections_supplied"))
         let directory = task.workspace.runDirectory(task.id)
+        let whole = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("packet-2/input.json"))) as? [String: Any])
+        XCTAssertEqual(whole["read_sections_supplied"] as? [String], [family])
+        XCTAssertGreaterThan(requests[1].prompt.utf8.count, requests[0].prompt.utf8.count, "the section joins the whole packet")
         let result = try JSONDecoder().decode(SecretaryResult.self, from: Data(contentsOf: directory.appendingPathComponent("result.json")))
         XCTAssertEqual(Set(result.sourceDecisions?.map(\.source) ?? []), ["S1", "S2"])
         let report = try JSONDecoder().decode(SecretaryPacket.EditsReport.self, from: Data(contentsOf: directory.appendingPathComponent(SecretaryPacket.editsReportName)))
@@ -715,7 +717,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertFalse(execution.isError, execution.error ?? "")
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 2)
-        XCTAssertTrue(requests[1].prompt.contains("Дальний абзац") && requests[1].prompt.contains("host_note"))
+        XCTAssertTrue(requests[1].prompt.contains("Дальний абзац") && requests[1].prompt.contains("They are included now"))
         XCTAssertEqual(requests.map(\.effort), ["high", "high"], "format-2 Haiku packets reason at effort high")
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("Дальний абзац.\n\nПоздний эпизод [S2]."))
     }

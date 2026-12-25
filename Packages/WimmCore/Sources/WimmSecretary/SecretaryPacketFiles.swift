@@ -165,11 +165,6 @@ extension SecretaryPacketFiles {
         try await executePacket(runID: runID, executor: executor, commit: commit, model: model, effort: effort, core: core)
     }
 
-    public static func gemini(runID: String, send: Bool = false, commit: Bool = false, model: String = "gemini-3.8-flash",
-                              core: RustCore) async throws -> Data {
-        try await executePacket(runID: runID, executor: send ? GeminiPacketExecutor() : nil, commit: commit, model: model, effort: nil, core: core)
-    }
-
     public static func claude(runID: String, send: Bool = false, commit: Bool = false, effort: String = "high",
                               core: RustCore) async throws -> Data {
         guard ["low", "medium", "high"].contains(effort) else { throw SecretaryPacket.Failure("Unsupported Claude effort.") }
@@ -195,11 +190,6 @@ extension SecretaryPacketFiles {
         }
         return try await executePacket(runID: runID, executor: executor, commit: commit, model: model, effort: effort, core: core,
                                        priceTable: priceTable, budgetUSD: budgetUSD)
-    }
-
-    public static func terraAPI(runID: String, send: Bool = false, commit: Bool = false, core: RustCore) async throws -> Data {
-        try await executePacket(runID: runID, executor: send ? TerraAPIExecutor() : nil, commit: commit,
-                                model: "openai/gpt-6.1-terra", effort: "medium", core: core)
     }
 
     private static let systemPrompt = """

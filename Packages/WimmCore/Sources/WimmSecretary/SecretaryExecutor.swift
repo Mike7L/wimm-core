@@ -388,6 +388,8 @@ enum SecretaryProcessRunner {
         process.standardError = errors
 
         onEvent(.init(.info, "\(binary.lastPathComponent) · \(request.workspaceRoot.path)"))
+        // The mode may have changed while the request was made.
+        try PrivateMode.checkCloudEgress(provider: binary.lastPathComponent)
         try process.run()
 
         let stderrTask = Task.detached { () -> String in
@@ -395,17 +397,24 @@ enum SecretaryProcessRunner {
         }
         let deadline = Task.detached {
             try await Task.sleep(for: .seconds(request.timeout))
-            if process.isRunning { process.terminate() }
+            stop(process)
         }
         defer { deadline.cancel() }
 
         try await withTaskCancellationHandler {
-            for try await line in output.fileHandleForReading.bytes.lines {
-                transcript.write(Data((line + "\n").utf8))
-                parse(line)
+            // `bytes.lines` would also end a line at U+2028, which JSON may hold as it is.
+            var line = Data()
+            func finish() {
+                transcript.write(line + Data([0x0A]))
+                parse(String(decoding: line, as: UTF8.self))
+                line.removeAll(keepingCapacity: true)
             }
+            for try await byte in output.fileHandleForReading.bytes {
+                if byte == 0x0A { finish() } else { line.append(byte) }
+            }
+            if !line.isEmpty { finish() }
         } onCancel: {
-            if process.isRunning { process.terminate() }
+            stop(process)
         }
         process.waitUntilExit()
         let stderr = await stderrTask.value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -415,6 +424,17 @@ enum SecretaryProcessRunner {
         throw SecretaryError.unsupportedPlatform
         #endif
     }
+
+    #if os(macOS)
+    /// Asks first: an agent that has the time still reports what it spent.
+    private static func stop(_ process: Process) {
+        guard process.isRunning else { return }
+        process.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
+    }
+    #endif
 
     static let managedEnvironmentKey = "WIMM_SECRETARY_HOST_BOOKKEEPING"
 
@@ -454,14 +474,13 @@ public struct SecretaryModelOption: Sendable, Equatable, Identifiable {
 /// The outside agents a run can be given to. The window and the CLI pick one;
 /// everything else about a run is the same for all of them.
 public enum SecretaryAgent: String, CaseIterable, Sendable, Identifiable {
-    case codex, claude, gemini
+    case codex, claude
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
         case .codex: "ChatGPT (Codex)"
         case .claude: "Claude Code"
-        case .gemini: "Gemini"
         }
     }
 
@@ -474,7 +493,6 @@ public enum SecretaryAgent: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .codex: ""
         case .claude: "sonnet"
-        case .gemini: "gemini-flash-latest"
         }
     }
 
@@ -487,11 +505,6 @@ public enum SecretaryAgent: String, CaseIterable, Sendable, Identifiable {
                 SecretaryModelOption(id: "sonnet", displayName: "Sonnet"),
                 SecretaryModelOption(id: "opus", displayName: "Opus"),
                 SecretaryModelOption(id: "haiku", displayName: "Haiku"),
-            ]
-        case .gemini:
-            [
-                SecretaryModelOption(id: "gemini-flash-latest", displayName: "Gemini Flash"),
-                SecretaryModelOption(id: "gemini-pro-latest", displayName: "Gemini Pro"),
             ]
         }
     }
@@ -546,8 +559,6 @@ public enum SecretaryAgent: String, CaseIterable, Sendable, Identifiable {
                 throw SecretaryError.executorMissing(displayName)
             }
             return CodexExecutor(binary: binary)
-        case .gemini:
-            return GeminiPacketExecutor()
         }
     }
 }

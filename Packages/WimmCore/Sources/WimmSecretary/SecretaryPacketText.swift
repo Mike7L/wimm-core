@@ -1,50 +1,7 @@
 import Foundation
 
-/// How a packet goes to the model. The host always keeps, validates and applies the JSON packet;
-/// `.text` only changes what is sent (`SecretaryPacketText`), and the reply contract stays JSON.
-/// Measured 2026-11-22 on four real packets: 8–43% fewer input tokens, more sources decided.
-public enum SecretaryPacketFormat: String, CaseIterable, Identifiable, Codable, Sendable {
-    case json
-    case text
-
-    public var id: String { rawValue }
-    public static let defaultsKey = "Secretary.packetFormat"
-    public static let `default`: SecretaryPacketFormat = .json
-
-    public var title: String {
-        switch self {
-        case .json: return "JSON"
-        case .text: return "Текст"
-        }
-    }
-
-    public var hint: String {
-        switch self {
-        case .json: return "Пакет уходит модели как JSON: все поля и все копии текста."
-        case .text: return "Пакет уходит простым текстом: без JSON-обёртки и служебных полей, без ссылок [[Wimm_…]] и почти дословных fallback-копий. Проверка и учёт те же."
-        }
-    }
-
-    public static func preferred(defaults: UserDefaults = .standard) -> SecretaryPacketFormat {
-        defaults.string(forKey: defaultsKey).flatMap(SecretaryPacketFormat.init(rawValue:)) ?? .default
-    }
-
-    /// The system prompt for this format: the text format explains its layout before the policy.
-    public func system(_ policy: String) -> String {
-        self == .text ? SecretaryPacketText.formatNote + "\n\n" + policy : policy
-    }
-
-    /// What is sent for a full packet prompt.
-    public func wire(_ json: String) throws -> String {
-        self == .text ? try SecretaryPacketText.render(json) : json
-    }
-
-    /// What is sent for a read round continuing the first round's session.
-    public func wireContinuation(_ json: String) throws -> String {
-        self == .text ? try SecretaryPacketText.renderContinuation(json) : json
-    }
-}
-
+/// What a model is sent of a packet; the host keeps, checks and applies the JSON form (measured 2026-11-22 on four
+/// real packets: 8–43% fewer input tokens, more sources decided).
 /// Plain-text rendering of a JSON packet. Source text is kept as supplied except: `[[Wimm_…]]` links
 /// are dropped, a `refined (fallback copy)` block whose words are less than 20% new against the
 /// blocks before it is dropped, and runs of blank lines are collapsed (user decision 2026-11-22).
@@ -52,6 +9,9 @@ public enum SecretaryPacketText {
     static let formatNote = """
     Input format: plain text, not JSON. A first line may be a host note. Then the packet date. "=== ОГЛАВЛЕНИЕ" is the outline: one heading per line, its outline id first. "=== БЛОКИ" holds document_blocks: each block starts with "§b<id> " on a new line and runs to the next block. "=== ВОПРОСЫ" is review_queue. "=== ГОЛОСА" is voice_cards. "=== ЗАМЕТКИ" holds the packet sources: each starts with a line "§S<id> <capture date> [kind if not text]", then its service lines, then its full text up to the next "§S" line. The main text comes first; a part starting "~ <label>:" is another text variant or evidence block of the same note with that label (transcripts, OCR, image evidence); "~ ранее:" is an earlier unedited copy of the note's text.
     """
+
+    /// The system prompt explains the layout before the policy.
+    static func system(_ policy: String) -> String { formatNote + "\n\n" + policy }
 
     /// Service lines carried by the marker line or not needed by the model.
     static let droppedHeaderKeys: Set<String> = ["date", "kind", "mark", "updated", "sync_updated", "refined", "text_scope"]

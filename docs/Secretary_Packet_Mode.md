@@ -746,7 +746,7 @@ replies with lists only; Wimm turns the block diff into format-2 operations —
   rounds (2026-11-20, Sonnet): round 2 read all 159 108 packet tokens from
   the cache and cost $0.044 instead of the $0.466 the full request had cost.
   The editor commands of the file transport (`secretary claude`, `codex`,
-  `gemini`, `terra-api`) run the same single read round since 2026-11-15:
+  `claude-api`) run the same single read round since 2026-11-15:
   the sections are admitted into the session input (counted against the
   document read budget), the pages are re-exported and sent once more; the
   report gives `requests` and both rounds' cost. Before that they sent one
@@ -775,7 +775,7 @@ replies with lists only; Wimm turns the block diff into format-2 operations —
   decided with the same outcome; otherwise the first reply applies as it was and the
   undecided sources stay queued. Its cost is the session total less the session's
   earlier total, as for a read round; an unknown cost, a lazy or rejected first reply,
-  a request without a continuable session (Codex, Gemini, a fake without session id)
+  a request without a continuable session (Codex, a fake without session id)
   or less than $0.01 of budget left asks nothing. Audit stages: `completion_request`,
   `completion_merged`, `completion_skipped`. Why: from 2026-11-17 to 11-20, 6 of 20
   Sonnet packet replies left sources unmentioned (78 of 100 and 97 of 113 in two runs
@@ -813,7 +813,7 @@ replies with lists only; Wimm turns the block diff into format-2 operations —
   the two runs of 19 November; the pass above took them in.
   The file transport has no host round: its dry-run report lists `undecided_sources`
   and the contract asks the editor to decide them before applying. The editor
-  commands (`secretary claude|codex|gemini RUN --send`) resend the whole packet in
+  commands (`secretary claude|codex|claude-api RUN --send`) resend the whole packet in
   their second request, so they do not ask: there it would cost a full request.
 - **Effort:** format-2 packet passes on a Haiku model run at `effort: high`
   unless an effort is set explicitly (`SecretaryDispatcher.packetEffort`). At
@@ -916,7 +916,7 @@ text. «Редакция» and «Последняя известная карт�
   rewrite. The replaced line is kept verbatim in the report (`deleted`).
 - **File transport.** The apply report lists `status_refresh_needed` (`block`, `current`);
   the editor may add `status_updates` to the same response and validate again. The
-  `secretary claude|codex|gemini RUN --send` commands make no extra request and only report it.
+  `secretary claude|codex|claude-api RUN --send` commands make no extra request and only report it.
 - **First live pass (2026-11-11, run `20261111-001456-ee51`, Haiku).** Mechanics worked:
   main request $0.0172, status request $0.00096 (input 2180 bytes), the label date came
   from the newest cited source. The text was poor: the Wimm line was rewritten into a

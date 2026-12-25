@@ -9,7 +9,7 @@ struct Secretary: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "secretary",
         abstract: "Run the secretary (an outside agent) on a workspace document",
-        subcommands: [PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, ClaudePacket.self, TerraAPI.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, CoreCheck.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, RunLog.self, RunCheck.self]
+        subcommands: [PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, ClaudePacket.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, CoreCheck.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, RunLog.self, RunCheck.self]
     )
 
     struct PrepareFiles: AsyncParsableCommand {
@@ -370,7 +370,7 @@ struct Secretary: AsyncParsableCommand {
         var document: String
         @Flag(name: .long, help: "Start the agent; without it only the task is printed")
         var apply = false
-        @Option(name: .long, help: "Which agent: codex (ChatGPT, default), claude, or gemini")
+        @Option(name: .long, help: "Which agent: codex (ChatGPT, default) or claude")
         var agent: String = SecretaryAgent.codex.rawValue
         @Option(name: .long, help: "Model (alias or full id); default: saved Settings choice, otherwise Sonnet for Claude or the Codex default")
         var model: String?
@@ -398,7 +398,7 @@ struct Secretary: AsyncParsableCommand {
         var document: String
         @Flag(name: .long, help: "Start the agent; without it only the task is printed")
         var apply = false
-        @Option(name: .long, help: "Which agent: codex (ChatGPT, default), claude, or gemini")
+        @Option(name: .long, help: "Which agent: codex (ChatGPT, default) or claude")
         var agent: String = SecretaryAgent.codex.rawValue
         @Option(name: .long, help: "Model (alias or full id); default: saved Settings choice, otherwise Sonnet for Claude or the Codex default")
         var model: String?
@@ -415,7 +415,7 @@ struct Secretary: AsyncParsableCommand {
         var force = false
         @Option(name: .long, help: "Source packet size in KB: 64–1024, step 64 (default: saved choice or 512)")
         var packetKB: Int?
-        @Option(name: .long, help: "Workflow: auto (workspace choice), packet (tool-free Claude, ChatGPT, or Gemini), agent (secretary with tools)")
+        @Option(name: .long, help: "Workflow: auto (workspace choice), packet (tool-free Claude or ChatGPT), agent (secretary with tools)")
         var workflow = "auto"
 
         func run() async throws {
@@ -431,7 +431,7 @@ struct Secretary: AsyncParsableCommand {
         let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
         guard let wimmCLI = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
         guard let agent = SecretaryAgent(rawValue: agent) else {
-            throw ValidationError("Unknown agent \(agent); use codex, claude or gemini.")
+            throw ValidationError("Unknown agent \(agent); use codex or claude.")
         }
         var environment = ProcessInfo.processInfo.environment
         if let binary { environment[agent == .claude ? "WIMM_CLAUDE_PATH" : "WIMM_CODEX_PATH"] = binary }

@@ -147,8 +147,7 @@ struct SecretaryWindowView: View {
             status
             let pending = actions.pendingThreads()
             Button("Ответить на комментарии (\(pending))") { actions.answerComments() }
-                .disabled(pending == 0 || !startable || secretary.agent == .gemini)
-                .help(secretary.agent == .gemini ? "Gemini поддерживает только проход по пакету заметок" : "")
+                .disabled(pending == 0 || !startable)
             Button("Запустить проход") { actions.runPass() }
                 .buttonStyle(.borderedProminent)
                 .disabled(!startable)
@@ -225,7 +224,6 @@ struct SecretaryWindowView: View {
                 SecretaryPacketSizeControl(value: Bindable(secretary).packetSourceKB, label: "Размер пакета",
                                            hint: "Объём заметок за один проход. Крупная заметка может идти отдельно, до двойного лимита.",
                                            unit: "КБ")
-                SecretaryPacketFormatControl(format: Bindable(secretary).packetFormat)
             }
 
             if let settingsError {

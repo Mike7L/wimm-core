@@ -2,20 +2,7 @@ import Foundation
 import XCTest
 @testable import WimmSecretary
 
-final class SecretaryPacketFormatTests: XCTestCase {
-    func testPreferredFormatDefaultsToJSON() throws {
-        let name = "secretary-format-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        XCTAssertEqual(SecretaryPacketFormat.preferred(defaults: defaults), .json)
-        defaults.set("text", forKey: SecretaryPacketFormat.defaultsKey)
-        XCTAssertEqual(SecretaryPacketFormat.preferred(defaults: defaults), .text)
-        defaults.set("l3", forKey: SecretaryPacketFormat.defaultsKey)
-        XCTAssertEqual(SecretaryPacketFormat.preferred(defaults: defaults), .json)
-        XCTAssertEqual(SecretaryPacketFormat.json.system("policy"), "policy")
-        XCTAssertTrue(SecretaryPacketFormat.text.system("policy").hasSuffix("\n\npolicy"))
-    }
-
+final class SecretaryPacketTextTests: XCTestCase {
     func testTextRenderingKeepsEvidenceAndDropsOnlyWrappers() throws {
         let typed = """
         date: 2026-11-03T20:01:17+01:00 (captured)
@@ -58,8 +45,7 @@ final class SecretaryPacketFormatTests: XCTestCase {
                         ["source": "S2", "previous": [:], "full_text": audio]],
         ]
         let json = String(decoding: try JSONSerialization.data(withJSONObject: packet), as: UTF8.self)
-        let text = try SecretaryPacketFormat.text.wire(json)
-        XCTAssertEqual(try SecretaryPacketFormat.json.wire(json), json)
+        let text = try SecretaryPacketText.render(json)
         XCTAssertTrue(text.hasPrefix("Пакет на 2026-11-22 11:38\n"))
         XCTAssertTrue(text.contains("b3 ## Деньги"))
         XCTAssertTrue(text.contains("§b4 **3 ноября.** Запись [S1]."))
@@ -86,7 +72,7 @@ final class SecretaryPacketFormatTests: XCTestCase {
                          "full_text": "date: 2026-11-25T09:00:00+01:00 (captured)\nkind: text\n\n--- primary document ---\nПо D12 — сделано, ответ пришёл **[D12]**.\n[[Wimm_2026-11-25_09-00-00_ABCDEF12]]\n"]],
         ]
         let json = String(decoding: try JSONSerialization.data(withJSONObject: packet), as: UTF8.self)
-        let text = try SecretaryPacketFormat.text.wire(json)
+        let text = try SecretaryPacketText.render(json)
         XCTAssertTrue(text.contains("§b4 13 ноября написал в ведомство; ответа нет [S41] **[D12]**"), text)
         XCTAssertTrue(text.contains("§b5 Вернуть залог [S8] **[D3]** **[Q58]**"))
         XCTAssertTrue(text.contains("По D12 — сделано, ответ пришёл **[D12]**."), "a marker is not a [[Wimm_…]] link")
@@ -98,7 +84,7 @@ final class SecretaryPacketFormatTests: XCTestCase {
                                     "document_blocks": [["id": "b8", "text": "Текст раздела.\n\n"]],
                                     "read_sections_supplied": ["b7"]]
         let json = String(decoding: try JSONSerialization.data(withJSONObject: added), as: UTF8.self)
-        let text = try SecretaryPacketFormat.text.wireContinuation(json)
+        let text = try SecretaryPacketText.renderContinuation(json)
         XCTAssertEqual(text, "Host reply.\nSections b7 supplied.\n\n=== БЛОКИ (добавлены)\n§b8 Текст раздела.\nread_sections_supplied: [\"b7\"]\n")
     }
 }

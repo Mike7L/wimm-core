@@ -17,8 +17,6 @@ public struct SecretaryDispatcher: Sendable {
     /// nil: workspace opt-in for Claude/ChatGPT full passes; false retains the agent workflow.
     public var packetMode: Bool? = nil
     public var packetSourceKB: Int = SecretaryPacketSettings.preferredKB()
-    /// What a packet request sends (`SecretaryPacketFormat`); validation always uses the JSON packet.
-    public var packetFormat: SecretaryPacketFormat = SecretaryPacketFormat.preferred()
     private var packetSourceBytes: Int { SecretaryPacketSettings.normalize(packetSourceKB) * 1000 }
     /// The Rust core. No run starts without it.
     public var core: RustCore? = nil
@@ -69,9 +67,6 @@ public struct SecretaryDispatcher: Sendable {
     /// The pending comment threads of a document, ready to run (writes nothing).
     public func prepareComments(document: URL, now: Date = Date()) async throws -> SecretaryTask {
         guard let workspace = SecretaryWorkspace(document: document) else { throw SecretaryError.notAWorkspace(document.path) }
-        if executor.name == "gemini" {
-            throw SecretaryPacket.Failure("Gemini supports pass packets only. To answer comments, use Claude or ChatGPT (Codex).")
-        }
         let snapshot = try await DocumentCommentStore(document: workspace.document).load()
         let pending = snapshot.threads.filter { $0.status == .open }
         guard !pending.isEmpty else { throw SecretaryError.nothingToDo }
@@ -91,11 +86,8 @@ public struct SecretaryDispatcher: Sendable {
             throw SecretaryError.nothingToDo
         }
         let open = snapshot.threads.filter { $0.status == .open }
-        if !open.isEmpty, executor.name == "gemini" {
-            throw SecretaryPacket.Failure("Open comment threads exist. Gemini supports pass packets only; answer comments with Claude or Codex first.")
-        }
-        let packet = packetMode ?? (["claude-code", "codex", "gemini"].contains(executor.name) && open.isEmpty && FileManager.default.fileExists(atPath: workspace.root.appendingPathComponent("secretary/protocol/packet.md").path))
-        if packet, !["claude-code", "codex", "gemini"].contains(executor.name) { throw SecretaryPacket.Failure("Packet workflow requires Claude, ChatGPT (Codex), or Gemini.") }
+        let packet = packetMode ?? (["claude-code", "codex"].contains(executor.name) && open.isEmpty && FileManager.default.fileExists(atPath: workspace.root.appendingPathComponent("secretary/protocol/packet.md").path))
+        if packet, !["claude-code", "codex"].contains(executor.name) { throw SecretaryPacket.Failure("Packet workflow requires Claude or ChatGPT (Codex).") }
         return SecretaryTask(id: SecretaryClock.runID(now), kind: .pass, workspace: workspace,
                              threads: open, wimmCLI: wimmCLI.path, createdAt: now, packetMode: packet)
     }
@@ -108,9 +100,9 @@ public struct SecretaryDispatcher: Sendable {
     /// Read-only local estimate; no prompt, receipt, mark or model call is written.
     public func packetPreview(_ task: SecretaryTask) async throws -> String {
         let packet = try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: packetSourceBytes)
-        let prompt = try packetFormat.wire(packet.prompt())
+        let prompt = try SecretaryPacketText.render(packet.prompt())
         let solo = packet.payload["solo_large_source"] as? Bool == true ? " Solo packet for a complete long source." : ""
-        return "Packet: \(packet.selected.count) complete sources (\(packet.selected.joined(separator: ", "))); \(prompt.utf8.count) input bytes (\(packetFormat.rawValue)) + \(packetFormat.system(packet.system).utf8.count) policy bytes; \(packet.payload["remaining"] ?? "?") left.\(solo) No model call or workspace changes."
+        return "Packet: \(packet.selected.count) complete sources (\(packet.selected.joined(separator: ", "))); \(prompt.utf8.count) input bytes (text) + \(SecretaryPacketText.system(packet.system).utf8.count) policy bytes; \(packet.payload["remaining"] ?? "?") left.\(solo) No model call or workspace changes."
     }
 
     /// Runs a prepared task. Throws only before the agent starts (private
@@ -270,7 +262,7 @@ public struct SecretaryDispatcher: Sendable {
         defer { clock.mark("packet_apply") } // Whatever follows the last model reply: decode, validate, apply.
         let packet = try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: packetSourceBytes)
         var prompt = try packet.prompt(), aggregate = SecretaryExecution(exitStatus: 0, costUSD: 0)
-        let system = packetFormat.system(packet.system)
+        let system = SecretaryPacketText.system(packet.system)
         clock.mark("packet_prepare")
         let queues = packet.hostQueues, runDirectory = task.workspace.runDirectory(task.id)
         try FileManager.default.createDirectory(at: runDirectory, withIntermediateDirectories: true)
@@ -301,7 +293,7 @@ public struct SecretaryDispatcher: Sendable {
                 return aggregate
             }
             // The JSON prompt is the validation record; the wire form is what the model is sent.
-            let wire = try packetFormat.wire(prompt)
+            let wire = try SecretaryPacketText.render(prompt)
             // Refused before anything is written: not a paid attempt.
             if executor.name != "codex", let refusal = SecretaryPacketCostEstimate.refusal(
                 inputBytes: wire.utf8.count + system.utf8.count, model: model, executor: executor.name,
@@ -313,8 +305,8 @@ public struct SecretaryDispatcher: Sendable {
             let roundDirectory = directory.appendingPathComponent("packet-\(round)")
             try FileManager.default.createDirectory(at: roundDirectory, withIntermediateDirectories: true)
             try Data(prompt.utf8).write(to: roundDirectory.appendingPathComponent("input.json"), options: .atomic)
-            if packetFormat == .text { try Data(wire.utf8).write(to: roundDirectory.appendingPathComponent("input.txt"), options: .atomic) }
-            onEvent(.init(.info, "packet \(round): \(packet.selected.count) sources, \(wire.utf8.count) input bytes (\(packetFormat.rawValue))"))
+            try Data(wire.utf8).write(to: roundDirectory.appendingPathComponent("input.txt"), options: .atomic)
+            onEvent(.init(.info, "packet \(round): \(packet.selected.count) sources, \(wire.utf8.count) input bytes (text)"))
             func request(_ text: String, resume: (session: String, directory: URL)?) -> SecretaryExecutionRequest {
                 // A continued Claude Code session is found by the directory it was started in.
                 var request = SecretaryExecutionRequest(workspaceRoot: resume?.directory ?? roundDirectory, runDirectory: roundDirectory,
@@ -330,13 +322,13 @@ public struct SecretaryDispatcher: Sendable {
             var continuation: String?
             if firstRound != nil, let json = addition {
                 try Data(json.utf8).write(to: roundDirectory.appendingPathComponent("continuation.json"), options: .atomic)
-                continuation = try packetFormat.wireContinuation(json)
-                if packetFormat == .text, let text = continuation {
+                continuation = try SecretaryPacketText.renderContinuation(json)
+                if let text = continuation {
                     try Data(text.utf8).write(to: roundDirectory.appendingPathComponent("continuation.txt"), options: .atomic)
                 }
             }
             try packetAudit(directory, stage: "packet_request",
-                detail: "round=\(round); format=\(packetFormat.rawValue); input_bytes=\(wire.utf8.count)" + (continuation.map { "; continued_bytes=\($0.utf8.count)" } ?? ""))
+                detail: "round=\(round); format=text; input_bytes=\(wire.utf8.count)" + (continuation.map { "; continued_bytes=\($0.utf8.count)" } ?? ""))
             clock.mark("packet_apply")
             var execution: SecretaryExecution
             if let continuation, let first = firstRound {
@@ -516,9 +508,9 @@ public struct SecretaryDispatcher: Sendable {
               let spent = aggregate.costUSD, budgetUSD - spent >= 0.01 else { return nil }
         let undecided = check.undecided
         do {
-            let packetBytes = try packetFormat.wire(input).utf8.count
+            let packetBytes = try SecretaryPacketText.render(input).utf8.count
             if let refusal = SecretaryPacketCostEstimate.refusal(
-                inputBytes: packetBytes + prompt.utf8.count + packetFormat.system(packet.system).utf8.count, model: model,
+                inputBytes: packetBytes + prompt.utf8.count + SecretaryPacketText.system(packet.system).utf8.count, model: model,
                 executor: executor.name, table: priceTable(), remainingUSD: budgetUSD - spent) {
                 throw SecretaryPacket.Failure(refusal)
             }
@@ -528,7 +520,7 @@ public struct SecretaryDispatcher: Sendable {
             var request = SecretaryExecutionRequest(workspaceRoot: session.directory, runDirectory: completionDirectory,
                 prompt: prompt, kind: .pass, wimmCLI: wimmCLI.path, budgetUSD: budgetUSD - spent, model: model,
                 timeout: timeout(for: .pass), maxTurns: 1, effort: packetEffort())
-            request.systemPrompt = packetFormat.system(packet.system)
+            request.systemPrompt = SecretaryPacketText.system(packet.system)
             request.packetSession = true
             request.resumeSessionID = session.id
             try packetAudit(directory, stage: "completion_request",
