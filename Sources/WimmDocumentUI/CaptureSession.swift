@@ -67,6 +67,7 @@ public final class CaptureSession {
             deviceSourceFactory: { MicrophoneAudioSource(preferredDeviceUID: $0) },
             liveFactory: { ParakeetLiveTranscriber() },
             speechFactory: { SpeechDetector() },
+            lidIsClosed: Self.systemLidIsClosed,
             preferences: isTest ? nil : .standard,
             observeHardwareChanges: !isTest
         )
@@ -112,6 +113,7 @@ public final class CaptureSession {
         wakeReader: (@Sendable ([Float]) async throws -> String)? = nil,
         availableInputsProvider: @escaping () -> [AudioInputOption] = { RecordingInputDeviceInspector.availableInputDevices() },
         systemDefaultUIDProvider: @escaping () -> String? = { RecordingInputDeviceInspector.systemDefaultInputUID() },
+        lidIsClosed: @escaping () -> Bool = { false },
         preferences: UserDefaults? = nil,
         observeHardwareChanges: Bool = false
     ) {
@@ -126,6 +128,7 @@ public final class CaptureSession {
         self.wakeReader = wakeReader
         self.availableInputsProvider = availableInputsProvider
         self.systemDefaultUIDProvider = systemDefaultUIDProvider
+        self.lidIsClosed = lidIsClosed
         self.preferences = preferences
         self.inputPreference = preferences.map { AudioInputPreference.load(from: $0) } ?? .systemDefault
         self.recordsSystemAudio = preferences?.bool(forKey: Self.systemAudioDefaultsKey) ?? false
@@ -155,6 +158,7 @@ public final class CaptureSession {
     @ObservationIgnored private let liveFactory: () -> any CaptureLiveTranscribing
     @ObservationIgnored private let availableInputsProvider: () -> [AudioInputOption]
     @ObservationIgnored private let systemDefaultUIDProvider: () -> String?
+    @ObservationIgnored private let lidIsClosed: () -> Bool
     @ObservationIgnored private let preferences: UserDefaults?
     #if os(macOS)
     @ObservationIgnored private var deviceMonitor: AudioInputDeviceMonitor?
@@ -1362,6 +1366,30 @@ public final class CaptureSession {
     /// Restarts that did not bring the pace back before the user is told.
     static let overrunRestartsBeforeWarning = 3
 
+    static let closedLidWarning = "Крышка закрыта — микрофон MacBook отключён. Откройте её или подключите наушники либо внешний микрофон."
+
+    private nonisolated static func systemLidIsClosed() -> Bool {
+        #if os(macOS)
+        return MacLid.isClosed()
+        #else
+        return false
+        #endif
+    }
+
+    /// What to tell the user about an input that still gives silence after `restarts`.
+    /// A closed lid is certain at once; anything else may pass after a restart or two.
+    private func silentInputWarning(afterRestarts restarts: Int, device: String) -> String? {
+        if displayedInputDevice?.isCutOffByLid == true, lidIsClosed() { return Self.closedLidWarning }
+        guard restarts >= Self.silentRestartsBeforeWarning else { return nil }
+        return "Микрофон «\(device)» передаёт тишину. Проверьте устройство ввода."
+    }
+
+    /// The error worth showing now. During a recording that is only an input without
+    /// sound: anything else would hide the live text of a note that is going well.
+    public var visibleError: String? {
+        phase == .recording && !inputTrouble ? nil : errorMessage
+    }
+
     static func silenceLimit(afterSilentRestarts restarts: Int) -> Double {
         restarts < silentRestartsBeforeWarning ? digitalSilenceLimit : digitalSilenceRetryLimit
     }
@@ -1450,8 +1478,9 @@ public final class CaptureSession {
                         if overrun { overrunRestarts += 1 }
                         if silent || starved {
                             silentRestarts += 1
-                            if silentRestarts == Self.silentRestartsBeforeWarning {
-                                let warning = "Микрофон «\(self.inputDeviceName ?? device)» передаёт тишину. Проверьте устройство ввода."
+                            if let warning = self.silentInputWarning(afterRestarts: silentRestarts,
+                                                                     device: self.inputDeviceName ?? device),
+                               warning != silenceWarning {
                                 silenceWarning = warning
                                 self.errorMessage = warning
                             }
@@ -1623,6 +1652,16 @@ public final class CaptureSession {
     }
 
     private func makeSource() -> CaptureAudioInput {
+        let chosen = AudioInputRouting.resolve(
+            preference: inputPreference,
+            available: availableInputDevices,
+            systemDefaultUID: systemDefaultInputUID
+        )
+        if let replacement = AudioInputRouting.closedLidReplacement(for: chosen, available: availableInputDevices),
+           lidIsClosed() {
+            log("[Capture] lid is closed, recording from \(replacement.name)")
+            return CaptureAudioInput(deviceSourceFactory(replacement.uid))
+        }
         let uid = AudioInputRouting.boundDeviceUID(
             preference: inputPreference,
             available: availableInputDevices,

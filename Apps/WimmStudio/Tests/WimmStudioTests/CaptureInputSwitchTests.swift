@@ -132,6 +132,60 @@ final class CaptureInputSwitchTests: XCTestCase {
         XCTAssertFalse(capture.isSwitchingInput)
     }
 
+    private func lidCapture(_ inputs: [AudioInputOption], spy: RecorderSpy, silentUID: String?) -> CaptureSession {
+        CaptureSession(
+            deviceSourceFactory: { uid in SwitchTestMicrophone(uid: uid, spy: spy, silent: uid == silentUID) },
+            liveFactory: { SwitchTestASR() },
+            availableInputsProvider: { inputs },
+            systemDefaultUIDProvider: { self.builtIn.uid },
+            lidIsClosed: { true },
+            observeHardwareChanges: false
+        )
+    }
+
+    func testClosedLidRecordsFromTheHeadsetInsteadOfTheBuiltInMicrophone() async {
+        let spy = RecorderSpy()
+        let capture = lidCapture([builtIn, airPods], spy: spy, silentUID: nil)
+        defer { capture.finishForTermination() }
+
+        await capture.start()
+
+        XCTAssertEqual(capture.phase, .recording)
+        XCTAssertEqual(spy.startUIDs, [airPods.uid])
+        XCTAssertEqual(capture.inputPreference, .systemDefault, "the user's choice stays")
+    }
+
+    func testClosedLidWithoutAnotherMicrophoneIsSaidWhileRecording() async {
+        let spy = RecorderSpy()
+        // The system default is bound as nil.
+        let capture = lidCapture([builtIn], spy: spy, silentUID: nil)
+        defer { capture.finishForTermination() }
+
+        await capture.start()
+        XCTAssertEqual(capture.phase, .recording)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while capture.visibleError == nil && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+
+        XCTAssertEqual(capture.phase, .recording)
+        XCTAssertTrue(capture.inputTrouble)
+        XCTAssertEqual(capture.visibleError, CaptureSession.closedLidWarning)
+    }
+
+    func testOtherErrorsStayHiddenWhileTheMicrophoneWorks() async {
+        let spy = RecorderSpy()
+        let capture = lidCapture([airPods], spy: spy, silentUID: "none")
+        defer { capture.finishForTermination() }
+
+        await capture.start()
+        capture.errorMessage = "Другая ошибка"
+        XCTAssertNil(capture.visibleError)
+        await capture.stop()
+        capture.errorMessage = "Другая ошибка"
+        XCTAssertEqual(capture.visibleError, "Другая ошибка")
+    }
+
     func testHUDMicIconSymbolsAndTooltips() {
         XCTAssertEqual(HUDMicIcon.symbol(for: airPods), "airpodspro")
         XCTAssertEqual(HUDMicIcon.symbol(for: btGeneric), "headphones")
@@ -173,6 +227,7 @@ private final class RecorderSpy: @unchecked Sendable {
 private struct SwitchTestMicrophone: LiveAudioSource {
     let uid: String?
     let spy: RecorderSpy
+    var silent = false
 
     func requestAccess() async throws {}
 
@@ -182,6 +237,17 @@ private struct SwitchTestMicrophone: LiveAudioSource {
     ) throws -> AVAudioFormat {
         spy.recordStart(uid)
         let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        if silent {
+            // 2.5 s of exact zeros, past the 2 s limit, once the capture watches the level.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+                let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 120_000) else { return }
+                buffer.frameLength = 120_000
+                buffer.floatChannelData?[0].update(repeating: 0, count: 120_000)
+                bufferHandler(buffer)
+            }
+            return format
+        }
         if let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024) {
             buffer.frameLength = 1024
             buffer.floatChannelData?[0][0] = 0.01

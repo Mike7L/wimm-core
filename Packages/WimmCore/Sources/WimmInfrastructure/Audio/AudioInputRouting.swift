@@ -14,6 +14,9 @@ public struct AudioInputOption: Equatable, Hashable, Identifiable, Sendable {
 
     public var id: String { uid }
     public var isBuiltIn: Bool { transport == "builtIn" }
+    /// The microphone inside the MacBook, dead while the lid is closed. A headset
+    /// in the audio jack is also "built-in" to CoreAudio, but keeps working.
+    public var isCutOffByLid: Bool { isBuiltIn && uid != "BuiltInHeadphoneInputDevice" }
     public var isHeadset: Bool {
         transport == "bluetooth" || name.localizedCaseInsensitiveContains("airpods")
     }
@@ -89,6 +92,18 @@ public enum AudioInputRouting {
         case .device(let uid):
             return available.first { $0.uid == uid }?.uid
         }
+    }
+
+    /// What to record from while the lid is closed, when the chosen microphone is the one
+    /// it cuts off. Only a headset or a wired microphone: a virtual device may be silent,
+    /// and an iPhone should not start recording by itself. Nil keeps the choice.
+    public static func closedLidReplacement(
+        for chosen: AudioInputOption?,
+        available: [AudioInputOption]
+    ) -> AudioInputOption? {
+        guard chosen?.isCutOffByLid == true else { return nil }
+        return available.first(where: \.isHeadset)
+            ?? available.first { $0.transport == "usb" || ($0.isBuiltIn && !$0.isCutOffByLid) }
     }
 
     public static func toggleTarget(

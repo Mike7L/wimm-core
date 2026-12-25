@@ -56,6 +56,22 @@ final class AudioInputRoutingTests: XCTestCase {
         XCTAssertNil(AudioInputRouting.boundDeviceUID(preference: .device(uid: airPods.uid), available: [builtIn], systemDefaultUID: builtIn.uid))
     }
 
+    func testClosedLidReplacesOnlyTheMicrophoneItCutsOff() {
+        let jack = AudioInputOption(uid: "BuiltInHeadphoneInputDevice", name: "External Microphone", transport: "builtIn")
+        let virtual = AudioInputOption(uid: "virtual-1", name: "Virtual Cable", transport: "other")
+
+        func replacement(_ chosen: AudioInputOption?, _ available: [AudioInputOption]) -> AudioInputOption? {
+            AudioInputRouting.closedLidReplacement(for: chosen, available: available)
+        }
+        XCTAssertEqual(replacement(builtIn, [builtIn, usbMic, airPods]), airPods)
+        XCTAssertEqual(replacement(builtIn, [builtIn, virtual, usbMic]), usbMic)
+        XCTAssertEqual(replacement(builtIn, [builtIn, jack]), jack)
+        XCTAssertNil(replacement(builtIn, [builtIn, virtual]))
+        XCTAssertNil(replacement(jack, [builtIn, jack, airPods]))
+        XCTAssertNil(replacement(usbMic, [builtIn, usbMic, airPods]))
+        XCTAssertNil(replacement(nil, [airPods]))
+    }
+
     func testToggleTargetAndPreferenceAcrossAvailableDevices() {
         XCTAssertNil(AudioInputRouting.toggleTarget(current: builtIn, available: [builtIn]))
         XCTAssertNil(AudioInputRouting.toggledPreference(current: builtIn, available: [builtIn]))

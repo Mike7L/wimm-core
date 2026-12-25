@@ -17,6 +17,9 @@
   identity sidecar alongside microphone startup and await it before creating
   the file. Flush `SilenceGate` pre-roll from engine start on attachment.
   Exclude pre-roll from split detection.
+- A closed MacBook lid cuts the built-in microphone off in hardware: it stays
+  listed and gives exact zeros. `AudioInputRouting.closedLidReplacement` then
+  records from a headset or wired microphone. Without one the HUD says so.
 - After Studio capture changes check `[Capture] start timing` for
   `mic_request_ms`, `engine_ms`, `file_ms`, `sidecar_ms`, `preroll_ms` and
   `transport`. Check `[Capture] first live text` for `ms`, `ready_ms`, `origin`.

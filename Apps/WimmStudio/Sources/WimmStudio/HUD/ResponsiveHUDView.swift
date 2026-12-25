@@ -360,7 +360,7 @@ struct ResponsiveHUDView: View {
                         vikReply(vik, source: source)
                     }
 
-                    if let error = capture.errorMessage ?? recentNotes.errorMessage, !capture.isRecording {
+                    if let error = capture.visibleError ?? (capture.isRecording ? nil : recentNotes.errorMessage) {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(.orange)
@@ -516,6 +516,7 @@ struct ResponsiveHUDView: View {
 
     private var livePlaceholder: String {
         guard capture.isRecording else { return "" }
+        if capture.inputTrouble { return "Микрофон не даёт звука" }
         switch capture.ownerVoiceStatus {
         case .waitingForOwner: return "Жду твой голос…"
         case .ignoringOtherVoice: return "Другой голос — не записываю"
@@ -735,7 +736,7 @@ struct ResponsiveHUDView: View {
 
     private var barHeadline: String {
         if let vik, vik.isResponding || vik.phase == .listening { return vik.status }
-        if let err = capture.errorMessage, !capture.isRecording { return err }
+        if let err = capture.visibleError { return err }
         if !capture.liveText.isEmpty {
             // After a stop the live text stays until the note's file run lands.
             if capture.phase == .idle, let url = capture.recordingURL,
