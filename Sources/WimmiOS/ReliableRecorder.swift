@@ -65,7 +65,6 @@ class ReliableRecorder: ObservableObject {
     // MARK: - Private Properties
     
     private let baseRecorder = IOSAudioRecorder()
-    private var metadataTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
     private var bindings = Set<AnyCancellable>()
     /// Registered in `CaptureInProgress` while set: sync leaves the growing

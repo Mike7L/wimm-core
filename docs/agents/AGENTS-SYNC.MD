@@ -70,7 +70,7 @@ before it.
 | --- | --- |
 | Share extension | `ShareInboxImport` reads what Apple's frameworks tell about the file, then Rust (`share_import.rs`) claims it by moving it out of `ShareInbox/` and writes the note. Upload immediately with `ShareUploadHandoff.upload`. The app drains leftovers on foreground with the same importer. Keep extensions in sync with `FileStore`. Use shooting time or `sharedAt`, never drain time. |
 | App's own imports (`QuickImport.swift`) | `ShareInboxImport.add` puts the file into `ShareInbox/` and the same Rust importer makes the note. The drain skips a file on its way (`isBeingAdded`). Only a photo just taken or a scan stays there after a failure. |
-| Notification extension, [relay note or task draft](AGENTS-ACTIONS.MD) | Leave a `ShareUploadHandoff` without a change tag when the note file is written, never on a repeat. After the reply to the relay call `ShareUploadHandoff.uploadSaved` under its deadline, before the content handler: it sends only a note whose hand-off still waits without a tag. Never before the reply, never for test notes or read tools. |
+| Notification extension, [relay note or task draft](AGENTS-ACTIONS.MD) | Leave a `ShareUploadHandoff` without a change tag when the note file is written, never on a repeat. After the reply to the relay call `ShareUploadHandoff.upload(…within:)` under its deadline, before the content handler: it sends only a note whose hand-off still waits without a tag. Never before the reply, never for test notes or read tools. |
 
 ## Document feed
 

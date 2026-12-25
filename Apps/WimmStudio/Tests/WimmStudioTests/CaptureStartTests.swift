@@ -40,7 +40,6 @@ final class CaptureStartTests: XCTestCase {
         let mic = StartTestMicrophone(secondsDuringStart: 1.0)
         let live = StartTestASR(texts: [])
         let capture = CaptureSession(sourceFactory: { mic }, liveFactory: { live })
-        capture.allowsNoteCardAnalysis = false
         defer { capture.finishForTermination() }
 
         let before = Date()
@@ -65,7 +64,6 @@ final class CaptureStartTests: XCTestCase {
     func testAStartWithoutEarlySoundBeginsAtTheFile() async throws {
         let capture = CaptureSession(sourceFactory: { StartTestMicrophone() },
                                      liveFactory: { StartTestASR(texts: []) })
-        capture.allowsNoteCardAnalysis = false
         defer { capture.finishForTermination() }
 
         await capture.start()
@@ -101,7 +99,6 @@ final class CaptureStartTests: XCTestCase {
         // A slow microphone start gives the sidecar write all the time it needs.
         let capture = CaptureSession(sourceFactory: { StartTestMicrophone(startDelay: 0.1) },
                                      liveFactory: { StartTestASR(texts: []) })
-        capture.allowsNoteCardAnalysis = false
         defer { capture.finishForTermination() }
 
         await capture.start()
@@ -123,7 +120,6 @@ final class CaptureStartTests: XCTestCase {
         for _ in 0..<5 {
             let capture = CaptureSession(sourceFactory: { StartTestMicrophone(refusesAccess: true) },
                                          liveFactory: { StartTestASR(texts: []) })
-            capture.allowsNoteCardAnalysis = false
             await capture.start()
             XCTAssertEqual(capture.phase, .idle)
             XCTAssertNil(capture.recordingURL)
@@ -157,7 +153,6 @@ final class CaptureStartTests: XCTestCase {
     func testFirstLiveTextDoesNotWaitAWholeSecond() async throws {
         let live = StartTestASR(texts: [nil, nil, "первые слова"])
         let capture = CaptureSession(sourceFactory: { StartTestMicrophone() }, liveFactory: { live })
-        capture.allowsNoteCardAnalysis = false
         defer { capture.finishForTermination() }
 
         await capture.start()
@@ -178,7 +173,6 @@ final class CaptureStartTests: XCTestCase {
         let mic = StartTestMicrophone(secondsDuringStart: 0.2)
         let live = StartTestASR(texts: ["слова"])
         let capture = CaptureSession(sourceFactory: { mic }, liveFactory: { live })
-        capture.allowsNoteCardAnalysis = false
         defer { capture.finishForTermination() }
 
         await capture.start()

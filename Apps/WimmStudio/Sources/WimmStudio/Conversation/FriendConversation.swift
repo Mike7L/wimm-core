@@ -231,8 +231,8 @@ final class FriendConversation: NSObject {
                 shouldersError = "Не расслышали — запиши ещё раз."
             } else {
                 let prompt = shoulders.placementContext(currentReply: reply)
-                try? RecallSidecar.linkConversation(
-                    forRecordingURL: note,
+                try? NoteChange.linkConversation(
+                    of: note,
                     source: "shoulders-conversation",
                     doc: shouldersDocument?.lastPathComponent,
                     conversationId: shoulders.conversationId,
@@ -245,8 +245,8 @@ final class FriendConversation: NSObject {
             return
         }
         if !trimmed.isEmpty {
-            try? RecallSidecar.linkConversation(
-                forRecordingURL: note,
+            try? NoteChange.linkConversation(
+                of: note,
                 source: "friend-conversation",
                 conversationFile: "Conversation/friend.md",
                 prompt: reply

@@ -48,7 +48,7 @@ final class VisionDocumentAndSceneExtractorTests: XCTestCase {
             ),
         ]
 
-        let markdown = VisionDocumentFormatter.formatLines(lines)
+        let markdown = VisionDocumentFormatter.formatLinesWithMetrics(lines).markdown
         let expected = """
         # Квартальный отчёт
 

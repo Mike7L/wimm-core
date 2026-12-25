@@ -15,8 +15,12 @@ final class DocumentFeedLogicTests: XCTestCase {
     Плитку берём ту же.
     """
 
-    func testUnreadSkipsHeadingsAndReadParagraphs() {
-        let current = PersonalDocument(text: """
+    func testUnreadSkipsHeadingsAndReadParagraphs() async throws {
+        try useBuiltCore()
+        let earlier = FileManager.default.temporaryDirectory.appendingPathComponent("feed-\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: earlier) }
+        try Data(baseline.utf8).write(to: earlier)
+        let current = try await PersonalDocument(text: """
         # Дом
 
         ## Кухня и ванная
@@ -27,7 +31,7 @@ final class DocumentFeedLogicTests: XCTestCase {
 
         Новый абзац про свет.
         """)
-        let diff = StudioInbox.diff(baseline: baseline, current: current)
+        let diff = try await StudioInbox.diff(baseline: earlier, current: current)
         let unread = DocumentFeed.unread(diff, current: current, seen: [])
         XCTAssertEqual(unread.map(\.text), ["Смету пришлют до пятницы, мастер уже есть.", "Новый абзац про свет."])
 
@@ -35,41 +39,24 @@ final class DocumentFeedLogicTests: XCTestCase {
         XCTAssertEqual(afterRead.map(\.text), ["Новый абзац про свет."])
     }
 
-    func testAnsweredQuestionsHideUntilTheQueueDropsThem() {
-        let queue = """
-        ## Открытые вопросы
-
-        - **Q12. Кухня.** Какую плитку? [S4]
-          - a) Ту же
-          - b) Новую
-        - Q11. Когда смета?
-        """
-        let answered: [Int: DocumentFeedState.Answer] = [12: .init(text: "вариант a: Ту же", noteFile: "n.txt"),
-                                                        9: .init(text: "x", noteFile: "old.txt")]
-        XCTAssertEqual(DocumentFeed.openQuestions(queue: queue, answered: answered).map(\.number), [11])
-        XCTAssertEqual(Set(DocumentFeed.pruned(answered, queue: queue).keys), [12], "Q9 left the queue")
-    }
-
-    func testHeadingPathsAndReadingText() {
-        let document = PersonalDocument(text: baseline)
-        let body = document.blocks.first { if case .body = $0.kind { return true }; return false }!
-        XCTAssertEqual(DocumentFeed.headingPaths(in: document)[body.id], ["Дом", "Кухня"])
+    func testReadingTextHasNoMarkers() {
         XCTAssertEqual(DocumentFeed.readingMarkdown("Плитку берём ту же. **[Q12]**"), "Плитку берём ту же.")
         XCTAssertEqual(DocumentFeed.readingMarkdown("Заказать плитку [S4] **[D7]** **[Q12]**"), "Заказать плитку [S4]",
                        "an open-matter marker is bookkeeping, not text")
         XCTAssertEqual(DocumentFeed.readingMarkdown("Заказать плитку [S4] **[D]**"), "Заказать плитку [S4]")
     }
 
-    func testReplyAnchorCarriesTheParagraphAndMergesIntoOrigin() throws {
-        let document = PersonalDocument(text: baseline)
+    func testReplyAnchorCarriesTheParagraphAndMergesIntoOrigin() async throws {
+        let recordings = try openTestLibrary()
+        let document = try await PersonalDocument(text: baseline)
         let body = document.blocks.last!
-        let anchor = DocumentReplyAnchor(block: body, in: document, docName: "me.md").reacting(.unclear)
+        let anchor = try await DocumentReplyAnchor(block: body, in: document, docName: "me.md").reacting(.unclear)
         XCTAssertEqual(anchor.originFields["source"], "personal-document")
         XCTAssertEqual(anchor.originFields["heading"], "Кухня")
         XCTAssertEqual(anchor.originFields["quote"], "Плитку берём ту же.")
         XCTAssertTrue(anchor.originFields["prompt"]?.contains("❓") == true)
 
-        let note = try openTestLibrary().appendingPathComponent("reply-\(UUID().uuidString).txt")
+        let note = recordings.appendingPathComponent("reply-\(UUID().uuidString).txt")
         try Data("❓ Непонятно".utf8).write(to: note)
         try putSidecar([NoteOrigin.metadataKey: ["platform": "iPhone"]], for: note)
         try anchor.stamp(note)

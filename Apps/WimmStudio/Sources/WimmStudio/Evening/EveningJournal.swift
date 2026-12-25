@@ -1,121 +1,24 @@
 import Foundation
+import WimmDomain
 
-/// The evening journal's pure rules: which day an evening belongs to, how the
-/// evening note's Markdown splits into sections, and how the "День" digest is
-/// drawn from the day's notes. No file system here; see `EveningJournalStore`.
-/// Design: `docs/Evening_Journal_Design.md`.
+/// The evening journal as its window holds it, and what the window asks of the Rust core (`evening.rs`), which knows
+/// the evenings, their questions, the digest and the note on disk. Design: `docs/Evening_Journal_Design.md`.
 enum EveningJournal {
     /// An evening lasts until 4 AM: a note at 00:40 belongs to the day before.
     static let dayStartHour = 4
     static let digestHeading = "День"
     static let thoughtsHeading = "Мысли"
-    /// Bumped when the fixed list changes; stored in the sidecar as `journal.source`.
-    static let promptSource = "fixed-v1"
-    static let prompts = [
-        "Что сегодня было главным?",
-        "Что осталось недоделанным?",
-        "За что сегодня спасибо?",
-        "Что удивило?",
-        "Что было трудно?",
-        "Что хочется запомнить из этого дня?",
-        "С кем сегодня был хороший разговор?",
-        "Что бы ты сделал иначе?",
-        "Что дало энергию, а что забрало?",
-        "Что завтра важнее всего?",
-        "Чему научился сегодня?",
-        "Где сегодня был собой?",
-    ]
 
-    // MARK: - Days
-
-    /// The calendar day an evening at `date` belongs to (its midnight).
-    static func day(containing date: Date, calendar: Calendar = .current) -> Date {
-        let shifted = calendar.date(byAdding: .hour, value: -dayStartHour, to: date) ?? date
-        return calendar.startOfDay(for: shifted)
-    }
-
-    /// `day` 04:00 up to the next day's 04:00.
-    static func interval(for day: Date, calendar: Calendar = .current) -> DateInterval {
-        let midnight = calendar.startOfDay(for: day)
-        let start = calendar.date(byAdding: .hour, value: dayStartHour, to: midnight) ?? midnight
-        let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
-        return DateInterval(start: start, end: end)
-    }
-
-    /// `2026-11-01`, the sidecar's `journal.date`.
-    static func dateKey(_ day: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: day)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-    }
-
-    static func title(for day: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ru_RU")
-        formatter.setLocalizedDateFormatFromTemplate("d MMMM")
-        return "Вечер, \(formatter.string(from: day))"
-    }
-
-    /// Two prompts per evening, rotating through the list by day so
-    /// consecutive evenings ask different things.
-    static func prompts(for day: Date, count: Int = 2, calendar: Calendar = .current) -> [String] {
-        let ordinal = calendar.ordinality(of: .day, in: .era, for: day) ?? 0
-        return (0..<count).map { prompts[(ordinal * count + $0) % prompts.count] }
-    }
-
-    // MARK: - Markdown
-
-    struct Section: Equatable {
+    struct Section: Codable, Equatable, Sendable {
+        /// Empty for the text before the first heading.
         var heading: String
         var body: String
     }
 
-    /// The note as `# title` plus `## heading` sections. Text before the
-    /// first `##` (other than the title) is kept as a section with an empty heading.
-    struct Document: Equatable {
+    /// The note as `# title` plus `## heading` sections.
+    struct Document: Codable, Equatable, Sendable {
         var title: String
         var sections: [Section]
-
-        init(title: String, sections: [Section]) {
-            self.title = title
-            self.sections = sections
-        }
-
-        init(markdown: String) {
-            var title = ""
-            var sections: [Section] = []
-            var current: Section?
-            var preamble: [String] = []
-            for line in markdown.components(separatedBy: "\n") {
-                if line.hasPrefix("## ") {
-                    if let current { sections.append(current) }
-                    current = Section(heading: String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces), body: "")
-                } else if line.hasPrefix("# "), title.isEmpty, current == nil {
-                    title = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                } else if current != nil {
-                    current!.body += (current!.body.isEmpty ? "" : "\n") + line
-                } else {
-                    preamble.append(line)
-                }
-            }
-            if let current { sections.append(current) }
-            sections = sections.map { Section(heading: $0.heading, body: $0.body.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            let lead = preamble.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !lead.isEmpty { sections.insert(Section(heading: "", body: lead), at: 0) }
-            self.title = title
-            self.sections = sections
-        }
-
-        var markdown: String {
-            var parts = ["# \(title)"]
-            for section in sections {
-                if section.heading.isEmpty {
-                    parts.append(section.body)
-                } else {
-                    parts.append(section.body.isEmpty ? "## \(section.heading)" : "## \(section.heading)\n\n\(section.body)")
-                }
-            }
-            return parts.joined(separator: "\n\n") + "\n"
-        }
 
         func body(of heading: String) -> String? {
             sections.first { $0.heading == heading }?.body
@@ -128,143 +31,132 @@ enum EveningJournal {
                 sections[index].body = trimmed
                 return
             }
-            let section = Section(heading: heading, body: trimmed)
-            if heading == EveningJournal.thoughtsHeading {
-                sections.append(section)
-            } else if heading == EveningJournal.digestHeading {
-                let at = sections.firstIndex { !$0.heading.isEmpty } ?? sections.count
-                sections.insert(section, at: at)
-            } else if let thoughts = sections.firstIndex(where: { $0.heading == EveningJournal.thoughtsHeading }) {
-                sections.insert(section, at: thoughts)
-            } else {
-                sections.append(section)
+            let place: Int? = switch heading {
+            case EveningJournal.thoughtsHeading: nil
+            case EveningJournal.digestHeading: sections.firstIndex { !$0.heading.isEmpty }
+            default: sections.firstIndex { $0.heading == EveningJournal.thoughtsHeading }
             }
-        }
-
-        /// Skipped questions are not written: empty question sections go away.
-        func droppingEmptyQuestions() -> Document {
-            var copy = self
-            copy.sections.removeAll {
-                $0.body.isEmpty && $0.heading != EveningJournal.digestHeading && $0.heading != EveningJournal.thoughtsHeading
-            }
-            return copy
+            sections.insert(Section(heading: heading, body: trimmed), at: place ?? sections.count)
         }
     }
-
-    // MARK: - Digest
 
     /// What the digest needs to know about one library note.
-    struct DayNote: Equatable {
-        enum Kind: Equatable { case voice, text, image, pdf }
-        var date: Date
-        var title: String
-        var kind: Kind
+    struct DayNote: Codable, Equatable, Sendable {
+        enum Kind: String, Codable, Sendable { case voice, text, image, pdf }
+        private let milliseconds: Int64
+        let title: String
+        let kind: Kind
         /// File name of the note's sidecar, the link target in the digest.
-        var metadataName: String
-        var minutes: Double
-    }
+        let metadataName: String
+        let minutes: Double
 
-    struct DigestLine: Equatable {
-        var date: Date
-        var text: String
-        var notes: [String]
-    }
+        var date: Date { Date(timeIntervalSince1970: Double(milliseconds) / 1000) }
 
-    /// Images this close together become one "N фото" line.
-    static let photoRunGap: TimeInterval = 10 * 60
-    /// Titles that say nothing about a picture.
-    static let genericImageTitles: Set<String> = ["Screenshot", "Pasted image", "Фото", ""]
-
-    /// One line per note, in time order; images taken close together share a line.
-    static func digest(_ notes: [DayNote], calendar: Calendar = .current) -> [DigestLine] {
-        var lines: [DigestLine] = []
-        var photos: [DayNote] = []
-        func flushPhotos() {
-            guard let first = photos.first else { return }
-            let caption = photos.map(\.title).first { !genericImageTitles.contains($0) }
-            let label = photos.count == 1 ? "Фото" : "\(photos.count) фото"
-            let links = photos.enumerated().map { index, note in
-                index == 0 ? "[\(label)](\(linkTarget(note.metadataName)))" : "[·](\(linkTarget(note.metadataName)))"
-            }.joined(separator: " ")
-            let text = "\(time(first.date, calendar: calendar)) — \(links)" + (caption.map { ": \(oneLine($0))" } ?? "")
-            lines.append(DigestLine(date: first.date, text: text, notes: photos.map(\.metadataName)))
-            photos.removeAll()
+        init(date: Date, title: String, kind: Kind, metadataName: String, minutes: Double) {
+            milliseconds = Int64((date.timeIntervalSince1970 * 1000).rounded())
+            self.title = title
+            self.kind = kind
+            self.metadataName = metadataName
+            self.minutes = minutes
         }
-        for note in notes.sorted(by: { $0.date < $1.date }) {
-            if note.kind == .image {
-                if let last = photos.last, note.date.timeIntervalSince(last.date) > photoRunGap { flushPhotos() }
-                photos.append(note)
-                continue
-            }
-            flushPhotos()
-            var title = oneLine(note.title)
-            if note.kind == .voice, note.minutes >= 1 { title += " · \(Int(note.minutes.rounded())) мин" }
-            let text = "\(time(note.date, calendar: calendar)) — [\(escape(title))](\(linkTarget(note.metadataName)))"
-            lines.append(DigestLine(date: note.date, text: text, notes: [note.metadataName]))
+
+        private enum CodingKeys: String, CodingKey {
+            case milliseconds = "date", title, kind, metadataName = "sidecar", minutes
         }
-        flushPhotos()
-        return lines
     }
 
-    static func digestMarkdown(_ lines: [DigestLine]) -> String {
-        lines.map { "- \($0.text)" }.joined(separator: "\n")
+    /// The sidecars that a digest line links to.
+    static func linkedMetadataNames(in line: String) -> Set<String> {
+        Set(line.matches(of: #/\]\(([^)]+)\)/#).map { ($0.1.removingPercentEncoding ?? String($0.1)) as NSString }
+            .map(\.lastPathComponent))
     }
 
-    /// The sidecars a digest body already links to.
-    static func linkedMetadataNames(in markdown: String) -> Set<String> {
-        Set(orderedLinkedMetadataNames(in: markdown))
-    }
+    // MARK: - Requests
 
-    /// The sidecars a body links to, in order of first appearance.
-    static func orderedLinkedMetadataNames(in markdown: String) -> [String] {
-        var names: [String] = []
-        var rest = Substring(markdown)
-        while let open = rest.range(of: "](") {
-            rest = rest[open.upperBound...]
-            guard let close = rest.firstIndex(of: ")") else { break }
-            let target = String(rest[..<close]).removingPercentEncoding ?? String(rest[..<close])
-            if target.hasSuffix(".meta.json") {
-                let name = (target as NSString).lastPathComponent
-                if !names.contains(name) { names.append(name) }
-            }
-            rest = rest[close...]
+    /// Without a `day`: the evening that it is now.
+    struct Open: RustCoreRequest, Sendable {
+        let op = "evening_open"
+        var day: String?
+
+        struct Answer: Decodable, Sendable {
+            let day: String
+            let since: Date
+            let until: Date
+            /// Nil: the evening has no note yet.
+            let file: String?
+            let body: String
+            let document: Document
+            let digest: String?
+            let prompts: [String]
+            let closed_at: Date?
+            let answers: [Spoken]
         }
-        return names
     }
 
-    /// A spoken answer as it goes under its question: the text as heard and
-    /// a link to the answer's own audio note.
-    static func answerMarkdown(text: String, metadataName: String) -> String {
-        let link = "[голос](\(linkTarget(metadataName)))"
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? link : "\(trimmed) (\(link))"
+    /// A spoken answer: the file of its own audio note.
+    struct Spoken: Decodable, Sendable {
+        let file: String
+        let prompt: String
     }
 
-    /// Notes the evening note cites outside the "День" digest (spoken
-    /// answers, hand links). The digest does not list them again.
-    static func citedMetadataNames(in document: Document) -> Set<String> {
-        Set(document.sections
-            .filter { $0.heading != digestHeading }
-            .flatMap { orderedLinkedMetadataNames(in: $0.body) })
+    struct Digest: RustCoreRequest {
+        enum How: String, Encodable { case follow, add_missing, rebuild }
+        let op = "evening_digest"
+        let day: String
+        let file: String?
+        let document: Document
+        let digest: String?
+        let notes: [DayNote]
+        let how: How
+
+        struct Answer: Decodable {
+            let document: Document
+            let digest: String?
+            let notes: [DayNote]
+            let missing: [String]
+            let is_to_save: Bool
+        }
     }
 
-    private static func time(_ date: Date, calendar: Calendar) -> String {
-        let c = calendar.dateComponents([.hour, .minute], from: date)
-        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    struct Save: RustCoreRequest, Sendable {
+        let op = "evening_save"
+        let day: String
+        let file: String?
+        let body: String
+        let document: Document
+        let digest: String?
+
+        struct Answer: Decodable, Sendable {
+            let file: String
+            let body: String
+            let is_new: Bool
+            let is_written: Bool
+            /// The evening had a note this window did not know of: the texts were joined, and `opened` is the note now.
+            let is_merged: Bool
+            let opened: Open.Answer?
+            let is_digest_saved: Bool
+        }
     }
 
-    private static func oneLine(_ text: String) -> String {
-        let line = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        return line.count > 120 ? String(line.prefix(119)) + "…" : line
+    struct Attach: RustCoreRequest {
+        let op = "evening_answer"
+        let day: String
+        let file: String
+        let text: String
+        let prompt: String
+        let document: Document
+
+        struct Answer: Decodable {
+            let document: Document
+            let answers: [Spoken]
+            let is_signed: Bool
+        }
     }
 
-    /// Brackets in a title would end the link text early.
-    private static func escape(_ title: String) -> String {
-        title.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
-    }
+    struct Close: RustCoreRequest, Sendable {
+        let op = "evening_close"
+        let file: String
 
-    /// Sidecars sit next to the evening note, so a bare file name is the relative link.
-    private static func linkTarget(_ metadataName: String) -> String {
-        metadataName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? metadataName
+        struct Answer: Decodable, Sendable { let closed_at: Date }
     }
 }

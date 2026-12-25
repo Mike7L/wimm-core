@@ -1,8 +1,13 @@
-//! The original pictures and PDF of a note, in the order `get_note_image` counts them. Swift's
-//! `NoteVisualSource` and `LibraryImageInventory`; drawing one is left to `helper`.
+//! The original pictures and PDF of a note, in the order `get_note_image` counts them. Drawing one
+//! is left to `helper`.
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use std::borrow::Cow;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::letters::nfc;
 use crate::library::{Note, NoteKind};
 use crate::marking::is_only_sidecar;
 use crate::store::session_base;
@@ -29,16 +34,45 @@ pub fn of(note: &Note) -> Vec<PathBuf> {
 }
 
 fn screenshots(recording: &Path) -> Option<Vec<PathBuf>> {
-    let base = session_base(recording.file_stem()?.to_str()?);
-    let files = std::fs::read_dir(recording.parent()?).ok()?.flatten().filter_map(|entry| {
-        // By name first: the folder holds the whole library.
-        let name = entry.file_name();
-        let name = name.to_str().filter(|name| name.starts_with(base))?;
-        let path = entry.path();
-        let is_own = session_base(Path::new(name).file_stem()?.to_str()?) == base;
-        (is_own && NoteKind::of(&path) == NoteKind::Image).then_some(path)
+    let base = nfc(session_base(recording.file_stem()?.to_str()?));
+    let mut found = Vec::new();
+    each_screenshot(recording.parent()?, |of| of == base, |_, path| found.push(path)).ok()?;
+    Some(found)
+}
+
+/// The names of the pictures taken during each of `recordings`, in one reading of the folder: it
+/// holds the whole library.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn screenshot_names(folder: &Path, recordings: &[&str]) -> HashMap<String, Vec<String>> {
+    let bases = || recordings.iter().map(|name| session_base(name.rsplit_once('.').map_or(name, |(base, _)| base)));
+    let wanted: HashSet<Cow<str>> = bases().map(nfc).collect();
+    let mut found: HashMap<String, Vec<String>> = HashMap::new();
+    // Without the folder there is nothing to show either.
+    let _ = each_screenshot(folder, |of| wanted.contains(of), |of, path| {
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+        found.entry(of.to_string()).or_default().extend(name);
     });
-    Some(files.collect())
+    found.values_mut().for_each(|names| names.sort());
+    bases().map(|base| (base.to_string(), found.get(&*nfc(base)).cloned().unwrap_or_default())).collect()
+}
+
+/// A picture's base is told in the joined spelling: a Mac finds a file by either.
+fn each_screenshot(
+    folder: &Path, is_wanted: impl Fn(&str) -> bool, mut found: impl FnMut(&str, PathBuf),
+) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)?.flatten() {
+        let name = entry.file_name();
+        if NoteKind::of(Path::new(&name)) != NoteKind::Image {
+            continue;
+        }
+        let base = Path::new(&name).file_stem().and_then(|stem| stem.to_str()).map(|stem| nfc(session_base(stem)));
+        let Some(base) = base.filter(|base| is_wanted(base)) else { continue };
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| !kind.is_dir()) {
+            found(&base, path);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -68,5 +102,23 @@ mod tests {
         assert!(of("d.txt").is_empty());
         let alone = notes.iter().find(|note| is_only_sidecar(note)).unwrap();
         assert_eq!((alone.kind, super::of(alone).len()), (NoteKind::Image, 0));
+    }
+
+    /// Swift found a picture whichever way its name and the recording's are spelled. A folder is no picture.
+    #[test]
+    fn a_screenshot_is_found_by_its_other_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path());
+        store.ensure_dirs().unwrap();
+        let folder = store.recordings_dir();
+        for name in ["Чай.m4a", "Чаи\u{306}_screen1.png"] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+        std::fs::create_dir(folder.join("Чай_screen2.png")).unwrap();
+        assert_eq!(screenshot_names(&folder, &["Чай.m4a"]).into_values().flatten().collect::<Vec<_>>(), ["Чаи\u{306}_screen1.png"]);
+        let mut library = Library::new(store);
+        let notes = library.refresh().unwrap();
+        let note = notes.iter().find(|note| note.file_name == "Чай.m4a").unwrap();
+        assert_eq!(of(note).len(), 1);
     }
 }

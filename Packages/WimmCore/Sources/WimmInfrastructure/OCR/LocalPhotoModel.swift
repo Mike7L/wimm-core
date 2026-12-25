@@ -186,9 +186,9 @@ public struct LocalPhotoOCRProvider: OCRProvider {
     public func performOCR(on image: CGImage) async throws -> String {
         try await extract(image: image).text
     }
-    public func extract(image: CGImage, forceCaption: Bool = false) async throws -> Extraction {
+    public func extract(image: CGImage) async throws -> Extraction {
         let document = try await VisionDocumentAndSceneExtractor.analyze(image: image)
-        if document.isDenseDocument && !forceCaption {
+        if document.isDenseDocument {
             return Extraction(text: document.text, ocrText: document.ocrText, caption: nil, isDenseDocument: true, vision: document)
         }
         let result = try await LocalPhotoModel.describe(image: image)

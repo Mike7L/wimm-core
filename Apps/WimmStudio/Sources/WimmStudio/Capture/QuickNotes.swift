@@ -90,7 +90,7 @@ enum QuickNotes {
                                          createdAt: MediaOrigin.shotAt(imageAt: source), with: [
                     "title": source.deletingPathExtension().lastPathComponent,
                     "origin": ["source": "studio-clipboard", "file": source.lastPathComponent],
-                    NoteAddedDate.metadataKey: ISO8601.string(from: Date()),
+                    "addedAt": ISO8601.string(from: Date()),
                 ])
                 try FileManager.default.copyItem(at: source, to: url)
                 // A copied file carries its own place (photo EXIF) or none.

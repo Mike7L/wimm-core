@@ -13,8 +13,6 @@ import Foundation
 /// dates ("file"). The note's own timestamp stays the import time — this is
 /// shown, it does not reorder the journal.
 public struct NoteShareSource: Equatable, Sendable {
-    public static let metadataKey = "shareSource"
-
     /// The share extension drops `<file>.share.json` beside each inbox file, and
     /// Rust makes the source of it (`share_source` in `share_import.rs`).
     public static let inboxSidecarSuffix = ".share.json"
@@ -50,19 +48,6 @@ public struct NoteShareSource: Equatable, Sendable {
         self.sharedAt = sharedAt
     }
 
-    public init?(metadata: [String: Any]) {
-        guard let dict = metadata[Self.metadataKey] as? [String: Any] else { return nil }
-        self.init(
-            app: Self.nonEmpty(dict["app"]),
-            url: (dict["url"] as? String).flatMap(URL.init(string:)),
-            fileName: Self.nonEmpty(dict["fileName"]),
-            title: Self.nonEmpty(dict["title"]),
-            date: Self.date(dict["date"]),
-            dateBasis: (dict["dateBasis"] as? String).flatMap(DateBasis.init(rawValue:)),
-            sharedAt: Self.date(dict["sharedAt"])
-        )
-    }
-
     /// One line for "where from": the app, the link's site, or the original
     /// file name, joined when there are several ("Safari · example.com").
     public var displayString: String? {
@@ -74,16 +59,5 @@ public struct NoteShareSource: Equatable, Sendable {
             parts.append(fileName)
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private static func nonEmpty(_ value: Any?) -> String? {
-        guard let string = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !string.isEmpty else { return nil }
-        return string
-    }
-
-    private static func date(_ value: Any?) -> Date? {
-        guard let string = value as? String else { return nil }
-        return ISO8601.parseEither(string)
     }
 }

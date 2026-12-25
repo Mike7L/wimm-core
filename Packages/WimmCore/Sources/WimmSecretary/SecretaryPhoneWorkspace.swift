@@ -59,7 +59,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
         }
     }
 
-    /// Nil where the program has none (the simulator).
+    /// Nil where the program has none.
     let core: RustCore?
     /// Of the same library.
     let marks: AgentMarkStore

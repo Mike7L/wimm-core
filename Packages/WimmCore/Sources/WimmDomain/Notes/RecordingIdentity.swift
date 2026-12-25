@@ -6,7 +6,6 @@ import Foundation
 /// metadata and sync; only a short prefix is included in the normal filename.
 public struct RecordingIdentity: Codable, Hashable, Sendable {
     public static let metadataKey = "recordingId"
-    public static let createdAtMetadataKey = "createdAt"
     public static let fileExtensionMetadataKey = "fileExtension"
 
     public let id: UUID
@@ -21,15 +20,11 @@ public struct RecordingIdentity: Codable, Hashable, Sendable {
         id.uuidString.replacingOccurrences(of: "-", with: "").uppercased()
     }
 
-    public var shortID: String {
-        String(compactID.prefix(8))
-    }
-
-    /// The stamp carries seconds on purpose: `FileRepository` orders the
-    /// library by filename and treats that order as chronological. Truncated to
-    /// the minute, everything captured inside the same minute fell back to
-    /// sorting by the random id suffix — a shorter name bought at the price of
-    /// putting notes in the wrong order.
+    /// The stamp carries seconds on purpose: names sort in the order of their
+    /// notes, in folders and lists alike. Truncated to the minute, everything
+    /// captured inside the same minute fell back to sorting by the random id
+    /// suffix — a shorter name bought at the price of putting notes in the
+    /// wrong order.
     public func fileName(
         extension fileExtension: String = "m4a",
         idLength: Int = 8,

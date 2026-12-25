@@ -1,5 +1,5 @@
 // The Rust core (Rust/crates/wimm-core/src/studio.rs), linked into the app and
-// its notification and share extensions for a physical iPhone only. Used by
+// its notification and share extensions. Used by
 // Sources/WimmRustCore/LinkedCore.swift.
 #pragma clang assume_nonnull begin
 

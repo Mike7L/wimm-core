@@ -37,7 +37,7 @@ struct EveningView: View {
                             answerSection(prompt, skippable: true)
                         }
                         answerSection(EveningJournal.thoughtsHeading, skippable: false)
-                        if let error = model.errorMessage ?? recorder.errorMessage ?? photos.errorMessage {
+                        if let error = model.errorMessage ?? recorder.errorMessage ?? photos.errorMessage ?? recentNotes.errorMessage {
                             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.callout)
                         }
                     }
@@ -202,7 +202,7 @@ struct EveningView: View {
                 Text(heading).font(.title3.weight(.semibold))
                 Spacer()
                 Button {
-                    Task { await toggleRecording(heading) }
+                    Task { await EveningAnswerFlow.toggle(recorder, heading: heading, model: model) }
                 } label: {
                     Label(isThisRecording ? "Стоп" : "Надиктовать",
                           systemImage: isThisRecording ? "stop.circle.fill" : "mic")
@@ -237,25 +237,6 @@ struct EveningView: View {
                 }
             }
         }
-    }
-
-    private func toggleRecording(_ heading: String) async {
-        if recorder.isRecording {
-            await finishRecording()
-            return
-        }
-        do {
-            _ = try model.ensureFile()
-            await recorder.start(prompt: heading, audioURL: try EveningJournalStore.newAnswerAudioURL())
-        } catch {
-            model.errorMessage = error.localizedDescription
-        }
-    }
-
-    private func finishRecording() async {
-        guard let result = await recorder.stop() else { return }
-        model.attachAnswer(audio: result.url, text: result.text, prompt: result.prompt)
-        await model.saveNow()
     }
 
     // MARK: - Links and drops

@@ -18,7 +18,7 @@ public enum SecretaryCLICheck {
     public static func environment(_ inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         let kept = ["WIMM_BASE_DIR", "WIMM_DEFAULTS_SUITE", "WIMM_APP_DEFAULTS_DOMAIN", "WIMM_PRIVATE_MODE", "WIMM_MCP_RUST"]
         return inherited.filter { kept.contains($0.key) }
-            .merging([MCPRecallServer.pageLimitEnvironmentKey: String(pageLimit), MCPRecallServer.toolsEnvironmentKey: tools.joined(separator: ",")]) { $1 }
+            .merging([MCPEnvironment.pageLimit: String(pageLimit), MCPEnvironment.tools: tools.joined(separator: ",")]) { $1 }
     }
 
     /// The Wimm CLI an agent may run: `WIMM_CLI_PATH`, `WimmCLI.app` beside
@@ -65,10 +65,10 @@ public enum SecretaryCLICheck {
                 missing.append("\(tool).limit ≤ \(pageLimit)")
             }
         }
-        if tools.first(where: { $0["name"] as? String == "get_note" })?[SecretaryReadReceipt.capability] as? Int != 1 {
+        if tools.first(where: { $0["name"] as? String == "get_note" })?["x-wimm-read-receipts"] as? Int != 1 {
             missing.append("get_note.read_receipts")
         }
-        if tools.first(where: { $0["name"] as? String == "get_note" })?[SecretaryReadReceipt.coverageCapability] as? Int != 1 {
+        if tools.first(where: { $0["name"] as? String == "get_note" })?["x-wimm-text-coverage"] as? Int != 1 {
             missing.append("get_note.text_coverage")
         }
         if tools.first(where: { $0["name"] as? String == "get_note" })?["x-wimm-image-evidence"] as? Int != 1 {
@@ -93,7 +93,7 @@ public enum SecretaryCLICheck {
         guard let tools = await listTools(cli: cli, environment: environment, timeout: timeout) else {
             return comments + ["mcp (no answer from \(cli.path))"]
         }
-        return comments + missing(tools: tools, pageLimit: MCPRecallServer.pageLimit(from: environment))
+        return comments + missing(tools: tools, pageLimit: environment[MCPEnvironment.pageLimit].flatMap { Int($0) })
     }
 
     #if os(macOS)

@@ -2,8 +2,8 @@
 //! and of `mark_notes` and `set_pass_boundary` with the marks file each call leaves. Then the
 //! answers that show the retranscription queue, over different queue files, and what a server
 //! started for a secretary's run offers, answers and writes to the run's log, the pages of the
-//! document's edits included.
-//! scripts/check-recall.sh also compares the live Swift server.
+//! document's edits included. `marks_differences.json` lists every call over a queue file where Rust answers otherwise,
+//! with its exact answer and why.
 #![cfg(unix)]
 use chrono::{DateTime, Local};
 use serde_json::{json, Value};
@@ -134,15 +134,28 @@ fn compare() {
     }
     fs::write(&marks, reference["states"]["whole"]["marks"].as_str().unwrap()).unwrap();
     let queue = marks.with_file_name("retranscription-queue.json");
+    let mut known: Vec<Value> = serde_json::from_str(include_str!("marks_differences.json")).unwrap();
     for (name, expected) in reference["queues"].as_object().unwrap() {
         match expected["queue"].as_str() {
             Some(text) => fs::write(&queue, text).unwrap(),
             None => drop(fs::remove_file(&queue)),
         }
         for call in expected["calls"].as_array().unwrap() {
-            problems.extend(difference(&mut server, &format!("queue: {name}"), call));
+            let difference = difference(&mut server, &format!("queue: {name}"), call);
+            let is_listed = |row: &Value| row["queue"] == json!(name) && row["tool"] == call["tool"] && row["arguments"] == call["arguments"];
+            match known.iter().position(is_listed).map(|place| known.swap_remove(place)) {
+                None => problems.extend(difference),
+                Some(row) if difference.is_none() => problems.push(format!("no longer differs: {row}")),
+                Some(row) => {
+                    let rust = ask(&mut server, call).0;
+                    if row["rust"] != json!(rust) {
+                        problems.push(format!("queue: {name}: not the listed answer\nListed: {}\nRust:  {rust}", row["rust"]));
+                    }
+                }
+            }
         }
     }
+    problems.extend(known.iter().map(|row| format!("listed, but no such call: {row}")));
     fs::remove_file(&queue).ok();
     let log = marks.with_file_name("SecretaryReads").join("run.jsonl");
     let mut runner = McpServer::new(store)

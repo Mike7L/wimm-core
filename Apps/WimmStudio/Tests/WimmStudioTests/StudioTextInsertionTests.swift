@@ -1,5 +1,6 @@
 import XCTest
 import WimmDomain
+import WimmInfrastructure
 @testable import WimmStudio
 
 final class StudioTextInsertionTests: XCTestCase {
@@ -18,8 +19,6 @@ final class StudioTextInsertionTests: XCTestCase {
     func testStoppedRecordingFallsBackToLiveTextUntilAUsableRunExists() {
         XCTAssertEqual(pick(capturing: false, live: "live", stored: nil), "live")
         XCTAssertEqual(pick(capturing: false, live: "live", stored: "  "), "live")
-        XCTAssertEqual(pick(capturing: false, live: "live", stored: "[[NO_SPEECH]]"), "live")
-        XCTAssertEqual(pick(capturing: false, live: "live", stored: "Transcription failed: timeout"), "live")
     }
 
     func testNoLiveTextInsertsTheNewestNote() {
@@ -44,28 +43,44 @@ final class StudioTextInsertionTests: XCTestCase {
         XCTAssertFalse(StudioTextInsertion.pastesOnly(frameworkNames: []))
     }
 
-    private func note(_ name: String, text: String = "Текст", provider: String?) -> Note {
-        Note(id: UUID(), index: 0, fileURL: URL(fileURLWithPath: "/tmp/studio-label/\(name)"), fileCreated: Date(),
-             start: 0, end: 0, text: text, isFailed: false, transcriptionProvider: provider, hasRaw: false)
+    func testAudioNoteSaysWhichTranscriptItsTextIs() throws {
+        func label(_ name: String, _ transcript: String?, isInsertable: Bool = true) throws -> String? {
+            try LibraryNote.sample(name, ["transcript": transcript as Any? ?? NSNull(), "is_insertable": isInsertable]).studioTranscriptLabel
+        }
+        XCTAssertEqual(try label("a.m4a", "live"), "живой текст")
+        XCTAssertEqual(try label("a.m4a", "local"), "локальная")
+        XCTAssertEqual(try label("a.m4a", "cloud"), "облачная")
+        XCTAssertNil(try label("a.m4a", "other"))
+        XCTAssertNil(try label("a.m4a", "live", isInsertable: false))
+        XCTAssertNil(try label("a.txt", nil))
     }
 
-    func testAudioNoteSaysWhichTranscriptItsTextIs() {
-        XCTAssertEqual(note("a.m4a", provider: nil).studioTranscriptLabel, "живой текст")
-        XCTAssertFalse(note("a.m4a", provider: nil).hasFileTranscript)
-        XCTAssertEqual(note("a.m4a", provider: "parakeet").studioTranscriptLabel, "локальная")
-        XCTAssertTrue(note("a.m4a", provider: "parakeet").hasFileTranscript)
-        XCTAssertEqual(note("a.m4a", provider: "gemini").studioTranscriptLabel, "облачная")
-        XCTAssertNil(note("a.m4a", text: "", provider: nil).studioTranscriptLabel)
-        XCTAssertNil(note("a.txt", provider: nil).studioTranscriptLabel)
+    func testInsertsTheShownTextOnlyWhereThereIsOne() throws {
+        let note = try LibraryNote.sample("a.m4a", ["state": "text", "shown": "refined", "text": "сырой", "refined": "  правка\n", "is_insertable": true])
+        XCTAssertEqual(note.insertableText, "правка")
+        XCTAssertNil(try LibraryNote.sample("a.m4a", ["state": "no_speech"]).insertableText)
     }
 
-    func testClosedNoteCountsAsRunOnlyAfterAFileRunOrNoSpeechVerdict() {
-        func landed(_ run: [String: Any]) -> Bool { StudioTextInsertion.fileRunLanded(sidecar: ["transcription": run]) }
-        XCTAssertFalse(StudioTextInsertion.fileRunLanded(sidecar: [:]))
-        XCTAssertFalse(landed(["transcript": "live", "localTranscript": "live", "speechStatus": "speech"]))
-        XCTAssertTrue(landed(["transcript": "local", "localTranscript": "live", "provider": "parakeet"]))
-        XCTAssertTrue(landed(["transcript": "live", "localTranscript": "live",
-                              "speechStatus": TranscriptionSpeechStatus.noSpeech.rawValue]))
+    func testAClosedNoteWaitsForItsFileRunOrTheVerdictOfSilence() async throws {
+        let library = try openTestLibrary()
+        let file = library.appendingPathComponent("Wimm_2026-06-01_10-00-00.m4a")
+        try Data("invented".utf8).write(to: file)
+        func landed(_ run: [String: Any]) async throws -> (text: String?, landed: Bool) {
+            try putSidecar(["transcription": run], for: file)
+            return await StudioTextInsertion.awaitLocalRun(of: file, timeout: 0)
+        }
+        let live = try await landed(["transcript": "live", "localTranscript": "live", "speechStatus": "speech"])
+        XCTAssertFalse(live.landed)
+        let local = try await landed(["transcript": "local", "localTranscript": "live", "provider": "parakeet"])
+        XCTAssertTrue(local.landed)
+        XCTAssertEqual(local.text, "local")
+        let silent = try await landed(["transcript": "live", "localTranscript": "live",
+                                       "speechStatus": TranscriptionSpeechStatus.noSpeech.rawValue])
+        XCTAssertTrue(silent.landed)
+        XCTAssertNil(silent.text)
+        try FileManager.default.removeItem(at: file)
+        let gone = await StudioTextInsertion.awaitLocalRun(of: file, timeout: 0)
+        XCTAssertFalse(gone.landed)
     }
 
     func testReceiptNamesWhereTheInsertedTextCameFrom() {

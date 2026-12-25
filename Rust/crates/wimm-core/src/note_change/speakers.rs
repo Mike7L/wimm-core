@@ -1,6 +1,10 @@
 //! Who speaks in a recording. All of it belongs to one transcript, and is written only
 //! while the note still has that one.
 
+use std::fs;
+use std::path::PathBuf;
+
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use unicode_segmentation::UnicodeSegmentation;
@@ -9,7 +13,11 @@ use super::transcript::{is_still, of, put};
 use super::{Done, Note, Outcome};
 use crate::evidence::{object, parse_whole, raw, text, Object};
 use crate::letters::swift_trim;
+use crate::library::{files_with_media, is_derived_audio, SnapshotError};
+use crate::runs::is_audio;
 use crate::sidecar::Sidecar;
+use crate::store::sidecar_path;
+use crate::Store;
 
 const SPLIT: &str = "speakerTurns";
 const SKIPPED: &str = "speakerTurnsSkipped";
@@ -99,8 +107,38 @@ pub(crate) fn hash(transcript: &str) -> String {
     Sha256::digest(swift_trim(transcript)).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Waiting {
+    /// Only these, by name; all originals if not given.
+    files: Option<Vec<String>>,
+    /// A shorter recording is not split.
+    min_seconds: f64,
+}
+
+/// The recordings that can still be split, by name.
+pub(crate) fn waiting(store: &Store, asked: &Waiting) -> Result<Value, SnapshotError> {
+    let mut paths: Vec<PathBuf> = match &asked.files {
+        Some(files) => files.iter().filter(|name| !name.contains('/')).map(|name| store.recordings_dir().join(name)).collect(),
+        None => files_with_media(store)?.into_iter().map(|(path, _)| path).filter(|path| is_audio(path) && !is_derived_audio(path)).collect(),
+    };
+    paths.sort();
+    let of = |path: &PathBuf| {
+        let meta = fs::read_to_string(sidecar_path(path)).ok()?;
+        // Most recordings were read by another model: those are not parsed.
+        let meta: Value = meta.contains("\"parakeet\"").then(|| serde_json::from_str(&meta).ok())??;
+        let mut found = candidate(meta.get("transcription")?.as_object()?)?;
+        if found["seconds"].as_f64().is_some_and(|seconds| seconds < asked.min_seconds) {
+            return None;
+        }
+        found["file"] = json!(path.file_name()?.to_string_lossy());
+        Some(found)
+    };
+    Ok(json!({"waiting":paths.iter().filter_map(of).collect::<Vec<_>>()}))
+}
+
 /// A recording that Parakeet has read and nobody has split: its text, model and length.
-pub(crate) fn candidate(transcription: &Object) -> Option<Value> {
+pub(super) fn candidate(transcription: &Object) -> Option<Value> {
     if raw(transcription, "provider") != Some("parakeet")
         || transcription.contains_key(SPLIT)
         || raw(transcription, "speechStatus") == Some("no_speech")

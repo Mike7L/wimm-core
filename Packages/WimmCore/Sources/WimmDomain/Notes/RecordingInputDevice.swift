@@ -15,11 +15,4 @@ public struct RecordingInputDevice: Equatable, Sendable {
     public func stamp(_ recordingURL: URL) {
         NoteChange.fields([Self.metadataKey: ["name": name, "transport": transport]], of: recordingURL)
     }
-
-    public static func displayName(metadata: [String: Any]) -> String? {
-        guard let input = metadata[metadataKey] as? [String: Any],
-              let name = input["name"] as? String,
-              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return name
-    }
 }

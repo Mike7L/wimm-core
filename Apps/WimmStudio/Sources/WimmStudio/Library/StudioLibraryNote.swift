@@ -2,125 +2,64 @@ import Foundation
 import WimmDomain
 import WimmInfrastructure
 
-/// The timeline needs no transcript, attachment text or searchable sidecar JSON.
-///
-/// One immutable object per note, shared by the list, the store's table, both
-/// link indexes and the panels' models (a reference each, not a copy). The file
-/// is kept as its path: a stored `URL` cost ~0.5 KB a note with its Foundation
-/// caches, two of them a note. `fileURL` and `metadataURL` are made on demand;
-/// code that only needs a name reads `fileName` / `metadataName`.
+/// A row of the library (`LibraryRow`) with the folder it is in: one immutable object per note, shared by the lists,
+/// both link indexes and the panels. Its URLs are made on demand, because a stored `URL` takes about 0.5 KB.
 final class StudioLibraryNote: Identifiable, Equatable, Sendable {
-    /// Where `Note.metadataURL` points, without storing it.
-    enum Sidecar: Equatable, Sendable {
-        case none
-        /// `{base}.meta.json` beside the file.
-        case primary
-        /// `{base}.metadata.json` beside the file.
-        case legacy
-        /// Anywhere else: its path.
-        case other(String)
-    }
+    let row: LibraryRow
+    /// The path of `Recordings` or of the Trash.
+    let folder: String
 
-    let id: UUID
-    let path: String
-    let sidecar: Sidecar
-    let absoluteDate: Date
-    /// `StudioNoteLabel.title`, the same label the HUD shows.
-    let studioTitle: String
-    /// How much of `studioTitle` is the text's first line when that line is a
-    /// Markdown heading (`StudioNoteLabel.headingLength`); 0 otherwise. The list
-    /// shows that part bold, without its `#`.
-    let headLength: Int
-    let kind: StudioTimeline.Kind
-    let contentKind: NoteContent.Kind
-    let minutes: Double
+    init(_ row: LibraryRow, in folder: String) { self.row = row; self.folder = folder }
 
-    convenience init(_ note: Note) { self.init(note, path: note.fileURL.path) }
+    var id: UUID { row.id }
+    var fileName: String { row.file }
+    var fileURL: URL { StudioNotePath.url(folder, row.file) }
+    var absoluteDate: Date { row.date }
+    var contentKind: NoteContent.Kind { row.kind }
+    var minutes: Double { row.minutes }
 
-    /// `path`: the note's file as the caller already names it.
-    init(_ note: Note, path: String) {
-        id = note.id; self.path = path
-        if let metadata = note.metadataURL?.path {
-            let base = StudioNotePath.withoutExtension(path)
-            sidecar = metadata == base + ".meta.json" ? .primary
-                : metadata == base + ".metadata.json" ? .legacy : .other(metadata)
-        } else {
-            sidecar = .none
-        }
-        absoluteDate = note.absoluteDate
-        let title = String(note.studioTitle.prefix(200))
-        studioTitle = title
-        headLength = StudioNoteLabel.headingLength(text: note.refinedText ?? note.text, title: title)
-        let kind = StudioTimeline.Kind.classify(note)
-        self.kind = kind
-        contentKind = note.contentKind
-        minutes = StudioTimeline.minutes(of: note, kind: kind)
-    }
+    /// The same label the HUD shows.
+    var studioTitle: String { row.preview ?? StudioNoteLabel.fallback(kind: row.kind, date: row.date) }
+    /// How many characters of `studioTitle` are a Markdown heading, which the list shows bold and without its `#`.
+    var headLength: Int { row.head }
 
-    /// A note as `StudioLibraryCache` kept it.
-    init(id: UUID, path: String, sidecar: Sidecar, absoluteDate: Date, studioTitle: String, headLength: Int = 0,
-         kind: StudioTimeline.Kind, contentKind: NoteContent.Kind, minutes: Double) {
-        self.id = id; self.path = path; self.sidecar = sidecar; self.absoluteDate = absoluteDate
-        self.studioTitle = studioTitle; self.headLength = headLength
-        self.kind = kind; self.contentKind = contentKind; self.minutes = minutes
-    }
-
-    var fileURL: URL { StudioNotePath.url(path) }
-    var fileName: String { StudioNotePath.name(of: path) }
-
-    var metadataPath: String? {
-        switch sidecar {
-        case .none: nil
-        case .primary: StudioNotePath.withoutExtension(path) + ".meta.json"
-        case .legacy: StudioNotePath.withoutExtension(path) + ".metadata.json"
-        case .other(let path): path
+    /// Nil for a note without a sidecar.
+    var metadataName: String? {
+        switch row.sidecar {
+        case .meta: StudioNotePath.withoutExtension(row.file) + ".meta.json"
+        case .metadata: StudioNotePath.withoutExtension(row.file) + ".metadata.json"
+        case nil: nil
         }
     }
-    var metadataURL: URL? { metadataPath.map(StudioNotePath.url) }
-    var metadataName: String? { metadataPath.map(StudioNotePath.name(of:)) }
+    var metadataURL: URL? { metadataName.map { StudioNotePath.url(folder, $0) } }
+
+    var kind: StudioTimeline.Kind {
+        switch row.kind {
+        case .audio: .voice
+        case .image: .image
+        case .pdf: .pdf
+        case .text, .document: .text
+        }
+    }
 
     static func == (lhs: StudioLibraryNote, rhs: StudioLibraryNote) -> Bool {
-        lhs === rhs || (lhs.id == rhs.id && lhs.path == rhs.path && lhs.sidecar == rhs.sidecar
-                        && lhs.absoluteDate == rhs.absoluteDate && lhs.studioTitle == rhs.studioTitle
-                        && lhs.headLength == rhs.headLength
-                        && lhs.kind == rhs.kind && lhs.contentKind == rhs.contentKind && lhs.minutes == rhs.minutes)
+        lhs === rhs || (lhs.row == rhs.row && lhs.folder == rhs.folder)
     }
 }
 
-/// A note file's path read as text, the way `URL` cuts it for a file name with
-/// an ordinary extension (`…/Wimm_x.m4a`), without making a `URL`.
 enum StudioNotePath {
-    /// The file's `URL` spelled as `FileRepository` lists it (`NSURL`: a `;`
-    /// in a name is `%3B` there), so a note equals its listed file.
-    static func url(_ path: String) -> URL { NSURL(fileURLWithPath: path, isDirectory: false) as URL }
-
-    /// What follows the last `/`.
-    static func name(of path: String) -> String {
-        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return path }
-        return String(path[path.utf8.index(after: slash)...])
+    /// Spelled as a listing of the folder spells it, so that both name one file.
+    static func folder(_ folder: LibraryView.Folder) -> String {
+        StoragePaths.listingForm(of: folder == .trash ? FileStore.trashDirectory() : FileStore.recordingsDirectory()).path
     }
 
-    /// The folder, without a trailing `/`.
-    static func directory(of path: String) -> String {
-        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return "" }
-        return String(path[..<slash])
-    }
+    /// `NSURL` writes a `;` in a name as `%3B`, as a listing does.
+    static func url(_ folder: String, _ name: String) -> URL { NSURL(fileURLWithPath: folder + "/" + name, isDirectory: false) as URL }
 
-    /// `path` (or a bare name) up to its extension: `…/Wimm_x.m4a` → `…/Wimm_x`.
-    static func withoutExtension(_ path: String) -> String {
-        let bytes = path.utf8
-        let nameStart = bytes.lastIndex(of: UInt8(ascii: "/")).map { bytes.index(after: $0) } ?? bytes.startIndex
-        guard let dot = bytes[nameStart...].lastIndex(of: UInt8(ascii: ".")), dot != nameStart,
-              bytes.index(after: dot) != bytes.endIndex else { return path }
-        return String(path[..<dot])
+    /// `Wimm_x.m4a` → `Wimm_x`, cut where `URL` cuts it.
+    static func withoutExtension(_ name: String) -> String {
+        guard let dot = name.utf8.lastIndex(of: UInt8(ascii: ".")), dot != name.utf8.startIndex,
+              name.utf8.index(after: dot) != name.utf8.endIndex else { return name }
+        return String(name[..<dot])
     }
-}
-
-/// What a note was built from, as one comparable value: the stamps
-/// (modification time, size, inode, birth time) of its file, of its sidecar and
-/// of the legacy `_mini` sidecar. A changed, replaced, added or removed file
-/// gives another value.
-struct StudioNoteStamps: Equatable, Sendable {
-    let low: UInt64
-    let high: UInt64
 }

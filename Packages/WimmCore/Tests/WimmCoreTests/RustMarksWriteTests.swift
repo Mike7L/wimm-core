@@ -72,7 +72,7 @@ final class RustMarksWriteTests: XCTestCase {
         let marks = try store.marks()
         XCTAssertEqual(marks.count, 41)
         XCTAssertEqual(marks[Self.gone], bystander)
-        XCTAssertEqual(marks[Self.note(3)]?.text, NoteFingerprint.read(forRecordingURL: root.appendingPathComponent("Recordings/\(Self.note(3))")).text)
+        XCTAssertEqual(marks[Self.note(3)]?.text, try typedNoteFingerprint(root.appendingPathComponent("Recordings/\(Self.note(3))")).text)
         XCTAssertEqual(try store.pass()?.asOf, Date(timeIntervalSince1970: 1_796_457_619))
     }
 
@@ -131,17 +131,23 @@ final class RustMarksWriteTests: XCTestCase {
         XCTAssertEqual(try store.marks().count, 2)
     }
 
+    /// Every write is an atomic rename, so another file number means another write.
+    private func marksFile() -> Int? {
+        let path = state.appendingPathComponent("marks.json").path
+        return (try? FileManager.default.attributesOfItem(atPath: path))?[.systemFileNumber] as? Int
+    }
+
     func testRustGoesOnAfterSwiftWasKilled() throws {
         let rust = try startRust()
         defer { rust.kill() }
         for round in 0..<6 {
             let holds = round == 0
-            let before = store.fileStamp()
+            let before = marksFile()
             let swift = try startSwift(holds ? "hold" : "write")
             if holds {
                 XCTAssertTrue(waitUntilLocked())
             } else {
-                XCTAssertTrue(wait { self.store.fileStamp() != before }, "the other Swift program did not write")
+                XCTAssertTrue(wait { self.marksFile() != before }, "the other Swift program did not write")
                 usleep(.random(in: 0..<30_000))
             }
             swift.kill()
@@ -184,7 +190,7 @@ final class RustMarksWriteTests: XCTestCase {
         var environment = ProcessInfo.processInfo.environment
         environment[Self.child] = "\(mode)|\(state.path)"
         let bundle = Bundle(for: Self.self).bundlePath
-        return try Program(try XCTUnwrap(Bundle.main.executableURL), ["-XCTest", "WimmCoreTests.RustMarksWriteTests/testChild", bundle], environment)
+        return try Program(try XCTUnwrap(Bundle.main.executableURL), ["-XCTest", "\(NSStringFromClass(Self.self))/testChild", bundle], environment)
     }
 
     private func waitUntilLocked() -> Bool {

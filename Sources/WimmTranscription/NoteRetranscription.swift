@@ -26,8 +26,8 @@ public enum NoteRetranscription {
         guard let transcription = (try? Data(contentsOf: FileStore.metadataURL(forRecordingURL: file)))
             .flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
             .flatMap({ $0["transcription"] as? [String: Any] }),
-              let current = TranscriptRuns.runs(in: transcription).first(where: \.isCurrent) else { return 0 }
-        return wordCount(current.text)
+              let current = TranscriptRuns.current(in: transcription) else { return 0 }
+        return wordCount(current)
     }
 
     public static func wordCount(_ text: String) -> Int {
@@ -41,10 +41,8 @@ public enum NoteRetranscription {
         file: URL,
         model: String,
         language: String = "Auto",
-        analyze: Bool,
         attachmentOf parent: URL? = nil,
-        attachmentID: UUID? = nil,
-        requestContext: [String: String]
+        attachmentID: UUID? = nil
     ) async -> Outcome {
         guard FileManager.default.fileExists(atPath: file.path) else {
             return Outcome(failed: true, summary: "recording file missing")
@@ -56,12 +54,7 @@ public enum NoteRetranscription {
             return Outcome(failed: true, summary: "attachments are notes of their own since the split; retranscribe that note")
         }
         let oldWords = storedWordCount(file: file)
-        // A model id with a slash is an OpenRouter one; everything else
-        // (Gemini ids, parakeet:) takes the Gemini route, as `transcript retry` does.
-        let engine: EngineID = model.contains("/") ? .openrouter : .gemini
-        let service = TranscriptionService(rotator: .shared, model: model, transport: .shared)
-        let result = await service.transcribe(file: file, engine: engine, model: model, language: language)
-        switch result {
+        switch await TranscriptionService().transcribe(file: file, model: model, language: language) {
         case .success(let text):
             let words = wordCount(text)
             guard words > 0 else {
@@ -71,16 +64,7 @@ public enum NoteRetranscription {
                     ? "no_speech — the earlier transcript (\(oldWords) words) was kept; if it is made up, clear it with wimm-cli transcript clear-no-speech"
                     : "no_speech")
             }
-            var summary = "speech: \(oldWords) → \(words) words (\(text.count) chars)"
-            if analyze {
-                do {
-                    _ = try await NoteProcessor.shared.reprocess(file: file, requestContext: requestContext)
-                    summary += "; analyzed"
-                } catch {
-                    summary += "; analysis failed: \(error.localizedDescription)"
-                }
-            }
-            return Outcome(failed: false, summary: summary)
+            return Outcome(failed: false, summary: "speech: \(oldWords) → \(words) words (\(text.count) chars)")
         case .failure(let reason, let underlying):
             return Outcome(failed: true, summary: "\(reason)" + (underlying.map { ": \($0.localizedDescription)" } ?? ""))
         }
@@ -92,39 +76,33 @@ public enum NoteRetranscription {
 /// its own process: the worker lock keeps it to one worker at a time, and an
 /// entry left `running` by a worker that died goes back to the queue.
 public enum RetranscriptionWorker {
+    /// Held by the one worker for as long as it runs; a second worker leaves.
+    public static var lockFile: URL { AgentMarkStore().directory.appendingPathComponent(".retranscription-worker.lock") }
+
     /// Returns nil when another worker holds the lock, else the entries done.
     public static func drain(
-        queue: RetranscriptionQueue = RetranscriptionQueue(),
-        origin: String,
-        defaultReason: String,
-        allowsAnalysis: Bool = true,
         report: (RetranscriptionQueue.Entry, NoteRetranscription.Outcome?) -> Void = { _, _ in }
     ) async throws -> Int? {
-        try FileManager.default.createDirectory(at: queue.directory, withIntermediateDirectories: true)
-        let lock = open(queue.workerLockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        let lockFile = lockFile
+        try FileManager.default.createDirectory(at: lockFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let lock = open(lockFile.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
         guard lock >= 0 else { return nil }
         defer { close(lock) }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { return nil }
         defer { flock(lock, LOCK_UN) }
 
-        let pid = getpid()
         var done = 0
-        while let entry = try queue.claimNext(pid: pid) {
+        while let entry = try RetranscriptionQueue.claim() {
             report(entry, nil)
             let outcome = await NoteRetranscription.run(
                 file: URL(fileURLWithPath: entry.file),
                 model: entry.model,
-                analyze: allowsAnalysis && entry.analyze,
-                attachmentOf: entry.parentFile.map { URL(fileURLWithPath: $0) },
-                attachmentID: entry.attachmentID.flatMap(UUID.init(uuidString:)),
-                requestContext: [
-                    "origin": origin,
-                    "reason": entry.reason ?? defaultReason,
-                ]
+                attachmentOf: entry.parent_file.map { URL(fileURLWithPath: $0) },
+                attachmentID: entry.attachment_id.flatMap(UUID.init(uuidString:))
             )
             // First: the transcript is in the note even if the queue can no longer be written.
             report(entry, outcome)
-            try queue.finish(entry, failed: outcome.failed, outcome: outcome.summary)
+            try RetranscriptionQueue.finish(entry, failed: outcome.failed, outcome: outcome.summary)
             done += 1
         }
         return done

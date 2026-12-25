@@ -5,33 +5,45 @@ import WimmDomain
 import AudioToolbox
 #endif
 
-/// Адаптер для транскрипции аудио через Google Gemini API (batch, inline_data).
-/// Предпочитает _mini.m4a (16 kHz/24 kbps) рядом с оригиналом — если есть, используем его.
-public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
+/// A recording's transcript from Gemini. The core says what is asked and what the answer means; the key,
+/// the upload and the connection are here.
+public struct GeminiTranscriptionAdapter: Sendable {
+    /// What the model made of the recording.
+    public struct Transcript: Decodable, Sendable {
+        public let text: String
+        /// The model said that nobody speaks. The text is empty then.
+        public let is_silence: Bool
+        public let agent_recommendation: String?
+        public let agent_reason: String?
+        /// The whole answer.
+        let said: String
+        /// Token counters under the names of the event log.
+        let usage: [String: String]
+    }
+
     private let apiKey: String
     private let modelName: String
     private let session: URLSession
 
-    // MARK: - Request/Response types
+    /// `body` is cut where the recording's base64 goes, or whole for one that is uploaded. A file that is
+    /// too large to go along has none, but `upload`.
+    private struct Question: Decodable {
+        let prompt: String
+        let mime: String
+        let upload: Bool?
+        let body: [String]?
+    }
 
-    private struct GenerateRequest: Encodable {
-        struct Content: Encodable {
-            struct Part: Encodable {
-                var text: String? = nil
-                var inline_data: InlineData? = nil
-                var file_data: FileData? = nil
-            }
-            struct InlineData: Encodable {
-                let mime_type: String
-                let data: String
-            }
-            struct FileData: Encodable {
-                let mime_type: String
-                let file_uri: String
-            }
-            let parts: [Part]
+    private struct Answer: Decodable {
+        private enum Key: CodingKey { case failed }
+        /// `empty` or `unreadable`.
+        let failed: String?
+        let transcript: Transcript?
+
+        init(from decoder: Decoder) throws {
+            failed = try decoder.container(keyedBy: Key.self).decodeIfPresent(String.self, forKey: .failed)
+            transcript = failed == nil ? try Transcript(from: decoder) : nil
         }
-        let contents: [Content]
     }
 
     private struct UploadedFile: Decodable {
@@ -45,15 +57,6 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
         let file: UploadedFile
     }
 
-    // MARK: - Constants
-
-    // Single source of truth: the shared transcription prompt (incl. the
-    // [[NO_SPEECH]] sentinel) lives in transcription_standard_prompt.txt, loaded
-    // via PromptLoader so a prompt edit propagates to every transcription path.
-    private static var transcribePrompt: String {
-        PromptLoader.load("transcription_standard_prompt", variables: ["lang_hint": ""])
-    }
-
     /// Shared session re-used across ad-hoc adapter instances.
     /// Callers that need testability should inject their own session via init.
     public static let defaultSession: URLSession = {
@@ -63,11 +66,9 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
         return URLSession(configuration: config)
     }()
 
-    // MARK: - Init
-
     public init(
         apiKey: String,
-        modelName: String = DefaultModels.gemini,
+        modelName: String,
         session: URLSession = GeminiTranscriptionAdapter.defaultSession
     ) {
         self.apiKey = apiKey
@@ -75,24 +76,31 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
         self.session = session
     }
 
-    // MARK: - FileTranscriptionPort
-
-    public func transcribeFile(at fileURL: URL) async throws -> String {
+    public func transcribeFile(at fileURL: URL) async throws -> Transcript {
         try PrivateMode.refuseCloudAudio(provider: "gemini")
+        guard let core = RustCore.current else { throw NoteReadError(code: "no_core") }
         // Direct adapter callers may pass an original recording, while the app-level
         // transcription service passes an already prepared _micro tier. Never
         // derive from the latter: doing so creates redundant _micro_mini files.
         let uploadURL = await Self.preparedUploadURL(for: fileURL)
         let fileData = try Data(contentsOf: uploadURL)
-        let audioSeconds = await Self.audioDurationSeconds(of: uploadURL)
+        let audioSeconds = await RecordedDuration.fileSeconds(of: uploadURL)
         // A freshly encoded copy lands in the temp dir and is throwaway once read;
         // a reused _micro sidecar or the input itself must survive.
         let tmpDir = FileManager.default.temporaryDirectory.standardizedFileURL.path
         if uploadURL != fileURL, uploadURL.standardizedFileURL.path.hasPrefix(tmpDir) {
             try? FileManager.default.removeItem(at: uploadURL)
         }
-        let mimeType = Self.mimeType(for: uploadURL)
-        let usesFilesAPI = fileData.count > TranscriptionCfg.inlineDataMaxBytes
+        var sound: [String: Any] = [
+            "extension": uploadURL.pathExtension, "bytes": fileData.count, "inline_limit": TranscriptionCfg.inlineDataMaxBytes,
+        ]
+        func ask() throws -> Question {
+            // Its own error: callers tell private mode from a core that failed.
+            try PrivateMode.refuseCloudAudio(provider: "gemini")
+            sound["private"] = PrivateMode.isEnabled
+            return try core.call("transcript_request", object: sound)
+        }
+        let question = try ask()
 
         // Cost accounting: this path talks to the API directly, so it has to open
         // and close its own log pair — nothing upstream does it. Audio is the most
@@ -103,46 +111,41 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
             noteFile: fileURL.lastPathComponent,
             audioSeconds: audioSeconds,
             uploadBytes: fileData.count,
-            uploadMode: usesFilesAPI ? "files_api" : "inline",
-            prompt: Self.transcribePrompt
+            uploadMode: question.upload == true ? "files_api" : "inline",
+            prompt: question.prompt
         )
 
         do {
-            let result: (text: String, usage: TokenUsage?)
-            if usesFilesAPI {
+            let transcript: Transcript
+            if question.upload == true {
                 let uploaded = try await uploadFile(
                     data: fileData,
                     fileName: uploadURL.lastPathComponent,
-                    mimeType: mimeType
+                    mimeType: question.mime
                 )
                 do {
                     let active = try await waitUntilActive(uploaded)
-                    result = try await generateContent(parts: [
-                        .init(text: Self.transcribePrompt),
-                        .init(file_data: .init(mime_type: active.mimeType, file_uri: active.uri)),
-                    ])
+                    sound["uploaded"] = ["uri": active.uri, "mime": active.mimeType]
+                    transcript = try await generateContent(try ask(), sound: nil, core: core)
                     await LLMTransport.deleteUploadedGeminiFile(named: uploaded.name, key: apiKey, session: session)
                 } catch {
                     await LLMTransport.deleteUploadedGeminiFile(named: uploaded.name, key: apiKey, session: session)
                     throw error
                 }
             } else {
-                result = try await generateContent(parts: [
-                    .init(text: Self.transcribePrompt),
-                    .init(inline_data: .init(mime_type: mimeType, data: fileData.base64EncodedString())),
-                ])
+                transcript = try await generateContent(question, sound: fileData, core: core)
             }
-            cost.finish(text: result.text, usage: result.usage)
-            return result.text
+            cost.finish(text: transcript.said, usage: transcript.usage)
+            return transcript
         } catch {
             cost.fail(error)
             throw error
         }
     }
 
-    private func generateContent(
-        parts: [GenerateRequest.Content.Part]
-    ) async throws -> (text: String, usage: TokenUsage?) {
+    /// `sound` goes along with the question; nil when it is at Google already.
+    private func generateContent(_ question: Question, sound: Data?, core: RustCore) async throws -> Transcript {
+        guard let body = question.body else { throw NoteReadError(code: "bad_reply") }
         guard let url = URL(string:
             "https://generativelanguage.googleapis.com/v1beta/models/\(modelName):generateContent")
         else { throw adapterError(code: -1, message: "Invalid API URL") }
@@ -151,25 +154,19 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        let body = GenerateRequest(contents: [.init(parts: parts)])
-        request.httpBody = try JSONEncoder().encode(body)
+        request.httpBody = Data(body.joined(separator: sound?.base64EncodedString() ?? "").utf8)
 
         let (data, response) = try await send(request)
         try validate(response: response, data: data, operation: "generateContent")
 
-        // Audio lands in usageMetadata.promptTokensDetails, which is the whole
-        // point of decoding the shared envelope here rather than just the text.
-        let geminiResponse = try JSONDecoder().decode(GeminiResponse.self, from: data)
-        let text = geminiResponse.firstCandidateText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
-            throw NSError(
-                domain: ErrorDomain.noText,
-                code: 0,
-                userInfo: [NSLocalizedDescriptionKey: "Gemini returned an empty transcription"]
-            )
-        }
-        return (text, geminiResponse.usageMetadata?.tokenUsage)
+        let answer: Answer = try core.call("transcript_reply", object: ["body": String(decoding: data, as: UTF8.self)])
+        if let transcript = answer.transcript { return transcript }
+        guard answer.failed == "empty" else { throw CocoaError(.coderReadCorrupt) }
+        throw NSError(
+            domain: ErrorDomain.noText,
+            code: 0,
+            userInfo: [NSLocalizedDescriptionKey: "Gemini returned an empty transcription"]
+        )
     }
 
     private func uploadFile(data: Data, fileName: String, mimeType: String) async throws -> UploadedFile {
@@ -228,7 +225,8 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
     }
 
     private func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        try await LLMTransport.send(request, provider: "gemini", session: session)
+        try PrivateMode.refuseCloudAudio(provider: "gemini")
+        return try await LLMTransport.send(request, provider: "gemini", session: session)
     }
 
     private func validate(response: URLResponse, data: Data, operation: String) throws {
@@ -336,22 +334,4 @@ public struct GeminiTranscriptionAdapter: FileTranscriptionPort {
         let input: AVAssetWriterInput
     }
 #endif
-
-    /// Duration of what is actually uploaded — the denominator for "$ per minute
-    /// of speech". Best-effort: an unreadable asset just means the cost record
-    /// carries tokens without a rate.
-    static func audioDurationSeconds(of fileURL: URL) async -> Double? {
-        await RecordedDuration.fileSeconds(of: fileURL)
-    }
-
-    private static func mimeType(for fileURL: URL) -> String {
-        switch fileURL.pathExtension.lowercased() {
-        case "m4a":  return "audio/mp4"
-        case "aac":  return "audio/aac"
-        case "mp3":  return "audio/mp3"
-        case "wav":  return "audio/wav"
-        case "flac": return "audio/flac"
-        default:     return "audio/mp4"
-        }
-    }
 }

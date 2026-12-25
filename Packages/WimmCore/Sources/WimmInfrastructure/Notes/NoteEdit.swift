@@ -8,7 +8,7 @@ public struct NoteEdit: RustCoreRequest, Sendable {
     public enum Failure: LocalizedError, Equatable {
         /// The note is not what the editor started from, or is gone.
         case changedElsewhere
-        /// The core's error code, or `no_core` where there is none (the simulator).
+        /// The core's error code, or `no_core` where there is none.
         case notSaved(code: String)
 
         public var errorDescription: String? {

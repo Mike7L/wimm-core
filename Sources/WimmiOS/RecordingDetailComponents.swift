@@ -253,22 +253,21 @@ struct NotePlayerCard: View {
 }
 
 /// The note's transcriptions side by side — Realtime, On-device, Cloud and
-/// the runs a re-transcription replaced (`NoteTranscriptVariant`), the iOS
-/// counterpart of the Reader's `NoteTextVariantsSection`. Each opens to its
-/// text with Copy and "Use as text".
+/// the runs a re-transcription replaced. Each opens to its text with Copy and
+/// "Use as text".
 struct TranscriptVariantsCard: View {
-    let variants: [NoteTranscriptVariant]
+    let readings: [NoteReading]
     let bodyText: String
     let onUseAsText: (String) -> Void
 
     var body: some View {
         DetailCard(title: L10n.Reader.NoteView.Variants.transcriptions, systemImage: "waveform") {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(variants.enumerated()), id: \.element.id) { index, variant in
+                ForEach(Array(readings.enumerated()), id: \.element.id) { index, reading in
                     if index > 0 { Divider().padding(.vertical, 6) }
                     TranscriptVariantRow(
-                        variant: variant,
-                        isBody: variant.text == bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
+                        reading: reading,
+                        isBody: reading.text == bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
                         onUseAsText: onUseAsText)
                 }
             }
@@ -276,11 +275,29 @@ struct TranscriptVariantsCard: View {
     }
 }
 
+/// A reading of the note with its text, that of the split by voice put together.
+struct NoteReading: Identifiable, Equatable {
+    let variant: LibraryNote.Variant
+    let text: String
+    /// How many voices the note has.
+    let speakers: Int
+    var id: String { variant.id }
+
+    static func all(of more: LibraryNote.More) -> [NoteReading] {
+        more.variants.map {
+            NoteReading(variant: $0, text: more.text(of: $0, speaker: L10n.Reader.NoteView.Variants.speakerLabel),
+                        speakers: more.speakers?.speakers ?? 0)
+        }
+    }
+}
+
 private struct TranscriptVariantRow: View {
-    let variant: NoteTranscriptVariant
+    let reading: NoteReading
     let isBody: Bool
     let onUseAsText: (String) -> Void
     @State private var isExpanded = false
+
+    private var variant: LibraryNote.Variant { reading.variant }
 
     private var title: String {
         switch variant.kind {
@@ -288,7 +305,7 @@ private struct TranscriptVariantRow: View {
         case .local: L10n.Reader.NoteView.Variants.local
         case .cloud: L10n.Reader.NoteView.Variants.cloud
         case .current: L10n.Reader.NoteView.Variants.current
-        case .speakers(let count): L10n.Reader.NoteView.Variants.speakers(count)
+        case .speakers: L10n.Reader.NoteView.Variants.speakers(reading.speakers)
         case .previous: L10n.Reader.NoteView.Variants.previous
         }
     }
@@ -301,15 +318,15 @@ private struct TranscriptVariantRow: View {
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(variant.text)
+                Text(reading.text)
                     .font(.callout)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 16) {
-                    Button(L10n.Reader.NoteView.Variants.useAsText) { onUseAsText(variant.text) }
+                    Button(L10n.Reader.NoteView.Variants.useAsText) { onUseAsText(reading.text) }
                         .disabled(isBody)
                     Button {
-                        UIPasteboard.general.string = variant.text
+                        UIPasteboard.general.string = reading.text
                     } label: {
                         Image(systemName: "doc.on.doc")
                     }
@@ -326,7 +343,7 @@ private struct TranscriptVariantRow: View {
                     Text(title)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)
-                    if variant.isCurrentRun {
+                    if variant.isCurrent {
                         Text(L10n.Reader.NoteView.Variants.currentRun)
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.green)

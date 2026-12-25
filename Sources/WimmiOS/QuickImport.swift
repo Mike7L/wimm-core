@@ -43,7 +43,7 @@ extension AppState {
             throw NoteNotAdded(errorDescription: Self.problem(error))
         }
         DeviceLocation.stampCurrent(for: url)
-        await recordingList.publish(at: url)
+        await recordingList.publish(at: [url])
         scheduleRecordingSync(for: url)
         return url
     }
@@ -85,7 +85,7 @@ extension AppState {
                 result.problem = Self.problem(error)
             }
         }
-        await recordingList.reload()
+        await recordingList.publish(at: result.saved)
         return result
     }
 
@@ -107,7 +107,7 @@ extension AppState {
             placeWaiting(error)
             result.problem = Self.problem(error)
         }
-        await recordingList.reload()
+        await recordingList.publish(at: result.saved)
         return result
     }
 
@@ -141,7 +141,7 @@ extension AppState {
                 result.problem = Self.problem(error)
             }
         }
-        await recordingList.reload()
+        await recordingList.publish(at: result.saved)
         return result
     }
 
@@ -151,8 +151,7 @@ extension AppState {
     /// offline import failure, an older build) is drained here on launch and
     /// on every foreground activation, like a photo or scan `add` could not save.
     func drainShareInbox() async {
-        // The simulator has no Rust core: there the files wait in the inbox.
-        guard !shareInboxDrainInFlight, let core = RustCore.shared else { return }
+        guard !shareInboxDrainInFlight, let core else { return }
         shareInboxDrainInFlight = true
         defer { shareInboxDrainInFlight = false }
 
@@ -162,14 +161,14 @@ extension AppState {
         guard !files.isEmpty else { return }
 
         let sidecarSuffix = NoteShareSource.inboxSidecarSuffix
-        var imported = false
+        var imported: [URL] = []
         for source in files where !source.lastPathComponent.hasSuffix(sidecarSuffix)
             && !ShareInboxImport.isBeingAdded(source) {
             do {
                 let outcome = try await ShareInboxImport.importFile(
                     at: source, into: core, voiceMemosName: L10n.iOS.Recording.sourceVoiceMemos)
                 guard case .imported(let note) = outcome else { continue }
-                imported = true
+                imported.append(note)
                 // Upload in the background so the journal list refreshes as soon as
                 // the file is on disk instead of waiting for the network round-trip.
                 Task { await self.enqueueSync(for: note) }
@@ -189,7 +188,7 @@ extension AppState {
                 try? fm.removeItem(at: sidecar)
             }
         }
-        if imported { await recordingList.reload() }
+        if !imported.isEmpty { await recordingList.publish(at: imported) }
     }
 
     func importPasteboard() async -> PasteOutcome {
@@ -207,10 +206,10 @@ extension AppState {
         do {
             let url = try await add(note) { try Data(text.utf8).write(to: $0, options: .atomic) }
             sync(url, madeHere: true)
+            await recordingList.publish(at: [url])
         } catch {
             return .failed(Self.problem(error))
         }
-        await recordingList.reload()
         return .imported
     }
 
@@ -219,8 +218,7 @@ extension AppState {
     /// Rust names the note and writes it with its card (`share_import.rs`), off the main actor.
     private func add(_ note: ShareInboxImport.Addition,
                      write: @escaping @Sendable (URL) throws -> Void) async throws -> URL {
-        let core = importCore
-        return try await Task.detached(priority: .userInitiated) {
+        return try await Task.detached(priority: .userInitiated) { [core] in
             try await ShareInboxImport.add(note, into: core, write: write)
         }.value
     }

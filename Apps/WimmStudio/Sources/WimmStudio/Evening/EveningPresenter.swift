@@ -13,13 +13,20 @@ final class EveningPresenter: NSObject, NSWindowDelegate {
     func show(recentNotes: RecentNotes, capture: CaptureSession,
               onOpenNote: @escaping (URL) -> Void, onNoteChanged: @escaping ([URL]) -> Void,
               onAnswerRecorded: @escaping (URL) -> Void = { _ in }) {
-        let day = EveningJournal.day(containing: Date())
-        if let window, let model, model.day == day {
+        if let window, let model, Date() < model.interval.end {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
             return
         }
-        let model = EveningModel(day: day)
+        let model: EveningModel
+        do { model = try EveningModel() } catch {
+            let alert = NSAlert()
+            alert.messageText = "Вечер не открывается"
+            alert.informativeText = error.localizedDescription
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+            return
+        }
         model.onNoteChanged = onNoteChanged
         model.onAnswerRecorded = onAnswerRecorded
         self.model = model

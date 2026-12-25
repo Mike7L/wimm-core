@@ -3,8 +3,7 @@ import WimmDomain
 import WimmInfrastructure
 
 /// The «Таймлайн» panel's content: the library in buckets of one zoom step,
-/// newest first, with calibrated reading speed (700 chars/min) and a 10-second
-/// duration for images without text.
+/// newest first. How long a note is to hear or read is the core's (`LibraryRow.minutes`).
 struct StudioTimeline: Sendable {
     enum Zoom: Int, CaseIterable, Comparable, Sendable {
         case day, week, month, year
@@ -51,14 +50,6 @@ struct StudioTimeline: Sendable {
             case .image: "фото"
             }
         }
-
-        static func classify(_ note: Note) -> Kind {
-            let ext = note.fileURL.pathExtension.lowercased()
-            if FileStore.isAudioFile(note.fileURL) { return .voice }
-            if ext == "pdf" { return .pdf }
-            if ["heic", "jpg", "jpeg", "png", "gif", "webp", "tiff"].contains(ext) { return .image }
-            return .text
-        }
     }
 
     struct Segment: Identifiable, Sendable {
@@ -91,13 +82,6 @@ struct StudioTimeline: Sendable {
         var revealDate: Date { segments.map(\.note.absoluteDate).max() ?? start }
     }
 
-    /// Calibrated reading speed: 700 characters per minute (~110–120 words/min).
-    static let charactersPerMinute = 700.0
-    /// A picture without text is 10 seconds (`10 / 60` of a minute).
-    static let textlessImageMinutes = 10.0 / 60.0
-    /// Minimum clickable floor for tiny text notes (10 seconds).
-    static let minimumMinutes = 10.0 / 60.0
-
     let buckets: [Bucket]
     let longestBucketMinutes: Double
     let longestBucketCount: Int
@@ -109,7 +93,7 @@ struct StudioTimeline: Sendable {
         var grouped: [Date: [Segment]] = [:]
         var citedTotal = 0
         for note in notes {
-            let cited = note.metadataURL.map { citedMetadataNames.contains($0.lastPathComponent) } ?? false
+            let cited = note.metadataName.map(citedMetadataNames.contains) ?? false
             if cited { citedTotal += 1 }
             if citedOnly && !cited { continue }
             guard let start = calendar.dateInterval(of: zoom.component, for: note.absoluteDate)?.start else { continue }
@@ -162,28 +146,16 @@ struct StudioTimeline: Sendable {
         return hours >= 10 || rest == 0 ? "\(hours) ч" : "\(hours) ч \(rest)"
     }
 
-    static func minutes(of note: Note, kind: Kind? = nil) -> Double {
-        let resolvedKind = kind ?? Kind.classify(note)
-        if note.duration > 0 {
-            return max(minimumMinutes, note.duration / 60.0)
-        }
-        let body = (note.refinedText ?? note.text).trimmingCharacters(in: .whitespacesAndNewlines)
-        if resolvedKind == .image && body.isEmpty {
-            return textlessImageMinutes
-        }
-        return max(minimumMinutes, Double(body.count) / charactersPerMinute)
-    }
-
     static func citedMetadataNames(in document: PersonalDocument) -> Set<String> {
-        Set(document.blocks.flatMap { document.sources(in: $0) }
+        Set(document.blocks.flatMap(\.sources)
             .map { ($0.target as NSString).lastPathComponent }
             .filter { $0.hasSuffix(".meta.json") })
     }
 
     static func citingBlock(for note: StudioLibraryNote, in document: PersonalDocument) -> PersonalDocument.Block? {
-        guard let name = note.metadataURL?.lastPathComponent else { return nil }
+        guard let name = note.metadataName else { return nil }
         return document.blocks.first { block in
-            document.sources(in: block).contains { ($0.target as NSString).lastPathComponent == name }
+            block.sources.contains { ($0.target as NSString).lastPathComponent == name }
         }
     }
 }

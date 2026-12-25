@@ -10,6 +10,15 @@ public struct NoteReadError: LocalizedError, Equatable {
     public var errorDescription: String? { "Заметки сейчас не читаются (\(code))." }
 }
 
+/// The core's own sentence on why it did not do what was asked, for the person who reads it.
+public struct CoreRefusal: LocalizedError, Equatable {
+    public let reason: String
+    /// Names the case, where the program itself acts on it (a write of the document).
+    public let code: String?
+    public init(reason: String, code: String? = nil) { self.reason = reason; self.code = code }
+    public var errorDescription: String? { reason }
+}
+
 /// A request names its operation. Absent fields are left out: the core refuses a
 /// field it does not know.
 public protocol RustCoreRequest: Encodable {
@@ -83,6 +92,20 @@ public final class RustCore: @unchecked Sendable {
         let error: Failure?
     }
 
+    private struct Told<Answer: Decodable>: Decodable {
+        let result: Result<Answer, CoreRefusal>
+        private enum CodingKeys: CodingKey { case refused, reason }
+
+        init(from decoder: Decoder) throws {
+            if let fields = try? decoder.container(keyedBy: CodingKeys.self), let refused = try? fields.decode(String.self, forKey: .refused) {
+                let reason = try? fields.decode(String.self, forKey: .reason)
+                result = .failure(CoreRefusal(reason: reason ?? refused, code: reason == nil ? nil : refused))
+            } else {
+                result = .success(try Answer(from: decoder))
+            }
+        }
+    }
+
     private let pointer: OpaquePointer
     private let functions: Functions
 
@@ -106,6 +129,12 @@ public final class RustCore: @unchecked Sendable {
             guard JSONSerialization.isValidJSONObject(request) else { throw NoteReadError(code: "invalid_request") }
             return try JSONSerialization.data(withJSONObject: request.merging(["op": op]) { $1 })
         }
+    }
+
+    /// For an operation that may answer `{"refused": "..."}`, which is thrown as a `CoreRefusal`.
+    public func ask<Answer: Decodable>(_ op: String, _ request: [String: Any] = [:]) throws -> Answer {
+        let told: Told<Answer> = try call(op, object: request)
+        return try told.result.get()
     }
 
     private func call<Answer: Decodable>(_ op: String, _ request: () throws -> Data) throws -> Answer {

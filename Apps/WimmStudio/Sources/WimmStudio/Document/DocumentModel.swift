@@ -23,7 +23,7 @@ final class DocumentModel {
     @ObservationIgnored var onNoteCreated: (@MainActor (URL) -> Void)?
 
     let secretary = PersonalDocumentSecretary()
-    var hasSecretaryWorkspace: Bool { fileURL.flatMap(SecretaryWorkspace.init(document:)) != nil }
+    private(set) var hasSecretaryWorkspace = false
 
     func runSecretary(_ kind: SecretaryRunKind) {
         guard let fileURL, !secretary.isRunning, !isEditing else { return }
@@ -31,9 +31,11 @@ final class DocumentModel {
         secretary.start(kind, document: fileURL) { [weak self] in await self?.load() }
     }
 
-    @ObservationIgnored private var store: PersonalDocumentStore?
     @ObservationIgnored private var comments: DocumentCommentStore?
     @ObservationIgnored private var commentsModified: Date?
+    /// Counts the readings of the comments: only the latest one is shown.
+    @ObservationIgnored private var commentsReading = 0
+    @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var scoped: URL?
     private static let bookmarkKey = "WimmStudio.documentBookmark"
 
@@ -56,7 +58,7 @@ final class DocumentModel {
         if FileManager.default.fileExists(atPath: conventional.path) { open(conventional, remember: false) }
     }
 
-    var commentsFileURL: URL? { comments?.location.fileURL }
+    var commentsFileURL: URL? { comments?.fileURL }
 
     func choose() {
         guard !secretary.isRunning, !isEditing else { return }
@@ -72,22 +74,50 @@ final class DocumentModel {
         scoped?.stopAccessingSecurityScopedResource()
         scoped = url.startAccessingSecurityScopedResource() ? url : nil
         fileURL = url
-        store = PersonalDocumentStore(url: url)
-        comments = DocumentCommentStore(document: url)
+        comments = nil
         commentsModified = nil
+        commentsReading += 1
         document = nil
         threads = []; threadsByBlock = [:]; detached = []
         if remember, let data = try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
             UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
         }
+        locateWorkspace()
     }
 
-    func load() async {
-        guard !isEditing, let store else { return }
+    /// Asked again with every load: the folder of a secretary can appear later.
+    private func locateWorkspace() {
+        guard let fileURL else { return }
         do {
-            document = try await store.load()
+            comments = try DocumentCommentStore(document: fileURL)
+            hasSecretaryWorkspace = try SecretaryWorkspace(document: fileURL) != nil
+        } catch {
+            hasSecretaryWorkspace = false
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// One after the other: an older reading that ends last would bring its text back.
+    func load() async {
+        let before = loading
+        let task = Task {
+            await before?.value
+            await read()
+        }
+        loading = task
+        await task.value
+    }
+
+    private func read() async {
+        guard !isEditing, let fileURL else { return }
+        do {
+            let loaded = try await PersonalDocument(file: fileURL)
+            // An edit begun meanwhile belongs to the paragraphs that are shown.
+            guard !isEditing, self.fileURL == fileURL else { return }
+            document = loaded
             errorMessage = nil
         } catch { errorMessage = error.localizedDescription }
+        locateWorkspace()
         await reloadComments(force: true)
     }
 
@@ -106,37 +136,44 @@ final class DocumentModel {
     /// loaded inside a coordinated write; an outside change is never overwritten.
     func replace(_ block: PersonalDocument.Block, with markdown: String) async -> Bool {
         guard !secretary.isRunning else { errorMessage = "The secretary is editing this document."; return false }
-        guard let store, let document, let content = document.replacing(blockID: block.id, with: markdown) else { return false }
-        guard content != document.text else { return true }
+        guard let fileURL, let document else { return false }
+        // By bytes: `==` calls two spellings of one letter equal.
+        guard !markdown.utf8.elementsEqual(block.markdown.utf8) else { return true }
+        let content = document.replacing(block, with: markdown)
         do {
-            try await store.save(content, expecting: document.text)
-            self.document = PersonalDocument(text: content)
-            errorMessage = nil
-            place()
-            return true
+            try await PersonalDocument.save(content, over: document, to: fileURL)
         } catch {
-            errorMessage = error is PersonalDocumentError
+            errorMessage = (error as? CoreRefusal)?.isChangedOnDisk == true
                 ? "The document changed on disk. Reload it before editing again."
                 : error.localizedDescription
             return false
         }
+        do {
+            self.document = try await PersonalDocument(text: content)
+            errorMessage = nil
+            place()
+        } catch { errorMessage = error.localizedDescription } // Saved, but the old text is shown until the next load.
+        return true
     }
 
     // MARK: - Comments
 
-    func target(for block: PersonalDocument.Block, selector: TextQuoteSelector) -> CommentTarget? {
+    func target(for block: PersonalDocument.Block, _ quoted: QuotedText) async -> CommentTarget? {
         guard let fileURL, let document else { return nil }
         let section = document.section(of: block)
-        return CommentTarget(documentURL: fileURL, section: section?.id, heading: section?.heading, selector: selector)
+        do {
+            return CommentTarget(documentURL: fileURL, section: section?.id, heading: section?.heading, selector: try await quoted.selector())
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
     }
 
     /// A reaction (any emoji) and/or a typed comment on a selection.
     func add(_ target: CommentTarget, text: String?, reaction: String?) async {
-        guard let comments else { return }
         let text = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !(text ?? "").isEmpty || reaction != nil else { return }
-        await append(CommentRecords.root(in: comments.location, target: target,
-                                         text: (text ?? "").isEmpty ? nil : text, reaction: reaction))
+        await write { try await $0.add(on: target, text: (text ?? "").isEmpty ? nil : text, reaction: reaction) }
     }
 
     /// Creates a new library note (`.txt` + `.meta.json` in `Recordings/`) attached
@@ -145,7 +182,7 @@ final class DocumentModel {
     @discardableResult
     func createNote(after block: PersonalDocument.Block, text: String, plainBlockText: String) async -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, comments != nil else { return nil }
+        guard !trimmed.isEmpty else { return nil }
         do {
             guard let document, let fileURL else { return nil }
             let noteURL = try await DocumentNoteWriter.create(after: block, text: trimmed, plainBlockText: plainBlockText,
@@ -159,25 +196,20 @@ final class DocumentModel {
         }
     }
 
-    /// Selector anchored to the last sentence (or tail) of a paragraph block.
-    static func tailSelector(of plainText: String) -> TextQuoteSelector {
-        DocumentNoteWriter.tailSelector(of: plainText)
-    }
-
     func reply(to thread: DocumentCommentThread, text: String) async {
-        guard let comments else { return }
-        await append(comments.newReply(to: thread.id, text: text, author: DocumentCommentAuthor.owner))
+        await write { try await $0.reply(to: thread.id, text: text, author: DocumentCommentAuthor.owner) }
     }
 
     func setStatus(_ status: DocumentCommentStatus, of thread: DocumentCommentThread) async {
-        guard let comments else { return }
-        await append(comments.newStatus(of: thread.id, status, author: DocumentCommentAuthor.owner))
+        await write { try await $0.setStatus(status, of: thread.id, author: DocumentCommentAuthor.owner) }
     }
 
-    private func append(_ record: DocumentCommentRecord) async {
+    private func write(_ change: (DocumentCommentStore) async throws -> Void) async {
+        // Without the comments file its error is shown: the words are not dropped in silence.
+        if comments == nil { locateWorkspace() }
         guard let comments else { return }
         do {
-            try await comments.append(record)
+            try await change(comments)
             await reloadComments(force: true)
         } catch { errorMessage = error.localizedDescription }
     }
@@ -186,24 +218,30 @@ final class DocumentModel {
     /// voice path append from outside this model).
     func reloadComments(force: Bool = false) async {
         guard let comments else { return }
-        let modified = (try? comments.location.fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        // Read before the file: what is appended meanwhile makes the next look read again.
+        let modified = (try? FileManager.default.attributesOfItem(atPath: comments.fileURL.path))?[.modificationDate] as? Date
         guard force || modified != commentsModified else { return }
+        commentsReading += 1
+        let reading = commentsReading
         do {
             let snapshot = try await comments.load()
-            commentsModified = snapshot.modified
+            guard reading == commentsReading else { return }
+            commentsModified = modified
             threads = snapshot.threads
             place()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { if reading == commentsReading { errorMessage = error.localizedDescription } }
     }
 
     private func place() {
         guard let document else { return }
         let threads = threads
         Task {
-            let placement = await Task.detached(priority: .userInitiated) { document.place(threads) }.value
-            guard self.document?.text == document.text else { return }
-            threadsByBlock = Dictionary(grouping: threads.filter { placement[$0.id] != nil }) { placement[$0.id]! }
-            detached = threads.filter { placement[$0.id] == nil }
+            do {
+                let placement = try await document.place(threads)
+                guard self.document?.sha256 == document.sha256, self.threads == threads else { return }
+                threadsByBlock = Dictionary(grouping: threads.filter { placement[$0.id] != nil }) { placement[$0.id]! }
+                detached = threads.filter { placement[$0.id] == nil }
+            } catch { errorMessage = error.localizedDescription }
         }
     }
 }

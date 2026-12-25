@@ -88,6 +88,8 @@ struct StudioDocumentView: View {
     @State private var expanded: Set<Int> = []
     @State private var didSeedExpansion = false
     @State private var editingBlockID: Int?
+    /// The end of a save closes the editor and numbers the paragraphs anew: nothing is typed or opened until then.
+    @State private var isSavingEdit = false
     @State private var editDraft = ""
     @State private var revealBlockID: Int?
     @State private var highlightedBlockID: Int?
@@ -493,7 +495,7 @@ struct StudioDocumentView: View {
             let note = await StudioQuestionSource.note(id, document: document, documentURL: documentURL,
                                                        recentNotes: recentNotes)
             guard model.fileURL == documentURL else { return }
-            if let note { openNote(note) } else { inbox.errorMessage = "Запись \(id) не найдена в библиотеке." }
+            if let note { openNote(note) } else { inbox.errorMessage = recentNotes.errorMessage ?? "Запись \(id) не найдена в библиотеке." }
         }
     }
 
@@ -548,7 +550,7 @@ struct StudioDocumentView: View {
                             if editingBlockID == node.id { blockView(node.block, document: document) }
                         } label: {
                             HStack(spacing: 6) {
-                                Text(headingTitle(node.block))
+                                Text(node.block.title)
                                     .font(.system(size: DocumentReadingLayout.headingSize(level) * scale, weight: level <= 2 ? .bold : .semibold))
                                 if changedHeadings.contains(node.id) {
                                     Circle().fill(Color.orange).frame(width: 7, height: 7)
@@ -600,7 +602,9 @@ struct StudioDocumentView: View {
                         .controlSize(.small)
                     Button("Save") {
                         let draft = editDraft
+                        isSavingEdit = true
                         Task {
+                            defer { isSavingEdit = false }
                             if await model.replace(block, with: draft) {
                                 editingBlockID = nil
                                 model.isEditing = false
@@ -612,9 +616,10 @@ struct StudioDocumentView: View {
                     .keyboardShortcut(.return, modifiers: .command)
                 }
             }
+            .disabled(isSavingEdit)
         } else {
             let blockThreads = visibleThreads(model.threadsByBlock[block.id] ?? [])
-            let displayMD = document.displayMarkdown(for: block)
+            let displayMD = block.shown
             let baseURL = model.fileURL?.deletingLastPathComponent()
             let style = BlockRenderer.Style(scale: scale)
             let rendered = PersonalDocumentRendering.attributed(
@@ -625,131 +630,129 @@ struct StudioDocumentView: View {
                 .font: NSFont.monospacedSystemFont(ofSize: 12.5 * style.scale, weight: .regular),
                 .foregroundColor: style.secondary,
             ])
-            let placed = resolveMarks(for: blockThreads, in: attributed.string)
-            let sources = document.sources(in: block)
+            let sources = block.sources
             let sourceNames = sources.map { ($0.target as NSString).lastPathComponent }
             let citedEntries = sourceNames.isEmpty ? [] : citedNotes.entries(for: sourceNames)
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 10) {
-                    Group {
-                    if let url = DocumentMediaGallery.inlineImageURL(displayMD, baseURL: baseURL) {
-                        if let note = citedNotes.inlineNote(for: url) {
-                            DocumentMediaGallery(urls: [url], scale: scale, onOpen: { _ in openNote(note) })
-                        } else {
-                            DocumentMediaGallery(urls: [url], scale: scale)
-                        }
-                    } else if rendered == nil {
-                        MarkdownTextView(content: displayMD, baseURL: baseURL, allowsTextSelection: false, scale: scale)
-                            .contextMenu { Button("Редактировать") { startEditing(block) } }
-                    } else {
-                        StudioDocumentBlockText(
-                            capture: capture,
-                            documentURL: model.fileURL,
-                            text: attributed,
-                            marks: placed.marks,
-                            onPointVoice: { selector in
-                                if let target = model.target(for: block, selector: selector) {
-                                    capture.point(at: target)
-                                }
-                            },
-                            onReact: { selector, emoji in
-                                guard let target = model.target(for: block, selector: selector) else { return }
-                                Task { await model.add(target, text: nil, reaction: emoji) }
-                            },
-                            onComment: { selector, text in
-                                guard let target = model.target(for: block, selector: selector) else { return }
-                                Task { await model.add(target, text: text, reaction: nil) }
-                            },
-                            onReply: { thread, text in
-                                Task { await model.reply(to: thread, text: text) }
-                            },
-                            onSetStatus: { thread, status in
-                                Task { await model.setStatus(status, of: thread) }
-                            },
-                            onEditBlock: { startEditing(block) },
-                            onOpenURL: { url in openLink(url, in: document) }
-                        )
-                    }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Color.accentColor.opacity((highlightedBlockID == block.id || speech.speakingBlockID == block.id) ? 0.16 : 0))
-                            .padding(-6)
-                    )
-
-                    VStack(alignment: .center, spacing: 6) {
-                        if showsChange { changeMarker(for: block.id) }
-                        if !(inbox.questionsByBlock[block.id] ?? []).isEmpty {
-                            Button {
-                                if !expandedQuestionBlocks.insert(block.id).inserted {
-                                    expandedQuestionBlocks.remove(block.id)
-                                }
-                            } label: {
-                                Text("❓")
+            StudioQuotePlaces(text: attributed.string, quotes: blockThreads.map(\.selector)) { places in
+                let placed = marks(for: blockThreads, at: places)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Group {
+                        if let url = DocumentMediaGallery.inlineImageURL(displayMD, baseURL: baseURL) {
+                            if let note = citedNotes.inlineNote(for: url) {
+                                DocumentMediaGallery(urls: [url], scale: scale, onOpen: { _ in openNote(note) })
+                            } else {
+                                DocumentMediaGallery(urls: [url], scale: scale)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(expandedQuestionBlocks.contains(block.id) ? "Свернуть вопросы" : "Показать вопросы")
-                            .help("Вопросы секретаря к абзацу")
+                        } else if rendered == nil {
+                            MarkdownTextView(content: displayMD, baseURL: baseURL, allowsTextSelection: false, scale: scale)
+                                .contextMenu { Button("Редактировать") { startEditing(block) } }
+                        } else {
+                            StudioDocumentBlockText(
+                                capture: capture,
+                                documentURL: model.fileURL,
+                                text: attributed,
+                                marks: placed.marks,
+                                onPointVoice: { quoted in
+                                    Task { if let target = await model.target(for: block, quoted) { capture.point(at: target) } }
+                                },
+                                onReact: { quoted, emoji in
+                                    Task { if let target = await model.target(for: block, quoted) { await model.add(target, text: nil, reaction: emoji) } }
+                                },
+                                onComment: { quoted, text in
+                                    Task { if let target = await model.target(for: block, quoted) { await model.add(target, text: text, reaction: nil) } }
+                                },
+                                onReply: { thread, text in
+                                    Task { await model.reply(to: thread, text: text) }
+                                },
+                                onSetStatus: { thread, status in
+                                    Task { await model.setStatus(status, of: thread) }
+                                },
+                                onEditBlock: { startEditing(block) },
+                                onOpenURL: { url in openLink(url, in: document) }
+                            )
                         }
-                        if PersonalDocumentSpeech.spokenText(for: block, in: document) != nil {
-                            Button { speech.toggle(blockID: block.id, in: document) } label: {
-                                Image(systemName: speech.speakingBlockID == block.id ? "stop.fill" : "speaker.wave.2")
-                            }.buttonStyle(.borderless).foregroundStyle(.secondary).help("Читать отсюда / остановить")
                         }
-                        if !sources.isEmpty {
-                            Menu {
-                                ForEach(sources, id: \.id) { source in
-                                    let name = (source.target as NSString).lastPathComponent
-                                    let note = citedNotes.byMetadataName[name]
-                                    let label = note.map { "\(source.id) · \($0.studioTitle)" } ?? source.id
-                                    Button(label) {
-                                        if let note {
-                                            openNote(note)
-                                        } else if let base = baseURL,
-                                           let url = URL(string: source.target, relativeTo: base)?.absoluteURL {
-                                            openLink(url, in: document)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color.accentColor.opacity((highlightedBlockID == block.id || speech.speakingBlockID == block.id) ? 0.16 : 0))
+                                .padding(-6)
+                        )
+
+                        VStack(alignment: .center, spacing: 6) {
+                            if showsChange { changeMarker(for: block.id) }
+                            if !(inbox.questionsByBlock[block.id] ?? []).isEmpty {
+                                Button {
+                                    if !expandedQuestionBlocks.insert(block.id).inserted {
+                                        expandedQuestionBlocks.remove(block.id)
+                                    }
+                                } label: {
+                                    Text("❓")
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(expandedQuestionBlocks.contains(block.id) ? "Свернуть вопросы" : "Показать вопросы")
+                                .help("Вопросы секретаря к абзацу")
+                            }
+                            if PersonalDocumentSpeech.spokenText(for: block) != nil {
+                                Button { speech.toggle(blockID: block.id, in: document) } label: {
+                                    Image(systemName: speech.speakingBlockID == block.id ? "stop.fill" : "speaker.wave.2")
+                                }.buttonStyle(.borderless).foregroundStyle(.secondary).help("Читать отсюда / остановить")
+                            }
+                            if !sources.isEmpty {
+                                Menu {
+                                    ForEach(sources, id: \.id) { source in
+                                        let name = (source.target as NSString).lastPathComponent
+                                        let note = citedNotes.byMetadataName[name]
+                                        let label = note.map { "\(source.id) · \($0.studioTitle)" } ?? source.id
+                                        Button(label) {
+                                            if let note {
+                                                openNote(note)
+                                            } else if let base = baseURL,
+                                               let url = URL(string: source.target, relativeTo: base)?.absoluteURL {
+                                                openLink(url, in: document)
+                                            }
                                         }
                                     }
+                                } label: {
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.tertiary)
                                 }
-                            } label: {
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.tertiary)
+                                .menuStyle(.borderlessButton)
+                                .fixedSize()
+                                .help("Cited sources")
                             }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
-                            .help("Cited sources")
                         }
                     }
-                }
 
-                if showsChange { changeDetails(for: block.id) }
+                    if showsChange { changeDetails(for: block.id) }
 
-                if expandedQuestionBlocks.contains(block.id) {
-                    ForEach(inbox.questionsByBlock[block.id] ?? []) { question in
-                        StudioQuestionCard(inbox: inbox, question: question, inline: true,
-                                           onOpenSource: { openSource($0, in: document) },
-                                           onAnswered: { url in
-                                               if inbox.questionsByBlock[block.id] == nil {
-                                                   expandedQuestionBlocks.remove(block.id)
-                                               }
-                                               recentNotes.reload(changedFiles: [url])
-                                           })
+                    if expandedQuestionBlocks.contains(block.id) {
+                        ForEach(inbox.questionsByBlock[block.id] ?? []) { question in
+                            StudioQuestionCard(inbox: inbox, question: question, inline: true,
+                                               onOpenSource: { openSource($0, in: document) },
+                                               onAnswered: { url in
+                                                   if inbox.questionsByBlock[block.id] == nil {
+                                                       expandedQuestionBlocks.remove(block.id)
+                                                   }
+                                                   recentNotes.reload(changedFiles: [url])
+                                               })
+                        }
                     }
-                }
 
-                ForEach(placed.unplaced) { thread in
-                    detachedThreadCard(thread)
-                        .padding(.leading, 12)
-                }
+                    ForEach(placed.unplaced) { thread in
+                        detachedThreadCard(thread)
+                            .padding(.leading, 12)
+                    }
 
-                if !citedEntries.isEmpty {
-                    StudioCitedImages(entries: citedEntries, scale: scale, onOpenNote: { openNote($0) })
-                }
-                if case .body = block.kind {
-                    afterParagraphNoteControl(block: block, plainText: attributed.string)
+                    if !citedEntries.isEmpty {
+                        StudioCitedImages(entries: citedEntries, scale: scale, onOpenNote: { openNote($0) })
+                    }
+                    if case .body = block.kind {
+                        afterParagraphNoteControl(block: block, plainText: attributed.string)
+                    }
                 }
             }
         }
@@ -781,7 +784,7 @@ struct StudioDocumentView: View {
 
     private func afterParagraphNoteControl(block: PersonalDocument.Block, plainText: String) -> some View {
         DocumentParagraphNoteControl(capture: capture, plainText: plainText, scale: scale,
-            target: { model.target(for: block, selector: $0) },
+            target: { await model.target(for: block, $0) },
             create: { await model.createNote(after: block, text: $0, plainBlockText: plainText) != nil })
     }
 
@@ -810,6 +813,7 @@ struct StudioDocumentView: View {
     }
 
     private func startEditing(_ block: PersonalDocument.Block) {
+        guard !isSavingEdit else { return }
         guard !model.secretary.isRunning else { model.errorMessage = "Секретарь редактирует документ."; return }
         editDraft = block.markdown
         editingBlockID = block.id
@@ -820,30 +824,24 @@ struct StudioDocumentView: View {
         showsResolved ? list : list.filter { !$0.status.isClosed }
     }
 
-    private func resolveMarks(for threads: [DocumentCommentThread], in text: String)
+    private func marks(for threads: [DocumentCommentThread], at places: [TextQuoteSelector: StudioQuotePlace])
         -> (marks: [StudioBlockTextView.Mark], unplaced: [DocumentCommentThread]) {
         var marks: [StudioBlockTextView.Mark] = []
         var unplaced: [DocumentCommentThread] = []
         for thread in threads {
-            if let range = thread.selector.resolve(in: text) {
-                marks.append(.init(thread: thread, range: range, isFocused: focusedThreadID == thread.id))
-            } else {
-                unplaced.append(thread)
+            switch places[thread.selector] {
+            case .stands(let range): marks.append(.init(thread: thread, range: range, isFocused: focusedThreadID == thread.id))
+            case .gone: unplaced.append(thread)
+            case nil: break
             }
         }
         return (marks, unplaced)
     }
 
-    private func headingTitle(_ block: PersonalDocument.Block) -> String {
-        block.markdown.trimmingCharacters(in: .whitespacesAndNewlines)
-            .drop(while: { $0 == "#" })
-            .trimmingCharacters(in: .whitespaces)
-    }
-
     private func reveal(blockID: Int, in document: PersonalDocument, proxy: ScrollViewProxy) {
         // Only the headings that enclose the target: opening every heading above
         // it turned the outline into the whole 400 KB document at once.
-        expanded.formUnion(StudioInbox.ancestorHeadings(of: [blockID], in: document))
+        expanded.formUnion(document.headings(around: blockID).map(\.id))
         highlightedBlockID = blockID
         Task { @MainActor in
             await Task.yield()
@@ -940,34 +938,59 @@ private struct StudioDocumentBlockText: View {
     let documentURL: URL?
     let text: NSAttributedString
     let marks: [StudioInlineMarks.Mark]
-    let onPointVoice: (TextQuoteSelector) -> Void
-    let onReact: (TextQuoteSelector, String) -> Void
-    let onComment: (TextQuoteSelector, String) -> Void
+    let onPointVoice: (QuotedText) -> Void
+    let onReact: (QuotedText, String) -> Void
+    let onComment: (QuotedText, String) -> Void
     let onReply: (DocumentCommentThread, String) -> Void
     let onSetStatus: (DocumentCommentThread, DocumentCommentStatus) -> Void
     let onEditBlock: () -> Void
     let onOpenURL: (URL) -> Void
 
     var body: some View {
-        let voiceRange: NSRange? = {
-            guard let listening = capture.listeningAnchor,
-                  listening.target.documentURL == documentURL else { return nil }
-            return listening.target.selector.resolve(in: text.string)
-        }()
-        StudioBlockTextView(
-            text: text,
-            marks: marks,
-            activeVoiceRange: voiceRange,
-            actions: .init(
-                isRecording: capture.isRecording,
-                onPointVoice: onPointVoice,
-                onReact: onReact,
-                onComment: onComment,
-                onReply: onReply,
-                onSetStatus: onSetStatus,
-                onEditBlock: onEditBlock,
-                onOpenURL: onOpenURL
+        let listening = capture.listeningAnchor.flatMap { $0.target.documentURL == documentURL ? $0.target.selector : nil }
+        StudioQuotePlaces(text: text.string, quotes: listening.map { [$0] } ?? []) { places in
+            StudioBlockTextView(
+                text: text,
+                marks: marks,
+                activeVoiceRange: listening.flatMap { places[$0]?.range },
+                actions: .init(
+                    isRecording: capture.isRecording,
+                    onPointVoice: onPointVoice,
+                    onReact: onReact,
+                    onComment: onComment,
+                    onReply: onReply,
+                    onSetStatus: onSetStatus,
+                    onEditBlock: onEditBlock,
+                    onOpenURL: onOpenURL
+                )
             )
-        )
+        }
+    }
+}
+
+enum StudioQuotePlace: Equatable {
+    case stands(NSRange), gone
+    var range: NSRange? { if case .stands(let range) = self { range } else { nil } }
+}
+
+/// Finds quotes in a drawn text without holding up its drawing: a quote that is not looked for yet has no place.
+private struct StudioQuotePlaces<Content: View>: View {
+    let text: String
+    let quotes: [TextQuoteSelector]
+    @ViewBuilder let content: ([TextQuoteSelector: StudioQuotePlace]) -> Content
+
+    private struct Asked: Equatable { var text = "", quotes: [TextQuoteSelector] = [] }
+    @State private var found: (text: String, places: [TextQuoteSelector: StudioQuotePlace]) = ("", [:])
+
+    var body: some View {
+        content(found.text == text ? found.places : [:])
+            .task(id: Asked(text: text, quotes: quotes)) {
+                guard !quotes.isEmpty else { return }
+                // After a failure, which the core has logged, the comments still stand under their paragraph.
+                let ranges = (try? await TextQuoteSelector.ranges(of: quotes, in: text)) ?? quotes.map { _ in nil }
+                guard !Task.isCancelled else { return }
+                let places = zip(quotes, ranges).map { ($0, $1.map(StudioQuotePlace.stands) ?? .gone) }
+                found = (text, Dictionary(places, uniquingKeysWith: { first, _ in first }))
+            }
     }
 }

@@ -16,17 +16,6 @@ public struct VoiceAnchor: Identifiable, Equatable, Sendable {
     public var state: State = .listening
 }
 
-/// What a comment points at: the document, its section and the quote.
-public struct CommentTarget: Equatable, Sendable {
-    public init(documentURL: URL, section: String?, heading: String?, selector: TextQuoteSelector) {
-        self.documentURL = documentURL; self.section = section; self.heading = heading; self.selector = selector
-    }
-    public let documentURL: URL
-    public let section: String?
-    public let heading: String?
-    public let selector: TextQuoteSelector
-}
-
 protocol CaptureLiveTranscribing: Actor {
     func prepare() async throws
     func append(_ samples: [Float]) async
@@ -284,7 +273,6 @@ public final class CaptureSession {
     /// run (the "local" text), whether or not live text came.
     @ObservationIgnored public var onTranscriptMissing: (@MainActor (URL) -> Void)?
     /// Called once a finished recording has its final live text (empty when nothing was heard).
-    @ObservationIgnored public var allowsNoteCardAnalysis = true
     @ObservationIgnored public var onNoteTranscribed: (@MainActor (URL, String) -> Void)?
 
     @ObservationIgnored private var input: CaptureAudioInput?
@@ -714,8 +702,8 @@ public final class CaptureSession {
         let tail = store.takeForLive()
         finalizeNoteInBackground(url: url, live: oldLive, loop: oldLoop,
                                  tail: tail, fallbackText: liveText, revision: revision)
-        // Only closing the audio file belongs to the capture lifecycle. ASR and
-        // analysis keep their own snapshot and cannot hold the microphone busy.
+        // Only closing the audio file belongs to the capture lifecycle. ASR
+        // keeps its own snapshot and cannot hold the microphone busy.
         level = 0
         startedAt = nil
         phase = .idle
@@ -1181,11 +1169,6 @@ public final class CaptureSession {
             self?.onNoteSaved?(url)
             self?.onLiveFinalized?(url, revision, finalResult)
             self?.onNoteTranscribed?(url, text)
-            if self?.allowsNoteCardAnalysis == true, ProcessingCfg.noteCardEnabled {
-                Task.detached {
-                    _ = try? await NoteProcessor.shared.process(file: url)
-                }
-            }
         }
     }
 
@@ -1250,16 +1233,13 @@ public final class CaptureSession {
     }
 
     private nonisolated static func post(_ text: String, anchor: VoiceAnchor, note: URL?) async throws {
-        let store = DocumentCommentStore(document: anchor.target.documentURL)
         var via: String?
         if let note {
             let sidecar = StoragePaths.relativePath(for: FileStore.metadataURL(forRecordingURL: note))
             let from = SampleStore.seconds(anchor.startSample), to = SampleStore.seconds(anchor.endSample ?? anchor.startSample)
             via = String(format: "voice:%@#t=%.1f-%.1f", sidecar, from, to)
         }
-        let record = CommentRecords.root(
-            in: store.location, target: anchor.target, text: text, reaction: nil, via: via)
-        try await store.append(record)
+        try await DocumentCommentStore(document: anchor.target.documentURL).add(on: anchor.target, text: text, reaction: nil, via: via)
     }
 
     // MARK: - Live text

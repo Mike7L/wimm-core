@@ -1,4 +1,4 @@
-//! Frozen Swift output. scripts/check-recall.sh also compares the live Swift reader.
+//! Frozen output of the Swift reader that was here before.
 use chrono::{DateTime, Local, TimeZone};
 use serde_json::{json, Value};
 use std::fs;

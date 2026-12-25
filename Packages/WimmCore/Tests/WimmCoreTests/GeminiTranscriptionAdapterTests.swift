@@ -1,3 +1,4 @@
+import WimmDomain
 import XCTest
 @testable import WimmInfrastructure
 
@@ -5,6 +6,7 @@ final class GeminiTranscriptionAdapterTests: XCTestCase {
     override func tearDown() {
         UserDefaults.standard.removeObject(forKey: DefaultsKey.transcriptionInlineDataMaxMB)
         GeminiAdapterURLProtocol.handler = nil
+        RustCore.current = nil
         super.tearDown()
     }
 
@@ -25,6 +27,7 @@ final class GeminiTranscriptionAdapterTests: XCTestCase {
     }
 
     func testLargePreparedFileUsesFilesAPIAndFileDataPrompt() async throws {
+        RustCore.current = try builtCore()
         UserDefaults.standard.set(1.0, forKey: DefaultsKey.transcriptionInlineDataMaxMB)
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("Wimm_large_micro_\(UUID().uuidString)_micro.m4a")
@@ -82,7 +85,7 @@ final class GeminiTranscriptionAdapterTests: XCTestCase {
             session: URLSession(configuration: configuration)
         )
 
-        let text = try await adapter.transcribeFile(at: file)
+        let text = try await adapter.transcribeFile(at: file).text
 
         XCTAssertEqual(text, "Recovered transcript")
         let captured = lock.withLock { requests }
@@ -98,6 +101,7 @@ final class GeminiTranscriptionAdapterTests: XCTestCase {
 
     /// Switched on once the recording is at Google: nothing more goes there, and the recording is taken back.
     func testPrivateModeAfterTheUploadStopsTheRequestAndDeletesTheRecording() async throws {
+        RustCore.current = try builtCore()
         let saved = ProcessInfo.processInfo.environment["WIMM_PRIVATE_MODE"]
         setenv("WIMM_PRIVATE_MODE", "0", 1)
         defer { if let saved { setenv("WIMM_PRIVATE_MODE", saved, 1) } else { unsetenv("WIMM_PRIVATE_MODE") } }
@@ -137,6 +141,7 @@ final class GeminiTranscriptionAdapterTests: XCTestCase {
     }
 
     func testInlineGenerateSendsKeyInHeaderNotURL() async throws {
+        RustCore.current = try builtCore()
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("Wimm_inline_\(UUID().uuidString)_micro.m4a")
         try Data([0x1]).write(to: file)
@@ -159,11 +164,16 @@ final class GeminiTranscriptionAdapterTests: XCTestCase {
             session: URLSession(configuration: configuration)
         )
 
-        let text = try await adapter.transcribeFile(at: file)
+        let transcript = try await adapter.transcribeFile(at: file)
 
-        XCTAssertEqual(text, "Inline transcript")
+        XCTAssertEqual(transcript.text, "Inline transcript")
+        XCTAssertFalse(transcript.is_silence)
         let captured = lock.withLock { requests }
         XCTAssertEqual(captured.count, 1)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Self.bodyData(from: captured[0])) as? [String: Any])
+        let parts = try XCTUnwrap((body["contents"] as? [[String: Any]])?.first?["parts"] as? [[String: Any]])
+        XCTAssertTrue((parts.first?["text"] as? String)?.contains("[[NO_SPEECH]]") == true)
+        XCTAssertEqual(parts.last?["inline_data"] as? [String: String], ["mime_type": "audio/mp4", "data": "AQ=="])
         XCTAssertEqual(captured.first?.url?.path, "/v1beta/models/gemini-test:generateContent")
         Self.assertKeyOnlyInHeader(captured, key: "test-key")
     }
@@ -188,7 +198,23 @@ final class GeminiTranscriptionAdapterTests: XCTestCase {
         }
     }
 
+    /// Nothing is sent that could not be asked or understood afterwards.
+    func testWithoutTheCoreNothingIsSent() async throws {
+        GeminiAdapterURLProtocol.handler = { _ in
+            XCTFail("sent")
+            throw URLError(.cancelled)
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [GeminiAdapterURLProtocol.self]
+        let adapter = GeminiTranscriptionAdapter(apiKey: "test-key", modelName: "gemini-test", session: URLSession(configuration: configuration))
+        do {
+            _ = try await adapter.transcribeFile(at: URL(fileURLWithPath: "/tmp/Wimm_example_micro.m4a"))
+            XCTFail("must fail")
+        } catch { XCTAssertEqual(error as? NoteReadError, NoteReadError(code: "no_core")) }
+    }
+
     func testEmptyGenerateResponseThrowsNoText() async throws {
+        RustCore.current = try builtCore()
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("Wimm_empty_\(UUID().uuidString)_micro.m4a")
         try Data([0x1]).write(to: file)

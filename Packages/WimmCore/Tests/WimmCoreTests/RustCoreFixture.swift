@@ -1,3 +1,4 @@
+import CryptoKit
 import WimmDomain
 import XCTest
 @testable import WimmInfrastructure
@@ -18,6 +19,12 @@ func builtCore() throws -> RustCore {
 }
 
 extension XCTestCase {
+    /// The real core as this program's own, for a test that has no notes.
+    func useBuiltCore() throws {
+        RustCore.current = try builtCore()
+        addTeardownBlock { RustCore.current = nil }
+    }
+
     /// An empty library for this test, with the real core on it: what `StoragePaths` names and `NoteChange` writes to.
     /// Returns its `Recordings`.
     func openTestLibrary() throws -> URL {
@@ -47,6 +54,9 @@ func putSidecar(_ values: [String: Any?], for file: URL) throws {
     try JSONSerialization.data(withJSONObject: sidecar, options: [.prettyPrinted, .sortedKeys]).write(to: url, options: .atomic)
 }
 
+/// Test data: a price list (`config/model_prices.json`) with one model.
+let testPriceTable = #"{"version": "test", "currency": "USD", "models": {"claude-haiku-5-5": {"input": 1, "output": 5}}}"#
+
 /// What the iPhone's recorder keeps of a recording (`RecordingMetadata`).
 func recorderState(of file: URL, transcription: Any = "", isComplete: Bool) -> [String: Any] {
     ["recordingURL": FileStore.relativePath(for: file), "transcription": transcription, "duration": 4,
@@ -68,4 +78,26 @@ func setChanged(_ note: URL, _ date: Date) throws {
     for url in [note, FileStore.metadataURL(forRecordingURL: note)] {
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
     }
+}
+
+/// The marks file as another program changes it.
+extension AgentMarkStore {
+    func mark(forFile name: String) throws -> Mark? { try marks()[name] }
+    func pass() throws -> PassBoundary? { try load().pass }
+    func setPass(_ pass: PassBoundary) throws { try mutate { $0.pass = pass } }
+
+    /// A nil mark clears it.
+    func update(_ changes: [String: Mark?]) throws {
+        try mutate { for (file, mark) in changes { $0.marks[file] = mark } }
+    }
+}
+
+/// What the core's `fingerprint.rs` says of a typed note without a model's words: a mark with it is up to date.
+func typedNoteFingerprint(_ note: URL) throws -> (text: String, analysis: String, wording: String) {
+    func hash(_ parts: [String]) -> String {
+        SHA256.hash(data: Data(parts.joined(separator: "\u{1F}").utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+    let text = try String(contentsOf: note, encoding: .utf8)
+    let words = text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+    return (hash(["", "", text, "", "", ""]), hash(["", "", "", ""]), hash([words.joined(separator: " ")]))
 }

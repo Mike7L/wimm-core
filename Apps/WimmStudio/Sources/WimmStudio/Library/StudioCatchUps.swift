@@ -61,6 +61,25 @@ final class StudioCatchUps {
         }
     }
 
+    private struct Chosen: Decodable { let files: [String] }
+
+    /// The notes that still lack their text, in the order to work on them: `what` is "transcripts" or "pictures",
+    /// `active` the recording under way. Without `files` the last days of the library are looked through. Async, so
+    /// that the core reads off the main actor.
+    nonisolated static func notesWithoutText(_ what: String, among files: [URL]? = nil, active: URL? = nil) async -> [URL] {
+        guard !Task.isCancelled, let core = RustCore.current else { return [] }
+        var request: [String: Any] = ["what": what]
+        request["files"] = files?.map(\.lastPathComponent)
+        request["active"] = active?.lastPathComponent
+        do {
+            let chosen: Chosen = try core.ask("catch_up_choose", request)
+            return chosen.files.map { FileStore.recordingsDirectory().appendingPathComponent($0) }
+        } catch {
+            log("[CatchUp] did not look for \(what): \(error.localizedDescription)")
+            return []
+        }
+    }
+
     /// Async, so the importer reads its saved state off the main actor.
     private nonisolated static func makeSessionImport() async -> StudioSessionImport { StudioSessionImport() }
 

@@ -54,7 +54,7 @@ final class SecretaryPassPlannerTests: XCTestCase {
             try Data(#"{"recordingId":"\#(note.name)"}"#.utf8).write(to: sidecar)
             if let then = note.then {
                 try Data(then.utf8).write(to: file)
-                let now = NoteFingerprint.read(forRecordingURL: file)
+                let now = try typedNoteFingerprint(file)
                 marks[file.lastPathComponent] = .init(status: note.status, source: nil, markedAt: boundary, noteId: note.name,
                                                       text: now.text, analysis: now.analysis, wording: now.wording)
             }

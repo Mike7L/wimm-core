@@ -4,8 +4,6 @@ import Foundation
 
 public enum Schemas {
     public static let noteCard = "NoteCard@v1"
-    public static let meta = "WimmMeta@v1"
-    public static let notesAnalysis = "NotesAnalysis@v1"
 }
 
 // MARK: - AttachmentType
@@ -17,23 +15,6 @@ public enum AttachmentType: String, Codable, CaseIterable, Sendable {
     case document = "document"
     case pdf = "pdf"
     case other = "other"
-
-    public init(fromMIME mime: String) {
-        let lower = mime.lowercased()
-        if lower.hasPrefix("image/") {
-            self = .image
-        } else if lower.hasPrefix("video/") {
-            self = .video
-        } else if lower.hasPrefix("audio/") {
-            self = .audio
-        } else if lower.contains("pdf") {
-            self = .pdf
-        } else if lower.contains("document") || lower.contains("word") || lower.contains("text") {
-            self = .document
-        } else {
-            self = .other
-        }
-    }
 
     public init(fromExtension ext: String) {
         let normalized = ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
@@ -54,146 +35,5 @@ public enum AttachmentType: String, Codable, CaseIterable, Sendable {
         } else {
             self = .other
         }
-    }
-}
-
-// MARK: - NoteAttachment
-
-
-// MARK: - NoteCard
-
-public struct NoteCard: Codable, Sendable {
-    public var schema: String = Schemas.noteCard
-    public var note_file: String
-    public var lang: String?
-    public var title: String
-    public var summary: String
-
-    public var provider: String? = nil
-    public var model_used: String? = nil
-
-    public var refined_text: String?
-    /// Set when the user manually edited refined_text. Reprocessing pipelines
-    /// must preserve the edited text instead of regenerating it.
-    public var refined_edited_at: Date? = nil
-    public var agent_recommendation: String? = nil
-    public var agent_reason: String? = nil
-
-    public var is_artifact: Bool = false
-    public var is_liked: Bool = false
-    public var is_insight: Bool = false
-    public var is_draft: Bool = false
-    public private(set) var processed_at: Date? = nil
-    public var connected_note_ids: [String]? = nil
-
-    /// Whether this NoteCard was fully processed by LLM (not a naive fallback stub).
-    public var isProcessed: Bool { processed_at != nil }
-
-    /// Mark as successfully processed (called by NoteProcessor after LLM success).
-    public mutating func markProcessed() {
-        processed_at = Date()
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case schema
-        case note_file
-        case lang
-        case title
-        case summary
-        case refined_text
-        case refined_edited_at
-        case agent_recommendation
-        case agent_reason
-        case is_artifact
-        case is_liked
-        case is_insight
-        case is_draft
-        case processed_at
-        case is_unprocessed  // Legacy
-        case connected_note_ids
-    }
-
-    public init(
-        schema: String = Schemas.noteCard, note_file: String, lang: String?, title: String,
-        summary: String, refined_text: String? = nil, refined_edited_at: Date? = nil,
-        agent_recommendation: String? = nil,
-        agent_reason: String? = nil, is_artifact: Bool = false, is_liked: Bool = false,
-        is_insight: Bool = false, is_draft: Bool = false, processed_at: Date? = nil,
-        connected_note_ids: [String]? = nil, provider: String? = nil, model_used: String? = nil
-    ) {
-        self.schema = schema
-        self.note_file = note_file
-        self.lang = lang
-        self.title = title
-        self.summary = summary
-        self.refined_text = refined_text
-        self.refined_edited_at = refined_edited_at
-        self.agent_recommendation = agent_recommendation
-        self.agent_reason = agent_reason
-        self.is_artifact = is_artifact
-        self.is_liked = is_liked
-        self.is_insight = is_insight
-        self.is_draft = is_draft
-        self.processed_at = processed_at
-        self.connected_note_ids = connected_note_ids
-        self.provider = provider
-        self.model_used = model_used
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        // Required fields must be present
-        schema = try container.decode(String.self, forKey: .schema)
-        note_file = try container.decode(String.self, forKey: .note_file)
-        title = try container.decode(String.self, forKey: .title)
-        summary = try container.decode(String.self, forKey: .summary)
-
-        // Optionals
-        lang = try container.decodeIfPresent(String.self, forKey: .lang)
-        refined_text = try container.decodeIfPresent(String.self, forKey: .refined_text)
-        refined_edited_at = try container.decodeIfPresent(Date.self, forKey: .refined_edited_at)
-        agent_recommendation = try container.decodeIfPresent(
-            String.self, forKey: .agent_recommendation)
-        agent_reason = try container.decodeIfPresent(String.self, forKey: .agent_reason)
-        connected_note_ids = try container.decodeIfPresent(
-            [String].self, forKey: .connected_note_ids)
-
-        // Fields with defaults
-        is_artifact = try container.decodeIfPresent(Bool.self, forKey: .is_artifact) ?? false
-        is_liked = try container.decodeIfPresent(Bool.self, forKey: .is_liked) ?? false
-        is_insight = try container.decodeIfPresent(Bool.self, forKey: .is_insight) ?? false
-        is_draft = try container.decodeIfPresent(Bool.self, forKey: .is_draft) ?? false
-
-        // Migration logic:
-        if container.contains(.processed_at) {
-            // Key exists: decode Date or nil (explicit null = unprocessed)
-            processed_at = try container.decodeIfPresent(Date.self, forKey: .processed_at)
-        } else if let unproc = try container.decodeIfPresent(Bool.self, forKey: .is_unprocessed) {
-            // Legacy field: if true -> unprocessed (nil). If false -> processed (use fallback date)
-            processed_at = unproc ? nil : Date(timeIntervalSince1970: 0)
-        } else {
-            // If neither exists, assume processed (legacy default was is_unprocessed=false)
-            processed_at = Date(timeIntervalSince1970: 0)
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(schema, forKey: .schema)
-        try container.encode(note_file, forKey: .note_file)
-        try container.encode(title, forKey: .title)
-        try container.encode(summary, forKey: .summary)
-        try container.encodeIfPresent(lang, forKey: .lang)
-        try container.encodeIfPresent(refined_text, forKey: .refined_text)
-        try container.encodeIfPresent(refined_edited_at, forKey: .refined_edited_at)
-        try container.encodeIfPresent(agent_recommendation, forKey: .agent_recommendation)
-        try container.encodeIfPresent(agent_reason, forKey: .agent_reason)
-        try container.encode(is_artifact, forKey: .is_artifact)
-        try container.encode(is_liked, forKey: .is_liked)
-        try container.encode(is_insight, forKey: .is_insight)
-        try container.encode(is_draft, forKey: .is_draft)
-        try container.encodeIfPresent(processed_at, forKey: .processed_at)
-        try container.encodeIfPresent(connected_note_ids, forKey: .connected_note_ids)
-        // We do NOT encode is_unprocessed (legacy field removed from output)
     }
 }

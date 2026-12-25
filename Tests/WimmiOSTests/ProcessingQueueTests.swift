@@ -57,7 +57,7 @@ final class ProcessingQueueTests: XCTestCase {
     func testMissingKeyPausesInsteadOfFailingEveryJob() async {
         let queue = ProcessingQueue(storeURL: nil)
         let performer = StubPerformer()
-        performer.errors["a.m4a"] = NoteReprocessingError.missingKey(.gemini)
+        performer.errors["a.m4a"] = NoteReprocessingError.missingKey
         queue.performer = performer
         queue.enqueue([note("a.m4a"), note("b.m4a")], kind: .auto)
 
@@ -184,7 +184,8 @@ final class ProcessingQueueTests: XCTestCase {
     }
 
     func testScanAgreesWithListAndSkipsExistingRunsAndUnfinishedFiles() async throws {
-        let state = AppState(startServices: false)
+        let state = AppState(core: try openTestLibrary(), startServices: false)
+        func note(_ name: String) -> URL { FileStore.recordingsDirectory().appendingPathComponent(name) }
         let fixtures: [(String, [String: Any], Bool)] = [
             ("new.aac", [:], true),
             ("legacy.aac", ["transcription": "live"], true),
@@ -201,23 +202,23 @@ final class ProcessingQueueTests: XCTestCase {
             let url = note(name)
             try Data().write(to: url)
             try putSidecar(sidecar, for: url)
-            await state.recordingList.publish(at: url)
+            await state.recordingList.publish(at: [url])
             let row = try XCTUnwrap(state.recordings.first { $0.id == name })
             XCTAssertEqual(RecordingFilter.untranscribed.admits(row.facets), expected, name)
-            let needed = await AppState.needsTranscription(for: url)
+            let needed = try await state.needsTranscription(for: url)
             XCTAssertEqual(needed, expected, name)
         }
         let tap = note("short.aac")
         try Data().write(to: tap)
         try putFinishedRecording(tap, duration: 0.2)
-        await state.recordingList.publish(at: tap)
+        await state.recordingList.publish(at: [tap])
         state.processingQueue.enqueue(note("new.aac"), kind: .transcribeLocal)
         CaptureInProgress.insert(note("live.aac"))
         defer { CaptureInProgress.remove(note("live.aac")) }
-        let found = await state.unprocessedNotes()
+        let found = try await state.unprocessedNotes()
         XCTAssertEqual(found, [note("legacy.aac")])
         try FileManager.default.removeItem(at: note("legacy.aac"))
-        let gone = await state.unprocessedNotes()
+        let gone = try await state.unprocessedNotes()
         XCTAssertTrue(gone.isEmpty)
     }
 

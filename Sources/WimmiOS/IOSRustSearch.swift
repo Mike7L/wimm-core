@@ -2,28 +2,24 @@
 import UIKit
 import WimmDomain
 import WimmInfrastructure
-import WimmSecretary
 
-/// Алёна's note reads through the linked Rust core. A simulator build has no
-/// core: her note tools say the notes cannot be read, the document tools work.
+/// What Алёна reads on this phone, through the linked Rust core.
 enum IOSRustSearch {
-    static let shared: RustStudioSearch? = {
-        #if targetEnvironment(simulator)
-        log("[Notes] rust_core missing")
-        return nil
-        #else
+    static let notes: AlenaNotes? = RustCore.shared.map { core in
         // Shorter than Studio's 15 minutes: the note texts stay in memory until then.
-        let search = RustStudioSearch(functions: .linked, idleSeconds: 5 * 60)
+        let notes = AlenaNotes(core: core, idleSeconds: 5 * 60)
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
-        ) { _ in Task { await search.evict() } }
-        return search
-        #endif
-    }()
+        ) { _ in Task.detached(priority: .utility) { notes.evict() } }
+        return notes
+    }
 
-    /// One question's reader; its snapshot opens at the first read.
-    static func reader(excluding source: URL) -> VikContextTools.Reader {
-        shared?.reader(base: StoragePaths.baseDirectory(), excluding: source) ?? .unavailable
+    /// One question's reader. Reads this phone's copies of the document and of the
+    /// secretary's questions, so not for the main thread; the notes only when asked.
+    static func reader() throws -> AlenaReader {
+        notes?.used()
+        return try AlenaReader(core: RustCore.shared, surface: .phone, document: .text(IOSDocumentCopy.load()?.text ?? ""),
+                               queue: IOSDocumentCopy.queue().map { .text($0) }, search: false)
     }
 }
 #endif

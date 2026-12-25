@@ -69,9 +69,8 @@ The default manifest scope remains `all`, so this builds all test targets.
 the existing test executable was built with the same scope and current sources.
 Run builds sequentially; separate SwiftPM invocations each have their own budget.
 
-NoteProcessorTests and WimmIntegrationTests explicitly select the deterministic
-LLM mode per test and restore its previous value. Provider failure in their
-success cases is a test failure. They do not need credentials or live providers.
+Tests over the real core are skipped without `WIMM_TEST_SEARCH_DYLIB` (see above).
+`scripts/test_wimm_fast.sh` and `scripts/release_gate.sh` build the core and set it.
 
 ## Optional resource checks
 
@@ -79,31 +78,13 @@ These are omitted from ordinary execution before their expensive work:
 
 | Environment variable | Check |
 | --- | --- |
-| `WIMM_JOURNAL_BENCHMARK=1` | Journal build/update/reconcile on 1000 notes |
-| `WIMM_AUDIO_BENCHMARK=1` | Combined audio analysis on a 300-second fixture |
-| `WIMM_SYNC_BENCHMARK=1` | Sync ledger with 6598 entries |
-| `WIMM_SYNC_BUNDLE_BENCHMARK=1` | Bundle discovery in a 15,399-file catalog |
-| `WIMM_MICROPHONE_TESTS=1` | Actual recording, levels and audio buffers; microphone permission required |
-| `WIMM_SNAPSHOT_TESTS=1` | Additional review images for private preview, transcript history and speech labels |
 | `WIMM_STUDIO_PREVIEW_SNAPSHOTS=/absolute/directory` | Native Studio note previews: text (540 pt), audio, image, PDF and scanned PDF; isolated synthetic sources |
-
-`WIMM_SNAPSHOT_DIR=/absolute/existing/directory` also enables those review images
-and saves PNGs there. Their data assertions run even without images. Reader narrow
-pane/cache tests and HUD visibility/layout regression tests remain in ordinary
-execution. They can still create windows as part of the regression check.
-
-The historical synthetic `PerformanceTests.testScenarios` wrapper is available
-with `WIMM_LEGACY_PERFORMANCE=1`; its old baseline workflow is not a reliable app
-resource gate. Collector/comparator unit tests remain in ordinary runs. Prefer
-`scripts/profile_release_app.py` and `scripts/profile_document_views.py` for real
-app resource measurements; do not compare memory measurements with snapshots on.
 
 ## CI
 
-Both workflows cache the root `.build` and use the local build budget. Cache keys
-include both package manifests and the root dependency lock. The core workflow
-uses the reduced build graph. The LLM workflow tests the app/transcription boundary;
-LLMRetryPolicyTests already run in the core workflow and are not repeated there.
+The core workflow caches the root `.build` and runs the reduced build graph. Cache
+keys include both package manifests and the root dependency lock. The recall workflow
+checks Rust against the recorded answers of Swift.
 
 ## Secretary fingerprint reuse (2026-10-30)
 

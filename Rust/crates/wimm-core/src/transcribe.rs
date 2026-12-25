@@ -300,7 +300,7 @@ fn file_run_command(store: &Store, recording: &Path) -> Result<(Command, String)
         .ok_or_else(|| anyhow!("not a recording: {}", recording.display()))?;
     let mut command = Command::new(cli);
     command
-        .args(["transcript", "retranscribe", &name, "--model", PARAKEET_MODEL, "--no-analyze", "--apply"])
+        .args(["transcript", "retranscribe", &name, "--model", PARAKEET_MODEL, "--apply"])
         .env(BASE_DIR_ENV, store.base_dir())
         .stdin(Stdio::null());
     Ok((command, name))

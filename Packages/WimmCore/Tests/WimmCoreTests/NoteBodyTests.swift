@@ -27,6 +27,10 @@ final class NoteBodyTests: XCTestCase {
 
     private func core() throws -> RustCore { try XCTUnwrap(RustCore(builtCoreFunctions(), base: base)) }
 
+    private func load(_ file: URL, _ core: RustCore) throws -> NoteBody {
+        NoteBody(try XCTUnwrap(LibraryNote.read(file, more: true, core: core)), file: file)
+    }
+
     private func sidecar(_ file: URL) throws -> [String: Any] {
         let data = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: file))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -42,7 +46,7 @@ final class NoteBodyTests: XCTestCase {
     func testANoteMadeElsewhereShowsItsFileAndIsEditedFromIt() throws {
         let core = try core()
         let file = try note(text: "Старый текст\n", sidecar: ["syncId": "keep", "origin": ["platform": "macos"]])
-        let body = NoteBody.load(file)
+        let body = try load(file, core)
         XCTAssertEqual(body.text, "Старый текст")
         XCTAssertTrue(body.isEditable)
 
@@ -52,7 +56,7 @@ final class NoteBodyTests: XCTestCase {
         XCTAssertEqual(try card(file)["title"] as? String, "Имя")
         XCTAssertEqual(try sidecar(file)["syncId"] as? String, "keep")
         XCTAssertNil(try sidecar(file)["transcription"])
-        XCTAssertEqual(NoteBody.load(file), saved)
+        XCTAssertEqual(try load(file, core), saved)
 
         _ = try saved.saving("Ещё", title: "Ещё", with: core)
         XCTAssertEqual(try text(file), "Ещё")
@@ -63,7 +67,7 @@ final class NoteBodyTests: XCTestCase {
         let long = String(repeating: "слово ", count: 5_000) + "конец"
         let copy = String(long.prefix(20_000))
         let file = try note(text: long, sidecar: ["transcription": copy, "noteCard": ["refined_text": copy, "refined_edited_at": NSNull()]])
-        let body = NoteBody.load(file)
+        let body = try load(file, core)
         XCTAssertEqual(body.text, long)
         _ = try body.saving(long + "!", title: "", with: core)
         XCTAssertEqual(try text(file), long + "!")
@@ -75,7 +79,7 @@ final class NoteBodyTests: XCTestCase {
         let core = try core()
         let file = try note(text: "Черновик", sidecar: ["transcription": "Черновик", "noteCard": [
             "refined_text": "Правка", "refined_edited_at": 800_000_000.0, "title": "Т", "is_draft": true, "futureField": 42]])
-        let body = NoteBody.load(file)
+        let body = try load(file, core)
         XCTAssertEqual(body.text, "Правка")
         XCTAssertEqual(body.source, "Черновик")
         let saved = try body.saving("Правка 2", title: "Правка 2", with: core)
@@ -84,14 +88,14 @@ final class NoteBodyTests: XCTestCase {
         XCTAssertEqual(try card(file)["refined_text"] as? String, "Правка 2")
         XCTAssertEqual(try card(file)["is_draft"] as? Bool, true)
         XCTAssertEqual(try card(file)["futureField"] as? Int, 42)
-        XCTAssertEqual(NoteBody.load(file), saved)
+        XCTAssertEqual(try load(file, core), saved)
     }
 
     func testAFileThatCannotBeReadIsNotEdited() throws {
         let core = try core()
         let file = try note()
         try Data([0xD0, 0x20, 0xFF]).write(to: file)
-        let body = NoteBody.load(file)
+        let body = try load(file, core)
         XCTAssertFalse(body.isEditable)
         XCTAssertThrowsError(try body.saving("новое", title: "", with: core))
         XCTAssertEqual(try Data(contentsOf: file), Data([0xD0, 0x20, 0xFF]))
@@ -101,17 +105,17 @@ final class NoteBodyTests: XCTestCase {
     func testAnEditRefusesWhatChangedMeanwhile() throws {
         let core = try core()
         let file = try note(text: "Один", sidecar: [:])
-        let body = NoteBody.load(file)
+        let body = try load(file, core)
         try Data("Другой".utf8).write(to: file)
         XCTAssertThrowsError(try body.saving("Мой", title: "", with: core))
         XCTAssertEqual(try text(file), "Другой")
 
-        let other = NoteBody.load(file)
-        _ = try NoteBody.load(file).saving("Из Studio", title: "", with: core)
+        let other = try load(file, core)
+        _ = try load(file, core).saving("Из Studio", title: "", with: core)
         XCTAssertThrowsError(try other.saving("Мой", title: "", with: core))
         XCTAssertEqual(try card(file)["refined_text"] as? String, "Из Studio")
 
-        let gone = NoteBody.load(file)
+        let gone = try load(file, core)
         try FileManager.default.removeItem(at: file)
         try FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: file))
         XCTAssertThrowsError(try gone.saving("Мой", title: "", with: core))
@@ -122,7 +126,7 @@ final class NoteBodyTests: XCTestCase {
     func testAFileThatCouldNotBeWrittenIsWrittenByTheNextSave() throws {
         let core = try core()
         let file = try note(text: "Один", sidecar: ["noteCard": ["refined_text": "Один"]])
-        let body = NoteBody.load(file)
+        let body = try load(file, core)
         // Fails the write of the file alone: the folder still takes the sidecar.
         try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file.path)
         defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path) }
@@ -145,8 +149,8 @@ final class NoteBodyTests: XCTestCase {
 
     func testARecordingKeepsItsTranscript() throws {
         let core = try core()
-        let file = try note("voice.m4a", sidecar: ["transcription": ["transcript": "Сырой текст", "previousRuns": [["transcript": "Ранний"]]]])
-        let body = NoteBody.load(file)
+        let file = try note("voice.m4a", text: "звук", sidecar: ["transcription": ["transcript": "Сырой текст", "previousRuns": [["transcript": "Ранний"]]]])
+        let body = try load(file, core)
         XCTAssertEqual(body.text, "Сырой текст")
         XCTAssertTrue(body.isEditable)
         _ = try body.saving("Чистый текст", title: "Имя", with: core)
@@ -154,24 +158,24 @@ final class NoteBodyTests: XCTestCase {
         XCTAssertEqual(run["transcript"] as? String, "Сырой текст")
         XCTAssertEqual((run["previousRuns"] as? [Any])?.count, 1)
         XCTAssertEqual(try card(file)["title"] as? String, "Имя")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(try text(file), "звук")
     }
 
     func testABrokenCardOrSidecarIsNotReplaced() throws {
         let core = try core()
         let file = try note(text: "Один", sidecar: ["noteCard": "?"])
-        XCTAssertThrowsError(try NoteBody.load(file).saving("Два", title: "", with: core))
+        XCTAssertThrowsError(try load(file, core).saving("Два", title: "", with: core))
         XCTAssertEqual(try text(file), "Один")
 
         let broken = try note("broken.md", text: "Один")
         try Data("{".utf8).write(to: FileStore.metadataURL(forRecordingURL: broken))
-        XCTAssertThrowsError(try NoteBody.load(broken).saving("Два", title: "", with: core))
+        XCTAssertThrowsError(try load(broken, core).saving("Два", title: "", with: core))
         XCTAssertEqual(try text(broken), "Один")
     }
 
     func testWithoutTheCoreNothingIsSaved() throws {
-        let file = try note(text: "Один", sidecar: [:])
-        XCTAssertThrowsError(try NoteBody.load(file).saving("Два", title: "", with: nil)) {
+        let file = try note(text: "Один", sidecar: [:]), body = try load(file, core())
+        XCTAssertThrowsError(try body.saving("Два", title: "", with: nil)) {
             XCTAssertEqual($0 as? NoteEdit.Failure, .notSaved(code: "no_core"))
         }
         XCTAssertEqual(try text(file), "Один")

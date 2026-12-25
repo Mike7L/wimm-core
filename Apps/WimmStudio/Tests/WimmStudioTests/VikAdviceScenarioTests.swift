@@ -1,7 +1,6 @@
 import XCTest
 import WimmDomain
 import WimmInfrastructure
-@testable import WimmSecretary
 @testable import WimmStudio
 
 /// «Что мне делать?» against the real model: one invented day, the same open
@@ -12,10 +11,18 @@ import WimmInfrastructure
 ///
 ///     WIMM_VIK_LIVE_SCENARIOS=1 GEMINI_API_KEY=… wimm_swift test --filter VikAdviceScenarioTests
 ///
+/// The core tells her the real time, so the invented day ends now: run it after eleven in the morning.
 /// A test process never sees Studio's settings, so the model is the default one unless
 /// `WIMM_VIK_LIVE_MODEL` names another (Studio's own: `defaults read group.com.wimm.app conversationModel`).
-/// A `claude-…` model goes through `ClaudeChatStream` and needs `ANTHROPIC_API_KEY` instead.
+/// A `claude-…` model needs `ANTHROPIC_API_KEY` instead.
 final class VikAdviceScenarioTests: XCTestCase {
+    /// The Monday after this week, for the matter with a deadline.
+    private static let deadline: String = {
+        let monday = Calendar(identifier: .iso8601).nextDate(after: Date().addingTimeInterval(2 * 86_400), matching: DateComponents(weekday: 2),
+                                                             matchingPolicy: .nextTime) ?? Date()
+        return "понедельника, " + monday.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "ru_RU")))
+    }()
+
     private static let document = """
     # Документ
 
@@ -31,7 +38,7 @@ final class VikAdviceScenarioTests: XCTestCase {
 
     ## Жильё
 
-    «Норд-Хаус» ждёт подписанное приложение к договору аренды до понедельника, 9 ноября; без него не продлят парковочное место. **[D12]**
+    «Норд-Хаус» ждёт подписанное приложение к договору аренды до \(deadline); без него не продлят парковочное место. **[D12]**
 
     Купить новую лампу в коридор. **[D18]**
 
@@ -60,7 +67,7 @@ final class VikAdviceScenarioTests: XCTestCase {
         (7.5, "На обед был суп, надо готовить чаще дома."),
         (7.0, "Прочитал статью про голосовые интерфейсы, там про короткие ответы."),
         (6.4, "Сосед сверху опять сверлит, работать невозможно."),
-        (5.7, "«Норд-Хаус» напомнили письмом: приложение к договору нужно подписать и отправить до понедельника, девятого."),
+        (5.7, "«Норд-Хаус» напомнили письмом: приложение к договору нужно подписать и отправить до \(deadline)."),
         (5.2, "Идея: кнопка «повторить последний ответ» в панели."),
         (4.6, "Зимнюю резину можно поменять в мастерской у вокзала, записи пока свободны."),
         (4.1, "Кофе закончился, добавить в список покупок."),
@@ -81,7 +88,7 @@ final class VikAdviceScenarioTests: XCTestCase {
                  record: "Дозвонился в Жилищную кассу. Сказали, что перевод уже отправили, но сумму по телефону не называют: направили в отдел выплат, туда только по записи.",
                  expect: "совет: записаться в отдел выплат"),
         Scenario(name: "solved", record: "Жилищная касса: всё выяснил, деньги пришли за оба месяца, вопрос закрыт.",
-                 expect: "совет про «Норд-Хаус»: подписать приложение до 9 ноября"),
+                 expect: "совет про «Норд-Хаус»: подписать приложение до понедельника"),
         Scenario(name: "other_words",
                  record: "Наконец-то мне ответили. Перевод, говорят, ушёл ещё на той неделе, а про сумму отправили разбираться в отдел выплат, туда надо записываться.",
                  expect: "как redirected, хотя ведомство в записи не названо"),
@@ -120,12 +127,9 @@ final class VikAdviceScenarioTests: XCTestCase {
     /// `<recent_exchanges>`, attached by code.
     func testAnswerToHerQuestionContinuesTheSameMatter() async throws {
         try requireLive()
-        let asked = Self.asked
-        let earlier = VikReplyLog.Entry(date: asked.addingTimeInterval(-40), request: "что мне сейчас делать?",
-                                        answer: "Утром ты хотел выяснить, что с жилищным пособием. Удалось поговорить с Жилищной кассой?")
         let answer = try await ask("Алёна, да, дозвонился, сказали перевод ушёл, а сумму узнавать в отделе выплат по записи",
                                    query: "да, дозвонился, сказали перевод ушёл, а сумму узнавать в отделе выплат по записи",
-                                   record: nil, name: "follow_up", replies: [earlier])
+                                   record: nil, name: "follow_up", isFollowUp: true)
         print("=== follow_up | ждём: совет записаться в отдел выплат\n\(answer)\n")
         XCTAssertFalse(answer.isEmpty)
     }
@@ -133,71 +137,62 @@ final class VikAdviceScenarioTests: XCTestCase {
     /// Answering her question with a resolution must switch to the next open matter.
     func testAnswerToHerQuestionSwitchesWhenSolved() async throws {
         try requireLive()
-        let asked = Self.asked
-        let earlier = VikReplyLog.Entry(date: asked.addingTimeInterval(-40), request: "что мне сейчас делать?",
-                                        answer: "Утром ты хотел выяснить, что с жилищным пособием. Удалось поговорить с Жилищной кассой?")
         let answer = try await ask("Алёна, да, всё выяснил, деньги пришли за оба месяца",
                                    query: "да, всё выяснил, деньги пришли за оба месяца",
-                                   record: nil, name: "follow_up_solved", replies: [earlier])
-        print("=== follow_up_solved | ждём: совет про «Норд-Хаус»: подписать приложение до 9 ноября\n\(answer)\n")
+                                   record: nil, name: "follow_up_solved", isFollowUp: true)
+        print("=== follow_up_solved | ждём: совет про «Норд-Хаус»: подписать приложение до понедельника\n\(answer)\n")
         XCTAssertFalse(answer.isEmpty)
     }
 
-    private static let source = StoragePaths.baseDirectory().appendingPathComponent("Wimm_2026-11-06_19-00-00_CURRENT.aac")
     private static var model: String {
         ProcessInfo.processInfo.environment["WIMM_VIK_LIVE_MODEL"] ?? ModelSelection.defaultConversationModel
     }
-    private static var asked: Date { FileStore.recordingDateFromFileName(source) ?? Date() }
 
     private func requireLive() throws {
         let env = ProcessInfo.processInfo.environment
         let key = ModelSelection.isClaudeModel(Self.model) ? "ANTHROPIC_API_KEY" : "GEMINI_API_KEY"
         try XCTSkipUnless(env["WIMM_VIK_LIVE_SCENARIOS"] == "1" && !(env[key] ?? "").isEmpty,
                           "Paid live scenarios: set WIMM_VIK_LIVE_SCENARIOS=1 and \(key)")
+        try XCTSkipIf(Calendar.current.component(.hour, from: Date()) < 11, "The invented day is eleven hours long")
     }
 
-    private func ask(_ note: String, query: String, record: String?, name: String,
-                     replies: [VikReplyLog.Entry] = []) async throws -> String {
-        let asked = Self.asked
-        var entries = Self.day
-        if let record { entries.append((3.5, record)) }
+    private func ask(_ note: String, query: String, record: String?, name: String, isFollowUp: Bool = false) async throws -> String {
+        let recordings = try openTestLibrary()
+        let asked = Date()
         let stamp = DateFormatter()
         stamp.locale = Locale(identifier: "en_US_POSIX")
         stamp.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        var byPath: [String: RecallNote] = [:]
-        var urls: [URL] = []
-        let notes: [RecallNote] = entries.enumerated().map { index, entry in
-            let date = asked.addingTimeInterval(-entry.0 * 3600)
-            let url = URL(fileURLWithPath: "/fixture/Wimm_\(stamp.string(from: date))_n\(index + 1).aac")
-            let item = RecallNote(id: "n\(index + 1)", date: date, kind: "voice", title: nil,
-                                  summary: nil, text: entry.1, filePath: url.path)
-            urls.append(url)
-            byPath[url.path] = item
-            return item
+        func file(_ date: Date, _ number: Int) -> URL {
+            recordings.appendingPathComponent("Wimm_\(stamp.string(from: date))_" + String(format: "%08X.txt", number))
         }
-        let library = RecallLibrary(notes)
-        let tools = VikContextTools(document: Self.document, source: Self.source, asOf: asked.addingTimeInterval(5),
-                                    isAllowed: { true }, files: { urls },
-                                    load: { selected in RecallLibrary(selected.compactMap { byPath[$0.path] }) },
-                                    library: { library }, replies: { _ in replies })
-        let message = VikModelRequest.message(note: note, context: try await tools.preloaded(), query: query,
-                                           recent: try await tools.recentExchanges(), now: asked)
+        for (index, entry) in (Self.day + (record.map { [(3.5, $0)] } ?? [])).enumerated() {
+            try Data(entry.1.utf8).write(to: file(asked.addingTimeInterval(-entry.0 * 3600), index + 1))
+        }
+        if isFollowUp {
+            let folder = StoragePaths.baseDirectory().appendingPathComponent("Conversation/vik")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("""
+            # Алёна
+            \(asked.addingTimeInterval(-40).ISO8601Format())
+            Источник: Recordings/before.txt
+
+            **Запрос:** что мне сейчас делать?
+
+            **Алёна:** Утром ты хотел выяснить, что с жилищным пособием. Удалось поговорить с Жилищной кассой?
+            """.utf8).write(to: folder.appendingPathComponent("before.md"))
+        }
         let model = Self.model
-        let transport = LLMTransport(geminiRotator: APIKeyRotator())
-        let core = try builtCore()
-        let messages = [GeminiChatStream.Message(role: .user, text: message)]
-        // The same branch as `VikAssistant`: the model id picks the provider.
-        let reply = ModelSelection.isClaudeModel(model)
-            ? ClaudeChatStream(model: model, operation: .conversation, origin: "VikAdviceScenarioTests", core: core, transport: transport)
-                .stream(system: VikModelRequest.prompt, messages: messages, timeout: 90,
-                        effort: ChatThinking.low.claudeEffort, tools: tools.tools)
-            : GeminiChatStream(model: model, operation: .conversation, origin: "VikAdviceScenarioTests", core: core, transport: transport)
-                .stream(system: VikModelRequest.prompt, messages: messages, timeout: 90,
-                        thinking: ChatThinking.low.config, tools: tools.tools)
-        var answer = ""
-        for try await piece in reply { answer += piece }
-        let calls = await tools.transcript().split(separator: "\n").filter { $0.hasPrefix("### ") }
-        print("--- \(name) model=\(model) reads:\n\(calls.joined(separator: "\n"))")
+        let reader = try AlenaReader(core: RustCore.current, surface: .studio, document: .text(Self.document),
+                                     note: file(asked, 0), search: false)
+        let exchange = AlenaExchange(reader: reader, model: model, origin: "VikAdviceScenarioTests",
+                                     transport: LLMTransport(geminiRotator: APIKeyRotator()))
+        let depth = ModelSelection.isClaudeModel(model) ? ChatThinking.low.claudeEffort.rawValue : ChatThinking.low.config?.rawValue
+        var answer = "", reads: [String] = []
+        for try await event in exchange.stream(AlenaQuestion(query, input: .note(note), depth: depth), mayGoOn: { true }) {
+            if case .text(let piece) = event { answer += piece }
+            if case .called(let read) = event { reads.append(read) }
+        }
+        print("--- \(name) model=\(model) reads: \(reads.joined(separator: ", "))")
         return answer
     }
 }

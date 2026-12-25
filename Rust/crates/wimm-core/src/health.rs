@@ -23,7 +23,7 @@ const NEAR_SILENT_MEDIAN: f32 = 0.0003;
 /// Of the whole library, by the audit of 2026-10-24.
 const USUAL_WORDS_A_MINUTE: f64 = 69.0;
 const LOW_WORD: f32 = 0.6;
-const WORDS_TO_JUDGE_BY: usize = 8;
+pub(crate) const WORDS_TO_JUDGE_BY: usize = 8;
 const PHRASE: usize = 6;
 
 /// A word with its place in the recording, from a model that gives one.
@@ -46,7 +46,95 @@ pub(crate) struct Sound {
     speech: Vec<(f64, f64)>,
 }
 
+/// From where on a text is called a loop, or too short for what was said.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Limits {
+    /// The share of phrases that were there before.
+    pub(crate) loop_share: f64,
+    /// The part of the usual words a minute of speech.
+    pub(crate) short_ratio: f64,
+    /// Short notes differ too much from each other to be judged by it.
+    pub(crate) min_speech_minutes: f64,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits { loop_share: 0.15, short_ratio: 0.45, min_speech_minutes: 5.0 }
+    }
+}
+
 impl Sound {
+    /// Of the whole recording, the pauses too.
+    pub(crate) fn minutes(&self) -> f64 {
+        self.seconds / 60.0
+    }
+
+    pub(crate) fn speech_minutes(&self) -> f64 {
+        self.speech_seconds() / 60.0
+    }
+
+    /// How much of the speech is in the second half: what a text without its end leaves out.
+    pub(crate) fn later_share(&self) -> f64 {
+        let speech = self.speech_seconds();
+        if speech > 0.0 { self.speech_within(self.seconds / 2.0, self.seconds) / speech } else { 0.0 }
+    }
+
+    fn peak(&self) -> f32 {
+        self.loudness.iter().copied().fold(0.0, f32::max)
+    }
+
+    fn median(&self) -> f32 {
+        let mut sorted = self.loudness.clone();
+        sorted.sort_by(f32::total_cmp);
+        sorted.get(sorted.len() / 2).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn peak_decibels(&self) -> f64 {
+        decibels(self.peak())
+    }
+
+    pub(crate) fn median_decibels(&self) -> f64 {
+        decibels(self.median())
+    }
+
+    pub(crate) fn audible_seconds(&self) -> usize {
+        self.loudness.iter().filter(|second| **second >= AUDIBLE).count()
+    }
+
+    /// Why `count` words cannot have been heard here.
+    pub(crate) fn silence(&self, count: usize) -> Option<&'static str> {
+        if count < 3 || self.loudness.is_empty() {
+            None
+        } else if self.peak() < SILENT_PEAK {
+            Some("silent")
+        } else if self.peak() < QUIET_PEAK && self.median() < NEAR_SILENT_MEDIAN {
+            Some("near_silent")
+        } else {
+            // Nobody speaks more than five words a second.
+            (count as f64 > 5.0 * self.speech_seconds() + 10.0).then_some("more_words_than_speech")
+        }
+    }
+
+    pub(crate) fn words_a_minute(&self, count: usize) -> f64 {
+        let minutes = self.speech_minutes();
+        if minutes > 0.0 { count as f64 / minutes } else { 0.0 }
+    }
+
+    /// Why `count` words are too few. `usual` is how many a minute of speech holds, 0 if nobody knows.
+    pub(crate) fn short(&self, count: usize, usual: f64, sent: Option<f64>, live: Option<usize>, limits: &Limits) -> Option<&'static str> {
+        let speech = self.speech_seconds();
+        let is_below = |part: f64| usual > 0.0 && self.words_a_minute(count) / usual < part;
+        // The length alone is not enough: some notes of 2025 say a minute and hold four.
+        if speech >= 60.0 && is_below(0.7) && sent.is_some_and(|sent| sent > 0.0 && sent < 0.5 * speech) {
+            Some("sent_audio_shorter")
+        } else if is_short_of_live(count, live) {
+            Some("fewer_than_local")
+        } else {
+            (self.speech_minutes() >= limits.min_speech_minutes && is_below(limits.short_ratio)).then_some("sparse")
+        }
+    }
+
     fn speech_within(&self, start: f64, end: f64) -> f64 {
         self.speech.iter().map(|(from, to)| (end.min(*to) - start.max(*from)).max(0.0)).sum()
     }
@@ -74,8 +162,26 @@ pub(crate) fn words(text: &str) -> Vec<String> {
     words
 }
 
+fn is_short_of_live(count: usize, live: Option<usize>) -> bool {
+    live.is_some_and(|live| live >= 50 && (count as f64) < 0.5 * live as f64)
+}
+
+/// What a loop is: one phrase over and over, or a passage written twice, whose many phrases come back a few times each.
+pub(crate) fn loop_kind(times: usize) -> &'static str {
+    if times >= 10 { "phrase" } else { "passage" }
+}
+
+/// Why the model was not sure enough: of the whole text, or by the tenth part of its words that it was least sure
+/// of (`tenth_part`) and the share of the unsure ones.
+pub(crate) fn unsure(mean: f64, words: Option<(f64, f64)>) -> Option<&'static str> {
+    if mean < 0.75 {
+        return Some("low_confidence");
+    }
+    words.is_some_and(|(tenth_part, low)| tenth_part < 0.55 && low > 0.25).then_some("low_word_confidence")
+}
+
 /// The share of phrases that were there before, and the most frequent one.
-fn repeated(words: &[String]) -> (f64, Option<(String, usize)>) {
+pub(crate) fn repeated(words: &[String]) -> (f64, Option<(String, usize)>) {
     if words.len() < 40 {
         return (0.0, None);
     }
@@ -97,7 +203,8 @@ pub(crate) fn report(
 ) -> Object {
     let count = words(text).len();
     let (share, top) = repeated(&words(text));
-    let is_loop = share > 0.15;
+    let limits = Limits::default();
+    let is_loop = share > limits.loop_share;
     let mut issues: Vec<String> = Vec::new();
     let mut kept = Object::new();
     let mut checks = Object::from_iter(
@@ -106,12 +213,10 @@ pub(crate) fn report(
     let mut check = |name: &str, state: &str| checks.insert(name.into(), json!(state));
     check("loop", "checked");
     if let Some((phrase, times)) = top.filter(|_| is_loop) {
-        // A passage written twice has many phrases that come back a few times each.
-        issues.push(format!("loop:{}", if times >= 10 { "phrase" } else { "passage" }));
+        issues.push(format!("loop:{}", loop_kind(times)));
         kept.insert("topRepeatedPhrase".into(), json!(phrase));
         kept.insert("topRepeatedCount".into(), json!(times));
     }
-    let is_short_of_live = live.is_some_and(|live| live >= 50 && (count as f64) < 0.5 * live as f64);
 
     if let Some(sound) = sound {
         if is_loop {
@@ -119,44 +224,21 @@ pub(crate) fn report(
             check("density", "skipped_loop");
         } else {
             check("silence", "checked");
-            let speech = sound.speech_seconds();
-            let peak = sound.loudness.iter().copied().fold(0.0, f32::max);
-            let mut sorted = sound.loudness.clone();
-            sorted.sort_by(f32::total_cmp);
-            let median = sorted.get(sorted.len() / 2).copied().unwrap_or_default();
-            kept.insert("peakDBFS".into(), tenth(decibels(peak)));
-            kept.insert("medianDBFS".into(), tenth(decibels(median)));
-            kept.insert("audibleSeconds".into(), json!(sound.loudness.iter().filter(|second| **second >= AUDIBLE).count()));
-            let silence = if count < 3 || sound.loudness.is_empty() {
-                None
-            } else if peak < SILENT_PEAK {
-                Some("silent")
-            } else if peak < QUIET_PEAK && median < NEAR_SILENT_MEDIAN {
-                Some("near_silent")
-            } else {
-                // Nobody speaks more than five words a second.
-                (count as f64 > 5.0 * speech + 10.0).then_some("more_words_than_speech")
-            };
-            if let Some(reason) = silence {
+            kept.insert("peakDBFS".into(), tenth(sound.peak_decibels()));
+            kept.insert("medianDBFS".into(), tenth(sound.median_decibels()));
+            kept.insert("audibleSeconds".into(), json!(sound.audible_seconds()));
+            if let Some(reason) = sound.silence(count) {
                 check("density", "skipped_silence");
                 issues.push(format!("silence:{reason}"));
             } else {
                 check("density", "checked");
-                let minutes = speech / 60.0;
-                let rate = if minutes > 0.0 { count as f64 / minutes } else { 0.0 };
-                let ratio = rate / USUAL_WORDS_A_MINUTE;
+                let minutes = sound.speech_minutes();
                 if minutes > 0.0 {
                     kept.insert("speechSeconds".into(), tenth(minutes * 60.0));
-                    kept.insert("wordsPerSpeechMinute".into(), tenth(rate));
+                    kept.insert("wordsPerSpeechMinute".into(), tenth(sound.words_a_minute(count)));
                 }
-                // The length alone is not enough: some notes of 2025 say a minute and hold four.
-                let is_cut = speech >= 60.0 && ratio < 0.7 && sent.is_some_and(|sent| sent > 0.0 && sent < 0.5 * speech);
-                if is_cut {
-                    issues.push("short:sent_audio_shorter".into());
-                } else if is_short_of_live {
-                    issues.push("short:fewer_than_local".into());
-                } else if minutes >= 5.0 && ratio < 0.45 {
-                    issues.push("short:sparse".into());
+                if let Some(reason) = sound.short(count, USUAL_WORDS_A_MINUTE, sent, live, &limits) {
+                    issues.push(format!("short:{reason}"));
                 }
             }
         }
@@ -170,7 +252,7 @@ pub(crate) fn report(
                 issues.push("coverage:unspoken_speech".into());
             }
         }
-    } else if !is_loop && is_short_of_live {
+    } else if !is_loop && is_short_of_live(count, live) {
         check("density", "checked");
         issues.push("short:fewer_than_local".into());
     }
@@ -184,18 +266,16 @@ pub(crate) fn report(
         sure.sort_by(f32::total_cmp);
         let is_enough = sure.len() >= WORDS_TO_JUDGE_BY;
         check("word_confidence", if is_enough { "checked" } else { "insufficient_data" });
-        let mut is_low_in_words = false;
+        let mut in_words = None;
         if is_enough {
             let tenth_part = f64::from(sure[((sure.len() - 1) as f64 * 0.1).floor() as usize]);
             let low = sure.iter().filter(|value| **value < LOW_WORD).count() as f64 / sure.len() as f64;
             kept.insert("p10Confidence".into(), thousandth(tenth_part));
             kept.insert("lowConfidenceWordShare".into(), thousandth(low));
-            is_low_in_words = tenth_part < 0.55 && low > 0.25;
+            in_words = Some((tenth_part, low));
         }
-        if mean < 0.75 {
-            issues.push("confidence:low_confidence".into());
-        } else if is_low_in_words {
-            issues.push("confidence:low_word_confidence".into());
+        if let Some(reason) = unsure(mean, in_words) {
+            issues.push(format!("confidence:{reason}"));
         }
     }
 
@@ -273,5 +353,26 @@ mod tests {
         assert_eq!(issues(&told, Some(&sound(600, 0.1)), &[]).1, json!(["short:sparse"]));
         let timed = [TimedWord { start: 0.0, end: 40.0, confidence: None }];
         assert_eq!(issues(&told, Some(&sound(60, 0.1)), &timed).1, json!(["coverage:unspoken_speech"]));
+    }
+
+    #[test]
+    fn each_limit_from_both_sides() {
+        let limits = Limits::default();
+        let quiet = |peak: f32, rest: f32| {
+            let mut sound = sound(60, rest);
+            sound.loudness[0] = peak;
+            sound.silence(3)
+        };
+        assert_eq!([quiet(0.0017, 0.0), quiet(0.0018, 0.0002), quiet(0.0099, 0.0003), quiet(0.01, 0.0)], [Some("silent"), Some("near_silent"), None, None]);
+        assert_eq!((sound(60, 0.0).silence(2), sound(10, 0.1).silence(60), sound(10, 0.1).silence(61)), (None, None, Some("more_words_than_speech")));
+        let short = |seconds: usize, count: usize, sent: Option<f64>, live: Option<usize>| sound(seconds, 0.1).short(count, 100.0, sent, live, &limits);
+        assert_eq!((short(300, 224, None, None), short(300, 225, None, None), short(299, 1, None, None)), (Some("sparse"), None, None));
+        assert_eq!((short(60, 69, Some(29.9), None), short(60, 70, Some(29.9), None), short(60, 69, Some(30.0), None)), (Some("sent_audio_shorter"), None, None));
+        assert_eq!((short(59, 60, Some(1.0), None), short(60, 60, Some(0.0), None)), (None, None));
+        assert_eq!((short(60, 24, None, Some(50)), short(60, 25, None, Some(50)), short(60, 10, None, Some(49))), (Some("fewer_than_local"), None, None));
+        assert_eq!(sound(600, 0.1).short(1, 0.0, Some(1.0), None, &limits), None, "nothing to compare with");
+        assert_eq!((unsure(0.7499, None), unsure(0.75, None)), (Some("low_confidence"), None));
+        assert_eq!((unsure(0.9, Some((0.54, 0.26))), unsure(0.9, Some((0.55, 0.26))), unsure(0.9, Some((0.54, 0.25)))), (Some("low_word_confidence"), None, None));
+        assert_eq!((loop_kind(9), loop_kind(10)), ("passage", "phrase"));
     }
 }

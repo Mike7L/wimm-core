@@ -10,30 +10,26 @@ enum StudioNoteLink {
     }
 
     static func index(_ notes: [StudioLibraryNote]) -> [String: StudioLibraryNote] {
-        var result: [String: StudioLibraryNote] = [:]
+        var result: [String: StudioLibraryNote] = [:], folders: [String: String] = [:]
         result.reserveCapacity(notes.count * 2)
         for note in notes {
-            result[note.fileURL.standardizedFileURL.path] = note
-            let metadata = note.metadataURL ?? defaultMetadataURL(for: note.fileURL)
-            result[metadata.standardizedFileURL.path] = note
+            // Standardized once a folder: the disk is asked for it.
+            let folder = folders[note.folder] ?? URL(fileURLWithPath: note.folder).standardizedFileURL.path
+            folders[note.folder] = folder
+            result[folder + "/" + note.fileName] = note
+            result[folder + "/" + sidecarName(of: note)] = note
         }
         return result
     }
 
+    /// Two notes with one sidecar: the older one has it.
     static func indexByMetadataName(_ notes: [StudioLibraryNote]) -> [String: StudioLibraryNote] {
-        var result: [String: StudioLibraryNote] = [:]
-        result.reserveCapacity(notes.count)
-        for note in notes {
-            let name = note.metadataURL?.lastPathComponent
-                ?? (note.fileURL.deletingPathExtension().lastPathComponent + ".meta.json")
-            if result[name] == nil { result[name] = note }
-        }
-        return result
+        Dictionary(notes.map { (sidecarName(of: $0), $0) }, uniquingKeysWith: { first, _ in first })
     }
 
-    private static func defaultMetadataURL(for fileURL: URL) -> URL {
-        let base = fileURL.deletingPathExtension().lastPathComponent
-        return fileURL.deletingLastPathComponent().appendingPathComponent("\(base).meta.json")
+    /// The one it has, else the one it would get.
+    static func sidecarName(of note: StudioLibraryNote) -> String {
+        note.metadataName ?? StudioNotePath.withoutExtension(note.fileName) + ".meta.json"
     }
 
     static func referenceURL(_ via: String) -> URL? {

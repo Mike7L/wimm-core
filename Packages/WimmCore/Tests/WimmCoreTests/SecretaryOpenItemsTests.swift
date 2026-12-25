@@ -42,10 +42,6 @@ final class SecretaryOpenItemsTests: XCTestCase {
     func testJournalDoesNotTouchQuestions() {
         let closed = queue + "\n## Закрытые дела\n\n- D12 · 2026-11-26 · S57 · Ведомства › Машина\n"
         XCTAssertEqual(SecretaryReviewQueue.lastNumber(in: closed), 4, "a D12 line is not a question number")
-        XCTAssertEqual(SecretaryReviewQueue.openQuestions(in: closed).map(\.number), [4])
-        // A queue that lists the journal first still shows only its questions.
-        let first = "## Закрытые дела\n\n- D2 · 2026-11-26 · S57 · Ведомства\n\n" + queue
-        XCTAssertEqual(SecretaryReviewQueue.openQuestions(in: first).map(\.number), [4])
     }
 
     func testItemsCarryBlockPathTextAndSources() {

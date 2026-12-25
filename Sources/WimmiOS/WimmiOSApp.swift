@@ -132,9 +132,9 @@ struct RefusedEdit {
 /// Coordinates capture, background services and the root iOS presentation.
 @MainActor
 class AppState: ObservableObject, ProcessingPerformer {
-    let recordingList = RecordingListModel()
-    /// Makes notes of what the user adds here. A test puts in one opened on its own folder.
-    var importCore = RustCore.shared
+    /// Reads the notes and makes those the user adds here. A test gives one opened on its own folder.
+    let core: RustCore?
+    let recordingList: RecordingListModel
     var recordings: [Recording] { recordingList.recordings }
 
     @Published var recoveryMessage: String?
@@ -175,8 +175,12 @@ class AppState: ObservableObject, ProcessingPerformer {
     /// The recorder's `isRecording` feeding `SpeakerSplitGate` and the queue.
     private var captureBindings = Set<AnyCancellable>()
     
-    init(audioRecorder: ReliableRecorder? = nil, startServices: Bool = true) {
-        self.audioRecorder = audioRecorder ?? ReliableRecorder()
+    init(audioRecorder: ReliableRecorder? = nil, core: RustCore? = .shared, startServices: Bool = true) {
+        let recorder = audioRecorder ?? ReliableRecorder()
+        self.audioRecorder = recorder
+        self.core = core
+        recordingList = RecordingListModel(core: core, isRecording: { recorder.isRecording },
+                                           isInBackground: { UIApplication.shared.applicationState == .background })
         self.processingQueue = ProcessingQueue(storeURL: startServices ? ProcessingQueue.defaultStoreURL : nil)
         self.cloudSyncService = startServices ? CloudRecordingSyncService.live() : nil
         processingQueue.performer = self
@@ -189,7 +193,7 @@ class AppState: ObservableObject, ProcessingPerformer {
             guard let self else { return }
             Task { @MainActor in await self.sendRecording() }
         }
-        // Speaker split work and the queue wait out every recording. At a start this only sets
+        // Speaker split work, the queue and the list wait out every recording. At a start this only sets
         // a Bool under a lock; at a stop the waiting work gets its turn.
         self.audioRecorder.$isRecording
             .dropFirst()
@@ -200,6 +204,7 @@ class AppState: ObservableObject, ProcessingPerformer {
                 Task { @MainActor [weak self] in
                     self?.processingQueue.resumeIfNeeded()
                     SpeakerSplitCatchUp.runOnceIfNeeded()
+                    await self?.recordingList.recordingEnded()
                 }
             }
             .store(in: &captureBindings)
@@ -483,7 +488,7 @@ class AppState: ObservableObject, ProcessingPerformer {
             fileURL: url, transcription: transcription,
             duration: metadata?.duration ?? Date().timeIntervalSince(noteStart),
             timestamp: noteStart)
-        await recordingList.publish(at: url)
+        await recordingList.publish(at: [url])
         scheduleRecordingSync(for: url)
         transcribeAfterRecording(url)
     }
@@ -494,15 +499,18 @@ class AppState: ObservableObject, ProcessingPerformer {
     static func upsertFallbackNoteCard(for url: URL, transcript: String) async {
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let card = NoteCard(
-            note_file: url.lastPathComponent,
-            lang: nil,
-            title: fallbackTitle(from: text),
-            summary: text,
-            refined_text: text,
-            refined_edited_at: nil
-        )
-        _ = try? await MetadataRepository().upsertNoteCard(for: url, card: card, isFallback: true)
+        let title = fallbackTitle(from: text)
+        await Task.detached(priority: .userInitiated) {
+            _ = try? NoteChange.make("card", [
+                "card": [
+                    "schema": "NoteCard@v1", "note_file": url.lastPathComponent, "lang": NSNull(), "title": title,
+                    "summary": text, "refined_text": text, "refined_edited_at": NSNull(), "agent_recommendation": NSNull(),
+                    "agent_reason": NSNull(), "is_artifact": false, "is_liked": false, "is_insight": false,
+                    "processed_at": NSNull(), "connected_note_ids": NSNull(),
+                ] as [String: Any],
+                "lang": NSNull(), "is_fallback": true,
+            ], of: url)
+        }.value
     }
 
     static func fallbackTitle(from text: String) -> String {
@@ -525,7 +533,7 @@ class AppState: ObservableObject, ProcessingPerformer {
 
         await audioRecorder.stopRecording(keepingSessionActive: keepingSession)
         stampReplyAnchor(on: url)
-        await recordingList.publish(at: url)
+        await recordingList.publish(at: [url])
         showCapture = false
         scheduleRecordingSync(for: url)
         transcribeAfterRecording(url)
@@ -542,26 +550,18 @@ class AppState: ObservableObject, ProcessingPerformer {
     // MARK: - Reprocessing engines (class members so tests can override them;
     // the flow lives in NoteReprocessing.swift)
 
-    /// Whether the provider behind `model` has a key. Re-reads Settings so a
-    /// key entered a moment ago counts without restarting the app.
+    /// Whether `model` can run: on-device Parakeet needs no key, a cloud model Gemini's. Re-reads
+    /// Settings so a key entered a moment ago counts without restarting the app.
     func hasKey(for model: String) async -> Bool {
-        // On-device Parakeet needs no key; ModelRouter files it under Gemini on purpose.
         if ParakeetModel.isParakeet(model) { return true }
-        switch ModelRouter.provider(for: model) {
-        case .gemini:
-            return await ConfiguredKeys.gemini()
-        case .openrouter:
-            return await ConfiguredKeys.openRouter()
-        }
+        return await ConfiguredKeys.gemini()
     }
 
     /// Transcribes with `model` for this run only ("Transcribe again →
     /// On-device / Cloud"); Settings keep their hear model. The service
     /// persists the run, and the run it replaces stays in the sidecar.
     func runTranscription(of url: URL, model: String) async throws -> String {
-        let service = TranscriptionService(rotator: .shared, model: model, transport: .shared)
-        let engine: EngineID = ModelRouter.provider(for: model) == .openrouter ? .openrouter : .gemini
-        switch await service.transcribe(file: url, engine: engine, model: model) {
+        switch await TranscriptionService().transcribe(file: url, model: model) {
         case .success(let text):
             return text
         case .failure(.cancelled, _):
@@ -666,14 +666,14 @@ class AppState: ObservableObject, ProcessingPerformer {
     @discardableResult
     func restoreFromTrash(_ trashedFile: URL) async -> URL? {
         let restored = await NoteTrash.restore(trashedFile, cloudSync: cloudSyncService)
-        await recordingList.reload()
+        if let restored { await recordingList.publish(at: [restored]) }
         return restored
     }
 
     func deleteRecording(_ recording: Recording) async {
         recordingList.withdraw(recording.id)
         await NoteTrash.moveToTrash(recording.fileURL, cloudSync: cloudSyncService)
-        await recordingList.reloadAfterMoving(recording.id)
+        await recordingList.publishAfterMoving(recording.fileURL)
     }
     
     /// Where the next recovery scan starts (`RecordingRecovery.nextScanStart`).

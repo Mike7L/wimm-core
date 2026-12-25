@@ -18,12 +18,13 @@ struct ParagraphReplySheet: View {
     @Environment(\.dismiss) private var dismiss
     let target: ReplyTarget
     let docName: String
-    let path: [String]
     @State private var saved: DocumentReaction?
     @State private var errorMessage: String?
 
-    private var anchor: DocumentReplyAnchor {
-        DocumentReplyAnchor(block: target.block, in: target.document, docName: docName)
+    private var path: [String] { target.document.headings(around: target.block.id).map(\.title) }
+
+    private func anchor() async throws -> DocumentReplyAnchor {
+        try await DocumentReplyAnchor(block: target.block, in: target.document, docName: docName)
     }
 
     var body: some View {
@@ -60,12 +61,14 @@ struct ParagraphReplySheet: View {
             }
 
             Button {
-                let anchor = anchor
-                dismiss()
                 Task { @MainActor in
-                    // One presentation at a time: let the sheet go before the recording screen.
-                    try? await Task.sleep(nanoseconds: 450_000_000)
-                    appState.startVoiceReply(anchor)
+                    do {
+                        let anchor = try await anchor()
+                        dismiss()
+                        // One presentation at a time: let the sheet go before the recording screen.
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        appState.startVoiceReply(anchor)
+                    } catch { errorMessage = error.localizedDescription }
                 }
             } label: {
                 Label(L10n.iOS.Reply.voice, systemImage: "mic.fill")
@@ -99,7 +102,7 @@ struct ParagraphReplySheet: View {
     private func react(_ reaction: DocumentReaction) async {
         do {
             let text = "\(reaction.emoji) \(L10n.iOS.Reply.reaction(reaction.rawValue))"
-            _ = try await appState.createTextNote(text, anchor: anchor.reacting(reaction))
+            _ = try await appState.createTextNote(text, anchor: anchor().reacting(reaction))
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             withAnimation { saved = reaction }
             try? await Task.sleep(for: .seconds(0.9))

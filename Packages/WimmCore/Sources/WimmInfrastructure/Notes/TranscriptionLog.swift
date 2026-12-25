@@ -43,19 +43,10 @@ public func recordRunSuccess(
         if let confidence = word.confidence, confidence.isFinite { timed["confidence"] = confidence }
         return timed
     }
-    if speechStatus == .speech, FileStore.isAudioFile(file), let sound = TranscriptHealth.profile(of: file),
-       sound.secondRMS.allSatisfy(\.isFinite) {
-        run["sound"] = [
-            "seconds": sound.duration, "loudness": sound.secondRMS,
-            "speech": sound.speechIntervals.map { [$0.start, $0.end] },
-        ]
-    }
+    if speechStatus == .speech, FileStore.isAudioFile(file) { run["sound"] = RecordedSound.measure(file) }
     switch try NoteChange.make("run", run, of: file).kept {
     case nil: return .stored
     case "text": return .kept
     default: return .empty
     }
 }
-
-/// Under `transcription`, `ocr` and `document`: the texts that later runs replaced, newest last.
-let transcriptionPreviousRunsKey = "previousRuns"

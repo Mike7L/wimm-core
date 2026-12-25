@@ -6,7 +6,7 @@ import WimmDomain
 /// The secretary window's read side: run history, format switch, effort preference.
 final class SecretaryRunHistoryTests: XCTestCase {
     private var root: URL!
-    private var workspace: SecretaryWorkspace { SecretaryWorkspace(document: root.appendingPathComponent("docs/me.md"))! }
+    private var workspace: SecretaryWorkspace!
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("run-history-\(UUID().uuidString)")
@@ -14,6 +14,8 @@ final class SecretaryRunHistoryTests: XCTestCase {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
         try "# Документ\n".write(to: root.appendingPathComponent("docs/me.md"), atomically: true, encoding: .utf8)
+        try useBuiltCore()
+        workspace = try XCTUnwrap(SecretaryWorkspace(document: root.appendingPathComponent("docs/me.md")))
     }
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
 

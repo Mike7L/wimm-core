@@ -4,7 +4,7 @@
 //! file of a typed note is rewritten only when the editor showed all of it. An edit
 //! that started from a text no longer there is refused: it would undo a change that
 //! nobody saw.
-use crate::letters::{nfc, without_bom};
+use crate::letters::nfc;
 use crate::sidecar::{self, Refusal, Sidecar};
 use crate::store::sidecar_path;
 use crate::Store;
@@ -90,9 +90,10 @@ pub(crate) fn edit(store: &Store, asked: Edit) -> Result<Value, Refusal> {
     Ok(json!({"is_file_behind":is_file_behind}))
 }
 
-/// Swift's idea of equal texts.
+/// Swift's idea of equal texts. Every reader on the way to the editor drops a byte order mark, so none of them counts.
 fn same(a: &str, b: &str) -> bool {
-    nfc(without_bom(a)) == nfc(without_bom(b))
+    let [a, b] = [a, b].map(|text| text.trim_start_matches('\u{FEFF}'));
+    nfc(a) == nfc(b)
 }
 
 #[cfg(test)]

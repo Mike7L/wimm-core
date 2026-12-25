@@ -10,28 +10,38 @@ import CoreML
 /// On-device "who spoke when" (FluidAudio's offline pyannote pipeline), run after a recording
 /// ends, never live: ~160× realtime and ~700 MB peak on an M1, and on 6 real Russian
 /// conversations it confused speakers on 0–2 % of words. Its weak spot is quiet speech, which
-/// it often leaves uncovered — `SpeakerTurns` gives such words the nearest speaker.
+/// it often leaves uncovered — the core gives such words the nearest speaker.
 public enum LocalSpeakerDiarizer {
     public static let engine = "fluidaudio-offline"
 
     /// Shorter notes are dictation, not conversation; diarizing them costs a model load for nothing.
     public static let minimumAudioSeconds: Double = 20
 
+    /// One voice has no turns: its transcript says it all.
+    private struct Split: Decodable {
+        let speakers: Int
+        let turns: [SpeakerTurns.Turn]
+    }
+
     /// Diarizes the file and matches the given words to speakers.
     public static func record(for file: URL, words: [SpeakerTurns.Word]) async throws -> SpeakerTurnsRecord {
+        // Before the model runs for nothing.
+        guard let core = RustCore.current else { throw NoteReadError(code: "no_core") }
         let spans = try await spans(for: file)
-        let turns = SpeakerTurns.turns(words: words, spans: spans)
-        let speakers = Set(spans.map(\.speaker)).count
+        let split: Split = try core.call("speaker_turns", object: [
+            "words": words.map { ["text": $0.text, "start": $0.start, "end": $0.end] as [String: Any] },
+            "spans": spans.map { ["speaker": $0.speaker, "start": $0.start, "end": $0.end] as [String: Any] },
+        ])
         // An unavailable voice profile/model must never fail the speaker split.
         let classification = try? await AudioSpeechClassification.classify(file: file, spans: spans)
         try Task.checkCancellation()
         // Same rule for the person profiles: no profiles or no usable audio means no tags.
-        let voices = await PersonVoiceProfiles.tags(file: file, turns: speakers > 1 ? turns : [], spans: spans)
+        let voices = await PersonVoiceProfiles.tags(file: file, turns: split.turns, spans: spans)
         try Task.checkCancellation()
         // Callers log the outcome: one line per split.
         return SpeakerTurnsRecord(
-            speakers: speakers, engine: engine,
-            turns: speakers > 1 ? turns : [], speechClassification: classification, voices: voices)
+            speakers: split.speakers, engine: engine, turns: split.turns,
+            speechClassification: classification, voices: voices)
     }
 
     public static func preload() async throws {

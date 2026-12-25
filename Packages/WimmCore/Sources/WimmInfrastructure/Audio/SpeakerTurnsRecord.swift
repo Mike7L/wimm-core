@@ -50,9 +50,6 @@ public struct SpeakerTurnsRecord: Sendable, Equatable {
                            speechClassification: speechClassification, voices: voices)
     }
 
-    /// The card a voice was tagged with, if any.
-    public func card(forVoice voice: Int) -> String? { voices.first { $0.voice == voice }?.card }
-
     static func voicesValue(_ voices: [VoiceTag]) -> [[String: Any]] {
         voices.map { tag in
             var value: [String: Any] = ["voice": tag.voice, "windows": tag.windows]

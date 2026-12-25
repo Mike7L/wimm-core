@@ -35,15 +35,11 @@ final class HallucinatedTranscriptClearingTests: XCTestCase {
         }
     }
 
-    func testClearedNoteBuildsAsNoSpeech() async throws {
+    func testAClearedNoteReadsAsNoSpeech() throws {
         let audio = try note()
         XCTAssertEqual(try clear(audio), .cleared(text: text))
-        let built = await NoteBuilder.build(
-            file: audio, index: 0,
-            metaRepo: MetadataRepository(), transcriptRepo: TranscriptRepository()
-        )
-        XCTAssertEqual(built.text, "No speech detected")
-        XCTAssertFalse(built.isFailed)
-        XCTAssertTrue(built.suspectedNoSpeech)
+        let cleared = try XCTUnwrap(LibraryNote.read(audio))
+        XCTAssertEqual(cleared.state, .noSpeech)
+        XCTAssertNil(cleared.shownText)
     }
 }

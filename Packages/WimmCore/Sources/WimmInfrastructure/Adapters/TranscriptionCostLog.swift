@@ -2,10 +2,9 @@ import Foundation
 
 /// One request/response pair in the unified event log for a transcription call.
 ///
-/// The transcription adapters bypass `LLMJSONClient` entirely — they speak to
-/// the API over raw `URLSession` — so they cannot inherit its logging. This is
-/// the small shim that puts them in the same ledger, using the same attribute
-/// keys, so `wimm-cli cost` sees one stream and not two.
+/// The Gemini adapter sends its files itself, so nothing else logs what it
+/// costs. The attribute keys are those of every other model call: `wimm-cli
+/// cost` sums one stream, not two.
 ///
 /// On-device runs go through ``local(engine:noteFile:audioSeconds:)``: they cost
 /// nothing, but they must still be recorded, otherwise there is no denominator
@@ -37,7 +36,7 @@ struct TranscriptionCostLog: Sendable {
             "request_kind": "transcription",
             "operation": LLMOperation.transcribe.rawValue,
             "engine": engine,
-            "capability": ModelCapability.hear.rawValue,
+            "capability": "hear",
         ]
         if let noteFile, !noteFile.isEmpty { attrs["note_file"] = noteFile }
         if let audioSeconds { attrs["audio_sec"] = String(format: "%.2f", audioSeconds) }
@@ -56,11 +55,9 @@ struct TranscriptionCostLog: Sendable {
         )
     }
 
-    func finish(text: String, usage: TokenUsage?) {
-        var attrs = baseAttributes
-        if let usage, !usage.isEmpty {
-            attrs.merge(usage.logAttributes) { _, new in new }
-        }
+    /// `usage`: the token counters under the names of the event log.
+    func finish(text: String, usage: [String: String]) {
+        var attrs = baseAttributes.merging(usage) { _, new in new }
         attrs["transcript_chars"] = String(text.count)
         LLMLogger.shared.logResponse(
             model: model,
@@ -104,7 +101,7 @@ struct TranscriptionCostLog: Sendable {
             prompt: "",
             origin: "TranscriptionCostLog.local"
         )
-        log.finish(text: text, usage: nil)
+        log.finish(text: text, usage: [:])
     }
 }
 

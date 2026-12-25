@@ -35,7 +35,7 @@ struct FeedView: View {
                 if !feed.changes.isEmpty {
                     sectionTitle(L10n.iOS.Feed.changes)
                     ForEach(feed.changes) { change in
-                        ChangeCard(change: change, path: feed.paths[change.blockID] ?? [],
+                        ChangeCard(change: change, path: feed.document?.headings(around: change.blockID).map(\.title) ?? [],
                                    onRead: { withAnimation { feed.markRead(change) } },
                                    onOpen: { open(change) })
                     }
@@ -59,7 +59,7 @@ struct FeedView: View {
         }
         .overlay(alignment: .bottom) { toast }
         .sheet(item: $replyTarget) { target in
-            ParagraphReplySheet(target: target, docName: feed.docName, path: feed.paths[target.block.id] ?? [])
+            ParagraphReplySheet(target: target, docName: feed.docName)
                 .environmentObject(appState)
         }
         .alert(L10n.iOS.Tabs.feed, isPresented: Binding(

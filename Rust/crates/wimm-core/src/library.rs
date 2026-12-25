@@ -19,7 +19,7 @@ use crate::identity::date_from_file_name;
 use crate::letters::nfc;
 use crate::store::{
     extension_lowercased, file_base, is_listed_extension, is_sidecar_name, preview_image_session_base,
-    session_base, sidecar_base, strip_derived_audio_suffix, Store, AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, TEXT_EXTENSIONS,
+    session_base, sidecar_base, sidecar_path, strip_derived_audio_suffix, Store, AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, TEXT_EXTENSIONS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +158,7 @@ fn canonical_legacy_note_path(rel_path: &str) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     #[cfg(unix)]
     file_identity: Option<(u64, i64, i64)>,
     #[cfg(unix)]
@@ -168,6 +168,17 @@ struct Stamp {
     sidecar_modified: Option<SystemTime>,
     sidecar_len: u64,
     beside_unlisted: bool,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl Stamp {
+    pub(crate) fn has_file(&self) -> bool {
+        self.file_identity.is_some()
+    }
+
+    pub(crate) fn sidecar_len(&self) -> u64 {
+        self.sidecar_len
+    }
 }
 
 /// What was built from each file, by path; `None` for a file that is not listed
@@ -259,21 +270,29 @@ pub(crate) fn files_with_media(store: &Store) -> Result<Vec<(PathBuf, NoteFile)>
     Ok(files.into_iter().filter_map(|file| Some((file.path.clone()?, file))).collect())
 }
 
-/// The notes in `Trash/`, by name. A sound made from a note, or a sidecar without its file, is none.
+/// The notes in `Trash/`. A sound made from a note, or a sidecar without its file, is none.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub(crate) fn trashed_notes(store: &Store) -> std::io::Result<Vec<String>> {
+pub(crate) fn trashed_files(store: &Store) -> std::io::Result<Vec<(PathBuf, NoteFile)>> {
     let files = match list_note_files(&store.trash_dir()) {
         Ok(files) => files,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    let is_derived = |path: &Path| {
-        let base = file_base(path);
-        NoteKind::of(path) == NoteKind::Audio && strip_derived_audio_suffix(&base) != base
-    };
-    let mut names: Vec<String> = files.iter().filter_map(|file| file.path.as_deref())
-        .filter(|path| !is_derived(path))
-        .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+    Ok(files.into_iter().filter_map(|file| Some((file.path.clone()?, file))).filter(|(path, _)| !is_derived_audio(path)).collect())
+}
+
+/// Whether a sound was made from a recording, by its name.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn is_derived_audio(path: &Path) -> bool {
+    let base = file_base(path);
+    NoteKind::of(path) == NoteKind::Audio && strip_derived_audio_suffix(&base) != base
+}
+
+/// Their names, sorted.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn trashed_notes(store: &Store) -> std::io::Result<Vec<String>> {
+    let mut names: Vec<String> = trashed_files(store)?.iter()
+        .filter_map(|(path, _)| path.file_name().map(|name| name.to_string_lossy().into_owned()))
         .collect();
     names.sort();
     Ok(names)
@@ -496,7 +515,7 @@ fn read_prefix(path: &Path) -> std::io::Result<Prefix> {
     Ok(Prefix { cut, utf8 })
 }
 
-mod meta {
+pub(crate) mod meta {
     //! The sidecar as the library reads it: one schema and one set of rules for
     //! a listing and for a note in full. Fields of the wrong type read as
     //! absent and a sidecar that is not a JSON object reads as empty, as the
@@ -507,6 +526,8 @@ mod meta {
     //! `Meta<String>`.
 
     use super::{is_listed_extension, normalize_speech, Cut, NoteFile, NoteKind};
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    use crate::letters::{swift_trim, without_bom};
     use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
     use std::fmt;
     use std::marker::PhantomData;
@@ -537,6 +558,17 @@ mod meta {
         }
     }
 
+    /// Only that there is a text.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    impl Kept for () {
+        fn keep(raw: &str) -> Option<()> {
+            (!swift_trim(without_bom(raw)).is_empty()).then_some(())
+        }
+        fn as_str(&self) -> &str {
+            ""
+        }
+    }
+
     /// A string; anything else reads as absent.
     #[derive(Default)]
     pub struct Text<S>(pub Option<S>);
@@ -547,16 +579,26 @@ mod meta {
 
     /// Seconds: a number, or a string holding one, as Swift reads durations.
     #[derive(Default)]
-    pub struct Seconds(pub Option<f64>);
+    pub struct Seconds(
+        pub Option<f64>,
+        /// Whether they stand there as a number.
+        bool,
+    );
 
     impl<'de> Deserialize<'de> for Seconds {
         fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             let value = serde_json::Value::deserialize(deserializer)?;
-            Ok(Seconds(value.as_f64().or_else(|| value.as_str()?.parse().ok())))
+            Ok(Seconds(value.as_f64().or_else(|| value.as_str()?.parse().ok()), value.is_number()))
         }
     }
 
     impl Seconds {
+        /// What the queue of file runs goes by: it takes no text for a length.
+        #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+        pub fn number(&self) -> Option<f64> {
+            self.0.filter(|_| self.1)
+        }
+
         fn known(&self) -> Option<f64> {
             self.0.filter(|seconds| seconds.is_finite() && *seconds > 0.0)
         }
@@ -577,13 +619,19 @@ mod meta {
     #[derive(Default)]
     pub struct Obj<T>(pub T);
 
-    macro_rules! skip_other {
+    macro_rules! skip_scalars {
         () => {
             fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> { Ok(Default::default()) }
             fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> { Ok(Default::default()) }
             fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> { Ok(Default::default()) }
             fn visit_unit<E>(self) -> Result<Self::Value, E> { Ok(Default::default()) }
             fn visit_none<E>(self) -> Result<Self::Value, E> { Ok(Default::default()) }
+        };
+    }
+
+    macro_rules! skip_other {
+        () => {
+            skip_scalars!();
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
                 Ok(Default::default())
@@ -660,48 +708,107 @@ mod meta {
         }
     }
 
-    /// `transcription`: an object, or (from an iPhone) the transcript itself.
+    /// `transcription`: an object, or (from an iPhone) the transcript itself, which is
+    /// then also what was heard while recording.
     #[derive(Default)]
+    pub struct Transcribed<S>(pub Transcription<S>);
+
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default, rename_all = "camelCase", bound(deserialize = "S: Kept"))]
     pub struct Transcription<S> {
         pub transcript: Text<S>,
         pub local_transcript: Text<S>,
         pub speech_status: Text<S>,
-        pub duration: Seconds,
-    }
-
-    #[derive(Default, serde::Deserialize)]
-    #[serde(default, rename_all = "camelCase", bound(deserialize = "S: Kept"))]
-    struct TranscriptionObject<S> {
-        transcript: Text<S>,
-        local_transcript: Text<S>,
-        speech_status: Text<S>,
         #[serde(rename = "audioDurationSec")]
-        duration: Seconds,
+        pub duration: Seconds,
+        /// Whatever stands there, even `null`: a file run has written it.
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[serde(deserialize_with = "stated")]
+        pub provider: Option<serde_json::Value>,
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        pub model: Text<String>,
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        pub previous_runs: EarlierRuns,
     }
 
-    impl<'de, S: Kept> Deserialize<'de> for Transcription<S> {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn stated<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error> {
+        serde_json::Value::deserialize(deserializer).map(Some)
+    }
+
+    impl<'de, S: Kept> Deserialize<'de> for Transcribed<S> {
         fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             struct V<S>(PhantomData<S>);
             impl<'de, S: Kept> Visitor<'de> for V<S> {
-                type Value = Transcription<S>;
+                type Value = Transcribed<S>;
                 fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("a transcription") }
-                fn visit_str<E>(self, value: &str) -> Result<Transcription<S>, E> {
-                    Ok(Transcription { transcript: Text(S::keep(value)), ..Default::default() })
+                fn visit_str<E>(self, value: &str) -> Result<Transcribed<S>, E> {
+                    let (transcript, local_transcript) = (Text(S::keep(value)), Text(S::keep(value)));
+                    Ok(Transcribed(Transcription { transcript, local_transcript, ..Default::default() }))
                 }
-                fn visit_f64<E>(self, _: f64) -> Result<Transcription<S>, E> { Ok(Default::default()) }
-                fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Transcription<S>, A::Error> {
-                    let object =
-                        TranscriptionObject::<S>::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
-                    Ok(Transcription {
-                        transcript: object.transcript,
-                        local_transcript: object.local_transcript,
-                        speech_status: object.speech_status,
-                        duration: object.duration,
-                    })
+                fn visit_f64<E>(self, _: f64) -> Result<Transcribed<S>, E> { Ok(Default::default()) }
+                fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Transcribed<S>, A::Error> {
+                    Transcription::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Transcribed)
                 }
                 skip_other!();
             }
             deserializer.deserialize_any(V(PhantomData))
+        }
+    }
+
+    /// Whether an earlier run left a text. One element that is no object spoils the
+    /// list, as in `needs_file_run`: a row and the queue must not disagree.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[derive(Default)]
+    pub struct EarlierRuns(pub bool);
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[derive(Default, serde::Deserialize)]
+    #[serde(from = "RunTexts")]
+    struct EarlierRun {
+        is_object: bool,
+        has_text: bool,
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct RunTexts {
+        transcript: Text<()>,
+        text: Text<()>,
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    impl From<RunTexts> for EarlierRun {
+        fn from(run: RunTexts) -> EarlierRun {
+            EarlierRun { is_object: true, has_text: run.transcript.0.or(run.text.0).is_some() }
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    impl<'de> Deserialize<'de> for EarlierRuns {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = EarlierRuns;
+                fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("a list of runs") }
+                fn visit_str<E>(self, _: &str) -> Result<EarlierRuns, E> { Ok(EarlierRuns(false)) }
+                fn visit_f64<E>(self, _: f64) -> Result<EarlierRuns, E> { Ok(EarlierRuns(false)) }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<EarlierRuns, A::Error> {
+                    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                    Ok(EarlierRuns(false))
+                }
+                fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<EarlierRuns, A::Error> {
+                    let (mut is_list, mut has_text) = (true, false);
+                    while let Some(Obj(run)) = seq.next_element::<Obj<EarlierRun>>()? {
+                        is_list &= run.is_object;
+                        has_text |= run.has_text;
+                    }
+                    Ok(EarlierRuns(is_list && has_text))
+                }
+                skip_scalars!();
+            }
+            deserializer.deserialize_any(V)
         }
     }
 
@@ -711,6 +818,9 @@ mod meta {
         pub title: Text<S>,
         pub summary: Text<S>,
         pub refined_text: Text<S>,
+        /// Absent as long as nobody has edited the text.
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        pub refined_edited_at: Option<serde_json::Value>,
     }
 
     #[derive(Default, serde::Deserialize)]
@@ -731,6 +841,8 @@ mod meta {
     pub struct Origin<S> {
         pub platform: Text<S>,
         pub device: Text<S>,
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        pub source: Text<String>,
     }
 
     #[derive(Default, serde::Deserialize)]
@@ -750,11 +862,15 @@ mod meta {
     #[derive(Default, serde::Deserialize)]
     #[serde(default, rename_all = "camelCase", bound(deserialize = "S: Kept"))]
     pub struct Meta<S> {
-        pub transcription: Transcription<S>,
+        pub transcription: Transcribed<S>,
         pub is_canceled: Flag,
         pub duration: Seconds,
         pub streaming_skip_duration_sec: Seconds,
         pub streaming_skip_reason: Text<S>,
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        pub is_streaming_skipped: Flag,
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        pub trashed_at: Text<String>,
         pub title: Text<S>,
         pub note_card: Obj<NoteCard<S>>,
         pub document: Obj<Document<S>>,
@@ -802,7 +918,7 @@ mod meta {
         /// For a text note the body is its file, and this is only the copy to
         /// fall back on when the file cannot be read.
         pub fn body(&self, kind: NoteKind) -> Option<&S> {
-            let transcript = self.transcription.transcript.0.as_ref();
+            let transcript = self.transcription.0.transcript.0.as_ref();
             let document = self.document.0.text.0.as_ref();
             match kind {
                 NoteKind::Text => document,
@@ -838,11 +954,11 @@ mod meta {
             if kind != NoteKind::Audio {
                 return None;
             }
-            let status = self.transcription.speech_status.0.as_ref();
+            let status = self.transcription.0.speech_status.0.as_ref();
             if status.is_some_and(|status| normalize_speech(status.as_str()) == "no_speech") {
                 return Some("no_speech".to_string());
             }
-            if let Some(transcript) = &self.transcription.transcript.0 {
+            if let Some(transcript) = &self.transcription.0.transcript.0 {
                 let state = match transcript.as_str().to_lowercase().as_str() {
                     "no speech detected" => "no_speech",
                     "transcription failed" | "no text recognized" => "failed",
@@ -864,7 +980,7 @@ mod meta {
             }
             self.duration
                 .known()
-                .or_else(|| self.transcription.duration.known())
+                .or_else(|| self.transcription.0.duration.known())
                 .or_else(|| self.streaming_skip_duration_sec.known())
         }
 
@@ -881,10 +997,10 @@ mod meta {
 
         /// Best-effort kind when neither an original file nor an extension hint is present.
         pub fn inferred_kind(&self) -> NoteKind {
-            if self.transcription.transcript.0.is_some()
-                || self.transcription.local_transcript.0.is_some()
-                || self.transcription.speech_status.0.is_some()
-                || self.transcription.duration.0.is_some()
+            if self.transcription.0.transcript.0.is_some()
+                || self.transcription.0.local_transcript.0.is_some()
+                || self.transcription.0.speech_status.0.is_some()
+                || self.transcription.0.duration.0.is_some()
                 || self.duration.0.is_some()
             {
                 NoteKind::Audio
@@ -961,6 +1077,37 @@ pub(crate) struct NoteFile {
 }
 
 impl NoteFile {
+    /// The note whose own file is `path`, with the sidecar that is there now.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub(crate) fn of(path: PathBuf) -> NoteFile {
+        let sidecar = Some(sidecar_path(&path)).filter(|sidecar| sidecar.is_file());
+        NoteFile { path: Some(path), sidecar, beside_unlisted: false }
+    }
+
+    /// When the note was made, by the rule of `note_date`. `created_at` is the sidecar's.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub(crate) fn date(&self, created_at: Option<String>) -> DateTime<Local> {
+        let path = self.cache_key();
+        if let Some(date) = date_from_file_name(path) {
+            return date;
+        }
+        let [file, sidecar] = [&self.path, &self.sidecar].map(|path| fs::metadata(path.as_deref()?).ok());
+        let changed = [&file, &sidecar].into_iter().flatten().filter_map(|meta| meta.modified().ok()).max();
+        note_date(path, created_at, file.as_ref(), sidecar.as_ref(), changed.unwrap_or(SystemTime::UNIX_EPOCH))
+    }
+
+    /// The latest that `date` can be, known without reading the sidecar: a listing that
+    /// builds the newest notes first must not miss one.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub(crate) fn latest_date(&self) -> DateTime<Local> {
+        if let Some(date) = date_from_file_name(self.cache_key()) {
+            return date;
+        }
+        let known = [&self.path, &self.sidecar].into_iter().flatten().filter_map(|path| fs::metadata(path).ok());
+        let latest = known.flat_map(|meta| [meta.created().ok(), meta.modified().ok()]).flatten().max();
+        latest.unwrap_or(SystemTime::UNIX_EPOCH).into()
+    }
+
     fn cache_key(&self) -> &Path {
         self.path.as_deref().or(self.sidecar.as_deref()).expect("NoteFile has path or sidecar")
     }
@@ -986,7 +1133,7 @@ impl NoteFile {
         })
     }
 
-    fn stamp(&self) -> Stamp {
+    pub(crate) fn stamp(&self) -> Stamp {
         let file = self.path.as_deref().and_then(|p| fs::metadata(p).ok());
         let sidecar = self.sidecar.as_deref().and_then(|p| fs::metadata(p).ok());
         // Atomic replacement can preserve size and mtime. ctime also covers
@@ -1246,7 +1393,7 @@ fn note_from(store: &Store, file: &NoteFile, meta: Meta<String>) -> Note {
         updated: DateTime::<Local>::from(updated),
         title: meta.title.0.or(note_card.title.0).or(document.title.0),
         summary: note_card.summary.0,
-        live_text: meta.transcription.local_transcript.0.filter(|live| *live != text),
+        live_text: meta.transcription.0.local_transcript.0.filter(|live| *live != text),
         ocr_text: meta.ocr.0.text.0.filter(|ocr| *ocr != text),
         text,
         duration,
@@ -1288,7 +1435,7 @@ fn note_date(
 }
 
 /// The sidecar spells it `noSpeech` in some builds; listings print `no_speech`.
-fn normalize_speech(raw: &str) -> String {
+pub(crate) fn normalize_speech(raw: &str) -> String {
     match raw {
         "noSpeech" | "no-speech" => "no_speech".to_string(),
         other => other.to_string(),

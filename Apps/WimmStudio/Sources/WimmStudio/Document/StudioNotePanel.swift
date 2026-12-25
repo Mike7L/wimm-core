@@ -275,10 +275,9 @@ struct StudioNotePanel: View {
         }
     }
 
-    /// The device the note's origin names (`NoteOrigin.displayString`: platform and
-    /// device, then the microphone). Studio's recordings carry only the microphone
-    /// («MacBook Air Microphone»); a headset alone gets headphones; anything else a
-    /// neutral mark. The words are the tooltip.
+    /// The device the note's origin names (platform and device, then the microphone).
+    /// Studio's recordings carry only the microphone («MacBook Air Microphone»); a headset
+    /// alone gets headphones; anything else a neutral mark. The words are the tooltip.
     static func deviceSymbol(origin: String) -> String {
         if origin.hasPrefix("iPhone") { return "iphone" }
         if origin.hasPrefix("iPad") { return "ipad" }
@@ -569,22 +568,32 @@ struct StudioNotePanel: View {
         isStale = false
         let file = entry.fileURL
         let history = history
-        let loaded = await Task.detached(priority: .userInitiated) { () -> StudioNoteContent? in
-            guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-            return await StudioNoteContent.load(file: file, history: history)
+        let result = await Task.detached(priority: .userInitiated) {
+            do { return Result<StudioNoteContent?, Error>.success(try await StudioNoteContent.load(file: file, history: history)) }
+            catch { return .failure(error) }
         }.value
         guard !Task.isCancelled else { return }
-        if !initial {
-            // A refresh never interrupts an edit or blanks an open note.
+        let loaded: StudioNoteContent?
+        switch result {
+        case .success(let read): loaded = read
+        case .failure(let failure):
+            log("[Notes] open failed: \((failure as? NoteReadError)?.code ?? "unreadable answer")")
+            // An open note keeps the text it shows.
+            error = failure.localizedDescription
+            return
+        }
+        if !initial || isEditing || isSaving {
+            // Neither a refresh nor a row that scrolls back into view interrupts an edit or blanks an open note.
             guard let loaded, !isEditing, !isSaving else { isStale = loaded != nil; return }
             content = loaded
+            error = nil
             let wanted = select ?? selectedTabID
             selectedTabID = loaded.visibleTabs.contains { $0.id == wanted } ? wanted : loaded.initialTabID
             return
         }
         content = loaded
         selectedTabID = loaded?.initialTabID ?? "body"
-        if loaded == nil { error = "Файл заметки недоступен." }
+        error = loaded == nil ? "Файл заметки недоступен." : nil
     }
 
     // MARK: Content
@@ -593,7 +602,7 @@ struct StudioNotePanel: View {
     private func tabContent(_ tab: StudioNoteContent.Tab, content: StudioNoteContent) -> some View {
         switch tab.content {
         case .body:
-            formattedText(content.bodyText)
+            formattedText(content.bodyText ?? "", empty: content.emptyBody)
         case .text(let text, let detail):
             VStack(alignment: .leading, spacing: embedded ? 8 : 16) {
                 // In the list the text comes first: it continues the row's preview.
@@ -651,10 +660,10 @@ struct StudioNotePanel: View {
         .padding(.horizontal, -8)
     }
 
-    private func formattedText(_ text: String) -> some View {
+    private func formattedText(_ text: String, empty: String = "Текста пока нет") -> some View {
         Group {
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("Текста пока нет").foregroundStyle(.secondary)
+                Text(empty).foregroundStyle(.secondary)
             } else {
                 MarkdownTextView(content: text, baseURL: entry.fileURL.deletingLastPathComponent(),
                                  scale: embedded ? StudioNoteListLayout.textScale : 17.0 / 14,
@@ -688,7 +697,7 @@ struct StudioNotePanel: View {
     // MARK: Editing
 
     private func startEditing(_ content: StudioNoteContent) {
-        draft = content.bodyText
+        draft = content.bodyText ?? ""
         error = nil
         saveStatus = .idle
         savedDuringEdit = false
@@ -734,7 +743,7 @@ struct StudioNotePanel: View {
             return
         }
         let blank = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if blank, let content, !content.bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if blank, let body = content?.bodyText, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             confirmsEmptySave = true
         } else {
             finishEditing()
@@ -743,7 +752,7 @@ struct StudioNotePanel: View {
 
     private func flushDraft() {
         autosave?.cancel()
-        guard isEditing, let content, draft != content.bodyText else { return }
+        guard isEditing, let content, draft != content.bodyText ?? "" else { return }
         let text = draft
         Task { _ = await persist(text) }
     }
@@ -753,7 +762,7 @@ struct StudioNotePanel: View {
         let task = Task { () -> SaveOutcome in
             _ = await previous?.value
             guard let snapshot = content else { return .failed }
-            guard text != snapshot.bodyText else { return .unchanged }
+            guard text != snapshot.bodyText ?? "" else { return .unchanged }
             saveStatus = .saving
             do {
                 let history = history
@@ -787,16 +796,12 @@ struct StudioNoteCitation: Equatable {
 
     static func find(for note: StudioLibraryNote, in document: PersonalDocument) -> StudioNoteCitation? {
         guard let block = StudioTimeline.citingBlock(for: note, in: document) else { return nil }
-        let heading = document.blocks[..<min(block.id, document.blocks.count)].last { block in
-            if case .heading = block.kind { return true }
-            return false
-        }
         return StudioNoteCitation(blockID: block.id,
-                                  heading: heading.map { plain(document.displayMarkdown(for: $0)) },
-                                  excerpt: plain(document.displayMarkdown(for: block)))
+                                  heading: block.under.map { plain(document.blocks[$0].shown) },
+                                  excerpt: plain(block.shown))
     }
 
-    /// Source markers are already gone (`displayMarkdown`); this drops heading and bold
+    /// Source markers are already gone (`shown`); this drops heading and bold
     /// marks and folds the lines into one.
     static func plain(_ markdown: String) -> String {
         var text = markdown

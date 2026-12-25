@@ -2,10 +2,9 @@ import XCTest
 import os
 import WimmDomain
 import WimmInfrastructure
-@testable import WimmSecretary
 @testable import WimmStudio
 
-/// Alyona's real prompt, message and read tools through `ClaudeChatStream`, with
+/// Alyona's real question and reads, and `ClaudeChatStream`, with
 /// Anthropic's Messages API replaced by a scripted event stream. Checks the wire
 /// form a wrong guess would break only against the real service: headers, tool
 /// definitions, thinking blocks sent back unchanged, tool results, search queries.
@@ -41,16 +40,14 @@ final class VikClaudeLoopTests: XCTestCase {
     }
 
     func testSearchThenAnswerSendsThinkingBackUnchanged() async throws {
-        let source = StoragePaths.baseDirectory().appendingPathComponent("Wimm_2026-11-06_19-00-00_CURRENT.aac")
+        let recordings = try openTestLibrary()
+        try Data("Тётя Роза переехала в Киль весной.".utf8)
+            .write(to: recordings.appendingPathComponent("Wimm_2026-09-27_10-00-00_AAAAAAAA.txt"))
+        let source = recordings.appendingPathComponent("Wimm_2026-11-06_19-00-00_CCCCCCCC.txt")
         let asked = try XCTUnwrap(FileStore.recordingDateFromFileName(source))
-        let library = RecallLibrary([
-            RecallNote(id: "old-kiel", date: asked.addingTimeInterval(-40 * 86400), kind: "text", title: nil, summary: nil,
-                       text: "Тётя Роза переехала в Киль весной.", filePath: "/fixture/old-kiel.txt"),
-        ])
-        let tools = VikContextTools(document: "# Документ\n\n## Семья\n\nПусто.", source: source, asOf: asked.addingTimeInterval(5),
-                                    isAllowed: { true }, files: { [] }, library: { library })
-        let message = VikModelRequest.message(note: "Алёна, куда переехала тётя Роза?", context: try await tools.preloaded(),
-                                           query: "куда переехала тётя Роза?", now: asked)
+        let reader = try AlenaReader(core: RustCore.current, surface: .studio, document: .text("# Документ\n\n## Семья\n\nПусто."),
+                                     note: source, asOf: asked.addingTimeInterval(5), search: false)
+        let prompt = OSAllocatedUnfairLock(initialState: "")
         let step = OSAllocatedUnfairLock(initialState: 0)
         ScriptedClaude.handler = { request in
             let body = try ScriptedClaude.body(request)
@@ -65,7 +62,9 @@ final class VikClaudeLoopTests: XCTestCase {
                 // top-level field follows the end of the conversation.
                 let system = try XCTUnwrap(body["system"] as? [[String: Any]])
                 XCTAssertEqual(system.count, 1)
-                XCTAssertEqual(system[0]["text"] as? String, VikModelRequest.prompt)
+                let text = try XCTUnwrap(system[0]["text"] as? String)
+                XCTAssertTrue(text.contains("Алёна"))
+                prompt.withLock { $0 = text }
                 XCTAssertEqual((system[0]["cache_control"] as? [String: String])?["type"], "ephemeral")
                 XCTAssertEqual((body["cache_control"] as? [String: String])?["type"], "ephemeral")
                 XCTAssertEqual(body["stream"] as? Bool, true)
@@ -95,7 +94,7 @@ final class VikClaudeLoopTests: XCTestCase {
             default:
                 XCTAssertEqual(history.count, 3)
                 // Same prefix in the second round, and no marker written into the turns.
-                XCTAssertEqual((body["system"] as? [[String: Any]])?.first?["text"] as? String, VikModelRequest.prompt)
+                XCTAssertEqual((body["system"] as? [[String: Any]])?.first?["text"] as? String, prompt.withLock { $0 })
                 XCTAssertNotNil(body["cache_control"])
                 XCTAssertTrue((history[0]["content"] as? String)?.contains("<now>") == true)
                 let turn = try XCTUnwrap(history[1]["content"] as? [[String: Any]])
@@ -107,25 +106,30 @@ final class VikClaudeLoopTests: XCTestCase {
                 XCTAssertEqual(history[2]["role"] as? String, "user")
                 XCTAssertEqual(results.first?["type"] as? String, "tool_result")
                 XCTAssertEqual(results.first?["tool_use_id"] as? String, "toolu_1")
-                XCTAssertTrue((results.first?["content"] as? String)?.contains("old-kiel") == true)
+                XCTAssertTrue((results.first?["content"] as? String)?.contains("Киль") == true)
                 return ScriptedClaude.ok(try ScriptedClaude.sse([
                     ["type": "message_start", "message": ["usage": ["input_tokens": 200]]],
                     ["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]],
                     ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": "В Киль, "]],
-                    ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": "весной [N:old-kiel]."]],
+                    ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": "весной [b1]."]],
                     ["type": "content_block_stop", "index": 0],
                     ["type": "message_delta", "delta": ["stop_reason": "end_turn"], "usage": ["output_tokens": 12]],
                     ["type": "message_stop"],
                 ]))
             }
         }
-        var pieces: [String] = []
-        for try await piece in chat("claude-sonnet-5-5").stream(system: VikModelRequest.prompt, messages: [.init(role: .user, text: message)],
-                                                               effort: ChatThinking.off.claudeEffort, tools: tools.tools) { pieces.append(piece) }
-        XCTAssertEqual(pieces, ["В Киль, ", "весной [N:old-kiel]."], "Text reaches the voice piece by piece")
+        let exchange = AlenaExchange(reader: reader, model: "claude-sonnet-5-5", origin: "VikClaudeLoopTests",
+                                     transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
+        var pieces: [String] = [], said: [String] = []
+        for try await event in exchange.stream(
+            AlenaQuestion("куда переехала тётя Роза?", input: .note("Алёна, куда переехала тётя Роза?"),
+                          depth: ChatThinking.off.claudeEffort.rawValue), mayGoOn: { true }) {
+            if case .text(let piece) = event { pieces.append(piece) }
+            if case .say(let sentence) = event { said.append(sentence) }
+        }
+        XCTAssertEqual(pieces, ["В Киль, ", "весной [b1]."], "Text reaches the panel piece by piece")
+        XCTAssertEqual(said, ["В Киль, весной."])
         XCTAssertEqual(step.withLock { $0 }, 2)
-        let evidence = await tools.transcript()
-        XCTAssertTrue(evidence.contains("### search_notes"), "The saved exchange keeps what was read")
     }
 
     func testWebSearchIsDeclaredAndItsQueriesAreReported() async throws {
@@ -242,17 +246,7 @@ final class VikClaudeLoopTests: XCTestCase {
     }
 
     func testAlyonaAcceptsClaudeModelsAndTheOtherConversationDoesNot() {
-        let stores = [SharedUserDefaults.store, UserDefaults.standard]
-        let keys = [DefaultsKey.conversationModel, DefaultsKey.vikModel]
-        let saved = stores.map { store in keys.map { store.object(forKey: $0) } }
-        defer {
-            for (store, values) in zip(stores, saved) {
-                for (key, value) in zip(keys, values) {
-                    if let value { store.set(value, forKey: key) } else { store.removeObject(forKey: key) }
-                }
-            }
-        }
-        for store in stores { keys.forEach { store.removeObject(forKey: $0) } }
+        forgetModels()
         XCTAssertTrue(ModelSelection.setVikModel("claude-sonnet-5-5"))
         XCTAssertEqual(ModelSelection.vikModel, "claude-sonnet-5-5")
         XCTAssertFalse(ModelSelection.setConversationModel("claude-sonnet-5-5"), "«Ангел и Демон» stays on Gemini")
@@ -261,6 +255,19 @@ final class VikClaudeLoopTests: XCTestCase {
         XCTAssertEqual(ChatModelName.display("claude-haiku-4-5-20251001"), "Claude Haiku 4.5")
         XCTAssertTrue(ChatModelName.quickList(current: "gemini-flash-latest", claude: true).contains("claude-haiku-5-5"))
         XCTAssertFalse(ChatModelName.quickList(current: "gemini-flash-latest").contains { ModelSelection.isClaudeModel($0) })
+    }
+}
+
+extension XCTestCase {
+    /// No model is chosen in this test; the earlier choice comes back after it.
+    func forgetModels() {
+        for store in [SharedUserDefaults.store, UserDefaults.standard] {
+            for key in [DefaultsKey.conversationModel, DefaultsKey.vikModel] {
+                let old = store.object(forKey: key)
+                addTeardownBlock { if let old { store.set(old, forKey: key) } else { store.removeObject(forKey: key) } }
+                store.removeObject(forKey: key)
+            }
+        }
     }
 }
 
@@ -286,6 +293,29 @@ final class ScriptedClaude: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 
     static func ok(_ data: Data) -> (Int, Data) { (200, data) }
+
+    /// A whole reply of one text.
+    static func text(_ text: String) throws -> (Int, Data) {
+        ok(try sse([
+            ["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]],
+            ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": text]],
+            ["type": "content_block_stop", "index": 0],
+            ["type": "message_delta", "delta": ["stop_reason": "end_turn"], "usage": ["output_tokens": 2]],
+            ["type": "message_stop"],
+        ]))
+    }
+
+    /// A reply that calls one tool.
+    static func call(_ name: String, _ arguments: String) throws -> (Int, Data) {
+        ok(try sse([
+            ["type": "content_block_start", "index": 0,
+             "content_block": ["type": "tool_use", "id": "toolu_1", "name": name, "input": [String: Any]()]],
+            ["type": "content_block_delta", "index": 0, "delta": ["type": "input_json_delta", "partial_json": arguments]],
+            ["type": "content_block_stop", "index": 0],
+            ["type": "message_delta", "delta": ["stop_reason": "tool_use"], "usage": ["output_tokens": 2]],
+            ["type": "message_stop"],
+        ]))
+    }
 
     static func sse(_ events: [[String: Any]]) throws -> Data {
         var text = ""

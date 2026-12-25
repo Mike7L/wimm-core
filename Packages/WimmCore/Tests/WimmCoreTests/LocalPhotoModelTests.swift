@@ -44,15 +44,6 @@ final class LocalPhotoModelTests: XCTestCase {
         XCTAssertTrue(output.hasSuffix(original))
         XCTAssertFalse(output.contains("[scene:"))
     }
-    func testSamplerReturnsDistinctFilesInCaptureOrder() {
-        let note = URL(fileURLWithPath: "/test/note.txt"), first = URL(fileURLWithPath: "/test/first.jpg"), second = URL(fileURLWithPath: "/test/second.jpg")
-        let rows = [PhotoLibrarySampler.Target(note: note, image: first, date: Date(timeIntervalSince1970: 1), dateBasis: "test"),
-                    PhotoLibrarySampler.Target(note: note, image: second, date: Date(timeIntervalSince1970: 2), dateBasis: "test"),
-                    PhotoLibrarySampler.Target(note: note, image: second, date: Date(timeIntervalSince1970: 3), dateBasis: "test")]
-        XCTAssertEqual(PhotoLibrarySampler.select(rows, limit: 2).map(\.image), [second, first])
-        XCTAssertEqual(PhotoLibrarySampler.select(rows, limit: 1).count, 1)
-        XCTAssertTrue(PhotoLibrarySampler.select(rows, limit: 0).isEmpty)
-    }
     func testInputAppliesOrientationAndBoundsDecode() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

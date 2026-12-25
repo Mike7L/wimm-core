@@ -64,7 +64,7 @@ final class SecretaryPrepareBenchmarkTests: XCTestCase {
             for url in [file, sidecar] { try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path) }
             rows.append(["source_id": "S\(i + 1)", "path": "../recordings/\(sidecar.lastPathComponent)",
                          "note_file": file.lastPathComponent, "status": "applied", "reason": "built in", "primary_text_read": true])
-            let fp = NoteFingerprint.read(forRecordingURL: file)
+            let fp = try typedNoteFingerprint(file)
             newMarks[file.lastPathComponent] = .init(status: .applied, source: "S\(i + 1)", markedAt: date,
                                                      noteId: "note-\(i)", text: fp.text, analysis: fp.analysis)
         }

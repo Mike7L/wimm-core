@@ -4,128 +4,14 @@ import AppKit
 @testable import WimmDocumentUI
 @preconcurrency import AVFoundation
 import WimmDomain
-import WimmInfrastructure
-@testable import WimmSecretary
+@testable import WimmInfrastructure
 @testable import WimmStudio
-
-final class VikRequestTests: XCTestCase {
-    func testOnlyUserRequestsSupplyAnActionInput() {
-        let text = "Алёна, запусти секретаря"
-        let typed = VikModelRequest(query: text, note: nil, quiet: nil)
-        let spoken = VikModelRequest(query: "запусти секретаря", note: text, quiet: nil)
-        XCTAssertEqual(typed.command, spoken.command)
-        XCTAssertEqual(typed.asked, text)
-        XCTAssertEqual(spoken.asked, text)
-        XCTAssertNil(VikModelRequest(query: text, note: nil, quiet: 300).asked)
-    }
-
-    func testAddressBoundariesAndASRSpellings() {
-        for text in ["Эй, Алёна, ответь", "эйалёна ответь", "Думаю вслух. ЭЙ АЛЁНА: ответь", "Эй-алена! ответь", "Алёна, ответь", "Мысль до. Алена ответь"] {
-            XCTAssertEqual(VikRequest.extract(from: text), "ответь", text)
-        }
-        XCTAssertEqual(VikRequest.extract(from: "Эй, Алёна"), "")
-        XCTAssertEqual(VikRequest.extract(from: "Алёна"), "")
-        XCTAssertEqual(VikRequest.preface(from: "Мысль до. Алёна, ответь"), "Мысль до.")
-        for text in ["Алёной звали вчера", "Эй Алёнка, привет", "шейалёна ответь", "Обычная заметка"] {
-            XCTAssertNil(VikRequest.extract(from: text), text)
-        }
-    }
-
-    func testPastWeekdayUsesLocalDaysAndNeverSelectsTodayOrAFuturePlan() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
-        // Just after midnight following the autumn clock change.
-        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 26, minute: 5)))
-        for (phrase, expectedDay) in [("в прошлое воскресенье", 25), ("прошлую среду", 21),
-                                      ("В прошлый понедельник", 19), ("в прошлой четверг", 22)] {
-            let date = try XCTUnwrap(VikRequest.pastWeekday(in: phrase, now: now, calendar: calendar))
-            XCTAssertEqual(calendar.component(.day, from: date), expectedDay, phrase)
-            XCTAssertEqual(date, calendar.startOfDay(for: date))
-        }
-        XCTAssertNil(VikRequest.pastWeekday(in: "В четверг пойду туда", now: now, calendar: calendar))
-        XCTAssertNil(VikRequest.pastWeekday(in: "На прошлой неделе", now: now, calendar: calendar))
-    }
-
-    func testCodeTaskPhraseAndDraftLink() throws {
-        XCTAssertNil(VikCodeTask.extract(from: "где клиенты?"))
-        XCTAssertNil(VikCodeTask.extract(from: "у меня задача для кода"))
-        XCTAssertNil(VikCodeTask.extract(from: "задача для кодекса: тест"))
-        XCTAssertEqual(VikCodeTask.extract(from: "Задача для кода: почини отступ."), "почини отступ.")
-        XCTAssertEqual(VikCodeTask.extract(from: "задачу для Claude Code — добавь тест"), "добавь тест")
-        XCTAssertEqual(VikCodeTask.extract(from: "задача для клода"), "")
-        XCTAssertEqual(VikRequest.preface(from: "Мысль до. Эй, Алёна, задача для кода: тест"), "Мысль до.")
-
-        let prompt = VikCodeTask.prompt(task: "почини a+b & c", note: "Мысль до. Эй Алёна задача для кода почини a+b & c",
-                                        source: "Recordings/x.m4a")
-        XCTAssertTrue(prompt.contains("Мысль до."))
-        let link = try XCTUnwrap(VikCodeTask.link(prompt: prompt, folder: "/tmp/my repo"))
-        XCTAssertTrue(link.absoluteString.hasPrefix("claude://code/new?folder=/tmp/my%20repo&q="))
-        XCTAssertFalse(link.absoluteString.contains("+"))
-        let items = try XCTUnwrap(URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems)
-        XCTAssertEqual(items.first { $0.name == "q" }?.value, prompt)
-        XCTAssertNil(VikCodeTask.link(prompt: String(repeating: "я", count: VikCodeTask.promptLimit + 1), folder: nil))
-    }
-
-    func testSentencePiecesDoNotRepeatOrSplitDecimals() {
-        var buffer = VikSentences()
-        XCTAssertEqual(buffer.append("Версия 3."), [])
-        XCTAssertEqual(buffer.append("5 работает. След"), ["Версия 3.5 работает."])
-        XCTAssertEqual(buffer.append("ующий ответ!\nЕщё"), ["Следующий ответ!"])
-        XCTAssertEqual(buffer.append("", final: true), ["Ещё"])
-        XCTAssertEqual(buffer.append("", final: true), [])
-    }
-
-    func testFirstLongSentenceStartsAtItsFirstPause() {
-        var buffer = VikSentences()
-        XCTAssertEqual(buffer.append("В заметке за последний час ты говорил, что встреча"),
-                       ["В заметке за последний час ты говорил,"])
-        XCTAssertEqual(buffer.append(" переносится на пятницу, после обеда. Второе, длинное"),
-                       ["что встреча переносится на пятницу, после обеда."])
-        XCTAssertEqual(buffer.append("", final: true), ["Второе, длинное"])
-    }
-
-    func testShortClausesAndShortTailsKeepTheFirstSentenceWhole() {
-        var short = VikSentences()
-        XCTAssertEqual(short.append("Да, это так. "), ["Да, это так."])
-        var tail = VikSentences()
-        XCTAssertEqual(tail.append("Встреча переносится на следующую пятницу, вот. "),
-                       ["Встреча переносится на следующую пятницу, вот."])
-    }
-
-    func testSpokenTextDropsGroupedAndBareUUIDCitations() {
-        let id = "6EFDD3A2-1B2C-4D5E-8F90-0123456789AB"
-        XCTAssertEqual(VikAssistant.withoutCitations("В Киле [N:\(id), b12]."), "В Киле.")
-        XCTAssertEqual(VikAssistant.withoutCitations("Так ты сказал (\(id)) вчера."), "Так ты сказал вчера.")
-        XCTAssertEqual(VikAssistant.withoutCitations("Да [b3] и [D2]."), "Да и.")
-    }
-
-    @MainActor
-    func testFirstRequestCarriesTheClockAndLabelsDataSections() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
-        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 21, hour: 14, minute: 5)))
-        let message = VikModelRequest.message(note: "мысль. Алёна, что вчера?", context: "outline", query: "что вчера?",
-                                           now: now, calendar: calendar)
-        XCTAssertTrue(message.contains("суббота, 21 ноября 2026, 14:05 (Europe/Berlin); ISO 2026-11-21"), message)
-        XCTAssertTrue(message.contains("<current_note>") && message.contains("<question>\nчто вчера?\n</question>"))
-        XCTAssertTrue(VikModelRequest.prompt.contains("search_notes") && VikModelRequest.prompt.contains("<recent_exchanges>"))
-        XCTAssertFalse(message.contains("<recent_exchanges>"), "No earlier exchange, no block")
-        let followUp = VikModelRequest.message(note: "да, звонил", context: "outline", query: "да, звонил",
-                                            recent: "3 декабря, 17:37 он: «что делать» ты: «Звонил в кассу?»", now: now, calendar: calendar)
-        let memory = try XCTUnwrap(followUp.range(of: "<recent_exchanges>")), question = try XCTUnwrap(followUp.range(of: "<question>"))
-        XCTAssertTrue(memory.lowerBound < question.lowerBound && followUp.contains("ты: «Звонил в кассу?»"))
-    }
-
-    /// The search audit skips action results by name: it must know every action.
-    func testSearchAuditKnowsEveryActionAndRead() {
-        XCTAssertEqual(VikSearchAudit.actionSections, Set(VikAction.allCases.map(\.rawValue)))
-        let reads = VikContextTools(document: "", source: URL(fileURLWithPath: "/tmp/none.m4a"), isAllowed: { true }, files: { [] })
-        XCTAssertEqual(VikSearchAudit.readSections, Set(reads.tools.map(\.name)))
-    }
-}
 
 @MainActor
 final class VikAssistantTests: XCTestCase {
+    /// The rules of her words, her actions and her saved exchanges are the core's.
+    override func setUp() async throws { _ = try openTestLibrary() }
+
     private func waitUntil(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<200 {
             if predicate() { return }
@@ -336,7 +222,6 @@ final class VikAssistantTests: XCTestCase {
         await waitUntil { h.calls.count == 1 }
         XCTAssertEqual(h.calls[0].query, "где клиенты и с чего начать?")
         XCTAssertEqual(h.calls[0].note, "Описание идеи. Эй Алёна где клиенты и с чего начать?")
-        XCTAssertTrue(h.calls[0].tools.contains("previous_note"))
         h.reply?.yield("Спроси знакомых. ")
         await waitUntil { h.voice.lines.count == 1 }
         h.voice.onStarted?()
@@ -481,23 +366,14 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertEqual(h.calls.count, 0)
     }
 
-    func testSecretaryOfferPolicyAndAnswers() {
-        XCTAssertFalse(VikSecretaryOffer.shouldOffer(bytes: 400_000, packetBytes: 512_000, lastOfferedBytes: nil))
-        XCTAssertTrue(VikSecretaryOffer.shouldOffer(bytes: 512_000, packetBytes: 512_000, lastOfferedBytes: nil))
-        XCTAssertFalse(VikSecretaryOffer.shouldOffer(bytes: 900_000, packetBytes: 512_000, lastOfferedBytes: 520_000))
-        XCTAssertTrue(VikSecretaryOffer.shouldOffer(bytes: 1_032_000, packetBytes: 512_000, lastOfferedBytes: 520_000))
-        XCTAssertEqual(VikSecretaryOffer(pending: 21, bytes: 600_000, at: Date()).question.prefix(52),
-                       "Накопился пакет для секретаря: 21 заметка, около 600")
-        XCTAssertEqual(VikSecretaryOffer.notes(12), "заметок")
-        XCTAssertEqual(VikSecretaryOffer.notes(3), "заметки")
-
-        XCTAssertEqual(VikSecretaryCommand.parse("Запусти секретаря, пожалуйста", offered: false), .run)
-        XCTAssertEqual(VikSecretaryCommand.parse("да", offered: true), .run)
-        XCTAssertEqual(VikSecretaryCommand.parse("Да, запускай!", offered: true), .run)
-        XCTAssertEqual(VikSecretaryCommand.parse("нет, не сейчас", offered: true), .decline)
-        XCTAssertNil(VikSecretaryCommand.parse("да", offered: false))
-        XCTAssertNil(VikSecretaryCommand.parse("да, а что я говорил про клиентов вчера?", offered: true))
-        XCTAssertNil(VikSecretaryCommand.parse("данные за вчера", offered: true))
+    func testSecretaryOfferIsAskedOfTheCore() throws {
+        XCTAssertFalse(try VikSecretaryOffer.isDue(pending: 5, bytes: 900_000, packetBytes: 512_000, lastOfferedBytes: 520_000))
+        XCTAssertTrue(try VikSecretaryOffer.isDue(pending: 5, bytes: 1_032_000, packetBytes: 512_000, lastOfferedBytes: 520_000))
+        XCTAssertTrue(try VikSecretaryOffer.isDue(pending: 5, bytes: 512_000, packetBytes: 512_000, lastOfferedBytes: nil))
+        let offer = try VikSecretaryOffer(pending: 21, bytes: 600_000, at: Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertTrue(offer.question.hasPrefix("Накопился пакет для секретаря: 21 заметка, около 600"), offer.question)
+        XCTAssertTrue(offer.isFresh(now: offer.at + VikSecretaryOffer.answerWindow))
+        XCTAssertFalse(offer.isFresh(now: offer.at + VikSecretaryOffer.answerWindow + 1))
     }
 
     func testSecretaryOfferIsSpokenOnlyWithMicClosedAndYesStartsAPassWithoutModel() async {
@@ -559,7 +435,7 @@ final class VikAssistantTests: XCTestCase {
         defer { h.assistant.shutdown() }
         h.send("Эй Алёна сделай секретарский проход по заметкам")
         await waitUntil { h.calls.count == 1 } // Free wording: not a fixed phrase, the model decides.
-        let result = try await XCTUnwrap(h.tool("offer_secretary_pass")).call("{}")
+        let result = try await h.act("offer_secretary_pass", "{}")
         XCTAssertTrue(result.contains("NOT started"), result)
         XCTAssertEqual(h.secretaryRuns, 0)
         XCTAssertEqual(h.assistant.secretaryOffer?.question, "Запустить проход секретаря?")
@@ -567,8 +443,6 @@ final class VikAssistantTests: XCTestCase {
         h.reply?.yield("Показала кнопки запуска.")
         h.reply?.finish()
         await waitUntil { h.assistant.savedReply != nil }
-        let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
-        XCTAssertTrue(saved.contains("### offer_secretary_pass"))
         h.voice.onIdle?()
         await waitUntil { h.capture.starts == 1 }
         XCTAssertEqual(h.voice.lines.count, 1) // Her reply said it; the question is not spoken again.
@@ -594,11 +468,10 @@ final class VikAssistantTests: XCTestCase {
         h.assistant.codeTaskFolder = folder.path
         h.send("Эй Алёна сделай это в антигравити проверь тесты")
         await waitUntil { h.calls.count == 1 } // Free wording: not a fixed phrase, the model decides.
-        let tool = try XCTUnwrap(h.tool("delegate_task"))
-        let missing = try await tool.call("{}")
+        let missing = try await h.act("delegate_task", "{}")
         XCTAssertTrue(missing.hasPrefix("error:"))
         XCTAssertNil(store.draft)
-        let prepared = try await tool.call(#"{"task":"Проверь тесты и перечисли причины ошибок"}"#)
+        let prepared = try await h.act("delegate_task", #"{"task":"Проверь тесты и перечисли причины ошибок"}"#)
         XCTAssertTrue(prepared.hasPrefix("prepared: NOT started"), prepared)
         XCTAssertTrue(prepared.contains(folder.lastPathComponent))
         XCTAssertEqual(store.draft?.request.prompt, "Проверь тесты и перечисли причины ошибок")
@@ -606,8 +479,6 @@ final class VikAssistantTests: XCTestCase {
         h.reply?.yield("Подготовила поручение.")
         h.reply?.finish()
         await waitUntil { h.assistant.savedReply != nil }
-        let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
-        XCTAssertTrue(saved.contains("### delegate_task"))
         XCTAssertTrue(store.jobs.isEmpty)
         h.voice.onIdle?()
         await waitUntil { h.capture.starts == 1 }
@@ -627,10 +498,8 @@ final class VikAssistantTests: XCTestCase {
         """)
         let store = VikTasks(fixture: fake, file: folder.appendingPathComponent("history.json"), isPrivate: { false })
         await waitUntil { store.ready }
-        let recordings = folder.appendingPathComponent("Recordings")
         // A minute ago: the note's date has whole seconds and is never ahead of the clock.
-        let item = try putPhoneDraft("Сверь расписание парома на субботу с афишей у причала.",
-                                     at: Date().addingTimeInterval(-60), in: recordings)
+        let item = try putPhoneDraft("Сверь расписание парома на субботу с афишей у причала.", at: Date().addingTimeInterval(-60))
         return (store, folder, item)
     }
 
@@ -652,8 +521,7 @@ final class VikAssistantTests: XCTestCase {
         // No draft of hers waits, so a bare yes is an ordinary question for the model.
         XCTAssertTrue(h.assistant.ask(text: "да"))
         await waitUntil { h.calls.count == 1 }
-        XCTAssertEqual(Set(h.calls[0].tools.compactMap { VikAction(rawValue: $0) }), Set(VikAction.allCases))
-        let prepared = try await XCTUnwrap(h.tool("delegate_task")).call(#"{"task":"Проверь тесты"}"#)
+        let prepared = try await h.act("delegate_task", #"{"task":"Проверь тесты"}"#)
         XCTAssertTrue(prepared.hasPrefix("prepared: NOT started"), prepared)
         XCTAssertEqual(store.draft?.request.prompt, "Проверь тесты")
 
@@ -697,12 +565,11 @@ final class VikAssistantTests: XCTestCase {
         defer { h.assistant.shutdown() }
         h.send("Отступ в HUD съехал. Эй, Алёна, попроси код починить отступ.")
         await waitUntil { h.calls.count == 1 }
-        let tool = try XCTUnwrap(h.tool("open_code_draft"))
-        let missing = try await tool.call("{}")
+        let missing = try await h.act("open_code_draft", "{}")
         XCTAssertTrue(missing.hasPrefix("error:"))
-        let opened = try await tool.call(#"{"task":"почини отступ в HUD","kind":"idea"}"#)
+        let opened = try await h.act("open_code_draft", #"{"task":"почини отступ в HUD","kind":"idea"}"#)
         XCTAssertTrue(opened.contains("Открыла черновик"))
-        let again = try await tool.call(#"{"task":"ещё одна"}"#)
+        let again = try await h.act("open_code_draft", #"{"task":"ещё одна"}"#)
         XCTAssertTrue(again.hasPrefix("error:"))
         XCTAssertEqual(h.opened.count, 1)
         let link = try XCTUnwrap(URLComponents(url: h.opened[0], resolvingAgainstBaseURL: false))
@@ -717,7 +584,7 @@ final class VikAssistantTests: XCTestCase {
         defer { h.assistant.shutdown() }
         h.send("Эй Алёна на этом всё выключай запись")
         await waitUntil { h.calls.count == 1 }
-        let result = try await XCTUnwrap(h.tool("finish_recording")).call("{}")
+        let result = try await h.act("finish_recording", "{}")
         XCTAssertTrue(result.hasPrefix("done:"))
         h.reply?.yield("Запись закончена."); h.reply?.finish()
         await waitUntil { h.assistant.savedReply != nil }
@@ -734,7 +601,7 @@ final class VikAssistantTests: XCTestCase {
         open.send("Эй Алёна закончи запись")
         await waitUntil { open.calls.count == 1 }
         XCTAssertTrue(open.capture.isRecording)
-        let closed = try await XCTUnwrap(open.tool("finish_recording")).call("{}")
+        let closed = try await open.act("finish_recording", "{}")
         XCTAssertTrue(closed.hasPrefix("done:"))
         XCTAssertFalse(open.capture.isRecording)
         XCTAssertEqual(open.capture.stops, 1)
@@ -745,17 +612,15 @@ final class VikAssistantTests: XCTestCase {
         defer { h.assistant.shutdown() }
         h.send("Эй Алёна скажи коду про отступ")
         await waitUntil { h.calls.count == 1 }
-        let tools = h.tools
-        h.privateMode = true
-        for tool in tools where VikAction(rawValue: tool.name) != nil {
-            let result = try await tool.call(#"{"task":"x"}"#)
-            XCTAssertTrue(result.hasPrefix("error:"), tool.name)
-        }
-        h.privateMode = false
-        h.assistant.cancel()
-        for tool in tools where VikAction(rawValue: tool.name) != nil {
-            let result = try await tool.call(#"{"task":"x"}"#)
-            XCTAssertTrue(result.hasPrefix("error:"), tool.name)
+        let actions = ["offer_secretary_pass", "open_code_draft", "finish_recording",
+                       "start_work_session", "finish_work_session", "delegate_task"]
+        for isPrivate in [true, false] {
+            h.privateMode = isPrivate
+            if !isPrivate { h.assistant.cancel() }
+            for action in actions {
+                let result = try await h.act(action, #"{"task":"x"}"#)
+                XCTAssertTrue(result.hasPrefix("error:"), action)
+            }
         }
         XCTAssertTrue(h.opened.isEmpty)
         XCTAssertNil(h.assistant.secretaryOffer)
@@ -764,22 +629,12 @@ final class VikAssistantTests: XCTestCase {
 
     /// A request to write into the document needs no second note: the spoken note that
     /// carries it is saved by capture and reaches the secretary as it is. Alyona only says so.
-    func testDocumentRequestIsAnsweredFromTheSavedNoteWithoutAnyWriteTool() async throws {
-        XCTAssertTrue(VikModelRequest.prompt.contains("# Просьба записать в документ"))
-        XCTAssertTrue(VikModelRequest.prompt.contains("попадёт к секретарю как есть"))
-        // A bare «скажи коду» after her own offer opens the draft she named (2026-12-09 log).
-        XCTAssertTrue(VikModelRequest.prompt.contains("это и есть задача: сразу открой черновик с ней"))
-        XCTAssertTrue(VikAction.openCodeDraft.summary.contains("that offered task is the task"))
+    func testDocumentRequestIsAnsweredFromTheSavedNote() async throws {
         let h = VikHarness(document: "# Документ\n\n## Машина\n\nПусто.")
         defer { h.assistant.shutdown() }
         h.send("Эй Алёна добавь в раздел про машину документы на машину")
         await waitUntil { h.calls.count == 1 }
         XCTAssertEqual(h.calls[0].note, "Эй Алёна добавь в раздел про машину документы на машину")
-        // Reads and the three approved actions only: nothing that writes a note or the document.
-        let allowed: Set<String> = ["previous_note", "notes_today", "notes_last_hour", "search_notes", "read_note",
-                                    "document_outline", "document_find", "document_section", "document_blocks",
-                                    "secretary_questions", "open_items"]
-        XCTAssertEqual(Set(h.calls[0].tools), allowed.union(VikAction.allCases.map(\.rawValue)))
         XCTAssertEqual(h.capture.stops, 1) // The note with the request is closed and saved before she answers.
     }
 
@@ -907,13 +762,7 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertTrue(open.capture.isRecording)
     }
 
-    func testDirectOfferAndSpokenSend() async {
-        XCTAssertTrue(VikAssistant.asksTheUser("Готово. Если хочешь, соберу таблицу."))
-        XCTAssertTrue(VikAssistant.asksTheUser("Если скажешь «старт», я начну."))
-        XCTAssertFalse(VikAssistant.asksTheUser("Если хочешь, отдохни."))
-        XCTAssertFalse(VikRequest.endsWithOver("Запиши на приём."))
-        XCTAssertFalse(VikRequest.endsWithOver("Слышишь? Приём сигнала плохой."))
-        XCTAssertTrue(VikRequest.endsWithOver("Готово, приём"))
+    func testSpokenSend() async {
         let h = VikHarness()
         defer { h.assistant.shutdown() }
         h.assistant.keepMicOpen = true
@@ -1196,15 +1045,6 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertEqual(h.capture.starts, 0)
     }
 
-    func testOversizeNoteIsReportedInsteadOfTruncated() async {
-        let h = VikHarness()
-        defer { h.assistant.shutdown() }
-        h.send(String(repeating: "я", count: 33_000) + " Эй Алёна ответь")
-        await waitUntil { h.assistant.phase == .failed }
-        XCTAssertTrue(h.assistant.errorMessage?.contains("длинная") == true)
-        XCTAssertEqual(h.calls.count, 0)
-    }
-
     func testReplyCitationsBecomeShortLinks() {
         let id = "F5A1E77D-8076-0C9E-F8F8-55482231A7D3"
         let text = VikReplyText.attributed("Метки [N:\(id)] и блок [b360], ещё [N:unknown].") {
@@ -1247,8 +1087,7 @@ final class VikAssistantTests: XCTestCase {
         await waitUntil { h.calls.count == 1 }
         // Only the typed text stands in for the note.
         XCTAssertEqual(h.calls[0].query, "где ключи?")
-        XCTAssertEqual(h.calls[0].note, "")
-        XCTAssertFalse(h.calls[0].tools.contains("my_recent_replies"))
+        XCTAssertNil(h.calls[0].note)
         h.reply?.yield("Ключи в куртке. ")
         h.reply?.finish()
         await waitUntil { h.assistant.phase == .idle }
@@ -1262,13 +1101,9 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertNil(h.assistant.replySource)
         XCTAssertEqual(h.assistant.answer, "Ключи в куртке. ")
         let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
-        XCTAssertEqual(VikReplyLog.source(of: saved), VikReplyLog.typedSource)
+        XCTAssertTrue(saved.contains("\nИсточник: текст\n"))
         XCTAssertFalse(saved.contains("Мысль про Киль"))
-        XCTAssertEqual(VikReplyLog.parse(saved)?.request, "где ключи?")
-
-        let message = VikModelRequest.message(note: nil, context: "outline", query: "где ключи?")
-        XCTAssertFalse(message.contains("<current_note>"))
-        XCTAssertTrue(message.contains("<typed>") && message.contains("<question>\nгде ключи?\n</question>"))
+        XCTAssertTrue(saved.contains("**Запрос:** где ключи?"))
     }
 
     func testNoteAfterHerQuestionIsTheAnswerWithoutTheName() async throws {
@@ -1338,8 +1173,6 @@ final class VikAssistantTests: XCTestCase {
         }
         await exchange("Полдень. ")
         XCTAssertNil(h.assistant.answerWait, "A reply that asks nothing waits for nothing")
-        XCTAssertTrue(VikAssistant.asksTheUser("Удалось поговорить? [b12]"))
-        XCTAssertFalse(VikAssistant.asksTheUser("Позвони в кассу [N:old-kiel]."))
 
         await exchange("Удалось поговорить? ")
         XCTAssertNotNil(h.assistant.answerWait)
@@ -1389,8 +1222,8 @@ final class VikAssistantTests: XCTestCase {
 
     func testTypingReadsAheadOnlyBrieflyAndNeverAsksTheModel() async {
         let now = Date()
-        XCTAssertTrue(VikAssistant.typedPrefetchIsFresh(made: now.addingTimeInterval(-59), now: now))
-        XCTAssertFalse(VikAssistant.typedPrefetchIsFresh(made: now.addingTimeInterval(-61), now: now))
+        XCTAssertTrue(VikAssistant.typedReadingIsFresh(opened: now.addingTimeInterval(-59), now: now))
+        XCTAssertFalse(VikAssistant.typedReadingIsFresh(opened: now.addingTimeInterval(-61), now: now))
         let h = VikHarness()
         defer { h.assistant.shutdown() }
         h.assistant.typingStarted()
@@ -1500,8 +1333,6 @@ final class VikAssistantTests: XCTestCase {
     /// What can be said can be typed (user's decision 2026-12-02): the fixed phrases
     /// work with no model call, with or without her name in front.
     func testTypedFixedPhrasesRunLikeSpokenOnesAndYieldToSpeech() async throws {
-        XCTAssertEqual(VikRequest.typedCommand("Алёна, запусти секретаря"), "запусти секретаря")
-        XCTAssertEqual(VikRequest.typedCommand("что сказала Алёна вчера"), "что сказала Алёна вчера")
         let h = VikHarness()
         defer { h.assistant.shutdown() }
         h.assistant.offerSecretary(pending: 5, bytes: 600_000)
@@ -1544,9 +1375,9 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertTrue(h.assistant.ask(text: "выключи микрофон"))
         await waitUntil { h.calls.count == 1 }
         h.capture.onStopped = { [weak h] in h?.assistant.cancel() }
-        let result = try await XCTUnwrap(h.tool("finish_recording")).call("{}")
+        let result = try await h.act("finish_recording", "{}")
         XCTAssertEqual(h.capture.stops, 1)
-        XCTAssertEqual(result, "error: the exchange ended")
+        XCTAssertTrue(result.hasPrefix("error:"), result)
     }
 
     /// A typed request in free wording gets the same action tools as a spoken one.
@@ -1555,30 +1386,28 @@ final class VikAssistantTests: XCTestCase {
         defer { h.assistant.shutdown() }
         XCTAssertTrue(h.assistant.ask(text: "попроси код починить отступ"))
         await waitUntil { h.calls.count == 1 }
-        XCTAssertEqual(Set(h.calls[0].tools.compactMap { VikAction(rawValue: $0) }), Set(VikAction.allCases))
 
-        let offered = try await XCTUnwrap(h.tool("offer_secretary_pass")).call("{}")
+        let offered = try await h.act("offer_secretary_pass", "{}")
         XCTAssertTrue(offered.hasPrefix("shown:"))
         XCTAssertNotNil(h.assistant.secretaryOffer)
         XCTAssertEqual(h.secretaryRuns, 0, "the pass still needs the button or a yes")
 
-        let draft = try XCTUnwrap(h.tool("open_code_draft"))
-        let opened = try await draft.call(#"{"task":"почини отступ в HUD"}"#)
+        let opened = try await h.act("open_code_draft", #"{"task":"почини отступ в HUD"}"#)
         XCTAssertTrue(opened.contains("Открыла черновик"))
-        let again = try await draft.call(#"{"task":"ещё одна"}"#)
+        let again = try await h.act("open_code_draft", #"{"task":"ещё одна"}"#)
         XCTAssertTrue(again.hasPrefix("error:"))
         XCTAssertEqual(h.opened.count, 1)
 
-        let started = try await XCTUnwrap(h.tool("start_work_session")).call(#"{"task":"отступ"}"#)
+        let started = try await h.act("start_work_session", #"{"task":"отступ"}"#)
         XCTAssertTrue(started.hasPrefix("started:"))
         XCTAssertEqual(h.assistant.workSession?.task, "отступ")
-        let finished = try await XCTUnwrap(h.tool("finish_work_session")).call("{}")
+        let finished = try await h.act("finish_work_session", "{}")
         XCTAssertTrue(finished.hasPrefix("done:"))
         XCTAssertNil(h.assistant.workSession)
 
         // The typed request is no note: the recording under way is the one to close.
         XCTAssertTrue(h.capture.isRecording)
-        let closed = try await XCTUnwrap(h.tool("finish_recording")).call("{}")
+        let closed = try await h.act("finish_recording", "{}")
         XCTAssertTrue(closed.hasPrefix("done:"))
         XCTAssertFalse(h.capture.isRecording)
         XCTAssertEqual(h.capture.stops, 1)
@@ -1586,9 +1415,6 @@ final class VikAssistantTests: XCTestCase {
 
         h.reply?.yield("Готово."); h.reply?.finish()
         await waitUntil { h.assistant.savedReply != nil }
-        let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
-        XCTAssertEqual(VikReplyLog.source(of: saved), VikReplyLog.typedSource)
-        XCTAssertTrue(saved.contains("### open_code_draft") && saved.contains("### finish_recording"))
 
         // Private mode refuses a typed action like a spoken one.
         let p = VikHarness()
@@ -1596,29 +1422,27 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertTrue(p.assistant.ask(text: "сделай секретарский проход"))
         await waitUntil { p.calls.count == 1 }
         p.privateMode = true
-        let refused = try await XCTUnwrap(p.tool("offer_secretary_pass")).call("{}")
+        let refused = try await p.act("offer_secretary_pass", "{}")
         XCTAssertTrue(refused.hasPrefix("error:"))
         XCTAssertNil(p.assistant.secretaryOffer)
     }
 
-    func testReplyLogFeedListsTodaysExchangesWithTheirSource() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+    func testFeedListsTodaysExchangesWithTheirSource() throws {
+        let folder = StoragePaths.baseDirectory().appendingPathComponent("Conversation/vik")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let now = Date()
-        let files: [(String, Date, String)] = [
-            ("a", now, "Recordings/x.m4a"),
-            ("b", now, VikReplyLog.typedSource),
-            ("c", now.addingTimeInterval(-3 * 86_400), "Recordings/old.m4a"),
-        ]
-        for (name, date, source) in files {
-            let text = VikReplyLog.text(date: date, source: source, request: "вопрос \(name)", answer: "ответ",
-                                        note: "", context: "")
-            try Data(text.utf8).write(to: directory.appendingPathComponent("\(name).md"))
+        for (name, date, source) in [("a", now, "Recordings/x.m4a"), ("b", now, "текст"),
+                                     ("c", now.addingTimeInterval(-3 * 86_400), "Recordings/old.m4a")] {
+            let text = "# Алёна\n\(date.ISO8601Format())\nИсточник: \(source)\n\n**Запрос:** вопрос \(name)\n\n**Алёна:** ответ" +
+                "\n\n## Текущая заметка\n\n\n\n## Прочитанный контекст\n\n\n"
+            try Data(text.utf8).write(to: folder.appendingPathComponent("\(name).md"))
         }
-        let feed = VikReplyLog.saved(on: now, directory: directory)
-        XCTAssertEqual(feed.map(\.entry.request), ["вопрос a", "вопрос b"])
-        XCTAssertEqual(feed.map(\.isTyped), [false, true])
+        let feed = try XCTUnwrap(VikReply.saved(on: now))
+        XCTAssertEqual(feed.map(\.request), ["вопрос a", "вопрос b"])
+        XCTAssertEqual(feed.map(\.typed), [false, true])
+        XCTAssertEqual(feed.map { URL(fileURLWithPath: $0.file).lastPathComponent }, ["a.md", "b.md"])
+        RustCore.current = nil
+        XCTAssertNil(VikReply.saved(on: now), "not read is not an empty day")
     }
 
     func testHUDRendersVikReplyAtCompactAndExpandedSizes() async throws {
@@ -1674,9 +1498,9 @@ final class VikAssistantTests: XCTestCase {
         XCTAssertEqual(prefs.object(forKey: VikAssistant.pauseKey) as? Double ?? -1, 2.5, accuracy: 0.001)
 
         vik.codeTaskFolder = " /tmp/project "
-        XCTAssertEqual(prefs.string(forKey: VikCodeTask.folderKey), "/tmp/project")
+        XCTAssertEqual(prefs.string(forKey: VikAssistant.codeTaskFolderKey), "/tmp/project")
         vik.codeTaskFolder = "   "
-        XCTAssertNil(prefs.string(forKey: VikCodeTask.folderKey))
+        XCTAssertNil(prefs.string(forKey: VikAssistant.codeTaskFolderKey))
 
         // Preview works when idle and mic is off.
         capture.isRecording = false
@@ -1703,11 +1527,10 @@ final class VikAssistantTests: XCTestCase {
         defer { h.assistant.shutdown() }
         h.send("Эй Алёна сажусь за налоги побудь со мной")
         await waitUntil { h.calls.count == 1 }
-        let start = try XCTUnwrap(h.tool("start_work_session"))
-        let missing = try await start.call("{}")
+        let missing = try await h.act("start_work_session", "{}")
         XCTAssertTrue(missing.hasPrefix("error:"))
         XCTAssertNil(h.assistant.workSession)
-        let started = try await start.call(#"{"task":"налоги"}"#)
+        let started = try await h.act("start_work_session", #"{"task":"налоги"}"#)
         XCTAssertTrue(started.hasPrefix("started:"))
         XCTAssertEqual(h.assistant.workSession?.task, "налоги")
         h.reply?.yield("Я рядом."); h.reply?.finish()
@@ -1719,11 +1542,10 @@ final class VikAssistantTests: XCTestCase {
         h.capture.userStart()
         h.send("Эй Алёна готово")
         await waitUntil { h.calls.count == 2 }
-        let finish = try XCTUnwrap(h.tool("finish_work_session"))
-        let done = try await finish.call("{}")
+        let done = try await h.act("finish_work_session", "{}")
         XCTAssertTrue(done.hasPrefix("done:"))
         XCTAssertNil(h.assistant.workSession)
-        let again = try await finish.call("{}")
+        let again = try await h.act("finish_work_session", "{}")
         XCTAssertTrue(again.hasPrefix("error:"))
     }
 
@@ -1743,10 +1565,11 @@ final class VikAssistantTests: XCTestCase {
         now += 2
         h.assistant.tick()
         await waitUntil { h.calls.count == 1 }
-        XCTAssertEqual(h.calls[0].note, "")
-        XCTAssertFalse(h.calls[0].tools.contains("start_work_session"), "nobody asked: a check-in runs no actions")
+        XCTAssertNil(h.calls[0].note)
+        let refused = try await h.act("start_work_session", #"{"task":"x"}"#)
+        XCTAssertTrue(refused.hasPrefix("error:"), "nobody asked: a check-in runs no actions")
         h.reply?.yield("Тиши"); h.reply?.yield("на.")
-        h.reply?.finish()
+        h.reply?.finish(silent: true)
         await waitUntil { h.assistant.phase == .idle }
         XCTAssertTrue(h.voice.lines.isEmpty, "the word for nothing-to-say is never spoken")
         XCTAssertEqual(h.assistant.answer, "")
@@ -1761,16 +1584,15 @@ final class VikAssistantTests: XCTestCase {
         await waitUntil { h.voice.lines == ["Как идёт справка?"] }
         h.voice.onStarted?(); h.voice.onIdle?()
         await waitUntil { h.assistant.phase == .idle }
-        let saved = try String(contentsOf: XCTUnwrap(h.assistant.savedReply), encoding: .utf8)
+        XCTAssertNotNil(h.assistant.savedReply)
         XCTAssertEqual(h.assistant.requestOrigin, .automatic)
-        XCTAssertEqual(VikReplyLog.source(of: saved), VikWorkSession.checkInSource)
         XCTAssertEqual(h.capture.starts, 0, "a check-in never opens the microphone")
         XCTAssertNil(h.assistant.answerWait, "nobody asked: her nudge does not send the next note to the model")
 
         now += 301
         h.assistant.tick()
         await waitUntil { h.calls.count == 3 }
-        h.reply?.finish()
+        h.reply?.finish(silent: true)
         await waitUntil { h.assistant.phase == .idle }
         now += 301
         h.assistant.tick()
@@ -1807,43 +1629,73 @@ final class VikAssistantTests: XCTestCase {
         h.assistant.tick()
         XCTAssertNil(h.assistant.workSession, "private mode ends the session")
     }
+}
 
-    func testWorkSessionMessageAndSilentWord() {
-        let began = Date(timeIntervalSince1970: 1_800_000_000)
-        let session = VikWorkSession(task: "налоги", startedAt: began)
-        let block = session.block(log: "10:00 [N:A] Открыл форму", now: began.addingTimeInterval(720))
-        XCTAssertTrue(block.contains("Дело: налоги") && block.contains("прошло 12 мин.") && block.contains("Открыл форму"))
-        let asked = VikModelRequest.message(note: "Алёна, что дальше?", context: "outline", query: "что дальше?", session: block)
-        XCTAssertTrue(asked.contains("<work_session>") && asked.contains("<current_note>") && asked.contains("<question>"))
-        let checkIn = VikModelRequest.message(note: nil, context: "outline", query: "Тишина 5 мин.", session: block, quiet: 300)
-        XCTAssertTrue(checkIn.contains("<work_session>") && checkIn.contains("<check_in>") && checkIn.contains("5 мин."))
-        XCTAssertFalse(checkIn.contains("<question>") || checkIn.contains("<typed>") || checkIn.contains("<current_note>"))
-        XCTAssertFalse(VikModelRequest.message(note: nil, context: "", query: "вопрос").contains("<work_session>"))
-        for silent in ["", " \n", "ТИШИНА", "Тишина.", "«тишина»"] { XCTAssertTrue(VikWorkSession.isSilent(silent), silent) }
-        for said in ["Тишина в доме?", "Как идёт справка?"] { XCTAssertFalse(VikWorkSession.isSilent(said), said) }
-        XCTAssertTrue(VikModelRequest.prompt.contains("start_work_session") && VikModelRequest.prompt.contains(VikWorkSession.silentReply))
-        XCTAssertTrue(VikModelRequest.prompt.contains("что считаем готовым") && VikModelRequest.prompt.contains("что сделано и что осталось"))
-        XCTAssertTrue(VikModelRequest.prompt.contains("Перед вызовом любого инструмента ничего не пиши"))
+/// Plays the model and the core's part in a reply: `say` is cut into sentences as the core cuts it.
+@MainActor
+final class VikScriptedReply {
+    private let events: VikAssistant.Replies.Continuation
+    /// Heard whole before any of it is spoken.
+    private let isCheckIn: Bool
+    private var text = ""
+    private var said = 0
+
+    init(_ events: VikAssistant.Replies.Continuation, isCheckIn: Bool) {
+        self.events = events
+        self.isCheckIn = isCheckIn
+    }
+
+    func yield(_ piece: String) {
+        text += piece
+        events.yield(.text(piece))
+        if !isCheckIn { _ = say(isWhole: false) }
+    }
+
+    func finish(silent: Bool = false) {
+        let asks = !silent && say(isWhole: true)
+        events.yield(.done(asks: asks && !isCheckIn, silent: silent))
+        events.finish()
+    }
+
+    private func say(isWhole: Bool) -> Bool {
+        guard let spoken = try? AlenaWords(core: RustCore.current, surface: .studio).sentences(text) else { return false }
+        // The last sentence is over once a space follows it.
+        let ready = isWhole || text.last?.isWhitespace == true ? spoken.say : spoken.say.dropLast()
+        for sentence in ready.dropFirst(said) { events.yield(.say(sentence)) }
+        said = max(said, ready.count)
+        return spoken.asks
     }
 }
 
+/// Without `session` the replies are scripted (`reply`); with it the real exchange runs over that connection.
 @MainActor
-private final class VikHarness {
+final class VikHarness {
     let capture = VikTestCapture()
     let voice = VikTestVoice()
     var assistant: VikAssistant!
     var privateMode = false
-    var calls: [(query: String, note: String, tools: [String])] = []
-    var tools: [GeminiChatStream.Tool] = []
-    func tool(_ name: String) -> GeminiChatStream.Tool? { tools.first { $0.name == name } }
-    var reply: AsyncThrowingStream<String, Error>.Continuation?
+    var calls: [(query: String, note: String?)] = []
+    var reply: VikScriptedReply?
+    private var perform: (@Sendable (AlenaExchange.Action) async throws -> String)?
     var opened: [URL] = []
     var secretaryRuns = 0
     var secretaryRefusal: String?
 
+    /// What the model does when it calls one of the app's actions.
+    func act(_ action: String, _ arguments: String) async throws -> String {
+        try await XCTUnwrap(perform)(.init(name: action, arguments: arguments))
+    }
+
     init(document: String = "", timeout: Duration = .seconds(20), acknowledgeAfter: Duration? = nil,
-         reassureAfter: Duration? = nil, taskStore: VikTasks? = nil) {
-        assistant = VikAssistant(capture: capture, voice: voice, document: { document },
+         reassureAfter: Duration? = nil, taskStore: VikTasks? = nil, documentFile: URL? = nil, session: URLSession? = nil) {
+        let scripted: VikAssistant.ReplyStream = { [weak self] query, note, perform in
+            self?.calls.append((query, note))
+            self?.perform = perform
+            return AsyncThrowingStream { events in
+                self?.reply = VikScriptedReply(events, isCheckIn: note == nil && query.isEmpty)
+            }
+        }
+        assistant = VikAssistant(capture: capture, voice: voice, document: { document }, documentFile: { documentFile },
                                  isPrivate: { [weak self] in self?.privateMode ?? true },
                                  finalizationTimeout: timeout,
                                  acknowledgeAfter: acknowledgeAfter,
@@ -1853,12 +1705,9 @@ private final class VikHarness {
             self?.secretaryRuns += 1
             return self?.secretaryRefusal
         },
+                                 session: session ?? .shared,
                                  taskStore: taskStore,
-                                 stream: { [weak self] query, note, tools in
-            self?.calls.append((query, note, tools.map(\.name)))
-            self?.tools = tools
-            return AsyncThrowingStream { self?.reply = $0 }
-        })
+                                 stream: session == nil ? scripted : nil)
         capture.onAction = { [weak self] in self?.assistant.captureWillAct($0) }
         capture.onSendRequested = { [weak self] in self?.assistant.silenceDetected() ?? false }
         capture.onFinal = { [weak self] file, revision, result in
@@ -1874,7 +1723,7 @@ private final class VikHarness {
 }
 
 @MainActor
-private final class VikTestCapture: VikCapturing {
+final class VikTestCapture: VikCapturing {
     var isSpeech = false
     var ownerVoiceOnly = false
     var ownerMatchedFile: URL?
@@ -1971,7 +1820,7 @@ private final class VikTestCapture: VikCapturing {
 }
 
 @MainActor
-private final class VikTestVoice: VikVoicePlaying {
+final class VikTestVoice: VikVoicePlaying {
     var onIdle: (() -> Void)?
     var onStarted: (() -> Void)?
     var onFailure: (() -> Void)?
@@ -1988,7 +1837,6 @@ extension VikAssistantTests {
     func testRealCaptureFinalTextWithoutAddressFailsInsteadOfWaiting() async throws {
         let live = VikHeldASR()
         let capture = CaptureSession(sourceFactory: { VikNoMicrophone() }, liveFactory: { live })
-        capture.allowsNoteCardAnalysis = false
         let assistant = VikAssistant(capture: capture, voice: VikTestVoice(), isPrivate: { false },
                                      stream: { _, _, _ in AsyncThrowingStream { $0.finish() } })
         capture.onUserAction = { assistant.captureWillAct($0) }
@@ -2012,14 +1860,16 @@ extension VikAssistantTests {
     func testRealCaptureWaitsForHeldFinalASRBeforeModelReceivesWholeNote() async throws {
         let live = VikHeldASR()
         let capture = CaptureSession(sourceFactory: { VikNoMicrophone() }, liveFactory: { live })
-        capture.allowsNoteCardAnalysis = false
         let voice = VikTestVoice()
         var received: String?
         let assistant = VikAssistant(capture: capture, voice: voice, isPrivate: { false },
                                      stream: { query, note, _ in
             XCTAssertEqual(query, "полный вопрос с последней фразой?")
             received = note
-            return AsyncThrowingStream { $0.yield("Ответ."); $0.finish() }
+            return AsyncThrowingStream {
+                $0.yield(.text("Ответ.")); $0.yield(.say("Ответ.")); $0.yield(.done(asks: false, silent: false))
+                $0.finish()
+            }
         })
         capture.onUserAction = { assistant.captureWillAct($0) }
         capture.onLiveFinalized = { assistant.liveFinalized($0, revision: $1, result: $2) }

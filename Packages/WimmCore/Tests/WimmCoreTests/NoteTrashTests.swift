@@ -27,12 +27,12 @@ final class NoteTrashTests: XCTestCase {
         let trashed = await NoteTrash.moveToTrash(file, cloudSync: nil)
         XCTAssertEqual(trashed, FileStore.trashDirectory().appendingPathComponent(noteName))
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        XCTAssertEqual(try NoteTrash.notes().map(\.lastPathComponent), [noteName])
+        XCTAssertTrue(names(FileStore.trashDirectory()).contains(noteName))
 
         let restored = await NoteTrash.restore(try XCTUnwrap(trashed), cloudSync: nil)
         XCTAssertEqual(restored, file)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "Старый список")
-        XCTAssertEqual(try NoteTrash.notes(), [])
+        XCTAssertFalse(names(FileStore.trashDirectory()).contains(noteName))
     }
 
     func testAFileElsewhereIsNoNote() async throws {

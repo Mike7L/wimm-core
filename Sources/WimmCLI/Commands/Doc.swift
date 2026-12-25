@@ -1,6 +1,7 @@
 import ArgumentParser
 import CryptoKit
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 
@@ -235,21 +236,14 @@ struct Doc: AsyncParsableCommand {
                 throw ExitCode(2)
             }
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            let store = PersonalDocumentStore(url: url)
             do {
-                let newSHA256 = try await store.replaceBlock(
-                    id: blockId,
-                    with: markdown,
-                    expectingSHA256: expected,
-                    expectingBlockSHA256: expectedBlock
-                )
-                try Doc.printJSON(Result(ok: true, sha256: newSHA256))
-            } catch PersonalDocumentError.changedOnDisk {
-                Doc.printErrorJSON(code: "changed_on_disk", error: PersonalDocumentError.changedOnDisk.localizedDescription)
-                throw ExitCode(3)
-            } catch PersonalDocumentError.blockNotFound(let id) {
-                Doc.printErrorJSON(code: "block_not_found", error: "Block \(id) not found")
-                throw ExitCode(4)
+                _ = try RustCoreLibrary.open()
+                let sha256 = try await PersonalDocument.replaceBlock(blockId, with: markdown, in: url,
+                                                                     expectedSHA256: expected, expectedBlockSHA256: expectedBlock)
+                try Doc.printJSON(Result(ok: true, sha256: sha256))
+            } catch let refusal as CoreRefusal {
+                Doc.printErrorJSON(code: refusal.code ?? "io_error", error: refusal.reason)
+                throw ExitCode(["changed_on_disk": 3, "block_not_found": 4][refusal.code ?? ""] ?? 1)
             } catch {
                 Doc.printErrorJSON(code: "io_error", error: error.localizedDescription)
                 throw ExitCode(1)

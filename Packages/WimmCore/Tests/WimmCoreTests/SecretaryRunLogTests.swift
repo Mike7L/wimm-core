@@ -12,6 +12,7 @@ final class SecretaryRunLogTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("docs"), withIntermediateDirectories: true)
         let doc = root.appendingPathComponent("docs/me.md")
         try Data("# T\n".utf8).write(to: doc)
+        try useBuiltCore()
         workspace = try XCTUnwrap(SecretaryWorkspace(document: doc))
     }
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }

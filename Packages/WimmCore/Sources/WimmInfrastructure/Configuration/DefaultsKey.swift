@@ -3,11 +3,9 @@ import Foundation
 // Centralized keys for UserDefaults to avoid magic strings scattered across the codebase.
 public enum DefaultsKey {
     public static let appLanguage = "appLanguage"
-    public static let analysisModel = "analysisModel" // model for note analysis (Gemini or OpenRouter id)
-    public static let transcribeModel = "transcribeModel" // Transcription model (Gemini id or OpenRouter model id)
-    public static let documentOCREngine = "documentOCREngine" // "vision" | "mlx" | "gemini" | "minicpm"
+    public static let transcribeModel = "transcribeModel"
+    public static let documentOCREngine = "documentOCREngine" // "vision" | "mlx" | "gemini"
     public static let documentOCRGeminiModel = "documentOCRGeminiModel"
-    public static let documentOCROpenRouterModel = "documentOCROpenRouterModel"
     
     public static let ttsLanguage = "ttsLanguage"
 
@@ -31,25 +29,16 @@ public enum DefaultsKey {
     
     public static let transcriptionLanguage = "transcriptionLanguage"
     public static let transcriptionInlineDataMaxMB = "transcriptionInlineDataMaxMB"
-    public static let smartModel = "smartModel" // Model for advanced reasoning (e.g. gemini-3.5-flash)
 
-    // Capability-based model overrides
-    public static let capabilityThinkModel = "capabilityThinkModel"
-    public static let capabilityUnderstandModel = "capabilityUnderstandModel"
+    // Models by task
     public static let capabilityHearModel = "capabilityHearModel"
-    public static let capabilitySeeModel = "capabilitySeeModel"
     /// Streamed spoken conversations in Studio («Ангел и Демон», fallback for Алёна); Gemini ids only.
     public static let conversationModel = "conversationModel"
     /// Alyona's own Gemini model; falls back to `conversationModel` when unset.
     public static let vikModel = "vikModel"
     
-    public static let agentMaxRetries = "agentMaxRetries"
-    
     public static let llmLoggingEnabled = "llmLoggingEnabled"
 
-    // Processing
-    public static let processingOCREnabled = "processingOCREnabled"
-    public static let processingNoteCardEnabled = "processingNoteCardEnabled"
     /// Seconds of silence after which a live recording closes its note (Double, 0 = off).
     public static let captureSilenceSplitSeconds = "captureSilenceSplitSeconds"
     /// Record and react only when the local owner voice profile matches (Bool, default false).

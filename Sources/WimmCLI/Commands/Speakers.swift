@@ -65,7 +65,8 @@ struct Speakers: AsyncParsableCommand {
         }
         if let buildPersonProfile { return try await buildProfile(card: buildPersonProfile) }
         if missing {
-            if apply { try RustCoreLibrary.openToWrite() }
+            // The core finds a note by its name: a copy elsewhere must not stand for the library's own.
+            try RustCoreLibrary.openToWrite([path].compactMap { $0 }.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) })
             return try await backfill()
         }
         guard let path else { throw ValidationError("Give an audio file, or --missing") }
@@ -92,6 +93,7 @@ struct Speakers: AsyncParsableCommand {
             return
         }
 
+        _ = try RustCoreLibrary.open()
         let adapter = ParakeetTranscriptionAdapter(modelIdentifier: ParakeetModel.ultra, language: language)
         try await ParakeetTranscriptionAdapter.preload()
         var started = Date()
@@ -242,9 +244,9 @@ struct Speakers: AsyncParsableCommand {
         if let path {
             // One note: `speakers <audio> --missing [--apply]`.
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-            pending = SpeakerTurnsBackfill.candidate(for: url).map { [$0] } ?? []
+            pending = try SpeakerTurnsBackfill.candidate(for: url).map { [$0] } ?? []
         } else {
-            pending = SpeakerTurnsBackfill.candidates()
+            pending = try SpeakerTurnsBackfill.candidates()
         }
         if let limit { pending = Array(pending.prefix(limit)) }
         print("speakers --missing — \(apply ? "APPLY" : "dry-run") — \(pending.count) note(s) without a speaker split")

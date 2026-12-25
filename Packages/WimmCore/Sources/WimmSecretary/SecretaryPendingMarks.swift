@@ -59,7 +59,7 @@ public enum SecretaryPendingMarks {
                              active: URL = FileStore.recordingsDirectory(), trash: URL = FileStore.trashDirectory(),
                              now: Date = Date()) throws -> Report {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
-        guard let workspace = SecretaryWorkspace(document: document) else { throw SecretaryError.notAWorkspace(document.path) }
+        guard let workspace = try SecretaryWorkspace(document: document) else { throw SecretaryError.notAWorkspace(document.path) }
         let id = SecretaryClock.runID(now) + "-pending"
         let lock = apply ? try SecretaryRunLock.acquire(in: workspace.runsDirectory, runID: id) : nil
         defer { lock?.release() }

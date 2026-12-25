@@ -45,4 +45,22 @@ final class ParakeetModelTests: XCTestCase {
         XCTAssertNil(ParakeetTranscriptionAdapter.version(for: "redux"))
     }
     #endif
+
+    func testParakeetTimedWordsAggregatesSubwordConfidences() {
+        let tokens: [ParakeetModel.TimedToken] = [
+            .init(token: "▁бабу", startTime: 0.10, endTime: 0.30, confidence: 0.90),
+            .init(token: "лень", startTime: 0.30, endTime: 0.50, confidence: 0.80),
+            .init(token: "ка", startTime: 0.50, endTime: 0.70, confidence: 0.70),
+            .init(token: "<blank>", startTime: 0.70, endTime: 0.80, confidence: 1.00),
+            .init(token: "▁привет", startTime: 0.80, endTime: 1.20, confidence: 0.95),
+        ]
+        let words = ParakeetModel.timedWords(from: tokens)
+        XCTAssertEqual(words.count, 2)
+        XCTAssertEqual(words[0].text, "бабуленька")
+        XCTAssertEqual(words[0].start, 0.10, accuracy: 0.001)
+        XCTAssertEqual(words[0].end, 0.70, accuracy: 0.001)
+        XCTAssertEqual(Double(words[0].confidence ?? 0), 0.80, accuracy: 0.001)
+        XCTAssertEqual(words[1].text, "привет")
+        XCTAssertEqual(Double(words[1].confidence ?? 0), 0.95, accuracy: 0.001)
+    }
 }

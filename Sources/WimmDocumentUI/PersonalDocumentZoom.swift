@@ -12,6 +12,4 @@ public enum PersonalDocumentZoom {
     /// The next step above `scale`; a pinch can leave it between steps.
     public static func zoomedIn(_ scale: Double) -> Double { steps.first { $0 > scale + 0.001 } ?? range.upperBound }
     public static func zoomedOut(_ scale: Double) -> Double { steps.last { $0 < scale - 0.001 } ?? range.lowerBound }
-
-    public static func percent(_ scale: Double) -> String { "\(Int((scale * 100).rounded()))%" }
 }

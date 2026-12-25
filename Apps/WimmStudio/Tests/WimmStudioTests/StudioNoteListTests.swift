@@ -15,15 +15,8 @@ final class StudioNoteListTests: XCTestCase {
         calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))!
     }
 
-    private func note(_ name: String, at date: Date, text: String = "") -> Note {
-        let file = URL(fileURLWithPath: "/tmp/studio-note-list/\(name)")
-        return Note(id: UUID(), index: 0, fileURL: file, fileCreated: date, start: 0, end: 0,
-                    text: text, isFailed: false,
-                    metadataURL: FileStore.metadataURL(forRecordingURL: file), hasRaw: false)
-    }
-
-    private func entry(_ name: String, at date: Date, text: String = "") -> StudioLibraryNote {
-        StudioLibraryNote(note(name, at: date, text: text))
+    private func entry(_ name: String, at date: Date) -> StudioLibraryNote {
+        .sample("/tmp/studio-note-list/\(name)", at: date)
     }
 
     func testNotesGroupByDayNewestFirstAndRowsKeepTheirNoteIDs() {
@@ -92,16 +85,26 @@ final class StudioNoteListTests: XCTestCase {
     }
 
     func testTrashNotesListTheTrashFolderOnly() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("StudioTrashNotesTests-\(UUID().uuidString)", isDirectory: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try "gone".write(to: root.appendingPathComponent("Wimm_2026-11-20_09-00-00.txt"), atomically: true, encoding: .utf8)
-        try "{}".write(to: root.appendingPathComponent("orphan.meta.json"), atomically: true, encoding: .utf8)
-        let trash = StudioTrashNotes(directory: root)
-        await trash.reload()
-        XCTAssertEqual(trash.notes.map(\.fileURL.lastPathComponent), ["Wimm_2026-11-20_09-00-00.txt"])
+        let library = try openTestLibrary()
+        let folder = FileStore.trashDirectory()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "here".write(to: library.appendingPathComponent("Wimm_2026-11-21_09-00-00.txt"), atomically: true, encoding: .utf8)
+        // More than one step reads.
+        let names = (0..<200).map { String(format: "Wimm_2026-11-20_%02d-%02d-00.txt", $0 / 60, $0 % 60) }
+        for name in names { try "gone".write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        try "{}".write(to: folder.appendingPathComponent("orphan.meta.json"), atomically: true, encoding: .utf8)
+        let trash = StudioTrashNotes()
+        // The view that asks may be restarted while the first reading runs.
+        async let first: Void = trash.reload()
+        async let second: Void = trash.reload()
+        _ = await (first, second)
+        XCTAssertEqual(trash.notes.map(\.fileName), names)
+        XCTAssertTrue(trash.notes.allSatisfy(\.isInTrash))
         XCTAssertFalse(trash.isLoading)
+        XCTAssertNil(trash.errorMessage)
+        let revision = trash.revision
+        await trash.reload()
+        XCTAssertEqual(trash.revision, revision)
     }
 
     func testANamedSetReplacesTheKindAndMarkFilters() {
@@ -220,57 +223,32 @@ final class StudioNoteListTests: XCTestCase {
         XCTAssertTrue(lastYear.contains("2025"), lastYear)
     }
 
-    /// The HUD and the list name a note by one function: a text preview, else «тип · время».
-    func testHUDAndListShareOneLabel() {
-        let spoken = note("voice.m4a", at: date(20, 9), text: "  Позвонить   в банк\nзавтра  ")
-        XCTAssertEqual(spoken.studioTitle, StudioNoteLabel.title(of: spoken))
-        XCTAssertEqual(StudioLibraryNote(spoken).studioTitle, spoken.studioTitle)
-        XCTAssertTrue(spoken.studioTitle.hasPrefix("Позвонить в банк"), spoken.studioTitle)
-
-        let silent = note("voice2.m4a", at: date(20, 9), text: "No speech detected")
-        let time = date(20, 9).formatted(date: .omitted, time: .shortened)
-        XCTAssertEqual(silent.studioTitle, "Аудиозапись · \(time)")
-        XCTAssertEqual(StudioLibraryNote(silent).studioTitle, "Аудиозапись · \(time)")
-        XCTAssertEqual(note("p.heic", at: date(20, 9)).studioTitle, "Изображение · \(time)")
-        XCTAssertEqual(note("t.md", at: date(20, 9)).studioTitle, "Заметка · \(time)")
-        XCTAssertEqual(note("s.pdf", at: date(20, 9)).studioTitle, "Документ · \(time)")
-
-        XCTAssertEqual(spoken.studioKindIcon, StudioNoteLabel.icon(.audio))
-        XCTAssertEqual(StudioLibraryNote(spoken).contentKind, .audio)
+    /// The HUD and the list name a note alike: by its first words, else «тип · время».
+    func testHUDAndListShareOneLabel() throws {
+        let day = date(20, 9), time = day.formatted(date: .omitted, time: .shortened)
+        let spoken = try LibraryNote.sample("voice.m4a", at: day, ["preview": "Позвонить в банк завтра"])
+        XCTAssertEqual(spoken.studioTitle, "Позвонить в банк завтра")
+        XCTAssertEqual(StudioLibraryNote.sample("/tmp/voice.m4a", at: day, preview: "Позвонить в банк завтра").studioTitle, spoken.studioTitle)
+        for (name, title) in [("voice2.m4a", "Аудиозапись"), ("p.heic", "Изображение"), ("t.md", "Заметка"), ("s.pdf", "Документ")] {
+            XCTAssertEqual(try LibraryNote.sample(name, at: day).studioTitle, "\(title) · \(time)")
+            XCTAssertEqual(entry(name, at: day).studioTitle, "\(title) · \(time)")
+        }
     }
 
     // MARK: Preview look
 
-    func testAHeadingLineIsTheBoldHeadOfThePreview() {
-        let text = "# Придуманный заголовок\n\nСессия номер один"
+    func testAHeadingIsTheBoldHeadOfThePreview() {
         let title = "# Придуманный заголовок Сессия номер один"
-        let length = StudioNoteLabel.headingLength(text: text, title: title)
-        XCTAssertEqual(length, "# Придуманный заголовок".count)
-
-        let preview = StudioNoteLabel.listPreview(title, headLength: length)
+        let preview = StudioNoteLabel.listPreview(title, headLength: "# Придуманный заголовок".count)
         XCTAssertEqual(String(preview.characters), "Придуманный заголовок Сессия номер один")
         let bold = preview.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
             .map { String(preview[$0.range].characters) }.joined()
         XCTAssertEqual(bold, "Придуманный заголовок")
-    }
 
-    func testNoHeadingOrAFallbackLabelHasNoHead() {
-        XCTAssertEqual(StudioNoteLabel.headingLength(text: "Просто текст", title: "Просто текст"), 0)
-        // An empty heading's note shows the fallback label, which is not its preview.
-        XCTAssertEqual(StudioNoteLabel.headingLength(text: "#", title: "Заметка · 14:05"), 0)
-        // A hashtag or a mark without a space is text, not a heading.
-        XCTAssertEqual(StudioNoteLabel.headingLength(text: "#идея купить", title: "#идея купить"), 0)
-        XCTAssertEqual(StudioNoteLabel.headingLength(text: "####### семь", title: "####### семь"), 0)
-        // A heading longer than the preview: the cut preview is all head.
-        let long = "# " + String(repeating: "слово ", count: 40)
-        let note = Note(id: UUID(), index: 0, fileURL: URL(fileURLWithPath: "/tmp/x.md"), fileCreated: Date(),
-                        start: 0, end: 0, text: long, isFailed: false, hasRaw: false)
-        let title = StudioNoteLabel.title(of: note)
-        XCTAssertEqual(StudioNoteLabel.headingLength(text: long, title: title), title.count - 1)
-        let cutPreview = StudioNoteLabel.listPreview(title, headLength: title.count - 1)
-        let shown = String(cutPreview.characters)
-        XCTAssertTrue(shown.hasSuffix("…"))
-        XCTAssertFalse(shown.hasSuffix(" …"))
+        // A heading longer than the preview: all of it is head, up to the `…`.
+        let long = "# " + String(repeating: "слово ", count: 15) + "сло…"
+        let shown = String(StudioNoteLabel.listPreview(long, headLength: long.count - 1).characters)
+        XCTAssertTrue(shown.hasSuffix("сло…"), shown)
     }
 
     func testPairedBoldMarksBoldTheirWordsAndAnUnpairedOneStays() {

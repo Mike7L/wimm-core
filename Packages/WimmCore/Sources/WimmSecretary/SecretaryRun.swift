@@ -20,15 +20,15 @@ public struct SecretaryWorkspace: Sendable, Equatable {
 
     /// `nil` when the document is not inside a workspace with a `secretary/`
     /// folder: comments then live beside the document and no agent has a
-    /// protocol to follow.
-    public init?(document: URL) {
-        let location = DocumentCommentLocation(document: document)
-        let secretary = location.fileURL.deletingLastPathComponent()
-        guard location.fileURL.lastPathComponent == "threads.jsonl", secretary.lastPathComponent == "secretary" else { return nil }
+    /// protocol to follow. An error says that the core could not tell.
+    public init?(document: URL) throws {
+        let comments = try DocumentCommentStore(document: document)
+        let secretary = comments.fileURL.deletingLastPathComponent()
+        guard comments.fileURL.lastPathComponent == "threads.jsonl", secretary.lastPathComponent == "secretary" else { return nil }
         root = secretary.deletingLastPathComponent().standardizedFileURL
         self.document = document.standardizedFileURL
-        doc = location.doc
-        threadsFile = location.fileURL
+        doc = comments.doc
+        threadsFile = comments.fileURL
     }
 
     public var runsDirectory: URL { root.appendingPathComponent("secretary/runs", isDirectory: true) }

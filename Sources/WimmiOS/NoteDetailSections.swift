@@ -15,18 +15,18 @@ import WimmInfrastructure
 /// playing); the rows below get just the playing turn's index, so they are
 /// rebuilt when the highlight moves, not on every tick.
 struct SpeakerTurnsList: View {
-    let record: SpeakerTurnsRecord
+    let speakers: LibraryNote.Speakers
     let player: AudioPlayerController
     let url: URL
 
     var body: some View {
-        SpeakerTurnRows(record: record, currentIndex: currentIndex, player: player, url: url)
+        SpeakerTurnRows(speakers: speakers, currentIndex: currentIndex, player: player, url: url)
             .equatable()
     }
 
     private var currentIndex: Int? {
         guard player.isPlaying else { return nil }
-        return Self.turnIndex(at: player.currentTime, in: record.turns)
+        return Self.turnIndex(at: player.currentTime, in: speakers.turns)
     }
 
     /// The turn playing at `time`: the last one starting at or before it, if it
@@ -45,23 +45,23 @@ struct SpeakerTurnsList: View {
 }
 
 private struct SpeakerTurnRows: View, Equatable {
-    let record: SpeakerTurnsRecord
+    let speakers: LibraryNote.Speakers
     let currentIndex: Int?
     let player: AudioPlayerController
     let url: URL
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.currentIndex == rhs.currentIndex && lhs.player === rhs.player
-            && lhs.url == rhs.url && lhs.record == rhs.record
+            && lhs.url == rhs.url && lhs.speakers == rhs.speakers
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(record.turns.enumerated()), id: \.offset) { index, turn in
+            ForEach(Array(speakers.turns.enumerated()), id: \.offset) { index, turn in
                 SpeakerTurnRow(
                     turn: turn,
                     speaker: speaker(turn.speaker),
-                    isTagged: record.card(forVoice: turn.speaker) != nil,
+                    isTagged: speakers.card(forVoice: turn.speaker) != nil,
                     isCurrent: index == currentIndex,
                     player: player,
                     url: url)
@@ -73,7 +73,7 @@ private struct SpeakerTurnRows: View, Equatable {
     }
 
     private func speaker(_ voice: Int) -> String {
-        record.card(forVoice: voice).map { "[\($0)]" } ?? L10n.iOS.Note.voice(voice)
+        speakers.card(forVoice: voice).map { "[\($0)]" } ?? L10n.iOS.Note.voice(voice)
     }
 }
 
@@ -128,7 +128,7 @@ struct NoteVersionsSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
     let url: URL
-    let variants: [NoteTranscriptVariant]
+    let readings: [NoteReading]
     let bodyText: String
     let onUseAsText: (String) -> Void
     let onFinished: () async -> Void
@@ -141,8 +141,8 @@ struct NoteVersionsSheet: View {
                     RerunButtons(queue: appState.processingQueue, url: url) { kind in
                         run(kind)
                     }
-                    if !variants.isEmpty {
-                        TranscriptVariantsCard(variants: variants, bodyText: bodyText, onUseAsText: onUseAsText)
+                    if !readings.isEmpty {
+                        TranscriptVariantsCard(readings: readings, bodyText: bodyText, onUseAsText: onUseAsText)
                     }
                 }
                 .padding(16)
@@ -290,48 +290,28 @@ private struct NearbyTile: View {
     }
 }
 
-/// What "О заметке" shows, read from the sidecar: plain labels, not sidecar keys.
-struct NoteAbout: Equatable {
-    var location: String?
-    var addedAt: Date?
-    var microphone: String?
-
-    init() {}
-
-    init(metadata: [String: Any]) {
-        if let place = NoteLocation(sidecarValue: metadata[NoteLocation.metadataKey]) {
-            location = String(format: "%.4f, %.4f", place.latitude, place.longitude)
-        }
-        addedAt = NoteAddedDate.read(metadata: metadata)
-        microphone = RecordingInputDevice.displayName(metadata: metadata)
-    }
-
-    var isEmpty: Bool { location == nil && addedAt == nil && microphone == nil }
-}
-
+/// "О заметке": where, when and with what the note was made.
 struct NoteAboutSection: View {
-    let about: NoteAbout
-    let shareSource: NoteShareSource?
-    let originText: String?
+    let note: LibraryNote?
     @State private var isExpanded = false
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: 8) {
-                if let location = about.location {
-                    row(L10n.iOS.Note.place, location, mono: true)
+                if let place = note?.more?.place {
+                    row(L10n.iOS.Note.place, String(format: "%.4f, %.4f", place.latitude, place.longitude), mono: true)
                 }
-                if let addedAt = about.addedAt {
+                if let addedAt = note?.more?.addedAt {
                     row(L10n.iOS.Note.added, addedAt.formatted(date: .abbreviated, time: .shortened), mono: false)
                 }
-                if let microphone = about.microphone {
+                if let microphone = note?.more?.microphone {
                     row(L10n.iOS.Note.microphone, microphone, mono: false)
                 }
-                if let originText {
-                    row(L10n.iOS.Recording.device, originText, mono: false)
+                if let origin = note?.origin {
+                    row(L10n.iOS.Recording.device, origin, mono: false)
                 }
-                if let label = shareSource?.displayString {
-                    if let url = shareSource?.url {
+                if let label = note?.more?.share?.displayString {
+                    if let url = note?.more?.share?.url {
                         HStack(alignment: .firstTextBaseline) {
                             Text(L10n.iOS.Recording.source).foregroundStyle(WimmTheme.secondaryText)
                             Link(label, destination: url).lineLimit(1)
@@ -340,7 +320,7 @@ struct NoteAboutSection: View {
                         row(L10n.iOS.Recording.source, label, mono: false)
                     }
                 }
-                if let date = shareSource?.date {
+                if let date = note?.more?.share?.date {
                     row(L10n.iOS.Recording.sourceDate, date.formatted(date: .abbreviated, time: .shortened), mono: false)
                 }
             }

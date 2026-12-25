@@ -63,4 +63,17 @@ public enum NoteChange {
         if needsFile { what["needs_file"] = true }
         return (try? make("fields", what, of: file, isNew: isNew)) != nil
     }
+
+    /// Links a recorded note to the conversation and document section it was spoken in, merging into
+    /// `origin` so that device and platform stay. An empty text is left out.
+    public static func linkConversation(
+        of file: URL, source: String, doc: String? = nil, section: String? = nil, heading: String? = nil,
+        conversationId: String? = nil, conversationFile: String? = nil, prompt: String? = nil
+    ) throws {
+        let origin = ["doc": doc, "section": section, "heading": heading, "conversationId": conversationId,
+                      "conversationFile": conversationFile, "prompt": prompt].compactMapValues {
+            $0?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.value.isEmpty }
+        try make("fields", ["merge": ["origin": origin.merging(["source": source]) { $1 }]], of: file)
+    }
 }

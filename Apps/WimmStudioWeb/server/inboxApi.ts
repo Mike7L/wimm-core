@@ -1,5 +1,5 @@
-// "Что нового" for the web feed: a TypeScript port of Studio's StudioInbox
-// (Apps/WimmStudio/Sources/WimmStudio/Document/StudioInbox*.swift).
+// "Что нового" for the web feed: the rules of Studio's inbox, which the Rust core has
+// (Rust/crates/wimm-core/src/document_changes.rs). Keep both in step.
 //
 // Reads what the secretary left (paragraphs changed since a baseline copy,
 // open Q questions in secretary/review_queue.md, replies in threads.jsonl,
@@ -79,7 +79,7 @@ function mutateSeen(docPath: string, change: (state: SeenState) => void): SeenSt
   return state;
 }
 
-// MARK: - Paragraph diff (StudioInbox.diff)
+// MARK: - Paragraph diff (`changes` in document_changes.rs)
 
 function normalized(markdown: string): string {
   return markdown.split(/\s+/).filter(Boolean).join(' ');
@@ -92,8 +92,7 @@ export function blockHash(markdown: string): string {
 /**
  * A question marker (`**[Q58]**`, legacy `**[?3]**`) points at the queue, and an open-matter
  * marker (`**[D12]**`, placeholder `**[D]**`) is the host's bookkeeping: adding or removing one
- * is not a text change. Port of `StudioInbox.comparable`; the open-matter expression is
- * `SecretaryOpenItems.stripping` (WimmSecretary/SecretaryOpenItems.swift). Keep them in step.
+ * is not a text change. The same as `comparable` in document_changes.rs.
  */
 export function comparable(markdown: string): string {
   return normalized(markdown.replace(/[ \t]*\*\*\[D\d*\]\*\*/g, '').replace(/\s*\*\*\[(?:\?|Q)\d+\]\*\*/g, ''));
@@ -203,7 +202,7 @@ function defaultBaseline(docPath: string): { file: string; kind: 'seen' | 'backu
   return backups.find((b) => b.date.getTime() <= dayAgo) ?? backups.at(-1) ?? null;
 }
 
-// MARK: - Questions (SecretaryReviewQueue.openQuestions in WimmSecretary: keep in step)
+// MARK: - Questions (`open` in document_changes/questions.rs: keep in step)
 
 export interface QuestionOption {
   key: string;
@@ -353,7 +352,7 @@ export function questionMarkerBlocks(blocks: DocumentBlock[]): Map<number, numbe
   return result;
 }
 
-// MARK: - Pass log (StudioInbox.passes)
+// MARK: - Pass log (`passes` in document_changes.rs)
 
 export function parsePasses(markdown: string, limit = 30): InboxPass[] {
   const passes: InboxPass[] = [];

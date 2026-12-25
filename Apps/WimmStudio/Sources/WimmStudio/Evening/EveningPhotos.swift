@@ -34,25 +34,31 @@ final class EveningPhotos {
 
     // MARK: - Library strip
 
-    func load(day: Date) async {
+    /// The photos of the evening that `moment` is in.
+    func load(at moment: Date) async {
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status == .notDetermined {
             status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         }
         guard status == .authorized || status == .limited else { access = .denied; candidates = []; return }
         access = .granted
-        let interval = EveningJournal.interval(for: day)
+        let evening: Added
+        do { evening = try Self.added(at: moment) } catch {
+            // Every photo would look as if it could be added.
+            candidates = []
+            errorMessage = error.localizedDescription
+            return
+        }
         let options = PHFetchOptions()
         options.predicate = NSPredicate(format: "creationDate >= %@ AND creationDate < %@ AND mediaType == %d",
-                                        interval.start as NSDate, interval.end as NSDate, PHAssetMediaType.image.rawValue)
+                                        evening.since as NSDate, evening.until as NSDate, PHAssetMediaType.image.rawValue)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         // One representative per burst is PhotoKit's default.
         let result = PHAsset.fetchAssets(with: options)
-        let added = Self.addedAssetIDs(day: day)
         var list: [Candidate] = []
         result.enumerateObjects { asset, _, _ in
             guard !asset.mediaSubtypes.contains(.photoScreenshot) else { return }
-            list.append(Candidate(asset: asset, thumbnail: nil, isAdded: added.contains(asset.localIdentifier)))
+            list.append(Candidate(asset: asset, thumbnail: nil, isAdded: evening.assets.contains(asset.localIdentifier)))
         }
         candidates = list
         for asset in list.map(\.asset) { requestThumbnail(asset) }
@@ -127,8 +133,7 @@ final class EveningPhotos {
     static func writeNote(data: Data, extension ext: String, date: Date, caption: String,
                           origin: [String: Any]) throws -> URL {
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let day = EveningJournal.day(containing: date)
-        guard !addedHashes(day: day).contains(hash) else { throw Failure.duplicate }
+        guard try !added(at: date).hashes.contains(hash) else { throw Failure.duplicate }
         try FileStore.ensureDirectoryExists()
         try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
         let identity = RecordingIdentity(createdAt: date)
@@ -180,29 +185,16 @@ final class EveningPhotos {
 
     // MARK: - Already added
 
-    /// Origins of the day's evening photos. Only image notes stamped inside the evening are read.
-    private static func addedOrigins(day: Date) -> [[String: Any]] {
-        let interval = EveningJournal.interval(for: day)
-        let directory = FileStore.recordingsDirectory()
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return names.compactMap { name -> [String: Any]? in
-            guard name.hasPrefix("Wimm_"), !name.hasSuffix(".json") else { return nil }
-            let url = directory.appendingPathComponent(name)
-            guard AttachmentType(fromExtension: url.pathExtension) == .image,
-                  let date = FileStore.recordingDateFromFileName(url), interval.contains(date),
-                  let data = try? Data(contentsOf: FileStore.metadataURL(forRecordingURL: url)),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let origin = json["origin"] as? [String: Any],
-                  origin["source"] as? String == "studio-evening-photo" else { return nil }
-            return origin
-        }
+    /// The evening that a moment is in, and the photos put on it already: by the photo library's id and by content.
+    private struct Added: Decodable {
+        let since: Date
+        let until: Date
+        let assets: Set<String>
+        let hashes: Set<String>
     }
 
-    private static func addedAssetIDs(day: Date) -> Set<String> {
-        Set(addedOrigins(day: day).compactMap { $0["assetId"] as? String })
-    }
-
-    private static func addedHashes(day: Date) -> Set<String> {
-        Set(addedOrigins(day: day).compactMap { $0["sha256"] as? String })
+    private static func added(at moment: Date) throws -> Added {
+        guard let core = RustCore.current else { throw NoteReadError(code: "no_core") }
+        return try core.call("evening_photos", object: ["at": Int64((moment.timeIntervalSince1970 * 1000).rounded())])
     }
 }

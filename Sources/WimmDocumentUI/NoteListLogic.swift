@@ -15,7 +15,7 @@ public enum DocumentSearch {
         public let after: String
     }
 
-    /// Same folding as the note search (`RecordingSearchIndex.normalize`).
+    /// As the core folds a query over the notes (`library_find`).
     public static func normalize(_ text: String) -> String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased().precomposedStringWithCanonicalMapping

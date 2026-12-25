@@ -26,10 +26,10 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         SpeakerTurns.Word(text: "внучек", start: 2.9, end: 3.4),
     ]
     private var twoSpeakers: SpeakerTurnsRecord {
-        SpeakerTurnsRecord(speakers: 2, engine: "test", turns: SpeakerTurns.turns(words: words, spans: [
-            SpeakerTurns.Span(speaker: "A", start: 0, end: 1.5),
-            SpeakerTurns.Span(speaker: "B", start: 1.8, end: 3.6),
-        ]))
+        SpeakerTurnsRecord(speakers: 2, engine: "test", turns: [
+            .init(speaker: 1, start: 0, end: 1.2, text: "Привет бабушка"),
+            .init(speaker: 2, start: 2.0, end: 3.4, text: "Здравствуй внучек"),
+        ])
     }
 
     /// A note as `TranscriptionService` leaves it when the detached split was killed:
@@ -57,7 +57,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
 
     func testKilledSplitIsCaughtUpAndStored() async throws {
         let file = try parakeetNote()
-        let pending = SpeakerTurnsBackfill.candidates(in: tempDir)
+        let pending = try SpeakerTurnsBackfill.candidates()
         XCTAssertEqual(pending.map(\.audio.lastPathComponent), [file.lastPathComponent])
         XCTAssertEqual(pending.first?.model, "parakeet:ultra")
 
@@ -69,12 +69,12 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         let stored = SpeakerTurnsRecord(sidecarValue: transcription(file)[SpeakerTurnsRecord.sidecarKey])
         XCTAssertEqual(stored?.turns.map(\.text), ["Привет бабушка", "Здравствуй внучек"])
         XCTAssertEqual(transcription(file)["transcript"] as? String, text)
-        XCTAssertTrue(SpeakerTurnsBackfill.candidates(in: tempDir).isEmpty, "a split note is done")
+        XCTAssertTrue(try SpeakerTurnsBackfill.candidates().isEmpty, "a split note is done")
     }
 
     func testNeverWritesOverATranscriptThatReplacedTheSplitOne() async throws {
         let file = try parakeetNote()
-        let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file))
+        let candidate = try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file))
         let record = twoSpeakers
         let outcome = await SpeakerTurnsBackfill.run(
             candidate, languages: ["ru"], apply: true, transcribe: reads(text),
@@ -102,32 +102,32 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
 
     func testDifferentReReadIsNotStoredAndNotRetriedUntilTheTranscriptChanges() async throws {
         let file = try parakeetNote()
-        let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file))
+        let candidate = try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file))
         let outcome = await SpeakerTurnsBackfill.run(
             candidate, languages: ["ru"], apply: true, transcribe: reads("Привет бабушка"),
             diarize: { _, _ in XCTFail("must not diarize words of another text"); throw CancellationError() })
 
         XCTAssertEqual(outcome, .textMismatch)
         XCTAssertNil(transcription(file)[SpeakerTurnsRecord.sidecarKey])
-        XCTAssertNil(SpeakerTurnsBackfill.candidate(for: file), "the same text is not re-read on every pass")
+        XCTAssertNil(try SpeakerTurnsBackfill.candidate(for: file), "the same text is not re-read on every pass")
 
         try recordRunSuccess(file: file, provider: "parakeet", model: "ultra", audioDuration: 45,
                          startedAt: Date(), elapsedSeconds: 0.5, transcript: "Привет бабушка",
                          speechStatus: .speech, rawResponse: nil)
-        XCTAssertNotNil(SpeakerTurnsBackfill.candidate(for: file), "a new transcript is a candidate again")
-        XCTAssertNil(transcription(file)[SpeakerTurnsBackfill.skipKey], "a new run clears the marker")
+        XCTAssertNotNil(try SpeakerTurnsBackfill.candidate(for: file), "a new transcript is a candidate again")
+        XCTAssertNil(transcription(file)["speakerTurnsSkipped"], "a new run clears the marker")
     }
 
     func testFailedSplitIsRetriedAFewTimes() async throws {
         let file = try parakeetNote()
         struct Boom: Error {}
-        for attempt in 1...SpeakerTurnsBackfill.maxFailedAttempts {
-            let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file), "attempt \(attempt)")
+        for attempt in 1...3 {
+            let candidate = try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file), "attempt \(attempt)")
             let outcome = await SpeakerTurnsBackfill.run(
                 candidate, languages: ["ru"], apply: true, transcribe: reads(text), diarize: { _, _ in throw Boom() })
             guard case .failed = outcome else { return XCTFail("expected failure, got \(outcome)") }
         }
-        XCTAssertNil(SpeakerTurnsBackfill.candidate(for: file))
+        XCTAssertNil(try SpeakerTurnsBackfill.candidate(for: file))
     }
 
     /// Every retry re-reads the whole original and diarizes it again: an interrupted split
@@ -136,27 +136,27 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         let file = try parakeetNote()
         struct Boom: Error {}
         let failed = await SpeakerTurnsBackfill.run(
-            try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: true,
+            try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: true,
             transcribe: reads(text), diarize: { _, _ in throw Boom() })
         guard case .failed = failed else { return XCTFail("expected failure, got \(failed)") }
 
-        for attempt in 1...SpeakerTurnsBackfill.maxInterruptedAttempts {
-            let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file), "interruption \(attempt)")
+        for attempt in 1...3 {
+            let candidate = try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file), "interruption \(attempt)")
             let outcome = await SpeakerTurnsBackfill.run(
                 candidate, languages: ["ru"], apply: true,
                 transcribe: reads(text), diarize: { _, _ in throw CancellationError() })
             XCTAssertEqual(outcome, .interrupted)
         }
-        let marker = try XCTUnwrap(transcription(file)[SpeakerTurnsBackfill.skipKey] as? [String: Any])
+        let marker = try XCTUnwrap(transcription(file)["speakerTurnsSkipped"] as? [String: Any])
         XCTAssertEqual(marker["attempts"] as? Int, 1, "interruptions are not failures")
-        XCTAssertEqual(marker["interrupted"] as? Int, SpeakerTurnsBackfill.maxInterruptedAttempts)
-        XCTAssertNil(SpeakerTurnsBackfill.candidate(for: file))
+        XCTAssertEqual(marker["interrupted"] as? Int, 3)
+        XCTAssertNil(try SpeakerTurnsBackfill.candidate(for: file))
     }
 
     func testAnErrorThrownAfterCancellationIsAnInterruption() async throws {
         let file = try parakeetNote()
         struct ModelCutOff: Error {}
-        let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file))
+        let candidate = try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file))
         let transcribe = reads(text)
         let task = Task {
             await SpeakerTurnsBackfill.run(
@@ -165,9 +165,9 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         }
         let outcome = await task.value
         XCTAssertEqual(outcome, .interrupted)
-        let marker = try XCTUnwrap(transcription(file)[SpeakerTurnsBackfill.skipKey] as? [String: Any])
+        let marker = try XCTUnwrap(transcription(file)["speakerTurnsSkipped"] as? [String: Any])
         XCTAssertEqual(marker["reason"] as? String, "interrupted")
-        XCTAssertNotNil(SpeakerTurnsBackfill.candidate(for: file), "one interruption is retried")
+        XCTAssertNotNil(try SpeakerTurnsBackfill.candidate(for: file), "one interruption is retried")
     }
 
     // MARK: - Run gate (the iPhone: in front, no recording)
@@ -191,7 +191,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         SpeakerTurnsBackfill.runGate = { open.value }
         let words = self.words
         let text = self.text
-        let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file))
+        let candidate = try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file))
         let record = twoSpeakers
         let outcome = await SpeakerTurnsBackfill.run(
             candidate, languages: ["ru"], apply: true,
@@ -202,8 +202,8 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
             diarize: { _, _ in diarized.value = true; return record })
         XCTAssertEqual(outcome, .interrupted)
         XCTAssertFalse(diarized.value)
-        XCTAssertNil(transcription(file)[SpeakerTurnsBackfill.skipKey], "a gate refusal spends no attempt")
-        XCTAssertNotNil(SpeakerTurnsBackfill.candidate(for: file))
+        XCTAssertNil(transcription(file)["speakerTurnsSkipped"], "a gate refusal spends no attempt")
+        XCTAssertNotNil(try SpeakerTurnsBackfill.candidate(for: file))
     }
 
     /// The diarizer fails in the background: that says nothing about the note.
@@ -213,18 +213,18 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         SpeakerTurnsBackfill.runGate = { open.value }
         struct GPUDenied: Error {}
         let outcome = await SpeakerTurnsBackfill.run(
-            try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: true,
+            try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: true,
             transcribe: reads(text), diarize: { _, _ in open.value = false; throw GPUDenied() })
         XCTAssertEqual(outcome, .interrupted)
-        XCTAssertNil(transcription(file)[SpeakerTurnsBackfill.skipKey], "a gate refusal spends no attempt")
+        XCTAssertNil(transcription(file)["speakerTurnsSkipped"], "a gate refusal spends no attempt")
 
-        // The same error in front is a failure, counted against `maxFailedAttempts`.
+        // The same error in front is a failure, counted against the three attempts.
         open.value = true
         let failed = await SpeakerTurnsBackfill.run(
-            try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: true,
+            try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: true,
             transcribe: reads(text), diarize: { _, _ in throw GPUDenied() })
         guard case .failed = failed else { return XCTFail("expected failure, got \(failed)") }
-        let after = try XCTUnwrap(transcription(file)[SpeakerTurnsBackfill.skipKey] as? [String: Any])
+        let after = try XCTUnwrap(transcription(file)["speakerTurnsSkipped"] as? [String: Any])
         XCTAssertEqual(after["attempts"] as? Int, 1)
         XCTAssertEqual(after["interrupted"] as? Int ?? 0, 0)
     }
@@ -241,7 +241,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         let before = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: file))
         let record = twoSpeakers
         let outcome = await SpeakerTurnsBackfill.run(
-            try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: false,
+            try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file)), languages: ["ru"], apply: false,
             transcribe: reads(text), diarize: { _, _ in record })
         XCTAssertEqual(outcome, .wouldStore(speakers: 2))
         XCTAssertEqual(try Data(contentsOf: FileStore.metadataURL(forRecordingURL: file)), before)
@@ -261,7 +261,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         let wanted = try parakeetNote("wanted.m4a")
         try Data().write(to: tempDir.appendingPathComponent("wanted_micro.m4a"))
 
-        XCTAssertEqual(SpeakerTurnsBackfill.candidates(in: tempDir).map(\.audio.lastPathComponent), [wanted.lastPathComponent])
+        XCTAssertEqual(try SpeakerTurnsBackfill.candidates().map(\.audio.lastPathComponent), [wanted.lastPathComponent])
     }
 
     // MARK: - Background time (the iPhone's beginBackgroundTask)
@@ -289,7 +289,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         let file = try parakeetNote()
         let holder = Holder()
         holder.install()
-        let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file))
+        let candidate = try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file))
         let record = twoSpeakers
         let transcribe = reads(text)
         await SpeakerTurnsBackfill.withBackgroundTime("split") {
@@ -305,7 +305,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         let file = try parakeetNote()
         let holder = Holder()
         holder.install()
-        let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file))
+        let candidate = try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file))
         let record = twoSpeakers
         let transcribe = reads(text)
         let outcome = OutcomeBox()
@@ -322,7 +322,7 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         let file = try parakeetNote()
         let holder = Holder()
         holder.install(expireAtOnce: true)
-        let candidate = try XCTUnwrap(SpeakerTurnsBackfill.candidate(for: file))
+        let candidate = try XCTUnwrap(try SpeakerTurnsBackfill.candidate(for: file))
         let record = twoSpeakers
         let transcribe = reads(text)
         await SpeakerTurnsBackfill.withBackgroundTime("split") {
@@ -331,10 +331,10 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
                                                transcribe: transcribe, diarize: { _, _ in record })
         }
         XCTAssertNil(transcription(file)[SpeakerTurnsRecord.sidecarKey])
-        let marker = try XCTUnwrap(transcription(file)[SpeakerTurnsBackfill.skipKey] as? [String: Any])
+        let marker = try XCTUnwrap(transcription(file)["speakerTurnsSkipped"] as? [String: Any])
         XCTAssertEqual(marker["reason"] as? String, "interrupted", "a cut-off split is not a failure")
         XCTAssertEqual(marker["interrupted"] as? Int, 1)
-        XCTAssertNotNil(SpeakerTurnsBackfill.candidate(for: file))
+        XCTAssertNotNil(try SpeakerTurnsBackfill.candidate(for: file))
     }
 
     private final class OutcomeBox: @unchecked Sendable {

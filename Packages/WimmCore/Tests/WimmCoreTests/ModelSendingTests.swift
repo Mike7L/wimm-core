@@ -1,6 +1,5 @@
 import XCTest
 import os
-import WimmDomain
 @testable import WimmInfrastructure
 
 final class ModelSendingTests: XCTestCase {
@@ -48,32 +47,6 @@ final class ModelSendingTests: XCTestCase {
             do { try await task.value; XCTFail("must stop") } catch {}
             try await wait(for: ["start", "stop"])
         }
-    }
-
-    /// Analysis asked for in private mode: the card a model wrote earlier stays, not a stub of the first words.
-    func testARefusedAnalysisKeepsTheCard() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let file = try openTestLibrary().appendingPathComponent("note.txt")
-        try Data("Сырой текст заметки".utf8).write(to: file)
-        let metadata = MetadataRepository()
-        var card = NoteCard(schema: Schemas.noteCard, note_file: "note.txt", lang: "ru", title: "Хороший заголовок",
-                            summary: "Пересказ", refined_text: "Чистый текст")
-        card.markProcessed()
-        try await metadata.upsertNoteCard(for: file, card: card)
-        setenv("WIMM_PRIVATE_MODE", "1", 1)
-        // The release gate sets it, and the client then answers with a mock instead of asking.
-        let mode = ProcessInfo.processInfo.environment["WIMM_TEST_MODE"]
-        unsetenv("WIMM_TEST_MODE")
-        defer { if let mode { setenv("WIMM_TEST_MODE", mode, 1) } }
-        let glossary = PersonalGlossaryStore(directory: folder.appendingPathComponent("Glossary"))
-        do {
-            _ = try await NoteProcessor(metadataRepository: metadata, personalGlossaryStore: glossary).reprocess(file: file)
-            XCTFail("must refuse")
-        } catch { XCTAssertTrue(PrivateMode.isRefusal(error), "\(error)") }
-        let kept = await metadata.existingNoteCard(for: file)
-        XCTAssertEqual(kept?.title, "Хороший заголовок")
-        XCTAssertEqual(kept?.refined_text, "Чистый текст")
     }
 
     private func wait(for events: [String]) async throws {

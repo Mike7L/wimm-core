@@ -51,7 +51,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         rows[1]["primary_text_read"] = true
         data["sources"] = rows
         try JSONSerialization.data(withJSONObject: data).write(to: registry)
-        let fp = NoteFingerprint.read(forRecordingURL: files[0])
+        let fp = try typedNoteFingerprint(files[0])
         try marks.update([files[0].lastPathComponent: .init(status: .pending, source: "S1", markedAt: Date(),
             noteId: "note-0", text: fp.text, analysis: fp.analysis)])
         try marks.setPass(.init(asOf: .distantFuture, cursor: nil, comment: nil, setAt: Date()))
@@ -257,14 +257,13 @@ final class SecretaryPacketFilesTests: XCTestCase {
         for url in [canceled, FileStore.metadataURL(forRecordingURL: canceled)] {
             try FileManager.default.setAttributes([.modificationDate: hourAgo], ofItemAtPath: url.path)
         }
-        let canceledAt = try XCTUnwrap(LibraryRecallSource.lastChange(of: canceled))
         let m = try prepare(), id = m["run_id"] as! String
         XCTAssertEqual(try receipts(id).map { URL(fileURLWithPath: $0["file"] as! String).lastPathComponent }.sorted(), ["one.txt", "two.txt"])
         let applied = try object(SecretaryPacketFiles.apply(runID: id, response: try response(m), core: core))
         XCTAssertEqual(applied["findings"] as? [String], [])
         XCTAssertEqual(applied["remaining_notes"] as? Int, 0)
         XCTAssertEqual(Set(try marks.marks().keys), ["one.txt", "two.txt"])
-        XCTAssertGreaterThan(try XCTUnwrap(marks.pass()?.asOf), canceledAt, "the boundary reached the start of the pass")
+        XCTAssertGreaterThan(try XCTUnwrap(marks.pass()?.asOf), hourAgo, "the boundary reached the start of the pass")
     }
 
     /// A note that did not fit the packet still waits and holds the boundary at its change.
@@ -344,6 +343,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
             .map { try object(Data(contentsOf: $0)) }.filter { $0["operation"] as? String == "apply" }
         XCTAssertEqual(records.count, 1)
         XCTAssertEqual(records.first?["timings_ms"] as? [String: Double], printed)
+        try useBuiltCore()
         let workspace = try XCTUnwrap(SecretaryWorkspace(document: document))
         let report = try object(Data(contentsOf: workspace.runsDirectory.appendingPathComponent("\(id)/apply-report.json")))
         XCTAssertEqual(report["timings_ms"] as? [String: Double], printed)

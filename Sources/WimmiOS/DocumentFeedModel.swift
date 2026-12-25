@@ -15,11 +15,11 @@ final class DocumentFeedModel: ObservableObject {
     @Published private(set) var questions: [SecretaryReviewQueue.Question] = []
     /// Changed paragraphs since the baseline, not yet marked read.
     @Published private(set) var changes: [StudioInbox.Change] = []
-    @Published private(set) var paths: [Int: [String]] = [:]
     @Published private(set) var isRefreshing = false
 
     private var state = DocumentFeedState()
-    private var queueText = ""
+    /// Every open question of the queue, answered here or not.
+    private var queue: [SecretaryReviewQueue.Question] = []
     private let store = DocumentFeedStore()
     /// The files the shown feed was computed from (or is being computed from).
     /// A reload that finds the same files changes nothing and parses nothing:
@@ -63,21 +63,31 @@ final class DocumentFeedModel: ObservableObject {
 
     nonisolated private static func loadCaches(_ store: DocumentFeedStore) async -> Loaded {
         await Task.detached(priority: .userInitiated) {
-            var queue = PersonalDocumentSnapshotCache(channel: .reviewQueue).load()?.text
-            // Passes the secretary made on this phone are newer than the Mac's published
-            // copies until the Mac installs them: show what this phone holds.
-            if IOSSecretarySettings.isEnabled, let ahead = IOSSecretaryModel.workspace.aheadTexts() { queue = ahead.queue ?? queue }
-            return Loaded(document: IOSDocumentCopy.load(cache: PersonalDocumentSnapshotCache(channel: .document)),
-                          queue: queue, baseline: store.baseline(), state: store.state())
+            Loaded(document: IOSDocumentCopy.load(), queue: IOSDocumentCopy.queue(), baseline: store.baseline(), state: store.state())
         }.value
     }
 
-    /// The parse and the diff of one document copy, made off the main actor.
+    /// What the core makes of the copies, off the main actor.
     private struct Parsed: Sendable {
-        /// Nil when the shown document already has this text.
         var document: PersonalDocument?
-        var paths: [Int: [String]]?
-        var changes: [StudioInbox.Change]
+        var changes: [StudioInbox.Change] = []
+        /// Nil without a copy of the queue.
+        var questions: [SecretaryReviewQueue.Question]?
+    }
+
+    nonisolated private static func parse(_ loaded: Loaded, shown: PersonalDocument?, store: DocumentFeedStore) async throws -> Parsed {
+        var parsed = Parsed()
+        if let text = loaded.document?.text {
+            let current = if let shown, shown.text == text { shown } else { try await PersonalDocument(text: text) }
+            parsed.document = current
+            // First look: nothing is new yet; later Mac copies are compared with this one.
+            if loaded.baseline != nil {
+                parsed.changes = DocumentFeed.unread(try await StudioInbox.diff(baseline: store.baselineURL, current: current),
+                                                     current: current, seen: loaded.state.seenBlocks)
+            }
+        }
+        if let queue = loaded.queue { parsed.questions = try await StudioInbox.questions(queue: queue, in: nil).questions }
+        return parsed
     }
 
     private func show(_ loaded: Loaded) async {
@@ -88,30 +98,24 @@ final class DocumentFeedModel: ObservableObject {
         showGeneration += 1
         let generation = showGeneration
         let stateAtStart = state
-        var parsed: Parsed?
-        if let snapshot = loaded.document {
-            // First look: nothing is new yet; later Mac copies are compared with this one.
-            let baseline = loaded.baseline ?? snapshot.text
-            let seen = loaded.state.seenBlocks
-            let shown = document.flatMap { $0.text == snapshot.text ? $0 : nil }
-            parsed = await Task.detached(priority: .userInitiated) { () -> Parsed in
-                let current = shown ?? PersonalDocument(text: snapshot.text)
-                let diff = StudioInbox.diff(baseline: baseline, current: current)
-                return Parsed(document: shown == nil ? current : nil,
-                              paths: shown == nil ? DocumentFeed.headingPaths(in: current) : nil,
-                              changes: DocumentFeed.unread(diff, current: current, seen: seen))
-            }.value
-            // A newer reload started meanwhile: its result is the one to show.
-            guard generation == showGeneration else { return }
+        let parsed: Parsed
+        do {
+            parsed = try await Self.parse(loaded, shown: document, store: store)
+        } catch {
+            log("[DocumentFeed] the copies were not read: \(error.localizedDescription)")
+            // What is shown and the read marks stay; the next reload tries the same files again.
+            if generation == showGeneration { shownInputs = nil }
+            return
         }
+        // A newer reload started meanwhile: its result is the one to show.
+        guard generation == showGeneration else { return }
         // A tap (read, answer) while the copy was parsed already wrote its state.
         var newState = state == stateAtStart ? loaded.state : state
         var baselineOnDisk = loaded.baseline
-        if let snapshot = loaded.document, let parsed {
+        if let snapshot = loaded.document, let current = parsed.document {
             // Info first: the document reader takes both when `document` changes.
             if documentInfo != snapshot.info { documentInfo = snapshot.info }
-            if let current = parsed.document { document = current }
-            if let paths = parsed.paths { self.paths = paths }
+            if document?.sha256 != current.sha256 { document = current }
             let baseline = loaded.baseline ?? snapshot.text
             if loaded.baseline == nil {
                 store.saveBaseline(snapshot.text)
@@ -126,10 +130,14 @@ final class DocumentFeedModel: ObservableObject {
                 newState.seenBlocks = []
             }
         }
-        queueText = loaded.queue ?? queueText
-        if loaded.queue != nil { newState.answers = DocumentFeed.pruned(newState.answers, queue: queueText) }
+        if let questions = parsed.questions {
+            queue = questions
+            // An answer whose question has left the queue is done.
+            let open = Set(questions.map(\.number))
+            newState.answers = newState.answers.filter { open.contains($0.key) }
+        }
         state = newState
-        let open = DocumentFeed.openQuestions(queue: queueText, answered: state.answers)
+        let open = queue.filter { state.answers[$0.number] == nil }
         if open != questions { questions = open }
         if state != loaded.state { store.saveState(state) }
         // What the files now hold: the next reload of the same files stops at the guard.
@@ -150,7 +158,7 @@ final class DocumentFeedModel: ObservableObject {
     }
 
     func block(_ id: Int) -> PersonalDocument.Block? {
-        document?.blocks.first { $0.id == id }
+        document.flatMap { $0.blocks.indices.contains(id) ? $0.blocks[id] : nil }
     }
 
     /// One tap on an option: the protocol's answer note "По Q<n> — …".
@@ -174,7 +182,7 @@ final class DocumentFeedModel: ObservableObject {
         if let recording = appState.recordings.first(where: { $0.id == answer.noteFile }) {
             await appState.deleteRecording(recording)
         }
-        questions = DocumentFeed.openQuestions(queue: queueText, answered: state.answers)
+        questions = queue.filter { state.answers[$0.number] == nil }
     }
 }
 
@@ -182,7 +190,7 @@ final class DocumentFeedModel: ObservableObject {
 /// phone's own read marks. Never synced.
 struct DocumentFeedStore: Sendable {
     let directory: URL = StoragePaths.baseDirectory().appendingPathComponent("PersonalDocument", isDirectory: true)
-    private var baselineURL: URL { directory.appendingPathComponent("feed-baseline.md") }
+    var baselineURL: URL { directory.appendingPathComponent("feed-baseline.md") }
     private var stateURL: URL { directory.appendingPathComponent("feed-state.json") }
 
     func baseline() -> String? { try? String(contentsOf: baselineURL, encoding: .utf8) }

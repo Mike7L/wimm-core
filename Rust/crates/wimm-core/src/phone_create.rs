@@ -4,12 +4,13 @@
 //! is finished by the next one. The receipts hold hashes, IDs and file names,
 //! never text. Sending the note to iCloud stays in Swift (`ShareUploadHandoff`).
 use crate::document::sorted;
+use crate::evidence::{object, raw};
 use crate::identity::{self, iso8601, CREATED_AT_KEY, FILE_EXTENSION_KEY, RECORDING_ID_KEY};
-use crate::letters::swift_trim;
-use crate::library::stable_id;
+use crate::letters::{swift_trim, without_bom};
+use crate::library::{stable_id, SnapshotError};
 use crate::phone::{start, PhoneError, MAX_NOTE_BYTES};
 use crate::sidecar::{self, write_atomically};
-use crate::store::sidecar_path;
+use crate::store::{extension_lowercased, sidecar_path};
 use crate::{markdown, marking, Store};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
@@ -17,7 +18,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
@@ -259,12 +260,72 @@ fn write(store: &Store, receipts: &[Receipt]) -> Result<(), PhoneError> {
     write_atomically(&receipts_file(store), &bytes, None).map_err(|_| PhoneError::NotSaved)
 }
 
+// MARK: - Drafts that wait
+
+/// A saved draft that nobody has started yet.
+#[derive(Debug, Serialize, PartialEq)]
+pub(crate) struct Waiting {
+    file: String,
+    /// The note's `recordingId`, which becomes the run's.
+    recording: String,
+    created_at: i64,
+    /// Which assistant asked for it, when that is known.
+    client: Option<String>,
+    text: String,
+}
+
+/// The drafts Studio offers, oldest first: all, or those among `names`. Only the sidecar's field makes a note a draft,
+/// never its words. One in the Trash is not here, so a dismissed draft does not come back.
+pub(crate) fn waiting(store: &Store, now: DateTime<Utc>, names: Option<Vec<String>>) -> Result<Vec<Waiting>, SnapshotError> {
+    let folder = store.recordings_dir();
+    if !folder.is_dir() {
+        return Err(SnapshotError::Missing);
+    }
+    let names = match names {
+        Some(names) => names,
+        None => fs::read_dir(&folder).map_err(|_| SnapshotError::Unreadable)?.flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| is_recent(&folder.join(name), now)).collect(),
+    };
+    let mut drafts: Vec<Waiting> = names.into_iter().filter_map(|name| waiting_in(&folder.join(&name), name, now)).collect();
+    drafts.sort_by(|a, b| (a.created_at, &a.file).cmp(&(b.created_at, &b.file)));
+    Ok(drafts)
+}
+
+/// The name is in its maker's local time: two days cover the lifetime of a draft and any zone.
+fn is_recent(file: &Path, now: DateTime<Utc>) -> bool {
+    is_draft_name(file)
+        && identity::date_from_file_name(file).is_some_and(|at| (now - at.to_utc()).abs() <= Duration::seconds(2 * DRAFT_SECONDS))
+}
+
+fn is_draft_name(file: &Path) -> bool {
+    extension_lowercased(file) == "md"
+}
+
+fn waiting_in(file: &Path, name: String, now: DateTime<Utc>) -> Option<Waiting> {
+    if !is_draft_name(file) {
+        return None;
+    }
+    let sidecar = sidecar::read(&sidecar_path(file))?;
+    let origin = object(&sidecar, "origin")?;
+    if raw(origin, "channel") != Some(CHANNEL) || raw(origin, "kind") != Some(DRAFT) {
+        return None;
+    }
+    let recording = Uuid::try_parse(raw(&sidecar, RECORDING_ID_KEY)?).ok()?.to_string().to_uppercase();
+    let created = DateTime::parse_from_rfc3339(raw(&sidecar, CREATED_AT_KEY)?).ok()?.to_utc();
+    if created > now || now - created >= Duration::seconds(DRAFT_SECONDS) {
+        return None;
+    }
+    let text = normalized(without_bom(&String::from_utf8(fs::read(file).ok()?).ok()?))?;
+    let client = raw(origin, "client").filter(|client| DRAFT_CLIENTS.contains(client)).map(String::from);
+    Some(Waiting { file: name, recording, created_at: created.timestamp_millis(), client, text })
+}
+
 // MARK: - The text of a draft
 
 /// The text as it is stored and started: CRLF as LF, trimmed. `None` when it is
 /// empty, too long, or holds what the owner would not see on Studio's card. The
-/// relay's `hiddenRune` and `paddedText` and Swift's `PhoneTaskDraft` have the
-/// same rules: keep all three in step.
+/// relay's `hiddenRune` and `paddedText` have the same rules: keep both in step.
 fn normalized(text: &str) -> Option<String> {
     let text = text.replace("\r\n", "\n");
     let text = swift_trim(&text);

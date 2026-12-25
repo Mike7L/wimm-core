@@ -28,7 +28,8 @@ for every project):
 ```
 
 Use the installed binary, as for MCP (`Agent_Connection_MCP.md`), not
-`scripts/run_wimm_cli.sh`. The session needs the `wimm` MCP server to read a
+`scripts/run_wimm_cli.sh`. It needs the core that `scripts/make_cli.sh -i` installs
+beside it (`libwimm_core.dylib`). The session needs the `wimm` MCP server to read a
 note in full.
 
 ## What the agent sees
@@ -65,7 +66,8 @@ Wimm inbox: 2 note(s) new or changed since 2026-11-20 14:05. One-line previews o
 - **Never blocks the turn.** In hook mode every problem ends in empty
   output and exit code 0; after 3 seconds the process leaves on its own.
 - No model call. Without `--hook` the same digest is printed for a person
-  (reader `cli`), with `Nothing new.` when empty.
+  (reader `cli`), with `Nothing new.` when empty, and an error when the core or
+  the library cannot be read.
 
 ## Not included: answers to Q questions
 
@@ -75,5 +77,7 @@ as one. Telling which note answers which Q number is the secretary's
 reading, not something code can know; and the queue file is in the `_ME`
 workspace, which has no "answered" format that code could read.
 
-Code: `AgentInbox` (`WimmInfrastructure/Recall/AgentInbox.swift`),
-`Sources/WimmCLI/Commands/Inbox.swift`; tests `AgentInboxTests`.
+Code: `Rust/crates/wimm-core/src/inbox.rs` (what is new, the digest, the cursor);
+`AgentInbox` (`WimmInfrastructure/Recall/AgentInbox.swift`) and
+`Sources/WimmCLI/Commands/Inbox.swift` read the hook's input and print; tests
+in `inbox.rs` and `AgentInboxTests`.

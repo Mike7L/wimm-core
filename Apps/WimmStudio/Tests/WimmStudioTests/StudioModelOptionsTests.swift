@@ -29,9 +29,9 @@ final class StudioModelOptionsTests: XCTestCase {
                        ["typed/model", "gemini-a"])
     }
 
-    func testCloudTranscriberRefusesEmptyAndOnDeviceIds() {
+    func testCloudTranscriberRefusesEmptyAndOnDeviceAndOtherProvidersIds() {
         XCTAssertTrue(StudioModelOptions.isCloudTranscriber("gemini-test-flash"))
-        XCTAssertTrue(StudioModelOptions.isCloudTranscriber("openai/gpt-test-audio"))
+        XCTAssertFalse(StudioModelOptions.isCloudTranscriber("openai/gpt-test-audio"))
         XCTAssertFalse(StudioModelOptions.isCloudTranscriber("  "))
         XCTAssertFalse(StudioModelOptions.isCloudTranscriber(ParakeetModel.ultra))
     }

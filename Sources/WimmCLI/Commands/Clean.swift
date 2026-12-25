@@ -5,9 +5,8 @@ import WimmInfrastructure
 
 struct Clean: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Cleanup invalid files and reclaim disk space",
-        subcommands: [CleanGhosts.self, CleanDerived.self],
-        defaultSubcommand: CleanGhosts.self
+        abstract: "Reclaim disk space",
+        subcommands: [CleanDerived.self]
     )
 }
 
@@ -108,80 +107,5 @@ struct CleanDerived: ParsableCommand {
         let prefix = container.standardizedFileURL.path + "/"
         let path = url.standardizedFileURL.path
         return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
-    }
-}
-
-struct CleanGhosts: ParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "ghosts",
-        abstract: "Cleanup invalid files (Ghost Metadata)"
-    )
-
-    @Flag(name: .long, help: "Delete the files immediately")
-    var force: Bool = false
-
-    func run() throws {
-        let fm = FileManager.default
-        let recDir = FileStore.recordingsDirectory()
-        
-        print("🧹 WIMM Cleaner")
-        print("Scanning: \(recDir.path)")
-        
-        let files = try fm.contentsOfDirectory(at: recDir, includingPropertiesForKeys: nil)
-        
-        let supportedAudio = FileStore.supportedAudioExtensions
-        let supportedDocs = FileStore.supportedDocumentExtensions
-        
-        // Identify valid content bases
-        let primaryFiles = Set(files.compactMap { url -> String? in
-            let ext = url.pathExtension.lowercased()
-            let base = url.deletingPathExtension().lastPathComponent
-
-            if supportedAudio.contains(ext) {
-                return FileStore.strippingDerivedAudioSuffix(base)
-            } else if supportedDocs.contains(ext) {
-                return base
-            }
-            return nil
-        })
-        
-        // Identify meta files
-        let metaFiles = Set(files.filter { 
-            $0.pathExtension == "json" && $0.lastPathComponent.contains(".meta") 
-        }.map { $0.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "") })
-        
-        // Ghost Meta = Meta exists, but no Primary Content (Audio/Doc/Mini)
-        let ghostMeta = metaFiles.subtracting(primaryFiles)
-        
-        if ghostMeta.isEmpty {
-            print("✅ No ghost metadata found. All clear.")
-            return
-        }
-        
-        print("⚠️ Found \(ghostMeta.count) ghost metadata files (meta without content).")
-        
-        if force {
-            print("\n🗑️ Deleting files...")
-            var deletedCount = 0
-            for id in ghostMeta {
-                let filename = id + ".meta.json"
-                let url = recDir.appendingPathComponent(filename)
-                do {
-                    try fm.removeItem(at: url)
-                    print("   Deleted: \(filename)")
-                    deletedCount += 1
-                } catch {
-                    print("   ❌ Failed to delete \(filename): \(error)")
-                }
-            }
-            print("\n✅ Deleted \(deletedCount) files.")
-        } else {
-            print("\nPreview of files to delete:")
-            for id in ghostMeta.prefix(10) {
-                print(" - \(id).meta.json")
-            }
-            if ghostMeta.count > 10 { print(" ... and \(ghostMeta.count - 10) more") }
-            print("\n⚠️ Run with --force to actually delete these files.")
-        }
     }
 }

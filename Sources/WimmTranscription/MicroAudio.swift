@@ -3,7 +3,7 @@ import WimmInfrastructure
 import WimmDomain
 
 /// Throwaway upload copy of a recording for transcribers that get a reduced file
-/// (cloud Gemini/OpenRouter, WhisperKit, native speech).
+/// (cloud Gemini, WhisperKit, native speech).
 ///
 /// The copy is a 16 kHz mono low-bitrate re-encode of the original with silence
 /// gaps removed per `AudioSilenceMap` (adaptive per-file threshold): fewer billed

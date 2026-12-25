@@ -53,7 +53,6 @@ final class NoteLocationTests: XCTestCase {
         let stored = try sidecar(of: note)
         XCTAssertEqual(stored["recordingId"] as? String, "kept")
         XCTAssertEqual(NoteLocation(sidecarValue: stored[NoteLocation.metadataKey])?.latitude, 48.2)
-        XCTAssertEqual(RecallSidecar(stored).location?.longitude, 16.3)
     }
 
     func testStampWritesNothingForANoteWhoseFileIsGone() throws {
@@ -134,14 +133,6 @@ final class NoteLocationTests: XCTestCase {
         try Data("Termin am 21.".utf8).write(to: text)
         let none = await MediaOrigin.shotAt(fileAt: text)
         XCTAssertNil(none)
-    }
-
-    func testAddedDateReadsOlderKeysToo() throws {
-        let added = Date(timeIntervalSince1970: 1_800_000_000)
-        XCTAssertEqual(RecallSidecar(["addedAt": ISO8601.string(from: added)]).addedAt, added)
-        XCTAssertEqual(NoteAddedDate.read(metadata: ["origin": ["addedAt": ISO8601.string(from: added)]]), added)
-        XCTAssertEqual(NoteAddedDate.read(metadata: ["shareSource": ["sharedAt": ISO8601.string(from: added)]]), added)
-        XCTAssertNil(NoteAddedDate.read(metadata: ["origin": ["source": "studio-clipboard"]]))
     }
 
     private func writeJPEG(to url: URL, gps: [CFString: Any]?, exif: [CFString: Any]? = nil) throws {

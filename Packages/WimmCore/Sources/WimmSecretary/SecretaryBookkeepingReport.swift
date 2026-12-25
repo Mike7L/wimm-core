@@ -11,7 +11,6 @@ public struct SecretaryBookkeepingReport: Codable, Sendable, Equatable {
     public var referencesAdded: Int?
     public var registryBackup: String?
     public var removedSources: [String]?
-    public var remappedSources: [String]?
     public var findings: [String] = []
 }
 

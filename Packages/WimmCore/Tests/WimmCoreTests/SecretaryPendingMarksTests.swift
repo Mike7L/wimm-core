@@ -14,6 +14,7 @@ final class SecretaryPendingMarksTests: XCTestCase {
     private var store: AgentMarkStore { AgentMarkStore(directory: root.appendingPathComponent("library/AgentState")) }
 
     override func setUpWithError() throws {
+        try useBuiltCore()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("pending-marks-\(UUID().uuidString)")
         for dir in [library, trash, root.appendingPathComponent("docs"), root.appendingPathComponent("secretary/runs")] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

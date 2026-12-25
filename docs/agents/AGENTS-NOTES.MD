@@ -2,16 +2,22 @@
 
 ## Reading or displaying a note
 
-- Resolve kind and body through `WimmDomain.NoteContent`. For `txt/md/markdown`
-  read the file. Never copy the body to a sidecar or add reader-specific
-  extension checks. Lost media becomes a plain `.txt` with a header line,
-  without a `mediaLost` key or special state. Keep local, unsynced body
-  versions in `NoteHistory/`.
+- Only Rust lists notes and reads them for a window: which file is one, its kind, date, shown
+  text and state (`src/library_view.rs`, `src/view.rs`). Swift asks through
+  `LibraryView` (lists, search, Trash) and `LibraryNote.read` (one note) and adds
+  the words for a state. A failed call is an error on the screen, never an
+  empty library or a missing note.
+- `NoteContent.kind` is only the table of kinds for a file that is not read
+  there. Change it together with `NoteKind` (`src/library.rs`) and add no other
+  extension checks.
+- The body of `txt/md/markdown` is the file. Never copy it to a sidecar. Lost
+  media becomes a plain `.txt` with a header line, without a `mediaLost` key or
+  special state. Keep local, unsynced body versions in `NoteHistory/`.
 - Use the text preview or media type and time as the label on both platforms.
   Keep old cards readable. No title editing or cloud NoteCard per note.
   Descriptions and dispositions belong to the secretary's document.
-- Use the note ID for row identity. `FileRepository` can lag by one second.
-  Parse all three legacy filename shapes, including seconds.
+- Identify a row by the note ID or its `file`, the name by which the core is
+  asked about the note. Parse all three legacy filename shapes, including seconds.
 - Group by time, `[[links]]` and the document. No group field. Fold only
   derivatives (`_micro`, `_mini`, `_screenN`, a PDF's `{base}.heic`).
   `{base}_paste_…_Text.txt` is its own note. Keep letters, cases and trips
@@ -22,14 +28,13 @@
 Swift writes a sidecar only through `NoteChange`, which asks the Rust core
 (`note_change`). The rules and the lock are there: a cross-process `flock`
 with stripes in Darwin user temp storage, shared with older builds. Without
-a core (the iOS simulator) or for a file outside `Recordings/` nothing is
-written and the call fails, so ask `NoteChange.writer(of:)` before paying a
-model for a text.
+a core or for a file outside `Recordings/` nothing is written and the call
+fails, so ask `NoteChange.writer(of:)` before paying a model for a text.
 
 | Field | Source |
 | --- | --- |
 | Filename date | Creation time. For imported photos/video use shooting time from `MediaOrigin`, falling back to import time (share inbox uses `sharedAt`). |
-| `addedAt` | Import moment via `NoteAddedDate`. Print `added:` in reads and packets. |
+| `addedAt` | Import moment, written by the importer and read by `added_at` (`src/evidence.rs`). Print `added:` in reads and packets. |
 | `location` | Stamp once with `NoteLocation.stamp`. For new captures use nonblocking `DeviceLocation` if allowed. For imported photos/video use only `MediaLocation` embedded in the file. Print `location:` in reads and packets. |
 
 Leave dates mentioned in content to the secretary. Never derive addresses
@@ -41,9 +46,9 @@ merging or splitting cards. See [voice tags](AGENTS-AUDIO.MD).
 
 | Changed result | Version to raise |
 | --- | --- |
-| Swift recall content (`NoteBuilder`, `NoteContent`, `RecallNote`, folding, `NoteFingerprint`) | `LibraryRecallSource.cacheBuilderVersion`. A test pins it, but no command writes that cache any more; both go with `LibraryRecallSource` |
 | What Rust reads a note into (text, date, folding, empty notes) | `RULES` in `Rust/crates/wimm-core/src/phone.rs` for `Cache/VoiceSearch/notes-v1.snapshot`. A test pins it |
-| `StudioLibraryNote` title, label, timeline kind/minutes, date or ID | `StudioLibraryCache.projectionVersion` for `Cache/StudioLibrary/projection.bin` |
+
+The lists of Studio and the iPhone keep nothing on disk.
 
 ## Old attachments
 

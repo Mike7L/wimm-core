@@ -43,9 +43,6 @@ public struct DocumentImporter: @unchecked Sendable {
             case .gemini:
                 self.provider = GeminiOCRProvider(
                     model: DocumentOCRConfig.geminiModel, transport: transport)
-            case .miniCPM:
-                self.provider = OpenRouterOCRProvider(
-                    model: DocumentOCRConfig.openRouterModel, transport: transport)
             }
         }
     }
@@ -67,10 +64,8 @@ public struct DocumentImporter: @unchecked Sendable {
         return try await provider.performOCR(on: cgImage)
     }
 
-    /// `generatesPreview: false` for a PDF that is not a note of its own (an
-    /// attachment): its `{base}.heic` preview would only be litter there.
     public func extractText(
-        from pdfURL: URL, allowOCR: Bool = true, maxOCRPages: Int? = nil, generatesPreview: Bool = true
+        from pdfURL: URL, allowOCR: Bool = true, maxOCRPages: Int? = nil
     ) async throws -> DocumentExtraction {
         let sourceHash = try ImageBatchRecord.hash(pdfURL)
         guard let doc = PDFDocument(url: pdfURL) else {
@@ -78,37 +73,31 @@ public struct DocumentImporter: @unchecked Sendable {
                 domain: "WimmDocumentImport", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "Failed to open PDF"])
         }
-        if generatesPreview { generatePreviewIfNeeded(for: doc, fileURL: pdfURL) }
+        generatePreviewIfNeeded(for: doc, fileURL: pdfURL)
         let pageCount = doc.pageCount
-        var pages: [DocumentPageEvidence] = []
+        var pages: [String] = []
         var usedOCR = false
-        let limit = maxOCRPages.map { min(max(1,$0),pageCount) } ?? pageCount
+        let limit = maxOCRPages.map { min(max(1, $0), pageCount) } ?? pageCount
         for index in 0..<pageCount {
-            guard let page = doc.page(at:index) else {
-                pages.append(.init(page:index+1,text:"",provider:"unknown",error:"pdf_page_unavailable"));continue
-            }
-            let text = page.string?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
-            if !text.isEmpty { pages.append(.init(page:index+1,text:text,provider:"pdfkit"));continue }
-            guard allowOCR, index < limit else {
-                pages.append(.init(page:index+1,text:"",provider:"unknown",error:allowOCR ? "ocr_page_budget_exceeded" : "ocr_not_requested"));continue
-            }
-            guard let image = makePageCGImage(page) else {
-                pages.append(.init(page:index+1,text:"",provider:"unknown",error:"pdf_page_render_failed"));continue
-            }
-            do {
+            guard let page = doc.page(at: index) else { continue }
+            var text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if text.isEmpty, allowOCR, index < limit, let image = makePageCGImage(page) {
                 usedOCR = true
-                if provider is VisionOCRProvider || provider is LocalPhotoOCRProvider {
-                    let record = try await ImageUnderstanding.extractRaster(image,source:pdfURL,sourceSHA256:sourceHash,engine:ocrEngine)
-                    pages.append(.init(page:index+1,text:record.text,provider:record.provider,analysis:record))
-                } else { pages.append(.init(page:index+1,text:try await provider.performOCR(on:image),provider:ocrEngine.rawValue)) }
-            } catch is CancellationError { throw CancellationError() }
-            catch { pages.append(.init(page:index+1,text:"",provider:ocrEngine.rawValue,error:"ocr_failed:\(String(describing:type(of:error)))")) }
+                do {
+                    text = provider is VisionOCRProvider || provider is LocalPhotoOCRProvider
+                        ? try await ImageUnderstanding.extractRaster(image, source: pdfURL, sourceSHA256: sourceHash, engine: ocrEngine).text
+                        : try await provider.performOCR(on: image)
+                } catch is CancellationError { throw CancellationError() }
+                // One unreadable page does not cost the note the others.
+                catch { log("OCR failed for page \(index + 1): \(type(of: error))") }
+            }
+            if !text.isEmpty { pages.append("[page \(index + 1)]\n" + text) }
         }
         guard try ImageBatchRecord.hash(pdfURL) == sourceHash else { throw CocoaError(.fileReadUnknown) }
-        let combinedText = pages.filter { !$0.text.isEmpty }.map { "[page \($0.page)]\n" + $0.text }.joined(separator:"\n\n")
+        let combinedText = pages.joined(separator: "\n\n")
         if !usedOCR {
-            return TextExtractionResult(text:combinedText,provider:TextExtractionProvider.pdfKit,model:"PDFKit",
-                pageCount:pageCount,pages:pages,sourceSHA256:sourceHash)
+            return TextExtractionResult(
+                text: combinedText, provider: TextExtractionProvider.pdfKit, model: "PDFKit", pageCount: pageCount)
         }
         let modelName: String
         let providerName: String
@@ -122,50 +111,10 @@ public struct DocumentImporter: @unchecked Sendable {
         case .gemini:
             providerName = TextExtractionProvider.gemini
             modelName = DocumentOCRConfig.geminiModel
-        case .miniCPM:
-            providerName = TextExtractionProvider.openRouter
-            modelName = DocumentOCRConfig.openRouterModel
         }
 
         return TextExtractionResult(
-            text: combinedText, provider: providerName, model: modelName, pageCount: pageCount,pages:pages,sourceSHA256:sourceHash)
-    }
-
-    public func backfillDocumentText(
-        for fileURL: URL,
-        sourceURL: URL? = nil,
-        allowOCR: Bool = true,
-        maxPDFOCRPages: Int? = nil
-    ) async throws -> DocumentExtraction? {
-        guard
-            let extraction = try await extractDocumentText(
-                for: fileURL,
-                allowOCR: allowOCR,
-                maxPDFOCRPages: maxPDFOCRPages
-            )
-        else {
-            return nil
-        }
-        let normalized = normalize(extraction.text)
-        var document: [String: Any] = [
-            "text": normalized, "provider": extraction.provider, "seconds": estimateDuration(for: normalized),
-        ]
-        document["model"] = extraction.model
-        document["page_count"] = extraction.pageCount
-        document["source_path"] = sourceURL?.path
-        document["pages"] = try extraction.pages.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
-        document["source_sha256"] = extraction.sourceSHA256
-        document["image"] = try extraction.imageAnalysis?.sidecarValue()
-        // Also without a text: the pages then say why there is none.
-        try NoteChange.make("document", document, of: fileURL)
-        guard !normalized.isEmpty else { return nil }
-
-        return TextExtractionResult(
-            text: normalized,
-            provider: extraction.provider,
-            model: extraction.model,
-            pageCount: extraction.pageCount
-        )
+            text: combinedText, provider: providerName, model: modelName, pageCount: pageCount)
     }
 
     public func extractDocumentText(
@@ -194,7 +143,7 @@ public struct DocumentImporter: @unchecked Sendable {
             guard allowOCR else { return nil }
             if provider is VisionOCRProvider || provider is LocalPhotoOCRProvider {
                 let record = try await ImageUnderstanding.extract(fileURL,engine:ocrEngine)
-                return TextExtractionResult(text:record.text,provider:record.provider,model:record.model,imageAnalysis:record)
+                return TextExtractionResult(text:record.text,provider:record.provider,model:record.model)
             }
             let text = try await extractTextFromImage(at: fileURL)
             let providerName: String
@@ -209,9 +158,6 @@ public struct DocumentImporter: @unchecked Sendable {
             case .gemini:
                 providerName = TextExtractionProvider.gemini
                 modelName = DocumentOCRConfig.geminiModel
-            case .miniCPM:
-                providerName = TextExtractionProvider.openRouter
-                modelName = DocumentOCRConfig.openRouterModel
             }
             extraction = TextExtractionResult(
                 text: text,
@@ -266,26 +212,6 @@ public struct DocumentImporter: @unchecked Sendable {
         #endif
     }
 
-    private func performOCR(on doc: PDFDocument, maxPages: Int?) async -> String {
-        var blocks: [String] = []
-        let totalPages = doc.pageCount
-        let upperBound = maxPages.map { min(max(1, $0), totalPages) } ?? totalPages
-        for index in 0..<upperBound {
-            guard let page = doc.page(at: index),
-                let cgImage = makePageCGImage(page)
-            else { continue }
-            do {
-                let text = try await provider.performOCR(on: cgImage)
-                if !text.isEmpty {
-                    blocks.append(text)
-                }
-            } catch {
-                log("OCR failed for page \(index): \(error)")
-            }
-        }
-        return blocks.joined(separator: "\n\n")
-    }
-
     private func makePageCGImage(_ page: PDFPage, scale: CGFloat = 2) -> CGImage? {
         let bounds = page.bounds(for: .mediaBox)
         let size = CGSize(
@@ -315,26 +241,10 @@ public struct DocumentImporter: @unchecked Sendable {
         _ = CGImageDestinationFinalize(dest)
     }
 
-    private func estimateDuration(for text: String) -> Double {
-        let words = text.split { $0.isWhitespace || $0.isNewline }.count
-        let minutes = Double(words) / 180.0
-        return max(10, min(3600, minutes * 60))
-    }
-
-    private func normalize(_ input: String) -> String {
-        var text = input.replacingOccurrences(of: "\r\n", with: "\n")
-        text = text.replacingOccurrences(of: "\r", with: "\n")
-        while text.contains("\n\n\n") {
-            text = text.replacingOccurrences(of: "\n\n\n", with: "\n\n")
-        }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private func readTextFile(from url: URL) -> String? {
         if let text = try? String(contentsOf: url, encoding: .utf8) { return text }
         if let text = try? String(contentsOf: url, encoding: .utf16) { return text }
         if let text = try? String(contentsOf: url, encoding: .isoLatin1) { return text }
         return nil
     }
-
 }

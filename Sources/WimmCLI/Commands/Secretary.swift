@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 
@@ -125,7 +126,8 @@ struct Secretary: AsyncParsableCommand {
     /// Pick a run: the named one or the newest.
     static func resolveRun(document: String, runID: String?) throws -> (SecretaryWorkspace, [String], String?) {
         let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-        guard let workspace = SecretaryWorkspace(document: url) else { throw SecretaryError.notAWorkspace(url.path) }
+        _ = try RustCoreLibrary.open()
+        guard let workspace = try SecretaryWorkspace(document: url) else { throw SecretaryError.notAWorkspace(url.path) }
         let ids = SecretaryRunLog.runIDs(in: workspace)
         if let runID {
             guard ids.contains(runID) else { throw ValidationError("No run \(runID) in \(workspace.runsDirectory.path)") }
@@ -199,6 +201,7 @@ struct Secretary: AsyncParsableCommand {
 
         func run() throws {
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
+            _ = try RustCoreLibrary.open()
             let report = try SecretaryPendingMarks.audit(document: url, apply: apply)
             if json {
                 let encoder = JSONEncoder()
@@ -253,7 +256,7 @@ struct Secretary: AsyncParsableCommand {
             if let undoRun {
                 var files = file
                 if noLongerLost {
-                    let current = Set(LostMediaToText.scan().candidates.map { $0.base + ".txt" })
+                    let current = Set(try Self.lostNotes(in: core))
                     let held = try SecretaryUserHold.perform(.held, document: url, run: undoRun, core: core).held.values
                     files += held.filter { !current.contains($0) }.sorted()
                 }
@@ -262,10 +265,15 @@ struct Secretary: AsyncParsableCommand {
                 return try show(report, "To restore", missing: "not held by that run", ambiguous: "changed since, left alone")
             }
             var files = file
-            if lostToText { files += LostMediaToText.scan().candidates.map { $0.base + ".txt" } }
+            if lostToText { files += try Self.lostNotes(in: core) }
             guard !files.isEmpty else { throw ValidationError("Name notes with --file or pass --lost-to-text.") }
             guard let why = reason ?? (lostToText ? Self.lostToTextReason : nil) else { throw ValidationError("--reason is required.") }
             try show(SecretaryUserHold.perform(.hold, document: url, files: files, reason: why, apply: apply, core: core), "To hold", already: "already held")
+        }
+
+        /// What `notes lost-to-text` would call them.
+        private static func lostNotes(in core: RustCore) throws -> [String] {
+            try LostMedia.find(in: core).candidates.map { $0 + ".txt" }
         }
 
         /// Ends with 1 when a file fits no row or more than one.
@@ -395,7 +403,7 @@ struct Secretary: AsyncParsableCommand {
                     return
                 }
                 let record = try await ask.comments(document: url, cli: wimmCLI, maxTurns: maxTurns, onEvent: { Secretary.show($0) })
-                try Secretary.finish(record, folder: SecretaryWorkspace(document: url)?.runDirectory(record.id))
+                try Secretary.finish(record, folder: try SecretaryWorkspace(document: url)?.runDirectory(record.id))
             } catch SecretaryError.nothingToDo {
                 print("No comment waits for the secretary.")
             }

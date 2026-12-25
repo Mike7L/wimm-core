@@ -16,7 +16,7 @@ Use invented names and text. Keep real read-tool evaluations separate.
 
 | Change | Check |
 | --- | --- |
-| Core | `scripts/test_wimm_fast.sh` runs `WimmCoreTests` in the root build (`WIMM_TEST_SCOPE=core`) with disposable storage. |
+| Core | `scripts/test_wimm_fast.sh` runs `WimmCoreTests` in the root build (`WIMM_TEST_SCOPE=core`) with disposable storage. It builds the Rust core first: without `WIMM_TEST_SEARCH_DYLIB` the tests over it are skipped. |
 | Web | `npm test` in `Apps/WimmStudioWeb` |
 | Алёна or MCP read tools | Run `wimm-cli eval tools` before and immediately after. Inspect `wimm-cli eval compare <before> <after>`. |
 | Capture, Herdr | Check the timings in [audio](AGENTS-AUDIO.MD) or [actions](AGENTS-ACTIONS.MD). |
@@ -66,7 +66,8 @@ build or test in place.
   default in `scripts/run_ios.sh`. Only create or use a different simulator
   on explicit request. Keep test-host signing enabled for CloudKit.
   `CODE_SIGNING_ALLOWED=NO` causes the test host to trap.
-  `scripts/check_ios_build.sh` only compiles for a generic simulator.
+  `scripts/check_ios_build.sh` only compiles for a generic simulator. Every
+  simulator build needs the [Rust target for it](AGENTS-BUILD.MD#ios).
 
 ## Diagnose
 

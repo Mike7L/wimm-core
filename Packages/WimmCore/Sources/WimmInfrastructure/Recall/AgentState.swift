@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import WimmDomain
 
@@ -38,12 +37,11 @@ public struct AgentMarkStore: Sendable {
         public var noteId: String
         /// sha256 of the `.meta.json` when the mark was set.
         public var sidecarSHA256: String?
-        /// `NoteFingerprint` of the text and of the analysis when the mark was
-        /// set: what lets a later listing say "unchanged since your mark" even
-        /// though a sync bumped the sidecar.
+        /// Hashes of the text and of the analysis when the mark was set (`fingerprint.rs`): what lets
+        /// a later listing say "unchanged since your mark" even though a sync bumped the sidecar.
         public var text: String
         public var analysis: String
-        /// `NoteFingerprint.wording` at the mark; nil for marks set before it existed.
+        /// The hash of the words alone; nil for marks set before it existed.
         public var wording: String?
 
         public init(status: Status, source: String?, comment: String? = nil, markedAt: Date, noteId: String,
@@ -88,14 +86,12 @@ public struct AgentMarkStore: Sendable {
     /// The marks file as it is on disk now: nil while there is none. Every write is an
     /// atomic rename, so an equal stamp means the same marks and the same boundary, and a
     /// reader that kept an answer computed from them may keep it without reading anything.
-    public struct FileStamp: Sendable, Equatable {
+    private struct FileStamp: Sendable, Equatable {
         let inode: UInt64
         let size: Int64
         let seconds: Int
         let nanoseconds: Int
     }
-
-    func fileStamp() -> FileStamp? { Self.stamp(url.path) }
 
     /// The marks file is there but could not be read as marks. An empty answer instead made
     /// the next change write that emptiness over every mark, so whoever writes, trashes or
@@ -111,20 +107,9 @@ public struct AgentMarkStore: Sendable {
     /// Empty while there is no marks file; throws `Unreadable` when there is one that cannot be read.
     public func marks() throws -> [String: Mark] { try load().marks }
 
-    public func mark(forFile fileName: String) throws -> Mark? { try load().marks[fileName] }
-
-    public func pass() throws -> PassBoundary? { try load().pass }
-
     /// The marks for showing only: an unreadable file looks like no marks.
     /// Nothing may be written, trashed or spent on the strength of this answer.
     public func marksForDisplay() -> [String: Mark] { (try? marks()) ?? [:] }
-
-    /// Sets (or with a nil mark, clears) the marks of these files in one locked write.
-    public func update(_ changes: [String: Mark?]) throws {
-        try mutate { doc in
-            for (file, mark) in changes { doc.marks[file] = mark }
-        }
-    }
 
     /// Clears each mark only while it still equals the expected one (no other
     /// process re-marked it since it was read); returns the files cleared.
@@ -140,13 +125,8 @@ public struct AgentMarkStore: Sendable {
         return cleared.sorted()
     }
 
-    public func setPass(_ pass: PassBoundary) throws {
-        try mutate { $0.pass = pass }
-    }
-
-    /// Decoded document, reused while the file is unchanged. `mark(forFile:)`
-    /// sits in per-note loops and decoding all marks (MBs of JSON) each time
-    /// cost ~20 ms a call. Writes are atomic renames, so another process's
+    /// Decoded document, reused while the file is unchanged: decoding all marks
+    /// (MBs of JSON) costs ~20 ms. Writes are atomic renames, so another process's
     /// write changes the inode/size/mtime stamp and invalidates this: the file
     /// is decoded again only when its stamp moved, never on a timer.
     private final class DocumentCache: @unchecked Sendable {
@@ -171,7 +151,7 @@ public struct AgentMarkStore: Sendable {
                      seconds: Int(info.st_mtimespec.tv_sec), nanoseconds: Int(info.st_mtimespec.tv_nsec))
     }
 
-    private func load() throws -> Document {
+    func load() throws -> Document {
         let path = url.path
         // Stamp first: a write between stat and read is then re-read next time.
         let before = Self.stamp(path)
@@ -187,7 +167,7 @@ public struct AgentMarkStore: Sendable {
         return document
     }
 
-    private func mutate(_ change: (inout Document) -> Void) throws {
+    func mutate(_ change: (inout Document) -> Void) throws {
         try AgentStateLock.withLock(in: directory, name: "marks") {
             var doc = try load()
             change(&doc)
@@ -265,186 +245,5 @@ public enum AgentStateLock {
         guard flock(fd, LOCK_EX) == 0 else { throw Failure(description: "cannot lock \(name)") }
         defer { flock(fd, LOCK_UN) }
         return try body()
-    }
-}
-
-/// Hashes of what a note *says*, read from disk, so an agent can tell a
-/// change of content from a sync or status write (which moves the sidecar's
-/// mtime and sha256 just the same).
-///
-/// - `text`: every transcript (current and earlier runs), the local
-///   transcript, the typed `.txt`, document/OCR/attachment text, and the
-///   refined text once a person edited it.
-/// - `analysis`: what the model wrote — title, summary, the unedited refined
-///   text — and when (`processed_at`).
-public struct NoteFingerprint: Sendable, Equatable, Codable {
-    public let text: String
-    public let analysis: String
-    /// The set of distinct texts with case, punctuation and spacing dropped: a re-run that only
-    /// moves a comma keeps it, because the old text stays in previousRuns. nil in old caches.
-    public var wording: String? = nil
-
-    public static func read(forRecordingURL mediaURL: URL) -> NoteFingerprint {
-        let meta = RecallSidecar.load(forRecordingURL: mediaURL)?.sidecar ?? RecallSidecar([:])
-        return make(meta, typed: typedText(at: mediaURL))
-    }
-
-    /// Fingerprint of a sidecar dictionary alone (an audio note has no typed file text).
-    public static func make(sidecar: [String: Any]) -> NoteFingerprint {
-        make(RecallSidecar(sidecar), typed: nil)
-    }
-
-    private static func typedText(at mediaURL: URL) -> String? {
-        // The file is read only for a text note; its sidecar copy is no typed text.
-        NoteContent.load(anchor: mediaURL, sidecar: [:]).fileText
-    }
-
-    static func make(_ meta: RecallSidecar, typed: String?) -> NoteFingerprint {
-        let edited = meta.refinedEditedAt != nil
-        var text: [String?] = [meta.transcript, meta.localTranscript, typed, meta.documentText, meta.ocrText]
-        text += meta.previousRuns.map(\.transcript)
-        text += meta.previousDocumentRuns.map(\.text)
-        text += meta.previousOCRRuns.map(\.text)
-        text += meta.imageEvidence.map { Optional($0.text) }
-        text.append(edited ? meta.refined : nil)
-        let analysis: [String?] = [
-            meta.cardTitle, meta.cardSummary, edited ? nil : meta.refined, meta.processedAt,
-        ]
-        let words = Set(text.compactMap { $0.map(normalized) }.filter { !$0.isEmpty }).sorted()
-        return NoteFingerprint(text: hash(text), analysis: hash(analysis), wording: hash(words))
-    }
-
-    public static func normalized(_ text: String) -> String {
-        text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
-    }
-
-    /// The mark's text differs only in case, punctuation or spacing.
-    public static func sameWording(_ mark: AgentMarkStore.Mark, _ now: NoteFingerprint) -> Bool {
-        mark.wording != nil && mark.wording == now.wording
-    }
-
-    private static func hash(_ parts: [String?]) -> String {
-        // A separator that cannot occur in text keeps ["ab", ""] apart from ["a", "b"].
-        let joined = parts.map { $0 ?? "" }.joined(separator: "\u{1F}")
-        return SHA256.hash(data: Data(joined.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-/// What kind of write moved a note's change time at or after a moment, read
-/// from the timestamps the pipeline stamps into the sidecar. A hint, not a
-/// diff: a transcript synced in from the iPhone carries the phone's run time.
-public enum NoteChangeKind: String, Sendable, CaseIterable {
-    /// A transcription run finished (or an earlier run was replaced).
-    case transcript
-    /// The model analysis (title, summary, refined text) was rewritten.
-    case analysis
-    /// A person edited the text (refined text or a typed `.txt`).
-    case edited
-    /// CloudKit sync wrote the sidecar.
-    case sync
-    /// None of the above: a status, flag, trash or attachment write.
-    case metadata
-
-    /// The kinds behind a change at or after `since`, in this enum's order.
-    public static func kinds(forRecordingURL mediaURL: URL, since: Date) -> [NoteChangeKind] {
-        let meta = RecallSidecar.load(forRecordingURL: mediaURL)?.sidecar ?? RecallSidecar([:])
-        return kinds(meta, since: since, typedFileChanged: typedFileChanged(mediaURL, since: since))
-    }
-
-    fileprivate static func typedFileChanged(_ mediaURL: URL, since: Date) -> Bool {
-        guard NoteContent.kind(of: mediaURL) == .text,
-              let modified = (try? mediaURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        else { return false }
-        return modified >= since
-    }
-
-    static func kinds(_ meta: RecallSidecar, since: Date, typedFileChanged: Bool = false) -> [NoteChangeKind] {
-        func atOrAfter(_ stamp: String?) -> Bool {
-            guard let stamp, let date = ISO8601.parseEither(stamp) else { return false }
-            return date >= since
-        }
-        var out: [NoteChangeKind] = []
-        if transcriptStamps(meta).contains(where: atOrAfter) { out.append(.transcript) }
-        if atOrAfter(meta.processedAt) { out.append(.analysis) }
-        if atOrAfter(meta.refinedEditedAt) || typedFileChanged { out.append(.edited) }
-        if atOrAfter(meta.syncUpdatedAt) { out.append(.sync) }
-        return out.isEmpty ? [.metadata] : out
-    }
-
-    /// The stamps `kinds` reads `.transcript` from.
-    private static func transcriptStamps(_ meta: RecallSidecar) -> [String?] {
-        var stamps: [String?] = [meta.transcribedAt]
-        stamps += meta.previousRuns.map(\.replacedAt)
-        stamps += meta.imageEvidenceDates.map { Optional($0) }
-        return stamps
-    }
-
-}
-
-/// Small, rebuildable evidence carried through the build subprocess. Never retains
-/// parsed sidecars; a changed or missing input forces a fresh disk read.
-public struct NoteFingerprintSnapshot: Sendable, Equatable, Codable {
-    struct Stamp: Sendable, Equatable, Codable {
-        let inode: UInt64
-        let size: Int64
-        let modifiedSeconds: Int64
-        let modifiedNanos: Int64
-        let changedSeconds: Int64
-        let changedNanos: Int64
-
-        init(inode: UInt64, size: Int64, modifiedSeconds: Int64, modifiedNanos: Int64,
-             changedSeconds: Int64, changedNanos: Int64) {
-            self.inode = inode; self.size = size
-            self.modifiedSeconds = modifiedSeconds; self.modifiedNanos = modifiedNanos
-            self.changedSeconds = changedSeconds; self.changedNanos = changedNanos
-        }
-
-        init?(_ url: URL) { self.init(path: url.path) }
-
-        init(_ info: stat) {
-            self.init(inode: UInt64(info.st_ino), size: Int64(info.st_size),
-                      modifiedSeconds: Int64(info.st_mtimespec.tv_sec), modifiedNanos: Int64(info.st_mtimespec.tv_nsec),
-                      changedSeconds: Int64(info.st_ctimespec.tv_sec), changedNanos: Int64(info.st_ctimespec.tv_nsec))
-        }
-
-        init?(path: String) {
-            var info = stat()
-            guard stat(path, &info) == 0 else { return nil }
-            inode = UInt64(info.st_ino)
-            size = Int64(info.st_size)
-            modifiedSeconds = Int64(info.st_mtimespec.tv_sec)
-            modifiedNanos = Int64(info.st_mtimespec.tv_nsec)
-            changedSeconds = Int64(info.st_ctimespec.tv_sec)
-            changedNanos = Int64(info.st_ctimespec.tv_nsec)
-        }
-    }
-
-    let inputs: [Stamp]
-    let fingerprint: NoteFingerprint
-
-    static func stamps(for file: URL) -> [Stamp]? {
-        guard let media = Stamp(file),
-              let sidecar = Stamp(FileStore.metadataURL(forRecordingURL: file)) else { return nil }
-        return [media, sidecar]
-    }
-
-    /// `stamps(for:)` when the caller already resolved the sidecar path.
-    static func stamps(file: String, sidecar: String) -> [Stamp]? {
-        guard let media = Stamp(path: file), let sidecar = Stamp(path: sidecar) else { return nil }
-        return [media, sidecar]
-    }
-
-    static func capture(file: URL, sidecar: [String: Any], before: [Stamp]?) -> Self? {
-        guard let before, !sidecar.isEmpty else { return nil }
-        let content = NoteContent.load(anchor: file, sidecar: sidecar)
-        // An unreadable typed file cannot attest a version.
-        guard !content.fileUnreadable else { return nil }
-        let fingerprint = NoteFingerprint.make(RecallSidecar(sidecar), typed: content.fileText)
-        guard stamps(for: file) == before else { return nil }
-        return Self(inputs: before, fingerprint: fingerprint)
-    }
-
-    public func current(for file: URL) -> NoteFingerprint? {
-        Self.stamps(for: file) == inputs ? fingerprint : nil
     }
 }

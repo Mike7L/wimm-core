@@ -6,8 +6,8 @@ import WimmDomain
 import WimmInfrastructure
 
 /// ⌥V: write text into whatever the user was last typing in, outside Studio.
-/// The text is the running recording's live text, or else the newest note's —
-/// the same `Note.insertableText` rule Wimm's HUD and ⌥V use.
+/// The text is the running recording's live text, or else the newest note's
+/// that the HUD shows (`LibraryNote.insertableText`).
 @MainActor
 final class StudioTextInsertion {
     /// The pid of the last app activated outside Studio. Written by the activation
@@ -48,10 +48,7 @@ final class StudioTextInsertion {
         guard !live.isEmpty else { return newest }
         guard !isCapturing, let stored = stored?.trimmingCharacters(in: .whitespacesAndNewlines),
               !stored.isEmpty else { return live }
-        let lowered = stored.lowercased()
-        let isPlaceholder = lowered.hasPrefix("transcription failed") || lowered == "no text recognized"
-            || lowered == "no speech detected" || lowered == "[[no_speech]]"
-        return isPlaceholder ? live : stored
+        return stored
     }
 
     /// After a stop the stopped recording's text stays on screen until the next one starts.
@@ -79,30 +76,27 @@ final class StudioTextInsertion {
         return pastesOnly(frameworkNames: (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? [])
     }
 
-    /// True once a file run (or its no-speech verdict) is in the sidecar, i.e. the
-    /// stored text is no longer just the promoted live text.
-    nonisolated static func fileRunLanded(sidecar: [String: Any]) -> Bool {
-        guard let run = TranscriptRuns.transcription(fromSidecar: sidecar) else { return false }
-        if run["speechStatus"] as? String == TranscriptionSpeechStatus.noSpeech.rawValue { return true }
-        return TranscriptKind.ofProvider(run["provider"] as? String) != nil
-    }
-
-    /// Waits, bounded, for the local run of a note that was just closed, then returns its
-    /// stored text. On a timeout or a failed run (`landed == false`) this is whatever is
-    /// stored (the live text).
+    /// Waits, bounded, for the local run of a note that was just closed, then returns its stored text. On a timeout or
+    /// a failed run (`landed == false`) this is whatever is stored (the live text). A note that cannot be read at the
+    /// moment is asked for again.
     nonisolated static func awaitLocalRun(of file: URL, timeout: TimeInterval = 30) async -> (text: String?, landed: Bool) {
-        let metadataURL = FileStore.metadataURL(forRecordingURL: file)
         let deadline = Date().addingTimeInterval(timeout)
-        var landed = false
-        while !landed {
-            let sidecar = (try? Data(contentsOf: metadataURL)).flatMap {
-                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
-            } ?? [:]
-            landed = fileRunLanded(sidecar: sidecar)
-            if landed || Date() >= deadline { break }
+        while true {
+            let note = await stored(file)
+            if let note, note.hasFileRun { return (note.pastedText, true) }
+            guard Date() < deadline else { return (note?.pastedText, false) }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
-        return (await TranscriptRepository().transcriptText(for: file), landed)
+    }
+
+    /// The note as it is on the disk now; nil when it is gone or cannot be read.
+    nonisolated static func stored(_ file: URL) async -> LibraryNote? {
+        await Task.detached(priority: .userInitiated) {
+            do { return try LibraryNote.read(file) } catch {
+                log("[Insert] note unread: \((error as? NoteReadError)?.code ?? "unreadable answer")")
+                return nil
+            }
+        }.value
     }
 
     /// The popup line for a finished ⌥V, by where the inserted text came from.
@@ -148,4 +142,10 @@ final class StudioTextInsertion {
         up.postToPid(app.processIdentifier)
         return true
     }
+}
+
+extension LibraryNote {
+    /// The text of record, not the card's: ⌥V after a recording means what was just said. Nil for a sentence about a
+    /// failure, which older versions stored in its place.
+    var pastedText: String? { isInsertable ? text : nil }
 }

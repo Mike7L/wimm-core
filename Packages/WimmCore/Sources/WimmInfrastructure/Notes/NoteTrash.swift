@@ -56,18 +56,6 @@ public enum NoteTrash {
         }
     }
 
-    private struct List: RustCoreRequest {
-        let op = "trash_list"
-        struct Answer: Decodable { let files: [String] }
-    }
-
-    /// The notes in Trash, by name.
-    public static func notes() throws -> [URL] {
-        guard let core = RustCore.current else { throw NoteReadError(code: "no_core") }
-        let answer: List.Answer = try core.call(List())
-        return answer.files.map { FileStore.trashDirectory().appendingPathComponent($0) }
-    }
-
     private static func move(_ file: URL, _ op: String, _ inCloud: Bool) -> Moved? {
         guard let core = RustCore.current else {
             log("[Trash] no core: \(file.lastPathComponent) stays")

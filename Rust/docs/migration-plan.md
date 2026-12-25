@@ -18,7 +18,7 @@ Keychain, HealthKit, location and the app extension shells.
 | 9 | **Model requests** through one transport | Recorded streams replay identically. Private mode refuses before a connection opens |
 | 10 | **Secretary** | The same plan, packet and patch as Swift on invented workspaces |
 | 11 | **Sync engine with Trash and restore.** The ledger never has two writers | The same change sequences give the same ledger and files. A two-device check passes |
-| 12 | **One assistant engine** for Studio and iPhone, then the remaining CLI | Swift holds only the native parts above |
+| 12 | **One assistant engine** for Studio and iPhone, their note lists and open note, then the remaining CLI | Swift holds only the native parts above |
 
 ## Where stage 3 stands
 
@@ -66,7 +66,6 @@ with its exact answer in `tests/document_differences.json`.
   them. `WIMM_MCP_RUST` names another `wimm`.
 - On 2026-12-23 the user closed the stage and the stdio loop of the Swift server
   went. When Rust cannot serve, the session ends and stderr says why.
-  `MCPRecallServer` keeps what others call.
 - On 2026-12-23 the user consented to Rust writing marks, the pass boundary,
   requests and new notes on the real library, for every agent and the
   secretary's runs.
@@ -100,7 +99,6 @@ with its exact answer in `tests/document_differences.json`.
 - Every changed note writes the whole file again, as the Swift reader did.
 - The Swift reader `VoiceNoteSearch` is gone, with `publishForVoiceSearch`. Until
   the app has written the file, the extension asks to open Wimm.
-  `LibraryRecallSource` stays for the iPhone's secretary until stage 10.
 - The extension's four document tools answer through Rust too
   (`src/phone_document.rs`, 2026-12-24), from the copy that the app's sync stores
   in `PersonalDocument/`. On an invented document 254 of 261 answers were equal
@@ -116,7 +114,8 @@ with its exact answer in `tests/document_differences.json`.
   The comparison also found a flaw of both: of two requests at once the
   one that began first could get the lock last, take the other's receipt for one
   from the future, and save a second note. Rust now accepts either order.
-  `VoiceNoteCreate` is gone. `PhoneTaskDraft` reads drafts for Studio.
+  `VoiceNoteCreate` is gone. Studio asks with
+  `phone_drafts` which drafts still wait.
 - A file shared to the app becomes a note through Rust too
   (`src/share_import.rs`, 2026-12-24), in the share extension and, for what it
   left behind, in the app. Swift still reads what Apple's frameworks tell about
@@ -159,10 +158,9 @@ Linux or Windows asks a model yet.
   `model_feed`, `model_close`); `ModelExchange.swift` is the app's loop around
   them. The frozen exchanges run against Rust alone (`tests/model_parity.rs`,
   which lists three corrected defects) and through the app's loop
-  (`RustModelParityTests`). A chat without the core, as in the iOS simulator,
-  answers with an error.
-- Cards, OCR, cloud audio and packets stay in Swift until the stages of their
-  callers.
+  (`RustModelParityTests`). A chat without the core answers with an error.
+- Packets went with stage 10, the text of cloud transcription with stage 12. Reading
+  text off pictures (`OCRProviders.swift`) still makes its own request in Swift.
 
 ## Where stage 10 stands
 
@@ -184,13 +182,13 @@ dispatcher's packet in memory (Studio, `secretary run`) and the file session
 | 1 | `wimm-cli` loads the core; `secretary registry` | Done: `src/registry.rs`, Swift's answers in `tests/swift_registry.json` |
 | 2 | Swift only: delete dead code, make every order of output fixed | Done: the first response format's tasks and requeue are gone; every record is written with sorted keys; sums that rank blocks add in a fixed order, in Rust too |
 | 3 | What waits for a pass | Done: `src/waiting.rs`, Swift's answers in `tests/swift_waiting.json`. It also returns the bytes of text, on which Studio's offer and the price on the iPhone depend. Nothing is kept between scans: on the Mac library (204 notes wait, as Swift counted) the first takes 2.5 s, a repeated one 0.9 s; 13,000 invented notes, all changed since the boundary, take 4.8 s and 48 MiB. Not measured on the iPhone |
-| 4 | Registry writer, with `hold`, `release`, `reason`, `undo` | Done: `src/holds.rs`, `src/registry_edit.rs`, `src/workspace.rs`, Swift's answers in `tests/swift_hold.json`. Both languages use one run lock, so a hold waits for no pass and is refused during one. A release moves the boundary before it writes the registry. Swift's writer (`SecretaryRegistryRevision`, `SecretaryJSONPatch`) stays for the packets and the two merge commands, which still write the registry without the lock |
+| 4 | Registry writer, with `hold`, `release`, `reason`, `undo` | Done: `src/holds.rs`, `src/registry_edit.rs`, `src/workspace.rs`, Swift's answers in `tests/swift_hold.json`. Both languages use one run lock, so a hold waits for no pass and is refused during one. A release moves the boundary before it writes the registry. Swift's writer went with the packets and the two merge commands |
 | 5 | Preparing a packet | Done: `src/prepare.rs`, `src/packet.rs`, `src/earlier_passes.rs`, Swift's answers in `tests/swift_packet.json`. Preparation writes nothing, so both kinds of pass call the same operation; the file session stores what it returns. It lists the library itself: `secretary warm` is gone. Unlike Swift, attachments asked for by row are not counted as waiting, since no scan counts them either. `brief`, `replay-gemini` and `benchmark-gemini` were deleted first (2026-12-24, user decision). Not measured on the iPhone |
-| 6 | Reading inside a session | Done: `src/session_read.rs`, Swift's answers in `tests/swift_read.json`. The session says what it has and what still fits; Rust reads the document and the registry itself, refuses them once they changed, and answers with the reader's JSON text. Swift keeps the session file, the locks and the exports. Unlike Swift, a note read again keeps its own marks, and where the library shows several files as one note the row's own `note_file` is read, as in preparation. `SecretaryRecallCache` has no reader left; the Swift loader's fingerprints (`includeFingerprints`, `NoteFingerprintSnapshot`) and its cache on disk have only tests left and go with `LibraryRecallSource`. The `read_sections` round of a provider belongs to slice 7. Like Swift, a read does not look at user holds |
+| 6 | Reading inside a session | Done: `src/session_read.rs`, Swift's answers in `tests/swift_read.json`. The session says what it has and what still fits; Rust reads the document and the registry itself, refuses them once they changed, and answers with the reader's JSON text. Swift keeps the session file, the locks and the exports. Unlike Swift, a note read again keeps its own marks, and where the library shows several files as one note the row's own `note_file` is read, as in preparation. The Swift loader, its fingerprints and its cache on disk are gone. The `read_sections` round of a provider belongs to slice 7. Like Swift, a read does not look at user holds |
 | 7 | Checking a reply | Done: `src/reply.rs` (reading it), `src/section_round.rs` (sections it still needs), `src/reply_check.rs`, `src/status_lines.rs`, `src/open_items.rs`, Swift's answers in `tests/swift_reply.json`; `tests/reply_differences.json` holds the 24 of 960 cases that differ on purpose, with Rust's answer. Two operations, `secretary_sections` and `secretary_check`, get the packet with every call and write nothing. Swift sends the requests and keeps the contracts with the model. A dry run still adds sections to the session and saves it |
-| 8 | Applying a reply | Done: `src/apply.rs`, `src/reconcile.rs`, `src/citation_links.rs`, `src/review_queue.rs`, Swift's answers in `tests/swift_apply.json` and `tests/swift_reconcile.json`; `tests/apply_differences.json` says what is written otherwise on purpose and why. `secretary_apply` checks the reply once more, makes every file in memory, refuses before the first write, and then writes under the run's lock: backup, registry, document, review queue, change log, marks, boundary. Swift keeps `run.json`, the check that the agent changed nothing else, and the phases of the session. An interrupted apply is refused, not resumed. `reconcile` and `items --settle` go through Rust too. Passes with tools (`--workflow agent`) still use Swift's `SecretaryBookkeeping`, and go or move with slice 11 |
-| 9 | The file session and its store | Done: `src/session.rs`, `src/session/`, `src/session_store.rs`, `src/archive.rs`, `src/packet_page.rs`, `src/masking.rs`, Swift's answers in `tests/swift_session.json` and three sessions that Swift saved in `tests/swift_sessions/`; `tests/session_differences.json` holds what differs on purpose. Rust prepares, reads, applies, stores and exports; Swift asks the models and writes the event line. A session of an older build opens, and a field that Rust does not know is kept. Unlike Swift, an apply that failed before its first write leaves the session prepared, so a paid answer can be applied later; `run.json` is written before the session is saved for the last time; an apply that was killed half way stays refused. Every `wimm-cli secretary` command now needs the library. `SECRETARY_INTERFACE` is 8 |
-| 10 | Conversations with a model | Done: `src/conversation.rs`, `src/conversation/`, what Swift asked, told and wrote in `tests/swift_passes.json` (over 90 passes) and `tests/swift_conversation_parts.json`; `tests/pass_differences.json` holds what differs on purpose, `tests/pass_checks.rs` what no recording reaches. Rust makes the prompt, the request body or the program's arguments, reads the stream, adds up the cost, keeps to the budget, asks again and writes the records; Swift carries out one attempt after another (`ask_start`, `ask_feed`, `ask_close`) and keeps the connection, the key, the process and the stop button. Unlike Swift, an attempt without an answer is on disk before it goes out, and when a second answer fails, what the first one could place is applied. `SECRETARY_INTERFACE` is 9 |
+| 8 | Applying a reply | Done: `src/apply.rs`, `src/reconcile.rs`, `src/citation_links.rs`, `src/review_queue.rs`, Swift's answers in `tests/swift_apply.json` and `tests/swift_reconcile.json`; `tests/apply_differences.json` says what is written otherwise on purpose and why. `secretary_apply` checks the reply once more, makes every file in memory, refuses before the first write, and then writes under the run's lock: backup, registry, document, review queue, change log, marks, boundary. Swift keeps `run.json`, the check that the agent changed nothing else, and the phases of the session. An interrupted apply is refused, not resumed. `reconcile` and `items --settle` go through Rust too. Passes with tools (`--workflow agent`) went with slice 11 |
+| 9 | The file session and its store | Done: `src/session.rs`, `src/session/`, `src/session_store.rs`, `src/archive.rs`, `src/packet_page.rs`, `src/masking.rs`, Swift's answers in `tests/swift_session.json` and three sessions that Swift saved in `tests/swift_sessions/`; `tests/session_differences.json` holds what differs on purpose. Rust prepares, reads, applies, stores and exports; Swift asks the models and writes the event line. A session of an older build opens, and a field that Rust does not know is kept. Unlike Swift, an apply that failed before its first write leaves the session prepared, so a paid answer can be applied later; `run.json` is written before the session is saved for the last time; an apply that was killed half way stays refused. Every `wimm-cli secretary` command now needs the library. `SECRETARY_INTERFACE` was 8 then |
+| 10 | Conversations with a model | Done: `src/conversation.rs`, `src/conversation/`, what Swift asked, told and wrote in `tests/swift_passes.json` (over 90 passes) and `tests/swift_conversation_parts.json`; `tests/pass_differences.json` holds what differs on purpose, `tests/pass_checks.rs` what no recording reaches. Rust makes the prompt, the request body or the program's arguments, reads the stream, adds up the cost, keeps to the budget, asks again and writes the records; Swift carries out one attempt after another (`ask_start`, `ask_feed`, `ask_close`) and keeps the connection, the key, the process and the stop button. Unlike Swift, an attempt without an answer is on disk before it goes out, and when a second answer fails, what the first one could place is applied. `SECRETARY_INTERFACE` was 9 then |
 | 11 | The run around a pass | Done: lock, records, bookkeeping, host queues and boundary with slice 10; the answer to comments in `src/conversation/comments.rs` and `src/review.rs`, what Swift did in `tests/swift_comments.json` (34 runs), with three error texts that differ on purpose in `tests/comments_differences.json`. Every pass is a packet; the pass by an agent with tools was deleted (user decision, 2026-12-25). Swift finds the program, runs it and shows what it is told |
 | 12 | The iPhone's copy of the workspace | Done: `src/workspace_archive.rs`, `src/workspace_transfer.rs`, `src/phone_copy.rs`, archives that Swift made in `tests/swift_workspace.json`. Swift carries archives through CloudKit and asks. Unlike Swift, an install or a pass that was cut off is finished or taken back, and a mark set later on the Mac stays. Not run on two devices yet |
 
@@ -222,25 +220,110 @@ the timers and what Apple's frameworks read off a file.
   different on two devices until the next one.
 - Not run yet: two devices with one CloudKit database, and a refusal by CloudKit.
 
+## Where stage 12 stands
+
+Алёна, the agents' inbox and queue, the personal document, agent sessions, the
+evening journal, note versions, costs, speaker turns, the text of cloud
+transcription, the transcript audit, the note lists and the open note are in Rust.
+No Swift code lists the library any more. Swift keeps the interface, the
+microphone, voices, connections with their keys, file coordination and Apple's
+frameworks. There is no Swift fallback: without the core each of these says so.
+
+- Алёна: `src/alena.rs` and `src/alena/`, one for Studio, the iPhone and
+  `wimm-cli eval`. Rust decides what counts as an address, a stop or a fixed phrase,
+  writes the prompt and the message, runs the reads, keeps the limits, cuts the answer
+  into sentences and saves the exchange. Swift: `AlenaEngine.swift`,
+  `AlenaWords.swift` and `ModelExchange.swift` in `WimmInfrastructure`,
+  `VikAssistant.swift` with the panel, voice and actions in Studio, `IOSAlenaView.swift`
+  and `AlenaVoiceIO.swift` on the iPhone. The iPhone now sees the secretary's questions
+  and keeps five exchanges of a talk.
+- Agents: `src/inbox.rs`, `src/note_lookup.rs`, `src/retranscription.rs`,
+  `src/agents_ops.rs`. Swift: `AgentInbox.swift`, `RetranscriptionQueue.swift`, and the
+  worker in `NoteRetranscription.swift`.
+- The document and its comments: `src/document_blocks.rs`, `src/document_write.rs`,
+  `src/comments.rs`, `src/comment_store.rs`, `src/comment_place.rs`,
+  `src/document_changes.rs`, `src/document_ops.rs`. Swift: `PersonalDocument.swift`
+  and `DocumentComments.swift` hold the file coordinator around each call,
+  `StudioInbox.swift` the feed's types and `DocumentNoteWriter.swift` a comment's note.
+- Agent sessions, the evening, catch-ups and note versions: `src/sessions.rs`,
+  `src/evening.rs`, `src/catch_up.rs`, `src/history.rs`, `src/journals_ops.rs`. Swift:
+  `StudioSessionImport.swift`, `EveningModel.swift` and the files beside it,
+  `StudioTranscriptCatchUp.swift`, `StudioImageTextCatchUp.swift`,
+  `NoteVersionStore.swift`.
+- Money, speakers and transcripts: `src/prices.rs`, `src/costs.rs`, `src/stats.rs`,
+  `src/speaker_turns.rs`, `src/health.rs`, `src/transcript_audit.rs`,
+  `src/cloud_transcript.rs`, `src/money_ops.rs`. Swift:
+  `GeminiTranscriptionAdapter.swift` uploads and sends, `LocalSpeakerDiarizer.swift`
+  runs the Core ML models, `RecordedSound.swift` measures the sound, and the commands
+  `cost`, `stats`, `speakers` and `audit-transcripts` print what Rust says.
+- The library: `src/library_view.rs` (the list a window keeps open, with search and
+  Trash), `src/view.rs` (one note: its texts, the one shown, its state), `src/view_ops.rs`
+  (the operations), `src/lost_media.rs` (`notes lost-to-text`). `phone_drafts` tells which
+  drafts wait (`src/phone_create.rs`), `speakers_waiting` which recordings can still be
+  split by voice (`src/note_change/speakers.rs`). Swift: `LibraryView.swift` and
+  `LibraryNote.swift` ask, `StudioLibraryList.swift` holds the rows of Studio and
+  `RecordingListModel.swift` those of the iPhone. The simulator links the core too.
+- The list is not kept on disk. With 13,000 invented notes a release build on the Mac gives
+  the newest notes in 99–110 ms and the whole list for 0.8 s of CPU (2026-12-25).
+- What the user notices in the lists: a note without a date in its name has the date that
+  Алёна and MCP give it, so some move to another day. Canceled recordings are in no list,
+  on the iPhone too. The old folder `~/Applications/Wimm/Recordings` is not read. Studio
+  shows live text where it said "failed", and for a note without text the reason in its
+  place, which is never pasted. A failed read shows an error or keeps the old list; it
+  does not look like an empty library.
+- Stays in Swift on purpose: the dry run of `HallucinatedTranscriptClearing` and the word
+  count of a retranscription (`storedWordCount`), because `note_view` gives no text after a
+  verdict of no speech; the table of kinds (`NoteContent.kind`) and the names of the files
+  beside a note (`FileStore`): they decide nothing and are also needed for a file that the
+  core has not read.
+- What Swift did is in `tests/swift_alena_*.json`, `tests/swift_rest_*.json` and
+  `tests/swift_library_*.json`. `tests/alena_differences.json`, `tests/rest_differences.json`
+  and `tests/library_differences.json` hold every row that differs on purpose, with the
+  reason and Rust's answer. `src/alena/parity.rs`, `src/rest_parity.rs` and
+  `src/library_parity.rs` check them.
+- Deleted, not ported (2026-12-25): OpenRouter, note analysis by a model with its cards
+  and glossary, the Swift reader with its cache and `mcp-build`, and the commands
+  `export`, `doctor`, `clean ghosts`, `meta backfill-text`, `audit-silence`, `photos`
+  and `transcript retry`.
+- `wimm-cli eval tools` asks the core as Алёна does and the program `wimm mcp` as
+  agents do. A run after this stage is a new baseline for `mcp`. A call to that program
+  has no time limit.
+- Known and left: when the core fails, Studio's secretary window and Алёна's queue of
+  questions take the document for one outside a workspace. A comment's note is written
+  before the comment, so a failure between them leaves the note alone. The evening's
+  text is saved a second after the last change, and quitting does not wait for it.
+  The dates in a relay request are still parsed in Swift (`PhoneNotes.swift`).
+  Nothing uses `TranscriptionPort` and `FileTranscriptionPort` as types.
+  A search on the iPhone does not say when it has looked through only a part of the notes.
+  If the rest of the library cannot be read after the first answer, the evening can save a
+  digest that is too short, until the next successful reading.
+- Not in the recordings: `transcript_health`, `transcripts_audit`, `history_keep`,
+  `history_record` and `evening_photos`. They have tests of their own.
+- Not run yet: the switched apps in daily use. Missing are Алёна by voice in Studio
+  and on the iPhone, a paid cloud transcription, the evening note on two Macs, the import of real agent logs and
+  the inbox hook within its three seconds.
+- Not run by hand yet: the lists and the open note on the Mac and the iPhone, and a
+  simulator build. Not measured: Studio's memory at launch and at rest, time and memory
+  on the iPhone.
+- Next: these runs. The library was the last piece of the stage.
+
 ## Constraints found while planning
 
-- `SecretaryDocumentReader` stays for the secretary, Alyona, Studio
-  and `wimm-cli doc`. The notification extension has a 24 MB memory limit.
-- `MCPRecallServer.swift` also serves the Swift secretary, Alyona's note
-  rendering, `AgentInbox`, the document tool types and tool
-  eval. The file goes with its last user.
-- Stage 7 also needs `secretary_review_document` and the capability markers
-  `SecretaryCLICheck` asks for. The Rust server opens its own library by
-  default, so `wimm-cli mcp` must pass the Swift library path.
+- `SecretaryDocumentReader` stays for `wimm-cli doc` and `secretary items`. The notification
+  extension has a 24 MB memory limit.
+- The Rust server opens its own library by default, so `wimm-cli mcp` passes the
+  Swift library path.
 - A `marks.json` that exists but cannot be read is an error, never "no
   marks": Swift refuses every write, merge and pass on it
-  (`AgentMarkStore.Unreadable`). Rust must do the same from its first reader.
+  (`AgentMarkStore.Unreadable`), and so does Rust.
 - Private mode is off by default in Rust outside Apple systems
   (`WIMM_PRIVATE_MODE`). The ABI of stage 2 exists only on Apple systems and
-  takes the state with each request. The Rust MCP server in stage 7 needs a
-  real switch there.
+  takes the state with each request. The Rust MCP server reads the switch of
+  Studio on the Mac and has only the variable elsewhere.
 
 ## Decisions left to the user
 
 - At any time: the date of a note whose file was replaced or copied and got a
-  new creation time.
+  new creation time. Every list now follows the core's rule: the name, else the
+  earlier of `createdAt` and the creation time, which counts only when it is not
+  later than the last change.

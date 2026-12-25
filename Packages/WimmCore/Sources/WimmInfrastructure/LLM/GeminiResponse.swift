@@ -3,10 +3,7 @@ import Foundation
 /// The `generateContent` response envelope — one decoder for every Gemini call
 /// in the codebase.
 ///
-/// There used to be six near-identical copies of this shape (the analysis,
-/// question-answering, note-collection and transcription adapters, the OCR
-/// provider, and the metered remote provider), and they disagreed about which
-/// fields were optional. The most tolerant spelling wins here: Gemini omits
+/// It is as tolerant as the API is irregular: Gemini omits
 /// `content` on a safety block and omits `text` on a non-text part, and a
 /// stricter decoder turns either into a decode failure that reads like a
 /// network error.

@@ -55,9 +55,9 @@ Before changing **read tools** for Алёна or MCP, have the test session run
 ## Shared code and scope
 
 - Resolve library paths through `StoragePaths`.
-- Share logic in `WimmDomain` and `WimmInfrastructure`. Keep infrastructure
-  iOS-safe. Gate `Process` and CLI/agent runners to macOS and fail closed.
-  Avoid `@_exported import WimmDomain` and shadowing `LegacyProcessingStatus`.
+- Put portable logic in Rust (`Rust/crates/wimm-core`), shared Swift in `WimmDomain`
+  and `WimmInfrastructure`. Keep infrastructure iOS-safe. Gate `Process` and CLI/agent
+  runners to macOS and fail closed. Avoid `@_exported import WimmDomain`.
 - Keep search a rebuild-free linear scan. Require measured evidence before
   introducing FTS, a graph, fact/entity layer or merge engine. Keep Projects,
   multi-agent personas, Chat, generated Wiki, `MemoryItem`, `OpenLoop` (except

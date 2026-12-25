@@ -391,7 +391,7 @@ impl Snapshot {
     /// One section by heading block ID, title or whole heading line; whole
     /// blocks from `offset` up to `limit` bytes, at least one. Returns the read
     /// and the bytes of block text it carries.
-    fn section(&self, query: &str, offset: usize, limit: usize) -> (Value, usize) {
+    pub(crate) fn section(&self, query: &str, offset: usize, limit: usize) -> (Value, usize) {
         let lowered = compose(query).to_lowercase();
         let trimmed = swift_trim(&lowered);
         let found = self.named(query);
@@ -451,7 +451,7 @@ impl Snapshot {
         json!({"sections": reads, "not_read": not_read})
     }
 
-    fn blocks(&self, ids: &[String]) -> Value {
+    pub(crate) fn blocks(&self, ids: &[String]) -> Value {
         let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let found: Vec<usize> = (0..self.all.len())
             .filter(|index| wanted.contains(self.all[*index].id.as_str()) && !self.definitions[*index])
@@ -790,7 +790,7 @@ fn strings(value: Option<&Value>) -> Vec<String> {
     list.into_iter().map(swift_trim).filter(|item| !item.is_empty()).map(str::to_string).collect()
 }
 
-fn integer(value: Option<&Value>) -> Option<i64> {
+pub(crate) fn integer(value: Option<&Value>) -> Option<i64> {
     match value? {
         // Swift reads the argument with `as? Int`, which takes a whole float (700.0) too.
         Value::Number(number) => number.as_i64().or_else(|| {

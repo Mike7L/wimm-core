@@ -6,79 +6,26 @@ import WimmInfrastructure
 @testable import WimmStudio
 
 final class EveningJournalTests: XCTestCase {
-    private var calendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
-        return calendar
+    /// The evening's notes on disk.
+    private func eveningNotes() throws -> [URL] {
+        let folder = FileStore.recordingsDirectory()
+        return try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".md") }
+            .map { folder.appendingPathComponent($0) }
     }
 
-    private func date(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
-        calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))!
-    }
-
-    func testEveningRunsUntilFourAM() {
-        XCTAssertEqual(EveningJournal.day(containing: date(2, 0, 40), calendar: calendar), date(1, 0))
-        XCTAssertEqual(EveningJournal.day(containing: date(2, 3, 59), calendar: calendar), date(1, 0))
-        XCTAssertEqual(EveningJournal.day(containing: date(2, 4, 0), calendar: calendar), date(2, 0))
-        let interval = EveningJournal.interval(for: date(1, 0), calendar: calendar)
-        XCTAssertEqual(interval.start, date(1, 4))
-        XCTAssertEqual(interval.end, date(2, 4))
-        XCTAssertEqual(EveningJournal.dateKey(date(1, 0), calendar: calendar), "2026-11-01")
-    }
-
-    func testPromptsRotateAndDiffer() {
-        let today = EveningJournal.prompts(for: date(1, 0), calendar: calendar)
-        let tomorrow = EveningJournal.prompts(for: date(2, 0), calendar: calendar)
-        XCTAssertEqual(today.count, 2)
-        XCTAssertNotEqual(today[0], today[1])
-        XCTAssertNotEqual(today, tomorrow)
-    }
-
-    func testMarkdownRoundTripAndSectionOrder() {
+    func testANewSectionFindsItsPlace() {
         var document = EveningJournal.Document(title: "Вечер, 1 ноября", sections: [])
         document.setBody("мысль", of: EveningJournal.thoughtsHeading)
         document.setBody("ответ", of: "Что удивило?")
-        document.setBody("- 16:35 — запись", of: EveningJournal.digestHeading)
+        document.setBody("- 16:35 — запись\n", of: EveningJournal.digestHeading)
         XCTAssertEqual(document.sections.map(\.heading), ["День", "Что удивило?", "Мысли"])
-        let parsed = EveningJournal.Document(markdown: document.markdown)
-        XCTAssertEqual(parsed, document)
-        XCTAssertTrue(document.markdown.hasPrefix("# Вечер, 1 ноября\n\n## День\n\n- 16:35"))
+        XCTAssertEqual(document.body(of: "День"), "- 16:35 — запись")
     }
 
-    func testSkippedQuestionsAreNotWritten() {
-        var document = EveningJournal.Document(title: "t", sections: [])
-        document.setBody("", of: EveningJournal.digestHeading)
-        document.setBody("", of: "Что удивило?")
-        document.setBody("", of: EveningJournal.thoughtsHeading)
-        XCTAssertEqual(document.droppingEmptyQuestions().sections.map(\.heading), ["День", "Мысли"])
-    }
-
-    func testHandEditedMarkdownKeepsUnknownSections() {
-        let markdown = "# Вечер\n\nвступление\n\n## День\n\n- a\n\n## Своё\n\nтекст\n\n## Мысли\n\nm\n"
-        let document = EveningJournal.Document(markdown: markdown)
-        XCTAssertEqual(document.sections.map(\.heading), ["", "День", "Своё", "Мысли"])
-        XCTAssertEqual(EveningJournal.Document(markdown: document.markdown), document)
-    }
-
-    func testDigestGroupsNearbyPhotosAndLinksSidecars() {
-        let notes = [
-            EveningJournal.DayNote(date: date(1, 16, 35), title: "Пошёл дождь", kind: .voice,
-                                   metadataName: "Wimm_A.meta.json", minutes: 3.6),
-            EveningJournal.DayNote(date: date(1, 14, 32), title: "Фото", kind: .image,
-                                   metadataName: "Wimm_P1.meta.json", minutes: 0.2),
-            EveningJournal.DayNote(date: date(1, 14, 35), title: "Доска с планом", kind: .image,
-                                   metadataName: "Wimm_P2.meta.json", minutes: 0.2),
-            EveningJournal.DayNote(date: date(1, 18, 0), title: "Скриншот [1]", kind: .image,
-                                   metadataName: "Wimm_P3.meta.json", minutes: 0.2),
-        ]
-        let lines = EveningJournal.digest(notes, calendar: calendar)
-        XCTAssertEqual(lines.count, 3)
-        XCTAssertEqual(lines[0].text, "14:32 — [2 фото](Wimm_P1.meta.json) [·](Wimm_P2.meta.json): Доска с планом")
-        XCTAssertEqual(lines[1].text, "16:35 — [Пошёл дождь · 4 мин](Wimm_A.meta.json)")
-        XCTAssertEqual(lines[2].notes, ["Wimm_P3.meta.json"])
-        let markdown = EveningJournal.digestMarkdown(lines)
-        XCTAssertEqual(EveningJournal.linkedMetadataNames(in: markdown),
-                       ["Wimm_A.meta.json", "Wimm_P1.meta.json", "Wimm_P2.meta.json", "Wimm_P3.meta.json"])
+    func testADigestLineNamesItsSidecars() {
+        XCTAssertEqual(
+            EveningJournal.linkedMetadataNames(in: "- 14:32 — [2 фото](Wimm_P1.meta.json) [·](Wimm%20P2.meta.json): Доска"),
+            ["Wimm_P1.meta.json", "Wimm P2.meta.json"])
     }
 
     func testExifDateUsesOffsetWhenPresent() {
@@ -88,58 +35,139 @@ final class EveningJournalTests: XCTestCase {
         XCTAssertNil(EveningPhotos.exifDate("garbage", offset: nil))
     }
 
-    func testStoreCreatesFindsAndSaves() async throws {
+    @MainActor
+    func testAnEveningIsWrittenAndFoundAgain() async throws {
         _ = try openTestLibrary()
-        let day = EveningJournal.day(containing: Date())
-        let created = try EveningJournalStore.create(day: day)
-        XCTAssertFalse(created.file.path.contains(NSHomeDirectory() + "/Library/Application Support/Wimm"),
-                       "tests must never touch the real library")
-        XCTAssertEqual(EveningJournalStore.find(day: day)?.file, created.file)
+        let model = try EveningModel()
+        XCTAssertNil(model.file)
+        model.setBody("ответ", of: model.prompts[0])
+        await model.saveNow()
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(try eveningNotes().map(\.lastPathComponent), [try XCTUnwrap(model.file).lastPathComponent])
 
-        var document = EveningJournal.Document(markdown: created.body)
-        document.setBody("ответ", of: "Что удивило?")
-        try await EveningJournalStore.save(body: document.markdown, previous: created.body, file: created.file,
-                                           digest: (text: "- x", notes: []))
-        let reloaded = EveningJournalStore.reload(created.file)
-        XCTAssertEqual(reloaded.body, document.markdown)
-        XCTAssertEqual(reloaded.generatedDigest, "- x")
+        let reopened = try EveningModel()
+        XCTAssertEqual(reopened.file, model.file)
+        XCTAssertEqual(reopened.document, model.document)
+        XCTAssertEqual(reopened.prompts, model.prompts)
     }
 
     /// One note = one media (2026-11-09): a spoken answer is its own audio
     /// note; the evening note holds the question and links to the answer.
-    func testSpokenAnswerIsItsOwnNoteAndNoSidecarGetsAttachments() throws {
-        _ = try openTestLibrary()
-        let day = EveningJournal.day(containing: Date())
-        let created = try EveningJournalStore.create(day: day)
-        let audio = try EveningJournalStore.newAnswerAudioURL()
+    @MainActor
+    func testSpokenAnswerIsItsOwnNote() async throws {
+        let library = try openTestLibrary()
+        let model = try EveningModel()
+        let isReady = await model.ensureFile()
+        XCTAssertTrue(isReady)
+        let audio = try EveningVoiceRecorder.newAudioURL()
         try Data("aac".utf8).write(to: audio)
-        XCTAssertEqual(audio.deletingLastPathComponent(), FileStore.recordingsDirectory())
-        XCTAssertTrue(audio.lastPathComponent.hasPrefix("Wimm_"))
-        XCTAssertFalse(audio.lastPathComponent.contains("_Attach_"))
+        XCTAssertEqual(audio.deletingLastPathComponent().path, library.path)
 
-        try EveningJournalStore.recordAnswer(audio, text: " ответ ", prompt: "Что удивило?", day: day)
-
-        let answerMeta = try XCTUnwrap(JSONSerialization.jsonObject(
-            with: Data(contentsOf: FileStore.metadataURL(forRecordingURL: audio))) as? [String: Any])
-        XCTAssertNil(answerMeta["attachments"])
-        XCTAssertNotNil(answerMeta[RecordingIdentity.metadataKey])
-        let origin = try XCTUnwrap(answerMeta["origin"] as? [String: Any])
-        XCTAssertEqual(origin["source"] as? String, EveningJournalStore.answerOriginSource)
-        XCTAssertEqual(origin["journalPrompt"] as? String, "Что удивило?")
-        let transcription = try XCTUnwrap(answerMeta["transcription"] as? [String: Any])
-        XCTAssertEqual(transcription["localTranscript"] as? String, "ответ")
-
-        var document = EveningJournal.Document(markdown: created.body)
+        model.attachAnswer(audio: audio, text: " ответ ", prompt: model.prompts[0])
+        XCTAssertNil(model.errorMessage)
         let name = FileStore.metadataURL(forRecordingURL: audio).lastPathComponent
-        document.setBody(EveningJournal.answerMarkdown(text: " ответ ", metadataName: name), of: "Что удивило?")
-        XCTAssertEqual(document.body(of: "Что удивило?"), "ответ ([голос](\(name)))")
-        XCTAssertEqual(EveningJournalStore.answerAudio(of: created.file, in: document).map(\.url), [audio])
-        XCTAssertEqual(EveningJournalStore.answerAudio(of: created.file, in: document).map(\.prompt), ["Что удивило?"])
-        XCTAssertEqual(EveningJournal.citedMetadataNames(in: document), [name])
+        XCTAssertEqual(model.body(of: model.prompts[0]), "ответ ([голос](\(name)))")
+        XCTAssertEqual(model.answerAudio.map(\.url), [audio])
+        XCTAssertEqual(model.answerAudio.map(\.prompt), [model.prompts[0]])
+        await model.saveNow()
+        XCTAssertEqual(try EveningModel().answerAudio.map(\.url), [audio])
+    }
 
-        let eveningMeta = try XCTUnwrap(JSONSerialization.jsonObject(
-            with: Data(contentsOf: FileStore.metadataURL(forRecordingURL: created.file))) as? [String: Any])
-        XCTAssertNil(eveningMeta["attachments"], "the evening note never lists answers as attachments")
+    /// The core is gone: the words heard are nowhere else yet.
+    @MainActor
+    func testAnAnswerThatCouldNotBeSignedKeepsItsWords() throws {
+        let library = try openTestLibrary()
+        let model = try EveningModel()
+        model.setBody("написано", of: model.prompts[0])
+        RustCore.current = nil
+        model.attachAnswer(audio: library.appendingPathComponent("Wimm_a.aac"), text: "сказано", prompt: model.prompts[0])
+        XCTAssertEqual(model.body(of: model.prompts[0]), "написано\n\nсказано ([голос](Wimm_a.meta.json))")
+        XCTAssertNotNil(model.errorMessage)
+    }
+
+    /// Another Mac's note of this evening arrived after the window opened: it is continued, and nothing that was
+    /// written on either side is lost.
+    @MainActor
+    func testANoteFromAnotherMacIsContinued() async throws {
+        _ = try openTestLibrary()
+        let model = try EveningModel(), other = try EveningModel()
+        let (first, second) = (model.prompts[0], model.prompts[1])
+        other.setBody("оттуда", of: first)
+        other.setBody("- 10:00 — своё\n- 12:00 — общее", of: EveningJournal.digestHeading)
+        other.setBody("одна мысль", of: EveningJournal.thoughtsHeading)
+        await other.saveNow()
+
+        model.setBody("отсюда", of: first)
+        model.setBody("второй", of: second)
+        model.setBody("- 12:00 — общее\n- 15:00 — моё", of: EveningJournal.digestHeading)
+        model.setBody("одна мысль", of: EveningJournal.thoughtsHeading)
+        await model.saveNow()
+
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.file, other.file)
+        XCTAssertEqual(try eveningNotes().count, 1)
+        let saved = try EveningModel()
+        XCTAssertEqual(saved.body(of: first), "оттуда\n\nотсюда")
+        XCTAssertEqual(saved.body(of: second), "второй")
+        XCTAssertEqual(saved.digestBody, "- 10:00 — своё\n- 12:00 — общее\n- 15:00 — моё")
+        XCTAssertEqual(saved.body(of: EveningJournal.thoughtsHeading), "одна мысль")
+    }
+
+    @MainActor
+    func testANoteFromAnotherMacIsFoundWhenTheLibraryChanges() async throws {
+        _ = try openTestLibrary()
+        let model = try EveningModel(), other = try EveningModel()
+        other.setBody("оттуда", of: other.prompts[0])
+        await other.saveNow()
+        model.update(notes: [])
+        for _ in 0..<300 where model.file == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.file, other.file)
+        XCTAssertEqual(model.body(of: model.prompts[0]), "оттуда")
+    }
+
+    /// A note that cannot be read may be this evening's: no window without it, and no second note beside it.
+    @MainActor
+    func testAnUnreadableNoteIsNotTakenForNone() async throws {
+        let library = try openTestLibrary()
+        let model = try EveningModel()
+        let file = library.appendingPathComponent(RecordingIdentity(createdAt: Date()).fileName(extension: "md"))
+        try Data("# Вечер\n".utf8).write(to: file)
+        try Data("{".utf8).write(to: FileStore.metadataURL(forRecordingURL: file))
+
+        XCTAssertThrowsError(try EveningModel())
+        model.setBody("ответ", of: model.prompts[0])
+        let isSaved = await model.saveNow()
+        XCTAssertFalse(isSaved)
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertNil(model.file)
+        XCTAssertEqual(model.body(of: model.prompts[0]), "ответ")
+        XCTAssertEqual(try eveningNotes().map(\.lastPathComponent), [file.lastPathComponent])
+    }
+
+    @MainActor
+    func testAnEditedDigestOffersWhatItLacks() throws {
+        let library = try openTestLibrary()
+        let model = try EveningModel()
+        func note(_ minutes: Double, _ title: String) -> StudioLibraryNote {
+            let date = model.interval.start.addingTimeInterval(minutes * 60)
+            return StudioLibraryNote.sample(library.appendingPathComponent("Wimm_test_\(title).m4a").path, at: date, preview: title)
+        }
+        model.update(notes: [note(60, "a")])
+        XCTAssertTrue(model.isDigestUntouched)
+        let made = model.digestBody
+        model.setBody(made + "\nсвоё", of: EveningJournal.digestHeading)
+        model.update(notes: [note(60, "a"), note(120, "b")])
+        XCTAssertEqual(model.digestBody, made + "\nсвоё")
+        XCTAssertEqual(model.missingLines.count, 1)
+        model.addMissingLines()
+        XCTAssertTrue(model.digestBody.hasPrefix(made + "\nсвоё\n"))
+        XCTAssertEqual(model.missingLines, [])
+        // An emptied digest stays empty under the user's hands.
+        model.setBody("", of: EveningJournal.digestHeading)
+        XCTAssertEqual(model.digestBody, "")
+        model.rebuildDigest()
+        XCTAssertEqual(model.digestBody.components(separatedBy: "\n").count, 2)
+        XCTAssertTrue(model.isDigestUntouched)
     }
 
     func testWizardWalkSkipsPhotosWhenThereAreNone() {
@@ -150,7 +178,7 @@ final class EveningJournalTests: XCTestCase {
 
     func testWizardGreetingCountsInRussian() {
         func note(_ hour: Int, _ minute: Int) -> EveningJournal.DayNote {
-            EveningJournal.DayNote(date: date(1, hour, minute), title: "x", kind: .voice, metadataName: "m", minutes: 1)
+            EveningJournal.DayNote(date: Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date())!, title: "x", kind: .voice, metadataName: "m", minutes: 1)
         }
         XCTAssertEqual(EveningWizardView.greeting([]), "Привет. Сегодня записей не было.")
         XCTAssertTrue(EveningWizardView.greeting([note(16, 6)]).hasPrefix("Привет. Сегодня у тебя одна запись, в "))
@@ -161,29 +189,27 @@ final class EveningJournalTests: XCTestCase {
     }
 
     @MainActor
-    func testOpeningAndLeavingWritesNoNote() async {
-        let model = EveningModel(day: date(1, 0))
+    func testOpeningAndLeavingWritesNoNote() async throws {
+        _ = try openTestLibrary()
+        let model = try EveningModel(day: "2026-11-01")
         await model.saveNow()
         XCTAssertNil(model.file, "an untouched evening must leave nothing behind")
+        XCTAssertEqual(try eveningNotes(), [])
     }
 
     /// Renders the conversation's steps over a fake day; `WIMM_SNAPSHOT_DIR` keeps the PNGs.
     @MainActor
     func testEveningWizardRenders() async throws {
-        let day = EveningJournal.day(containing: Date())
-        let start = Calendar.current.startOfDay(for: day)
         let directory = try openTestLibrary()
+        let model = try EveningModel()
+        let start = Calendar.current.startOfDay(for: model.interval.start)
         let titles = [(16, 6, "Сидим с Алиной в кафе, обсуждаем выходные"), (16, 12, "Идея: вечерний журнал как разговор"),
                       (16, 20, "Wimm Studio: HUD-остров по наведению"), (16, 33, "Тяжёлый разговор"),
                       (16, 41, "Надо проверить синхронизацию с телефоном, а потом")]
         let notes = titles.map { hour, minute, title in
             let date = Calendar.current.date(byAdding: .minute, value: hour * 60 + minute, to: start)!
-            return StudioLibraryNote(Note(id: UUID(), index: 0,
-                                          fileURL: directory.appendingPathComponent("Wimm_test_\(hour)\(minute).m4a"),
-                                          fileCreated: date, start: 0, end: 0, text: title, isFailed: false,
-                                          hasRaw: false, title: title))
+            return StudioLibraryNote.sample(directory.appendingPathComponent("Wimm_test_\(hour)\(minute).m4a").path, at: date, preview: title)
         }
-        let model = EveningModel(day: day)
         model.update(notes: notes)
         XCTAssertEqual(model.dayNotes.count, 5)
 
@@ -220,17 +246,19 @@ final class EveningJournalTests: XCTestCase {
     }
 
     /// The phone's text arrived while the window was open: the screen wins, the other text is kept.
+    @MainActor
     func testSavingOverATextFromAnotherDeviceKeepsIt() async throws {
         _ = try openTestLibrary()
-        let created = try EveningJournalStore.create(day: EveningJournal.day(containing: Date()))
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("evening-history-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let history = NoteVersionStore(directory: directory)
-        let phone = created.body + "\nс телефона\n", screen = created.body + "\nс экрана\n"
-        try Data(phone.utf8).write(to: created.file, options: .atomic)
-        try await EveningJournalStore.save(body: screen, previous: created.body, file: created.file, history: history)
-        XCTAssertEqual(EveningJournalStore.reload(created.file).body, screen)
-        let texts = await history.versions(for: created.file).map(\.text)
-        XCTAssertTrue(texts.contains(phone))
+        let model = try EveningModel()
+        model.setBody("с экрана", of: EveningJournal.thoughtsHeading)
+        await model.saveNow()
+        let file = try XCTUnwrap(model.file), phone = "# Вечер\n\n## Мысли\n\nс телефона\n"
+        try Data(phone.utf8).write(to: file, options: .atomic)
+        model.setBody("с экрана, дальше", of: EveningJournal.thoughtsHeading)
+        await model.saveNow()
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(try EveningModel().body(of: EveningJournal.thoughtsHeading), "с экрана, дальше")
+        let versions = await NoteVersionStore().versions(for: file)
+        XCTAssertTrue(versions.map(\.text).contains(phone))
     }
 }

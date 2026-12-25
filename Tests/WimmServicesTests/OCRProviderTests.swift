@@ -53,12 +53,6 @@ final class OCRProviderTests: XCTestCase {
         XCTAssertNotNil(provider)
     }
 
-    func testOCRProviderProtocol_OpenRouterConforms() {
-        let provider: any OCRProvider = OpenRouterOCRProvider(
-            model: "test-model", transport: .shared)
-        XCTAssertNotNil(provider)
-    }
-
     // MARK: - Helpers
 
     private func loadTestPDF() throws -> URL {

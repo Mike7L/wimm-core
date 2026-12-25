@@ -13,9 +13,9 @@ public struct NoteBody: Sendable, Equatable {
     public let text: String
     /// What the card's text was made from: the typed file or the transcript.
     public let source: String
-    /// `refined_text` as read.
-    let refined: String?
-    /// The typed file as read; nil for other kinds and when it cannot be read.
+    /// `refined_text` as read; nil when it is empty.
+    public let refined: String?
+    /// The typed file as read; nil for other kinds and when it is no text.
     let fileText: String?
     /// The edit is in the card and could not be written to the file. The next
     /// save writes it, whatever its text.
@@ -29,26 +29,10 @@ public struct NoteBody: Sendable, Equatable {
     /// A typed note whose file cannot be read must not be edited unseen.
     public var isEditable: Bool { !isTyped || fileText != nil }
 
-    public static func load(_ file: URL) -> NoteBody {
-        let sidecarURL = FileStore.metadataURL(forRecordingURL: file)
-        let sidecar = (try? Data(contentsOf: sidecarURL)).flatMap {
-            try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
-        } ?? [:]
-        return NoteBody(file: file, sidecar: sidecar, fileText: typedText(of: file))
-    }
-
-    init(file: URL, sidecar: [String: Any], fileText: String?) {
-        let run = sidecar["transcription"] as? [String: Any]
-        let transcript = sidecar["transcription"] as? String
-            ?? run?["transcript"] as? String ?? run?["localTranscript"] as? String
-        let card = sidecar["noteCard"] as? [String: Any]
-        let refined = Self.refinedText(card)
-        let isEdited = card?["refined_edited_at"].map { !($0 is NSNull) } ?? false
-        let source = Self.trimmed(fileText ?? transcript ?? "")
-        // The card of a long shared file holds only its start.
-        let isCopy = fileText != nil && !isEdited && refined.map { source.hasPrefix(Self.trimmed($0)) } ?? false
-        self.init(file: file, text: isCopy ? source : refined ?? source, source: source,
-                  refined: refined, fileText: fileText)
+    /// `note` read with `more`: only then are its texts the bytes an edit has to give back.
+    public init(_ note: LibraryNote, file: URL) {
+        self.init(file: file, text: note.shownText ?? "", source: note.text ?? note.live ?? "",
+                  refined: note.refined.flatMap { $0.isEmpty ? nil : $0 }, fileText: note.typed)
     }
 
     private init(file: URL, text: String, source: String, refined: String?, fileText: String?, isFileBehind: Bool = false) {
@@ -95,15 +79,6 @@ public struct NoteBody: Sendable, Equatable {
                             isFileBehind: rewritesFile)
         }
         return NoteBody(file: file, text: new, source: Self.trimmed(new), refined: new, fileText: new)
-    }
-
-    private static func refinedText(_ card: [String: Any]?) -> String? {
-        (card?["refined_text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-    }
-
-    private static func typedText(of file: URL) -> String? {
-        guard NoteContent.kind(of: file) == .text else { return nil }
-        return try? String(contentsOf: file, encoding: .utf8)
     }
 
     private static func trimmed(_ text: String) -> String {

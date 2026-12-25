@@ -641,10 +641,6 @@ public enum VisionDocumentFormatter {
     /// Formats recognized text lines with normalized Vision bounding boxes into
     /// minimal Markdown (headings `#`/`##`, paragraphs, bullet/numbered lists,
     /// and Markdown tables `| col | col |`).
-    public static func formatLines(_ lines: [VisionTextLine]) -> String {
-        formatLinesWithMetrics(lines).markdown
-    }
-
     public static func formatLinesWithMetrics(_ lines: [VisionTextLine]) -> FormattedMetrics {
         let validLines = lines.compactMap { line -> VisionTextLine? in
             let trimmed = line.text.trimmingCharacters(in: .whitespacesAndNewlines)

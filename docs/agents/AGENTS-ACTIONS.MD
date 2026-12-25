@@ -5,7 +5,7 @@
 | Origin | What is created | Only allowed start |
 | --- | --- | --- |
 | «задача для кода», «идея …» (`idea-review`), `open_code_draft` | Claude Code deep link, one draft per exchange | The user submits it in Claude Code. Never auto-submit. |
-| «задача для Antigravity» or `delegate_task` | In-memory `VikTasks` draft in Алёна's panel for five minutes | «Запустить», «Алёна, запусти Antigravity» or yes while pending (spoken with her name or typed, `VikTaskCommand.answer`). |
+| «задача для Antigravity» or `delegate_task` | In-memory `VikTasks` draft in Алёна's panel for five minutes | «Запустить», «Алёна, запусти Antigravity» or yes while pending (spoken with her name or typed, `src/alena/commands.rs` in `wimm-core`). |
 | `create_task_draft` from the iPhone | Ordinary note, shown as outside text in full Studio for 24 hours from creation | Only «Запустить» on that specific card. No phrase, yes, model or automatic start. |
 | «Поручения» (`ExecutionDesk`) | Packet for a host published through Herdr | Only its own «Запустить» button. This immediately runs work on another computer. |
 
@@ -37,10 +37,11 @@ phone switch too, each off by default.
 - Deduplicate for ten minutes by title and body, separating drafts from
   ordinary notes. Keep receipts in `Cache/VoiceCreate/` free of note text.
   No operation key, queue or deferred save.
-- Drafts also carry `origin.kind: task-draft` and the client name. Use
-  `PhoneTaskDraft` and `VikTasks.phoneDrafts` to recognize the sidecar.
-  The relay (Go), `phone_create.rs` and `PhoneTaskDraft` refuse the same
-  hidden and padded texts: change all three together.
+- Drafts also carry `origin.kind: task-draft` and the client name. Only Rust
+  recognizes one that still waits (`phone_drafts`, asked by `PhoneTaskDraft`).
+  Failed reads leave the cards in `VikTasks.phoneDrafts` as they are.
+  The relay (Go) and `phone_create.rs` refuse the same hidden and padded
+  texts: change both together.
   Never offer trashed drafts or show them in light mode. Expiry hides
   the offer and leaves the note intact. Start in Studio's own task folder
   and `VikTasks` queue with the note's `recordingId` as run ID.
@@ -67,9 +68,8 @@ Agents run `wimm-cli mcp`, which becomes the Rust program `wimm mcp`
 (`Rust/crates/wimm-core/src/mcp.rs`). Change the tools there. Reserve stdout for
 the protocol and never edit note text. `document_*` reads only the configured
 document (`WIMM_DOCUMENT`, else Studio's) and accepts no path. Private mode and
-`WIMM_MCP_TOOLS` apply to every tool. `MCPRecallServer` in Swift serves no agent.
-The Swift secretary and the parity tests call it, so a change to what a tool
-answers goes into both. After a change run `Rust/scripts/check-recall.sh`
-and, with a built pair, `scripts/test_mcp_rust_handoff.py`. The
-[read-tool evaluation](AGENTS-TESTING.MD) covers agents' tools only in Swift, and
-Алёна's in Rust with `--rust-library`. Run it around changes too.
+`WIMM_MCP_TOOLS` apply to every tool. After a change run
+`Rust/scripts/check-recall.sh` and, with a built pair,
+`scripts/test_mcp_rust_handoff.py`. Run the [read-tool
+evaluation](AGENTS-TESTING.MD) around changes too: it asks the installed core and
+`wimm mcp`, or the builds that `WIMM_CORE_LIBRARY` and `WIMM_MCP_RUST` name.

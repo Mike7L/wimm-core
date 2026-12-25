@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import WimmDomain
 #if canImport(FluidAudio)
@@ -16,7 +15,7 @@ import WimmDomain
 /// variant and uses the timings only when that read gives exactly the stored text. The split is
 /// written only while the stored transcript is still that text — never over a newer transcript.
 /// A note that cannot be split for its current text (a different re-read, too short, failed
-/// `maxFailedAttempts` times, interrupted `maxInterruptedAttempts` times) gets a
+/// three times, interrupted three times: the core counts) gets a
 /// `speakerTurnsSkipped` marker keyed by the transcript's hash, so a rerun does not pay for it
 /// again; a new transcript makes it a candidate again.
 ///
@@ -28,10 +27,6 @@ import WimmDomain
 /// On the iPhone the split runs only while `runGate` allows it (the app in front, no note
 /// recording): a step that would start while it does not is an interruption, never a failure.
 public enum SpeakerTurnsBackfill {
-    public static let skipKey = "speakerTurnsSkipped"
-    public static let maxFailedAttempts = 3
-    public static let maxInterruptedAttempts = 3
-
     public struct Candidate: Sendable, Equatable {
         /// The original audio the sidecar belongs to — Parakeet never reads the `_micro`.
         public let audio: URL
@@ -60,47 +55,26 @@ public enum SpeakerTurnsBackfill {
 
     // MARK: - Candidates
 
-    /// Every candidate among the originals in `directory`, in filename (= capture) order.
-    public static func candidates(in directory: URL = FileStore.recordingsDirectory()) -> [Candidate] {
-        let audioExtensions = DefaultFileStore.shared.supportedAudioExtensions
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        return files
-            .filter { audioExtensions.contains($0.pathExtension.lowercased()) && !FileStore.isDerivedAudioFile($0) }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .compactMap(candidate(for:))
+    private struct Waiting: Decodable {
+        struct Recording: Decodable { let file, transcript, model: String; let seconds: Double? }
+        let waiting: [Recording]
     }
 
-    public static func candidate(for audio: URL) -> Candidate? {
-        let metaURL = FileStore.metadataURL(forRecordingURL: audio)
-        // Only a Parakeet run can be a candidate: a sidecar without one is not parsed at all.
-        guard let data = try? Data(contentsOf: metaURL),
-              data.range(of: parakeetProviderBytes) != nil,
-              let sidecar = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let transcription = sidecar["transcription"] as? [String: Any] else { return nil }
-        return candidate(audio: audio, transcription: transcription)
+    /// Every candidate among the originals, in filename (= capture) order. Which ones is the core's rule.
+    public static func candidates(core: RustCore? = .current) throws -> [Candidate] {
+        try waiting(["min_seconds": LocalSpeakerDiarizer.minimumAudioSeconds], core)
     }
 
-    /// `"provider": "parakeet"` as it appears in the sidecar's bytes.
-    private static let parakeetProviderBytes = Data("\"parakeet\"".utf8)
+    public static func candidate(for audio: URL, core: RustCore? = .current) throws -> Candidate? {
+        try waiting(["min_seconds": LocalSpeakerDiarizer.minimumAudioSeconds, "files": [audio.lastPathComponent]], core).first
+    }
 
-    static func candidate(audio: URL, transcription t: [String: Any]) -> Candidate? {
-        guard (t["provider"] as? String) == "parakeet",
-              t[SpeakerTurnsRecord.sidecarKey] == nil,
-              (t["speechStatus"] as? String) != TranscriptionSpeechStatus.noSpeech.rawValue,
-              let text = normalized(t["transcript"] as? String),
-              !text.contains("[[NO_SPEECH]]") else { return nil }
-        let audioSeconds = (t["audioDurationSec"] as? NSNumber)?.doubleValue
-        if let audioSeconds, audioSeconds < LocalSpeakerDiarizer.minimumAudioSeconds { return nil }
-        if let skip = t[skipKey] as? [String: Any], (skip["transcriptSHA256"] as? String) == sha256(text) {
-            let reason = skip["reason"] as? String
-            guard reason == "failed" || reason == interruptedReason else { return nil }
-            let attempts = (skip["attempts"] as? NSNumber)?.intValue ?? (reason == "failed" ? maxFailedAttempts : 0)
-            let interrupted = (skip["interrupted"] as? NSNumber)?.intValue ?? 0
-            if attempts >= maxFailedAttempts || interrupted >= maxInterruptedAttempts { return nil }
+    private static func waiting(_ request: [String: Any], _ core: RustCore?) throws -> [Candidate] {
+        guard let core else { throw NoteReadError(code: "no_core") }
+        let found: Waiting = try core.call("speakers_waiting", object: request)
+        return found.waiting.map {
+            Candidate(audio: FileStore.recordingsDirectory().appendingPathComponent($0.file), transcript: $0.transcript, model: $0.model, audioSeconds: $0.seconds)
         }
-        let variant = (t["model"] as? String).flatMap { $0.isEmpty ? nil : $0.lowercased() } ?? "ultra"
-        let model = ParakeetModel.isParakeet(variant) ? variant : ParakeetModel.prefix + variant
-        return Candidate(audio: audio, transcript: text, model: model, audioSeconds: audioSeconds)
     }
 
     // MARK: - Run
@@ -168,8 +142,6 @@ public enum SpeakerTurnsBackfill {
         try NoteChange.make("split", ["transcript": text, "split": record.sidecarValue], of: file).kept == nil
     }
 
-    static let interruptedReason = "interrupted"
-
     /// A cancelled split: the error itself, any error thrown once the task was cancelled
     /// (a model cut off mid-prediction reports its own error), or any error thrown while
     /// `runGate` says no (the iPhone left the foreground or started a recording: the diarizer
@@ -185,8 +157,8 @@ public enum SpeakerTurnsBackfill {
         if !mayRunNow { throw CancellationError() }
     }
 
-    /// Counts a failed or interrupted split of the current transcript; after `maxFailedAttempts`
-    /// failures or `maxInterruptedAttempts` interruptions the backfill stops trying until the
+    /// Counts a failed or interrupted split of the current transcript; after three
+    /// failures or three interruptions the backfill stops trying until the
     /// transcript changes. A killed process counts nothing. Written on every attempt: the
     /// marker is the only count that bounds the retries across launches.
     public static func markFailedAttempt(_ file: URL, transcript text: String, error: Error) {
@@ -266,10 +238,6 @@ public enum SpeakerTurnsBackfill {
         guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return trimmed
     }
-
-    static func sha256(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
 }
 
 #if canImport(FluidAudio)
@@ -285,12 +253,16 @@ extension SpeakerTurnsBackfill {
     /// Splits every candidate in the library, one at a time. Returns how many were stored.
     /// Stops after an interrupted split (the time is gone; the next candidate would be cut off
     /// too), after a failed one (the next would most likely fail the same way; a failure of
-    /// that note alone still reaches `maxFailedAttempts` over later passes) and before each
+    /// that note alone still reaches its three attempts over later passes) and before each
     /// candidate for which `mayContinue` says no (the iPhone: hot, in Low Power Mode, in the
     /// background or recording).
     @discardableResult
     public static func runPending(languages: [String], mayContinue: @Sendable () -> Bool = { true }) async -> Int {
-        let pending = candidates()
+        let pending: [Candidate]
+        do { pending = try candidates() } catch {
+            log("[Diarization] backfill: \(error.localizedDescription)")
+            return 0
+        }
         guard !pending.isEmpty else { return 0 }
         log("[Diarization] backfill: \(pending.count) note(s) without a speaker split")
         var stored = 0

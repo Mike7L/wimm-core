@@ -474,12 +474,10 @@ impl McpServer {
             }
             REQUEST_TOOL => {
                 let (store, now) = (self.library.store().clone(), (self.now)());
-                let analyze = boolean(arguments.get("analyze")).unwrap_or(false);
                 self.library.refresh().map_err(unread)?;
                 let helper = self.helper.as_ref().ok_or_else(no_helper)?;
                 let notes = self.library.notes();
                 let choice = retranscription::Choice {
-                    analyze,
                     is_private: (self.is_private)(),
                     chosen: || helper.hear_model(&store),
                 };
@@ -746,7 +744,6 @@ fn tools(page_limit: Option<usize>) -> Vec<Value> {
                 "properties": {
                     "ids": {"type": "array", "items": {"type": "string"}, "description": format!("Notes to retranscribe (max 200): {NOTE_REF_HELP}")},
                     "model": {"type": "string", "description": "Transcription model, e.g. gemini-3-flash-preview or parakeet:ultra (default: the model chosen in Wimm Settings)"},
-                    "analyze": {"type": "boolean", "description": "Re-run the note analysis (title, summary, refined text) after a transcript with speech. Default false: it is a paid cloud model call per note, so ask only when the user wants it"},
                     "reason": {"type": "string", "description": "Why — kept with the request"},
                 },
                 "required": ["ids"],
@@ -1100,8 +1097,11 @@ mod tests {
 
         let mut server = server.with_helper(Some(helper()));
         assert_eq!(server.obstacle(), None);
+        let listed = server.handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();
+        assert!(listed.contains(REQUEST_TOOL) && !listed.contains("\"analyze\""), "{listed}");
+        // An agent with an older list of tools may still ask for the analysis that there was.
         let (text, error) = call(&mut server, REQUEST_TOOL, json!({"ids": [recording], "analyze": true}));
-        assert!(!error && text.starts_with("1 of 1 queued with chosen, analysis after speech; 1 open"), "{text}");
+        assert!(!error && text.starts_with("1 of 1 queued with chosen; 1 open"), "{text}");
         let log = state.join("retranscription-worker.log");
         for _ in 0..200 {
             if fs::read_to_string(&log).is_ok_and(|log| log == "transcript drain-queue\n") {

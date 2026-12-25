@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WimmDomain
+import WimmInfrastructure
 
 enum HUDReplyPlacement: Equatable {
     case hidden, afterNote(UUID), afterNotes, afterLive
@@ -16,7 +17,7 @@ enum HUDReplyPlacement: Equatable {
 /// previously left the status on screen after speech finished.
 struct HUDReplyRow: View {
     let vik: VikAssistant
-    let source: Note?
+    let source: LibraryNote?
     let recentNotes: RecentNotes
     @Binding var expandedRequest: String?
     let onOpenNote: (URL) -> Void
@@ -42,12 +43,14 @@ struct HUDReplyRow: View {
                         if let elapsed { Text(elapsed).monospacedDigit() }
                         controls
                     } else if let source {
-                        Text(source.absoluteDate.formatted(.dateTime.hour().minute()))
+                        Text(source.date.formatted(.dateTime.hour().minute()))
                         Button { onOpenNote(source.fileURL) } label: { Image(systemName: "waveform") }
                             .help("Открыть заметку")
                             .contextMenu {
                                 Button("Открыть заметку") { onOpenNote(source.fileURL) }
-                                Button("Скопировать текст заметки") { copyText(source.refinedText ?? source.text) }
+                                if let text = source.shownText {
+                                    Button("Скопировать текст заметки") { copyText(text) }
+                                }
                                 Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([source.fileURL]) }
                             }
                     }
@@ -112,12 +115,12 @@ struct HUDReplyRow: View {
             .help("Остановить Алёну")
     }
 
-    private func vikNote(id: String) -> Note? {
+    private func vikNote(id: String) -> LibraryNote? {
         recentNotes.notes.first { $0.id.uuidString.caseInsensitiveCompare(id) == .orderedSame }
     }
 
     private func vikNoteLabel(_ id: String) -> String? {
-        vikNote(id: id).map { "заметка \($0.absoluteDate.formatted(.dateTime.hour().minute()))" }
+        vikNote(id: id).map { "заметка \($0.date.formatted(.dateTime.hour().minute()))" }
     }
 
     private func openVikReference(_ url: URL) {

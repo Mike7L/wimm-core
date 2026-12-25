@@ -64,141 +64,39 @@ public enum ModelSelection {
         return true
     }
 
-    public static func model(for capability: ModelCapability) -> String {
-        switch capability {
-        case .think:
-            return resolve(
-                primaryKey: DefaultsKey.capabilityThinkModel,
-                legacyKey: DefaultsKey.smartModel,
-                envKeys: ["GEMINI_SMART_MODEL"],
-                defaultModel: defaultGeminiModel
-            )
-        case .understand:
-            return resolve(
-                primaryKey: DefaultsKey.capabilityUnderstandModel,
-                legacyKey: DefaultsKey.analysisModel,
-                envKeys: ["OPENROUTER_MODEL", "GEMINI_MODEL"],
-                defaultModel: defaultGeminiModel
-            )
-        case .hear:
-            return resolveTranscribe()
-        case .see:
-            return resolveVision()
-        }
+    /// True for an id of another provider's catalog (`vendor/model`): no route here can call it.
+    public static func namesAnotherProvider(_ modelId: String) -> Bool {
+        let id = trimModelPrefix(modelId.trimmingCharacters(in: .whitespacesAndNewlines)).lowercased()
+        return id.contains("/") && !id.hasPrefix("whisper/")
     }
 
-    public static func setModel(_ modelId: String, for capability: ModelCapability) {
-        let trimmed = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+    /// The model that transcribes recordings. A stored id of another provider is
+    /// ignored, so such a setting transcribes with the default instead of failing every time.
+    public static var transcribeModel: String {
         let shared = SharedUserDefaults.store
-        switch capability {
-        case .think:
-            shared.set(trimmed, forKey: DefaultsKey.capabilityThinkModel)
-            UserDefaults.standard.set(trimmed, forKey: DefaultsKey.capabilityThinkModel)
-        case .understand:
-            shared.set(trimmed, forKey: DefaultsKey.capabilityUnderstandModel)
-            UserDefaults.standard.set(trimmed, forKey: DefaultsKey.capabilityUnderstandModel)
-        case .hear:
-            shared.set(trimmed, forKey: DefaultsKey.capabilityHearModel)
-            UserDefaults.standard.set(trimmed, forKey: DefaultsKey.capabilityHearModel)
-        case .see:
-            shared.set(trimmed, forKey: DefaultsKey.capabilitySeeModel)
-            UserDefaults.standard.set(trimmed, forKey: DefaultsKey.capabilitySeeModel)
-        }
-    }
-
-    private static func resolve(
-        primaryKey: String,
-        legacyKey: String,
-        envKeys: [String],
-        defaultModel: String
-    ) -> String {
-        let shared = SharedUserDefaults.store
-        if let saved = shared.string(forKey: primaryKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !saved.isEmpty {
+        for (store, key) in [(shared, DefaultsKey.capabilityHearModel), (shared, DefaultsKey.transcribeModel),
+                             (.standard, DefaultsKey.capabilityHearModel), (.standard, DefaultsKey.transcribeModel)] {
+            guard let saved = usable(store.string(forKey: key)) else { continue }
+            if store != shared { shared.set(saved, forKey: key) }
             return trimModelPrefix(saved)
-        }
-        if let legacy = shared.string(forKey: legacyKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !legacy.isEmpty {
-            return trimModelPrefix(legacy)
-        }
-        if let saved = UserDefaults.standard.string(forKey: primaryKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !saved.isEmpty {
-            shared.set(saved, forKey: primaryKey)
-            return trimModelPrefix(saved)
-        }
-        if let legacy = UserDefaults.standard.string(forKey: legacyKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !legacy.isEmpty {
-            shared.set(legacy, forKey: legacyKey)
-            return trimModelPrefix(legacy)
         }
         let env = ProcessInfo.processInfo.environment
-        for key in envKeys {
-            if let val = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !val.isEmpty {
-                return trimModelPrefix(val)
-            }
-        }
-        return trimModelPrefix(defaultModel)
+        return trimModelPrefix(usable(env["GEMINI_TRANSCRIBE_MODEL"]) ?? usable(env["GEMINI_MODEL"]) ?? defaultGeminiModel)
     }
 
-    private static func resolveTranscribe() -> String {
-        let shared = SharedUserDefaults.store
-        if let saved = shared.string(forKey: DefaultsKey.capabilityHearModel)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !saved.isEmpty {
-            return trimModelPrefix(saved)
-        }
-        if let s = shared.string(forKey: DefaultsKey.transcribeModel)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !s.isEmpty {
-            return trimModelPrefix(s)
-        }
-        if let saved = UserDefaults.standard.string(forKey: DefaultsKey.capabilityHearModel)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !saved.isEmpty {
-            shared.set(saved, forKey: DefaultsKey.capabilityHearModel)
-            return trimModelPrefix(saved)
-        }
-        if let s = UserDefaults.standard.string(forKey: DefaultsKey.transcribeModel)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !s.isEmpty {
-            shared.set(s, forKey: DefaultsKey.transcribeModel)
-            return trimModelPrefix(s)
-        }
-        let env = ProcessInfo.processInfo.environment
-        let gemT = env["GEMINI_TRANSCRIBE_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let orT  = env["OPENROUTER_TRANSCRIBE_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let gem  = env["GEMINI_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let or   = env["OPENROUTER_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let chosen: String = {
-            if let orT, !orT.isEmpty { return orT }
-            if let gemT, !gemT.isEmpty { return gemT }
-            if let or, !or.isEmpty { return or }
-            if let gem, !gem.isEmpty { return gem }
-            return defaultGeminiModel
-        }()
-        return trimModelPrefix(chosen)
+    /// Stores the transcription model; false (and nothing stored) for an id no route can call.
+    @discardableResult
+    public static func setTranscribeModel(_ modelId: String) -> Bool {
+        guard let id = usable(modelId) else { return false }
+        SharedUserDefaults.store.set(id, forKey: DefaultsKey.capabilityHearModel)
+        UserDefaults.standard.set(id, forKey: DefaultsKey.capabilityHearModel)
+        return true
     }
 
-    private static func resolveVision() -> String {
-        let shared = SharedUserDefaults.store
-        if let saved = shared.string(forKey: DefaultsKey.capabilitySeeModel)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !saved.isEmpty {
-            return trimModelPrefix(saved)
-        }
-        if let saved = UserDefaults.standard.string(forKey: DefaultsKey.capabilitySeeModel)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !saved.isEmpty {
-            shared.set(saved, forKey: DefaultsKey.capabilitySeeModel)
-            return trimModelPrefix(saved)
-        }
-        // Use current OCR engine selection
-        let engine = Config.documentOcrEngine
-        switch engine {
-        case .mlx:
-            return LocalPhotoModel.identifier
-        case .vision:
-            return "vision"
-        case .gemini:
-            return trimModelPrefix(Config.documentOcrGeminiModel)
-        case .miniCPM:
-            return trimModelPrefix(Config.documentOcrOpenRouterModel)
-        }
+    private static func usable(_ raw: String?) -> String? {
+        guard let id = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+              !namesAnotherProvider(id) else { return nil }
+        return id
     }
 
     private static func trimModelPrefix(_ value: String) -> String {

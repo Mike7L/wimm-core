@@ -25,14 +25,13 @@ public struct DocumentReplyAnchor: Sendable, Equatable {
     /// A question number when the reply answers `Q<n>`.
     public var question: Int?
 
-    public init(block: PersonalDocument.Block, in document: PersonalDocument, docName: String) {
+    public init(block: PersonalDocument.Block, in document: PersonalDocument, docName: String) async throws {
+        let selector = try await DocumentNoteWriter.tail(of: Self.plainText(block.shown)).selector()
         source = Self.documentSource
         doc = docName
         let section = document.section(of: block)
         self.section = section?.id
         heading = section?.heading
-        let plain = Self.plainText(document.displayMarkdown(for: block))
-        let selector = DocumentNoteWriter.tailSelector(of: plain)
         quote = selector.quote.isEmpty ? nil : selector.quote
     }
 
@@ -84,7 +83,7 @@ public struct DocumentFeedState: Codable, Equatable, Sendable {
         public init(text: String, noteFile: String) { self.text = text; self.noteFile = noteFile }
     }
 
-    /// `StudioInbox.hash` of paragraphs marked read since the baseline.
+    /// `StudioInbox.Change.hash` of paragraphs marked read since the baseline.
     public var seenBlocks: Set<String> = []
     /// Questions answered on this phone, until the queue drops them.
     public var answers: [Int: Answer] = [:]
@@ -98,37 +97,7 @@ public enum DocumentFeed {
     /// Changed body paragraphs not yet marked read. Headings alone are not cards.
     public static func unread(_ diff: StudioInbox.Diff, current: PersonalDocument,
                               seen: Set<String>) -> [StudioInbox.Change] {
-        let bodies = Set(current.blocks.compactMap { block -> Int? in
-            if case .body = block.kind { return block.id }
-            return nil
-        })
-        return diff.changes.filter { bodies.contains($0.blockID) && !seen.contains($0.hash) }
-    }
-
-    /// Open questions of the queue that this phone has not answered yet.
-    public static func openQuestions(queue: String, answered: [Int: DocumentFeedState.Answer]) -> [SecretaryReviewQueue.Question] {
-        SecretaryReviewQueue.openQuestions(in: queue).filter { answered[$0.number] == nil }
-    }
-
-    /// Answers whose question has left the queue are done; keep the others.
-    public static func pruned(_ answers: [Int: DocumentFeedState.Answer], queue: String) -> [Int: DocumentFeedState.Answer] {
-        let open = Set(SecretaryReviewQueue.openQuestions(in: queue).map(\.number))
-        return answers.filter { open.contains($0.key) }
-    }
-
-    /// Block id → the headings above it, outermost first.
-    public static func headingPaths(in document: PersonalDocument) -> [Int: [String]] {
-        var path: [(level: Int, title: String)] = []
-        var result: [Int: [String]] = [:]
-        for block in document.blocks {
-            if case .heading(let level) = block.kind {
-                path.removeAll { $0.level >= level }
-                path.append((level, StudioInbox.title(block)))
-                continue
-            }
-            result[block.id] = path.map(\.title)
-        }
-        return result
+        diff.changes.filter { !current.blocks[$0.blockID].isHeading && !seen.contains($0.hash) }
     }
 
     /// Screen 8 reads the text alone: a question marker (`**[Q58]**`) points

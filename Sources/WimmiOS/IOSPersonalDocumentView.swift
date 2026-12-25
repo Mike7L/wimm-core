@@ -67,9 +67,9 @@ struct IOSPersonalDocumentView: View {
                             .contextMenu {
                                 // Built with the row: whether the block has spoken text is
                                 // checked on the tap, not on every body pass.
-                                if !StudioInbox.isHidden(block) {
+                                if !block.isHidden {
                                     Button(L10n.PersonalDocument.Speech.readFromHere, systemImage: "speaker.wave.2") {
-                                        guard PersonalDocumentSpeech.spokenText(for: block, in: document) != nil else { return }
+                                        guard PersonalDocumentSpeech.spokenText(for: block) != nil else { return }
                                         speech.start(from: block.id, in: document)
                                     }
                                 }
@@ -101,10 +101,7 @@ struct IOSPersonalDocumentView: View {
         .navigationTitle(L10n.PersonalDocument.title)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $replyTarget) { target in
-            ParagraphReplySheet(target: target, docName: docName,
-                                path: (source == "synced" && target.document.text == appState.documentFeed.document?.text
-                                       ? appState.documentFeed.paths[target.block.id]
-                                       : DocumentFeed.headingPaths(in: target.document)[target.block.id]) ?? [])
+            ParagraphReplySheet(target: target, docName: docName)
                 .environmentObject(appState)
         }
         .overlay { if isLoading { ProgressView() } }
@@ -227,7 +224,7 @@ struct IOSPersonalDocumentView: View {
                 let text = try contents.get()
                 let data = try url.bookmarkData(options: .minimalBookmark,
                                                 includingResourceValuesForKeys: nil, relativeTo: nil)
-                return (PersonalDocument(text: text), data)
+                return (try await PersonalDocument(text: text), data)
             }.value
             document = loaded
             bookmark = updatedBookmark

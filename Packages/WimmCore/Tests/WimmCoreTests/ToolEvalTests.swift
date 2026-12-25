@@ -73,11 +73,21 @@ final class ToolEvalTests: XCTestCase {
     }
 
     func testReplayKeepsRereadableReadsAndStartsAtTheQuestionNote() throws {
-        let saved = VikReplyLog.text(
-            date: try XCTUnwrap(ToolEval.date("2026-11-21T22:12:00+01:00")),
-            source: "Recordings/Wimm_2026-11-21_22-10-53_7F72B1DE.aac", request: "где живёт тётя?", answer: "В Киле.",
-            note: "Алёна, где живёт тётя?",
-            context: """
+        let saved = """
+            # Алёна
+            2026-11-21T21:12:00Z
+            Источник: Recordings/Wimm_2026-11-21_22-10-53_7F72B1DE.aac
+
+            **Запрос:** где живёт тётя?
+
+            **Алёна:** В Киле.
+
+            ## Текущая заметка
+
+            Алёна, где живёт тётя?
+
+            ## Прочитанный контекст
+
             ### notes_today {}
 
             {"items":[],"total":0}
@@ -97,9 +107,10 @@ final class ToolEvalTests: XCTestCase {
             ### open_code_draft {"task":"x"}
 
             открыт
-            """)
+
+            """
         let replay = try XCTUnwrap(ToolEval.replayCase(fileName: "7F72B1DE-AAAA-BBBB-CCCC-DDDDDDDDDDDD.md", text: saved))
-        let typed = saved.replacingOccurrences(of: "Recordings/Wimm_2026-11-21_22-10-53_7F72B1DE.aac", with: VikReplyLog.typedSource)
+        let typed = saved.replacingOccurrences(of: "Recordings/Wimm_2026-11-21_22-10-53_7F72B1DE.aac", with: "текст")
         XCTAssertEqual(ToolEval.replayCase(fileName: "T.md", text: typed)?.date, ToolEval.date("2026-11-21T22:12:00+01:00"),
                        "A typed question ends at its saved reply")
         XCTAssertNil(ToolEval.replayCase(fileName: "T.md", text: typed)?.currentNote)
@@ -110,22 +121,6 @@ final class ToolEvalTests: XCTestCase {
         XCTAssertEqual(replay.date, FileStore.recordingDateFromFileName(URL(fileURLWithPath: "Wimm_2026-11-21_22-10-53_7F72B1DE.aac")))
         XCTAssertTrue(replay.expect.isEmpty)
         XCTAssertNil(ToolEval.replayCase(fileName: "x.md", text: "# Другое\n"))
-    }
-
-    /// 2026-12-09: two notes of the same second swapped places between runs (the library's
-    /// load order varies), so a run compared with itself changed and offset pages could overlap.
-    func testSameSecondNotesKeepOneOrderInListsAndSearch() {
-        let at = Date(timeIntervalSince1970: 1_800_000_000)
-        let notes = ["C", "A", "B"].map {
-            RecallNote(id: "\($0)0000000-0000-0000-0000-000000000000", date: at, kind: "text",
-                       title: nil, summary: nil, text: "Киль", filePath: "/fixture/\($0).txt")
-        }
-        for order in [notes, notes.reversed(), [notes[1], notes[2], notes[0]]] {
-            let library = RecallLibrary(order)
-            XCTAssertEqual(NoteRecall.recentPage(library, limit: 3).notes.map { $0.id.prefix(1) }, ["A", "B", "C"])
-            XCTAssertEqual(NoteRecall.searchPage(library, query: "Киль", limit: 3).hits.map { $0.note.id.prefix(1) }, ["A", "B", "C"])
-            XCTAssertEqual(NoteRecall.recentPage(library, offset: 2, limit: 1).notes.map { $0.id.prefix(1) }, ["C"])
-        }
     }
 
     func testCompareReportsStatusAndOutputChanges() {
@@ -144,88 +139,98 @@ final class ToolEvalTests: XCTestCase {
         XCTAssertEqual(changes.first { $0.caseId == "new" }?.changedCalls, [], "Nothing to compare a new case's calls with")
     }
 
-    /// One case, both surfaces, same invented library and document: each finds the note and the paragraph.
-    func testRunnerReadsTheSameEvidenceOnBothSurfaces() async throws {
-        let document = folder.appendingPathComponent("docs/me.md")
-        try FileManager.default.createDirectory(at: document.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try "# Документ\n\n## Семья\n\nТётя Роза живёт в Киле с весны.\n\n## Работа\n\nДругая тема.\n"
-            .write(to: document, atomically: true, encoding: .utf8)
-        let asked = try XCTUnwrap(ToolEval.date("2026-11-21T22:10:53+01:00"))
-        let library = RecallLibrary([
-            RecallNote(id: "AB12CD34-1111-2222-3333-444455556666", date: asked.addingTimeInterval(-40 * 86400), kind: "text",
-                       title: nil, summary: nil, text: "Тётя Роза переехала в Киль весной.", filePath: "/fixture/a.txt"),
-            RecallNote(id: "FFFF0000-1111-2222-3333-444455556666", date: asked.addingTimeInterval(86400), kind: "text",
-                       title: nil, summary: nil, text: "Киль ещё раз, но позже вопроса.", filePath: "/fixture/later.txt"),
-        ])
-        let runner = ToolEvalRunner(document: document, reviewQueue: nil, library: { library },
-                                    files: { [] }, load: { _ in RecallLibrary([]) }, baseDirectory: folder)
+    private static let asked = "2026-11-21T22:10:53+01:00"
+
+    /// The start of the note's id, as a case names it.
+    private func note(_ name: String, _ text: String, in recordings: URL) throws -> String {
+        let file = recordings.appendingPathComponent(name)
+        try Data(text.utf8).write(to: file)
+        return file.stableUUID.uuidString.prefix(8).lowercased()
+    }
+
+    /// The assistant's reader in the real core: evidence is found, nothing after the question, and a miss is an answer.
+    func testRunnerReadsAlyonasSurfaceThroughTheCore() throws {
+        let recordings = try openTestLibrary()
+        let aunt = try note("Wimm_2026-10-12_22-10-53_AB12CD34.txt", "Тётя Роза переехала в Киль весной.", in: recordings)
+        let later = try note("Wimm_2026-11-23_22-10-53_FFFF0000.txt", "Киль ещё раз, но позже вопроса.", in: recordings)
+        let document = folder.appendingPathComponent("me.md")
+        try Data("# Документ\n\n## Семья\n\nТётя Роза живёт в Киле с весны.\n".utf8).write(to: document)
+        let runner = ToolEvalRunner(core: try XCTUnwrap(RustCore.current), mcp: nil, document: document, reviewQueue: nil)
+        XCTAssertEqual(try runner.noteCount(), 2)
         let testCase = ToolEval.Case(
-            id: "aunt", asOf: "2026-11-21T22:10:53+01:00",
+            id: "aunt", asOf: Self.asked,
             calls: .init(vik: [.init(tool: "search_notes", args: .object(["query": .string("Нигдебыл")])),
                                .init(tool: "search_notes", args: .object(["query": .string("Киль")])),
-                               .init(tool: "document_find", args: .object(["queries": .array([.string("Роза")])]))],
-                         mcp: [.init(tool: "search_notes", args: .object(["query": .string("Киль"), "until": .string("2026-11-21T22:10")])),
                                .init(tool: "document_find", args: .object(["queries": .array([.string("Роза")])]))]),
-            expect: .init(noteIds: ["ab12cd34"], text: ["живёт в Киле"]))
-        let outcomes = try await runner.run(testCase)
-        XCTAssertEqual(outcomes.map(\.surface), [.vik, .mcp])
-        XCTAssertTrue(outcomes[0].calls[0].output.hasPrefix("not_found:"), "A miss among the reads is an answer, not an error")
-        for outcome in outcomes {
-            XCTAssertEqual(outcome.status, .pass, "\(outcome.surface): \(outcome.problems) \(outcome.missingNoteIds) \(outcome.missingText)")
-            XCTAssertFalse(outcome.calls.map(\.output).joined().contains("FFFF0000"), "\(outcome.surface): nothing after the question")
-        }
+            expect: .init(noteIds: [aunt], text: ["живёт в Киле"]))
+        let outcome = try runner.run(testCase, surfaces: [.vik])[0]
+        XCTAssertEqual(outcome.status, .pass, "\(outcome.problems) \(outcome.missingNoteIds) \(outcome.missingText)")
+        XCTAssertTrue(outcome.calls[0].output.hasPrefix("not_found:"), "A miss among the reads is an answer, not an error")
+        XCTAssertFalse(outcome.calls.map(\.output).joined().lowercased().contains(later), "nothing after the question")
     }
 
-    /// With a reader every note read of Alyona goes through it, and its failure is no Swift answer.
-    func testRunnerReadsNotesThroughTheGivenReader() async throws {
-        let asked = try XCTUnwrap(ToolEval.date("2026-11-21T22:10:53+01:00"))
-        let swift = RecallLibrary([
-            RecallNote(id: "FFFF0000-1111-2222-3333-444455556666", date: asked.addingTimeInterval(-86400), kind: "text",
-                       title: nil, summary: nil, text: "Киль, прочитанный через Swift.", filePath: "/fixture/a.txt"),
-        ])
-        func runner(_ search: @escaping VikContextTools.Search) -> ToolEvalRunner {
-            ToolEvalRunner(document: nil, reviewQueue: nil, library: { swift }, files: { [] }, load: { _ in swift },
-                           reader: { source in
-                               XCTAssertEqual(source.lastPathComponent, "question.txt")
-                               return .init(search: search, read: { _, _ in nil },
-                                            session: { _, _, _ in throw CocoaError(.featureUnsupported) })
-                           }, baseDirectory: folder)
+    /// The program is spoken to line by line and offered read tools only; one that ends is an error, no empty answer.
+    func testRunnerSpeaksToTheProgramAndOffersItNoWrites() throws {
+        func program(_ name: String, _ reply: String) throws -> URL {
+            let file = folder.appendingPathComponent(name)
+            try Data("""
+                #!/bin/sh
+                while read -r line; do case "$line" in
+                *initialize*) echo '{"jsonrpc":"2.0","id":0,"result":{}}';;
+                *) \(reply);;
+                esac; done
+                """.utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            return file
         }
-        let testCase = ToolEval.Case(
-            id: "reader", asOf: "2026-11-21T22:10:53+01:00", currentNote: "question.txt",
-            calls: .init(vik: [.init(tool: "search_notes", args: .object(["query": .string("Киль")]))]),
-            expect: .init(noteIds: ["ab12cd34"]))
-        let found = VikContextTools.Listing(id: "AB12CD34-1111-2222-3333-444455556666", date: asked.addingTimeInterval(-3600),
-                                            kind: "text", speech: nil, preview: "Киль через Rust")
-        let outcome = try await runner { _, _, _, _, _ in .init(items: [found], total: 1) }.run(testCase, surfaces: [.vik])[0]
-        XCTAssertEqual(outcome.status, .pass, "\(outcome.problems) \(outcome.missingNoteIds)")
-        XCTAssertFalse(outcome.calls[0].output.contains("FFFF0000"))
-
-        do {
-            let failed = try await runner { _, _, _, _, _ in throw CocoaError(.fileReadCorruptFile) }.run(testCase, surfaces: [.vik])[0]
-            XCTAssertNotEqual(failed.status, .pass)
-            XCTAssertFalse(failed.calls.contains { $0.output.contains("FFFF0000") }, "No Swift answer in its place")
-        } catch is CocoaError {}
+        let core = try XCTUnwrap(RustCore(StubCore.functions, base: folder))
+        let testCase = ToolEval.Case(id: "p", asOf: Self.asked, calls: .init(mcp: [.init(tool: "search_notes"), .init(tool: "get_note")]))
+        let echo = #"printf '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"%s|%s|%s"}]}}\n' "$*" "$WIMM_MCP_TOOLS" "$WIMM_MCP_PAGE_LIMIT""#
+        setenv("WIMM_MCP_PAGE_LIMIT", "5", 1)
+        defer { unsetenv("WIMM_MCP_PAGE_LIMIT") }
+        let outcome = try ToolEvalRunner(core: core, mcp: program("echo", echo), document: nil, reviewQueue: nil, library: folder)
+            .run(testCase, surfaces: [.mcp])[0]
+        XCTAssertEqual(outcome.status, .ok, "\(outcome.problems)")
+        XCTAssertEqual(outcome.calls.count, 2)
+        let parts = outcome.calls[0].output.components(separatedBy: "|")
+        XCTAssertEqual(parts, ["--library \(folder.path) mcp", ToolEvalRunner.mcpReadTools.sorted().joined(separator: ","), ""])
+        XCTAssertTrue(ToolEvalRunner.mcpReadTools.isDisjoint(with: ["create_note", "mark_notes", "set_pass_boundary", "request_retranscription"]))
+        XCTAssertThrowsError(try ToolEvalRunner(core: core, mcp: program("ends", "exit 0"), document: nil, reviewQueue: nil, library: folder)
+            .run(testCase, surfaces: [.mcp]))
     }
 
-    func testRunnerRefusesWritesAndPrivateMode() async throws {
-        let runner = ToolEvalRunner(document: nil, reviewQueue: nil, library: { RecallLibrary([]) },
-                                    files: { [] }, load: { _ in RecallLibrary([]) }, baseDirectory: folder)
-        let recordings = FileStore.recordingsDirectory()
-        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: recordings.path)) ?? [])
-        let write = ToolEval.Case(id: "w", asOf: "2026-11-21", calls: .init(mcp: [.init(
+    /// The real program, with `WIMM_MCP_RUST` as the caller sets it.
+    func testRunnerReadsTheAgentsSurfaceThroughABuiltProgram() throws {
+        guard let path = ProcessInfo.processInfo.environment["WIMM_MCP_RUST"], !path.isEmpty else {
+            throw XCTSkip("Set WIMM_MCP_RUST to a built wimm.")
+        }
+        let recordings = try openTestLibrary()
+        let aunt = try note("Wimm_2026-10-12_22-10-53_AB12CD34.txt", "Тётя Роза переехала в Киль весной.", in: recordings)
+        let document = folder.appendingPathComponent("me.md")
+        try Data("# Документ\n\n## Семья\n\nТётя Роза живёт в Киле с весны.\n".utf8).write(to: document)
+        let runner = ToolEvalRunner(core: try XCTUnwrap(RustCore.current), mcp: URL(fileURLWithPath: path), document: document, reviewQueue: nil)
+        let read = ToolEval.Case(
+            id: "aunt", asOf: Self.asked,
+            calls: .init(mcp: [.init(tool: "search_notes", args: .object(["query": .string("Киль")])),
+                               .init(tool: "document_find", args: .object(["queries": .array([.string("Роза")])]))]),
+            expect: .init(noteIds: [aunt], text: ["живёт в Киле"]))
+        let outcome = try runner.run(read, surfaces: [.mcp])[0]
+        XCTAssertEqual(outcome.status, .pass, "\(outcome.problems) \(outcome.missingNoteIds) \(outcome.missingText)")
+
+        let before = try FileManager.default.contentsOfDirectory(atPath: recordings.path).sorted()
+        let write = ToolEval.Case(id: "w", asOf: Self.asked, calls: .init(mcp: [.init(
             tool: "create_note", args: .object(["title": .string("eval write probe"), "markdown": .string("x")]))]))
-        let outcome = try await runner.run(write, surfaces: [.mcp])[0]
-        XCTAssertEqual(outcome.status, .error)
-        XCTAssertTrue(outcome.calls[0].output.contains("disabled"), outcome.calls[0].output)
-        XCTAssertEqual(Set((try? FileManager.default.contentsOfDirectory(atPath: recordings.path)) ?? []), before, "No note was written")
+        XCTAssertEqual(try runner.run(write, surfaces: [.mcp])[0].status, .error)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: recordings.path).sorted(), before, "No note was written")
+    }
 
+    func testRunnerRefusesPrivateModeAndABadDate() throws {
+        let runner = ToolEvalRunner(core: try XCTUnwrap(RustCore(StubCore.functions, base: folder)), mcp: nil, document: nil, reviewQueue: nil)
+        let read = ToolEval.Case(id: "r", asOf: "когда-то", calls: .init(vik: [.init(tool: "notes_today")]))
+        XCTAssertThrowsError(try runner.run(read)) { XCTAssertTrue($0 is ToolEvalRunner.RunError, "\($0)") }
         setenv("WIMM_PRIVATE_MODE", "1", 1)
-        do {
-            _ = try await runner.run(write)
-            XCTFail("Private mode must refuse")
-        } catch let error as ToolEvalRunner.RunError {
-            XCTAssertEqual(error.localizedDescription, ToolEvalRunner.RunError.privateMode.localizedDescription)
+        XCTAssertThrowsError(try runner.run(read)) {
+            XCTAssertEqual($0.localizedDescription, ToolEvalRunner.RunError.privateMode.localizedDescription)
         }
     }
 }

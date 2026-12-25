@@ -12,14 +12,11 @@ struct StudioNoteSourceView: View {
 
     var body: some View {
         Group {
-            if FileStore.isAudioFile(url) {
-                StudioNoteAudioPlayer(url: url)
-            } else if url.pathExtension.lowercased() == "pdf" {
-                StudioNotePDF(url: url)
-            } else if LibraryImageInventory.isImage(url) {
-                StudioNoteImage(url: url)
-            } else {
-                StudioNoteQuickLook(url: url).frame(height: 460)
+            switch NoteContent.kind(of: url) {
+            case .audio: StudioNoteAudioPlayer(url: url)
+            case .pdf: StudioNotePDF(url: url)
+            case .image: StudioNoteImage(url: url)
+            case .text, .document: StudioNoteQuickLook(url: url).frame(height: 460)
             }
         }
         .frame(maxWidth: .infinity)

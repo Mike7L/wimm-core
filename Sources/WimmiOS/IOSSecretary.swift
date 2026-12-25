@@ -40,11 +40,16 @@ enum IOSSecretarySettings {
 /// The document this phone shows: the Mac's published copy, or the newer one the
 /// secretary made here while the Mac has not installed its passes yet.
 enum IOSDocumentCopy {
-    static func load(cache: PersonalDocumentSnapshotCache = PersonalDocumentSnapshotCache())
-        -> (info: PersonalDocumentSnapshotInfo, text: String)? {
-        guard let snapshot = cache.load() else { return nil }
+    static func load() -> (info: PersonalDocumentSnapshotInfo, text: String)? {
+        guard let snapshot = PersonalDocumentSnapshotCache().load() else { return nil }
         guard IOSSecretarySettings.isEnabled, let ahead = IOSSecretaryModel.workspace.aheadTexts() else { return snapshot }
         return (snapshot.info, ahead.document)
+    }
+
+    /// The secretary's open questions, by the same rule.
+    static func queue() -> String? {
+        let ahead = IOSSecretarySettings.isEnabled ? IOSSecretaryModel.workspace.aheadTexts()?.queue : nil
+        return ahead ?? PersonalDocumentSnapshotCache(channel: .reviewQueue).load()?.text
     }
 }
 

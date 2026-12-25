@@ -20,13 +20,11 @@ final class RecordingCompletionTests: XCTestCase {
     }
 
     func testFinishPublishesLocallyAndAllowsNextRecordingWhileUploadIsSuspended() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let firstURL = directory.appendingPathComponent("first.m4a")
-        let secondURL = directory.appendingPathComponent("second.m4a")
+        let core = try openTestLibrary()
+        let firstURL = FileStore.recordingsDirectory().appendingPathComponent("first.m4a")
+        let secondURL = FileStore.recordingsDirectory().appendingPathComponent("second.m4a")
         let recorder = StubRecorder()
-        let state = SuspendedSyncAppState(audioRecorder: recorder, startServices: false)
+        let state = SuspendedSyncAppState(audioRecorder: recorder, core: core, startServices: false)
 
         recorder.begin(at: firstURL, transcript: "Первая заметка. Продолжение.")
         state.showCapture = true
@@ -36,8 +34,6 @@ final class RecordingCompletionTests: XCTestCase {
         XCTAssertFalse(state.showCapture)
         XCTAssertFalse(recorder.isRecording)
         XCTAssertEqual(state.recordings.map(\.fileURL), [firstURL])
-        // Labels come from the note text, never a per-note card (AGENTS.md).
-        XCTAssertNil(state.recordings.first?.note)
         XCTAssertTrue(try RecordingMetadata.load(for: firstURL).isComplete)
         XCTAssertEqual(state.uploadedURLs, [firstURL])
         XCTAssertEqual(state.recordings.first?.durationSeconds, 12)
@@ -61,12 +57,10 @@ final class RecordingCompletionTests: XCTestCase {
     }
 
     func testRemoteStopUsesTheSameNonblockingCompletion() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("remote.m4a")
+        let core = try openTestLibrary()
+        let url = FileStore.recordingsDirectory().appendingPathComponent("remote.m4a")
         let recorder = StubRecorder()
-        let state = SuspendedSyncAppState(audioRecorder: recorder, startServices: false)
+        let state = SuspendedSyncAppState(audioRecorder: recorder, core: core, startServices: false)
         recorder.begin(at: url, transcript: "Системная кнопка")
         // With the capture screen hidden the system button closes the note;
         // with it shown it sends and keeps recording (as in Studio).
@@ -95,6 +89,7 @@ private final class StubRecorder: ReliableRecorder {
 
     override func stopRecording(keepingSessionActive: Bool = false) async {
         guard let url else { return }
+        try! Data().write(to: url)
         try! putFinishedRecording(url, duration: 12, liveText: transcribedText)
         isRecording = false
         self.url = nil

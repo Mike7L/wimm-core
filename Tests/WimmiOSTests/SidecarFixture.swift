@@ -1,7 +1,27 @@
 import WimmDomain
 import XCTest
+@testable import WimmiOSApp
 
-/// Test data: sets these keys in the sidecar of `file`, beside what it says already. The simulator has no core to do it.
+extension XCTestCase {
+    /// An empty library for this test, which `StoragePaths` names, and the linked core on it. The app's own core is
+    /// bound to the folder of its first use.
+    func openTestLibrary() throws -> RustCore {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let before = RustCore.current
+        setenv("WIMM_BASE_DIR", base.path, 1)
+        addTeardownBlock {
+            RustCore.current = before
+            unsetenv("WIMM_BASE_DIR")
+            try? FileManager.default.removeItem(at: base)
+        }
+        try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
+        let core = try XCTUnwrap(RustCore(.linked, base: StoragePaths.baseDirectory()))
+        RustCore.current = core
+        return core
+    }
+}
+
+/// Test data: sets these keys in the sidecar of `file`, beside what it says already.
 func putSidecar(_ values: [String: Any], for file: URL) throws {
     let url = FileStore.metadataURL(forRecordingURL: file)
     var sidecar: [String: Any] = [:]

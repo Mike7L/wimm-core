@@ -19,6 +19,19 @@ struct Comments: AsyncParsableCommand {
         var document: String
 
         var url: URL { URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL }
+
+        func store() throws -> DocumentCommentStore {
+            _ = try RustCoreLibrary.open()
+            return try DocumentCommentStore(document: url)
+        }
+
+        func store(holding thread: String) async throws -> DocumentCommentStore {
+            let store = try store()
+            guard try await store.load().threads.contains(where: { $0.id == thread }) else {
+                throw ValidationError("No thread \(thread) on \(store.doc) in \(store.fileURL.path).")
+            }
+            return store
+        }
     }
 
     struct List: AsyncParsableCommand {
@@ -34,22 +47,23 @@ struct Comments: AsyncParsableCommand {
         var json = false
 
         func run() async throws {
-            let store = DocumentCommentStore(document: target.url)
+            let store = try target.store()
             let snapshot = try await store.load()
-            let document = try? PersonalDocument(text: String(contentsOf: target.url, encoding: .utf8))
+            // Only a document that is gone leaves its comments without a place. One that cannot be read is an error.
+            let document = FileManager.default.fileExists(atPath: target.url.path) ? try await PersonalDocument(file: target.url) : nil
             let threads = snapshot.threads.filter { thread in
                 if pending { return thread.status == .open }
                 return all || !thread.status.isClosed
             }
-            let placement = document?.place(threads) ?? [:]
+            let placement = try await document?.place(threads) ?? [:]
             let items = threads.map { thread -> Item in
-                let block = placement[thread.id].flatMap { id in document?.blocks.first { $0.id == id } }
+                let block = placement[thread.id].flatMap { document?.blocks[$0] }
                 let reaction = thread.root.intent.flatMap(DocumentReaction.init(rawValue:))
                 return Item(id: thread.id, status: thread.status.rawValue, kind: thread.root.kind.rawValue,
                             reaction: thread.root.reaction, instruction: reaction?.instruction,
                             section: thread.root.section, heading: thread.root.heading,
                             quote: thread.root.quote ?? "", text: thread.root.text,
-                            block: block.map { document?.displayMarkdown(for: $0) ?? $0.markdown },
+                            block: block?.shown,
                             detached: block == nil, at: thread.root.at,
                             replies: thread.replies.map { reply in
                                 .init(author: reply.author,
@@ -62,7 +76,7 @@ struct Comments: AsyncParsableCommand {
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
                 print(String(decoding: try encoder.encode(items), as: UTF8.self))
             } else {
-                print("\(store.location.fileURL.path) · doc \(store.location.doc) · \(items.count) thread(s)")
+                print("\(store.fileURL.path) · doc \(store.doc) · \(items.count) thread(s)")
                 for item in items {
                     print("")
                     print("[\(item.id)] \(item.status) · \(item.reaction.map { "\($0) \(item.instruction ?? "")" } ?? "comment") · \(item.heading ?? item.section ?? "—") · \(item.at)")
@@ -73,7 +87,7 @@ struct Comments: AsyncParsableCommand {
                     else if let block = item.block { print("  block: " + block.replacingOccurrences(of: "\n", with: "\n         ")) }
                 }
             }
-            if snapshot.skippedLines > 0 { FileHandle.standardError.write(Data("Skipped \(snapshot.skippedLines) invalid line(s) in the threads file.\n".utf8)) }
+            if snapshot.skipped > 0 { FileHandle.standardError.write(Data("Skipped \(snapshot.skipped) invalid line(s) in the threads file.\n".utf8)) }
         }
 
         struct Item: Encodable {
@@ -104,8 +118,8 @@ struct Comments: AsyncParsableCommand {
             guard let status = DocumentCommentStatus(rawValue: status), status != .open else {
                 throw ValidationError("Status must be answered, applied, resolved or dropped.")
             }
-            let store = try await Comments.existingThread(thread, document: target.url)
-            try await store.append(store.newReply(to: thread, text: text, author: author, status: status))
+            let store = try await target.store(holding: thread)
+            try await store.reply(to: thread, text: text, author: author, status: status)
             print("Replied to \(thread) (\(status.rawValue)).")
         }
     }
@@ -125,17 +139,9 @@ struct Comments: AsyncParsableCommand {
             guard let status = DocumentCommentStatus(rawValue: status) else {
                 throw ValidationError("Unknown status \(self.status).")
             }
-            let store = try await Comments.existingThread(thread, document: target.url)
-            try await store.append(store.newStatus(of: thread, status, author: author))
+            let store = try await target.store(holding: thread)
+            try await store.setStatus(status, of: thread, author: author)
             print("\(thread) → \(status.rawValue).")
         }
-    }
-
-    static func existingThread(_ id: String, document: URL) async throws -> DocumentCommentStore {
-        let store = DocumentCommentStore(document: document)
-        guard try await store.load().threads.contains(where: { $0.id == id }) else {
-            throw ValidationError("No thread \(id) on \(store.location.doc) in \(store.location.fileURL.path).")
-        }
-        return store
     }
 }

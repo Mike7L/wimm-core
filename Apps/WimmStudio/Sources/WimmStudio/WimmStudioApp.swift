@@ -258,11 +258,10 @@ private struct StudioAppCommands: Commands {
 final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     let capture = CaptureSession()
     let documentModel = DocumentModel(url: DocumentProfile.enabled ? DocumentProfile.documentURL : nil)
-    /// A light Studio reads only the HUD slice: no whole-library projection is built.
+    /// A light Studio has no list and keeps only the newest notes.
     /// (`mode` is declared below, so the static is read directly; a document-profile
-    /// run measures the full projection.)
-    let recentNotes = RecentNotes(projection: StudioLaunchMode.current == .light && !DocumentProfile.enabled
-                                  ? .hudOnly : .full)
+    /// run measures the whole library.)
+    let recentNotes = RecentNotes(keep: StudioLaunchMode.current == .light && !DocumentProfile.enabled ? .newest : .all)
     let panels = StudioWindowModel()
     let sleepPrevention = SleepPrevention()
     private var hudPanel: ResponsiveHUDPanel?
@@ -287,15 +286,15 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     @ObservationIgnored private(set) lazy var vik = VikAssistant(
         capture: capture, voice: VikVoice(),
         document: { [weak self] in self?.documentModel.textForReading() ?? "" },
+        documentFile: { [weak self] in self?.documentModel.fileURL },
         preferences: .standard,
         // nil = started. Unwrap self first: `self?.f() ?? x` would turn that success into x.
         runSecretary: { [weak self] in
             guard let self else { return "Секретарь недоступен." }
             return self.startSecretaryPassFromVoice()
         },
-        library: VikLibrary(),
         reviewQueue: { [weak self] in
-            (self?.documentModel.fileURL).flatMap(SecretaryWorkspace.init(document:))?
+            (self?.documentModel.fileURL).flatMap { try? SecretaryWorkspace(document: $0) }?
                 .root.appendingPathComponent("secretary/review_queue.md")
         }
     )
@@ -358,8 +357,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             let ageSeconds = Date().timeIntervalSince1970 - (updatedAt > 10_000_000_000 ? updatedAt / 1000.0 : updatedAt)
             if ageSeconds > 1200 { return }
         }
-        try? RecallSidecar.linkConversation(
-            forRecordingURL: recordingURL,
+        try? NoteChange.linkConversation(
+            of: recordingURL,
             source: "shoulders-conversation",
             doc: ctx.doc,
             section: ctx.section,
@@ -488,8 +487,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         guard let scan = counted else { return }
         let packetBytes = SecretaryPacketSettings.normalize(model.secretary.packetSourceKB) * 1000
         if scan.pendingBytes < packetBytes { secretaryOfferedBytes = nil }
-        guard VikSecretaryOffer.shouldOffer(bytes: scan.pendingBytes, packetBytes: packetBytes,
-                                            lastOfferedBytes: secretaryOfferedBytes),
+        guard (try? VikSecretaryOffer.isDue(pending: scan.pending, bytes: scan.pendingBytes, packetBytes: packetBytes,
+                                            lastOfferedBytes: secretaryOfferedBytes)) == true,
               !model.secretary.isRunning, !PrivateMode.isEnabled,
               vik.offerSecretary(pending: scan.pending, bytes: scan.pendingBytes) else { return }
         secretaryOfferedBytes = scan.pendingBytes
@@ -586,7 +585,6 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         capture.onNoteSaved = { [weak self] file in
             self?.noteChanged([file])
         }
-        capture.allowsNoteCardAnalysis = false
         capture.onNoteTranscribed = { [weak self] file, text in
             guard let self else { return }
             self.applyExternalShouldersContextIfFresh(to: file)
@@ -611,9 +609,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
                 self.recentNotes.reload()
                 await self.recentNotes.waitUntilLoaded()
                 return ["notes": self.recentNotes.allNotes.count,
-                        "decoded_notes": self.recentNotes.lastDecodedCount,
                         "timeline_title_utf8_bytes": self.recentNotes.allNotes.reduce(0) { $0 + $1.studioTitle.utf8.count },
-                        "hud_search_utf8_bytes": self.recentNotes.notes.reduce(0) { $0 + $1.metadataSearchText.utf8.count },
                         "hud_notes": self.recentNotes.notes.count]
             }, makeDocument: {
                 AnyView(StudioDocumentView(model: self.documentModel, capture: self.capture, recentNotes: self.recentNotes,
@@ -662,6 +658,11 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
                 await self?.loadedVik?.rescanPhoneDrafts()
             }
             monitorSecretaryBacklog()
+        }
+        // Left by a Studio that kept the list on the disk.
+        if !StoragePaths.isTestProcess {
+            let kept = StoragePaths.baseDirectory().appendingPathComponent("Cache/StudioLibrary/projection.bin", isDirectory: false)
+            try? FileManager.default.removeItem(at: kept)
         }
         recentNotes.reload()
         let pendingNote = StudioLaunchMode.takePendingNote()
@@ -778,7 +779,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         let newest = newestNote?.insertableText
         // A stopped recording's text still on screen is older than a note synced in since.
         let stale = !active && !StudioTextInsertion.stoppedRecordingIsNewest(
-            stoppedAt: url.flatMap(FileStore.recordingDateFromFileName), newestNoteAt: newestNote?.absoluteDate)
+            stoppedAt: url.flatMap(FileStore.recordingDateFromFileName), newestNoteAt: newestNote?.date)
         let live = stale ? "" : capture.liveText
         let hasLive = !live.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         isInsertPending = true
@@ -799,10 +800,10 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             } else if !active, hasLive, let url {
                 // The live text stays on screen after a stop; the sidecar is read fresh so a
                 // finished local run wins over it without waiting for the note list.
-                stored = await TranscriptRepository().transcriptText(for: url)
+                stored = await StudioTextInsertion.stored(url)?.pastedText
             }
             guard let text = StudioTextInsertion.text(isCapturing: active && !closed, live: live, stored: stored, newest: newest) else {
-                self.capture.errorMessage = "Нет текста для вставки."
+                self.capture.errorMessage = self.recentNotes.errorMessage ?? "Нет текста для вставки."
                 self.saveConfirmation.show(message: "Нет текста для вставки", systemImage: "exclamationmark.triangle.fill")
                 return
             }

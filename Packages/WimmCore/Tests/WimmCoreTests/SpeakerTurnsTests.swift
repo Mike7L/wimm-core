@@ -2,48 +2,6 @@ import XCTest
 @testable import WimmInfrastructure
 
 final class SpeakerTurnsTests: XCTestCase {
-    private func word(_ text: String, _ start: Double, _ end: Double) -> SpeakerTurns.Word {
-        SpeakerTurns.Word(text: text, start: start, end: end)
-    }
-
-    func testGroupsWordsIntoTurnsNumberedByFirstAppearance() {
-        let words = [word("Привет", 0.0, 0.5), word("бабушка", 0.6, 1.2),
-                     word("Здравствуй", 2.0, 2.8), word("внучек", 2.9, 3.4),
-                     word("Как", 4.0, 4.2), word("ты", 4.3, 4.5)]
-        let spans = [SpeakerTurns.Span(speaker: "S7", start: 0, end: 1.5),
-                     SpeakerTurns.Span(speaker: "S2", start: 1.8, end: 3.6),
-                     SpeakerTurns.Span(speaker: "S7", start: 3.9, end: 5)]
-        let turns = SpeakerTurns.turns(words: words, spans: spans)
-        XCTAssertEqual(turns.map(\.speaker), [1, 2, 1])
-        XCTAssertEqual(turns.map(\.text), ["Привет бабушка", "Здравствуй внучек", "Как ты"])
-        XCTAssertEqual(turns[1].start, 2.0)
-        XCTAssertEqual(turns[1].end, 3.4)
-    }
-
-    /// Quiet speech is often outside every span (~35 % of word time on phone calls).
-    func testUncoveredWordTakesNearestSpanWithinReach() {
-        let spans = [SpeakerTurns.Span(speaker: "A", start: 0, end: 1),
-                     SpeakerTurns.Span(speaker: "B", start: 3, end: 4)]
-        let turns = SpeakerTurns.turns(words: [word("раз", 0.2, 0.6), word("два", 2.3, 2.6)], spans: spans)
-        XCTAssertEqual(turns.map(\.speaker), [1, 2])
-    }
-
-    func testFarUncoveredWordStaysWithPreviousSpeaker() {
-        let spans = [SpeakerTurns.Span(speaker: "A", start: 0, end: 1),
-                     SpeakerTurns.Span(speaker: "B", start: 20, end: 21)]
-        let turns = SpeakerTurns.turns(words: [word("раз", 0.2, 0.6), word("два", 9, 9.5)], spans: spans)
-        XCTAssertEqual(turns.count, 1)
-        XCTAssertEqual(turns[0].text, "раз два")
-    }
-
-    func testOverlapBeatsNearness() {
-        let spans = [SpeakerTurns.Span(speaker: "A", start: 0, end: 1.1),
-                     SpeakerTurns.Span(speaker: "B", start: 1.1, end: 3)]
-        let turns = SpeakerTurns.turns(words: [word("слово", 1.0, 2.0)], spans: spans)
-        XCTAssertEqual(turns.first?.speaker, 1)
-        XCTAssertEqual(SpeakerTurns.speaker(for: word("слово", 1.0, 2.0), in: spans), "B")
-    }
-
     func testRecordRoundTripsThroughSidecarValue() throws {
         let record = SpeakerTurnsRecord(
             speakers: 2, engine: "fluidaudio-offline", createdAt: Date(timeIntervalSince1970: 1_800_000_000),
@@ -58,29 +16,22 @@ final class SpeakerTurnsTests: XCTestCase {
         XCTAssertTrue(decoded.isMultiSpeaker)
     }
 
-    func testSpeakersVariantIsRenderedWithLabels() {
-        let record = SpeakerTurnsRecord(
-            speakers: 2, engine: "fluidaudio-offline",
-            turns: [.init(speaker: 1, start: 0, end: 1, text: "Привет"),
-                    .init(speaker: 2, start: 1, end: 2, text: "Здравствуй"),
-                    .init(speaker: 1, start: 2, end: 3, text: "Как дела")])
-        let sidecar: [String: Any] = ["transcription": [
-            "transcript": "Привет Здравствуй Как дела",
-            SpeakerTurnsRecord.sidecarKey: record.sidecarValue,
-        ]]
-        let variants = NoteTranscriptVariant.variants(fromSidecar: sidecar)
-        let speakers = variants.first { $0.kind == .speakers(count: 2) }
-        XCTAssertEqual(speakers?.rendered { "Голос \($0)" }.text,
-                       "Голос 1: Привет\n\nГолос 2: Здравствуй\n\nГолос 1: Как дела")
-    }
-
-    func testSingleSpeakerRecordIsNotShown() {
-        let record = SpeakerTurnsRecord(speakers: 1, engine: "fluidaudio-offline", turns: [])
-        let sidecar: [String: Any] = ["transcription": [
-            "transcript": "Диктовка", SpeakerTurnsRecord.sidecarKey: record.sidecarValue]]
-        XCTAssertFalse(NoteTranscriptVariant.variants(fromSidecar: sidecar).contains {
-            if case .speakers = $0.kind { return true } else { return false }
-        })
+    /// The core gives the turns, the app the names of the voices.
+    func testTheReadingBySpeakersIsRenderedWithNames() throws {
+        let file = try openTestLibrary().appendingPathComponent("Wimm_2026-10-24_10-00-00_AAAA.m4a")
+        try Data([0]).write(to: file)
+        func readings(_ record: SpeakerTurnsRecord) throws -> LibraryNote.More {
+            try putSidecar(["transcription": ["transcript": "Привет Здравствуй Как дела", SpeakerTurnsRecord.sidecarKey: record.sidecarValue]], for: file)
+            return try XCTUnwrap(LibraryNote.read(file, more: true)?.more)
+        }
+        let two = try readings(SpeakerTurnsRecord(speakers: 2, engine: "fluidaudio-offline", turns: [
+            .init(speaker: 1, start: 0, end: 1, text: "Привет"),
+            .init(speaker: 2, start: 1, end: 2, text: "Здравствуй"),
+            .init(speaker: 1, start: 2, end: 3, text: "Как дела")]))
+        let bySpeakers = try XCTUnwrap(two.variants.first { $0.kind == .speakers })
+        XCTAssertEqual(two.text(of: bySpeakers) { "Голос \($0)" }, "Голос 1: Привет\n\nГолос 2: Здравствуй\n\nГолос 1: Как дела")
+        let one = try readings(SpeakerTurnsRecord(speakers: 1, engine: "fluidaudio-offline", turns: []))
+        XCTAssertFalse(one.variants.contains { $0.kind == .speakers })
     }
 }
 

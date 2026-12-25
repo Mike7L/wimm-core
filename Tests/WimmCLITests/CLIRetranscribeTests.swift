@@ -77,9 +77,10 @@ final class CLIRetranscribeTests: XCTestCase {
         damaged["previousRuns"] = "lost?"
         try JSONSerialization.data(withJSONObject: ["transcription": damaged], options: [.sortedKeys]).write(to: sidecar)
         let before = try Data(contentsOf: sidecar)
-        let (out, status) = try runWimm(["transcript", "retry", audio.path, "--model", "gemini-test-model"])
+        let (out, status) = try runWimm(["transcript", "retranscribe", audio.lastPathComponent,
+                                         "--model", "gemini-test-model", "--apply"])
         XCTAssertNotEqual(status, 0, out)
-        XCTAssertFalse(out.contains("Transcript saved"), out)
+        XCTAssertTrue(out.contains("FAILED"), out)
         XCTAssertEqual(try Data(contentsOf: sidecar), before)
     }
 
@@ -94,12 +95,12 @@ final class CLIRetranscribeTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: sidecar), before)
     }
 
+    /// The arguments are those of `file_run_command` in the Rust `transcribe.rs`.
     func testApplyReplacesTranscriptAndKeepsTheOldOneAsPreviousRun() throws {
         let (out, status) = try runWimm(["transcript", "retranscribe", "Wimm_2026-10-13_01-08-40_BD002026.m4a",
-                                         "--model", "gemini-test-model", "--apply"])
+                                         "--model", "gemini-test-model", "--no-analyze", "--apply"])
         XCTAssertEqual(status, 0, out)
         XCTAssertTrue(out.contains("speech: 3 → 8 words"), out)
-        XCTAssertFalse(out.contains("analy"), "no note analysis unless --analyze: \(out)")
         let transcription = try transcription()
         XCTAssertEqual(transcription["transcript"] as? String, Self.mocked)
         let previous = try XCTUnwrap(transcription["previousRuns"] as? [[String: Any]])

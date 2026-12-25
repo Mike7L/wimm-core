@@ -130,9 +130,9 @@ struct StudioBlockTextView: NSViewRepresentable {
 
     struct Actions {
         var isRecording: Bool
-        var onPointVoice: (TextQuoteSelector) -> Void
-        var onReact: (TextQuoteSelector, String) -> Void
-        var onComment: (TextQuoteSelector, String) -> Void
+        var onPointVoice: (QuotedText) -> Void
+        var onReact: (QuotedText, String) -> Void
+        var onComment: (QuotedText, String) -> Void
         var onReply: (DocumentCommentThread, String) -> Void
         var onSetStatus: (DocumentCommentThread, DocumentCommentStatus) -> Void
         var onEditBlock: () -> Void
@@ -264,7 +264,7 @@ struct StudioBlockTextView: NSViewRepresentable {
                     return
                 }
                 super.mouseDown(with: event)
-                if selectionAnchor != nil { activateSelection() }
+                if selectedQuote != nil { activateSelection() }
                 return
             }
 
@@ -274,7 +274,7 @@ struct StudioBlockTextView: NSViewRepresentable {
             let upPoint = window?.mouseLocationOutsideOfEventStream ?? downPoint
             let dragged = hypot(upPoint.x - downPoint.x, upPoint.y - downPoint.y) > 3
 
-            if dragged, selectionAnchor != nil {
+            if dragged, selectedQuote != nil {
                 activateSelection()
                 return
             }
@@ -301,9 +301,9 @@ struct StudioBlockTextView: NSViewRepresentable {
         }
 
         private func activateSelection() {
-            guard let selector = selectionAnchor else { return }
+            guard let quoted = selectedQuote else { return }
             if actions?.isRecording == true {
-                actions?.onPointVoice(selector)
+                actions?.onPointVoice(quoted)
             }
             showReactionBar(nil)
         }
@@ -416,9 +416,9 @@ struct StudioBlockTextView: NSViewRepresentable {
             threadPopoverIsPinned = pinned
         }
 
-        // MARK: - Selection anchor & Reaction bar
+        // MARK: - Selection & Reaction bar
 
-        var selectionAnchor: TextQuoteSelector? {
+        var selectedQuote: QuotedText? {
             let sel = selectedRange()
             guard sel.length > 0, NSMaxRange(sel) <= (string as NSString).length else { return nil }
             let base = baseText.string as NSString
@@ -427,13 +427,13 @@ struct StudioBlockTextView: NSViewRepresentable {
             let range = NSRange(location: start, length: max(0, min(end, base.length) - start))
             guard range.length > 0,
                   !base.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return TextQuoteSelector(selecting: range, in: base as String)
+            return QuotedText(range, of: base as String)
         }
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .option],
                event.charactersIgnoringModifiers?.lowercased() == "m",
-               window?.firstResponder === self, selectionAnchor != nil {
+               window?.firstResponder === self, selectedQuote != nil {
                 activateSelection()
                 return true
             }
@@ -444,7 +444,7 @@ struct StudioBlockTextView: NSViewRepresentable {
             let menu = (super.menu(for: event)?.copy() as? NSMenu) ?? NSMenu()
             var index = 0
             func insert(_ item: NSMenuItem) { menu.insertItem(item, at: index); index += 1 }
-            if selectionAnchor != nil {
+            if selectedQuote != nil {
                 let react = NSMenuItem(title: "React / Comment…", action: #selector(showReactionBar(_:)), keyEquivalent: "m")
                 react.keyEquivalentModifierMask = [.command, .option]
                 react.target = self
@@ -464,7 +464,7 @@ struct StudioBlockTextView: NSViewRepresentable {
         }
 
         @objc func showReactionBar(_ sender: Any?) {
-            guard let selector = selectionAnchor, let layoutManager, let textContainer else { return }
+            guard let quoted = selectedQuote, let layoutManager, let textContainer else { return }
             threadPopover?.close()
             let glyphs = layoutManager.glyphRange(forCharacterRange: selectedRange(), actualCharacterRange: nil)
             var rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
@@ -480,8 +480,8 @@ struct StudioBlockTextView: NSViewRepresentable {
             let close = { [weak pop] () -> Void in pop?.close() }
             let host = NSHostingController(rootView: StudioReactionBar(
                 isVoiceListening: actions?.isRecording == true,
-                onReact: { [weak self] emoji in self?.actions?.onReact(selector, emoji); close() },
-                onComment: { [weak self] text in self?.actions?.onComment(selector, text); close() },
+                onReact: { [weak self] emoji in self?.actions?.onReact(quoted, emoji); close() },
+                onComment: { [weak self] text in self?.actions?.onComment(quoted, text); close() },
                 onEditBlock: { [weak self] in close(); self?.actions?.onEditBlock() },
                 onCancel: close
             ))

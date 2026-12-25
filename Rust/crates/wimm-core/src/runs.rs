@@ -56,7 +56,7 @@ pub(crate) fn kind_of(run: Option<&Object>) -> Option<TranscriptKind> {
 /// A transcript that only repeats the live text: no file run has replaced it yet.
 pub(crate) fn is_realtime_copy(transcription: &Object) -> bool {
     let live = text(Some(transcription), "localTranscript");
-    !transcription.contains_key("provider") && live.is_some() && text(Some(transcription), "transcript") == live
+    !transcription.contains_key("provider") && live.is_some() && text(Some(transcription), "transcript").map(nfc) == live.map(nfc)
 }
 
 /// A sidecar's `transcription`. An old iPhone wrote the live text alone, as a string:
@@ -69,25 +69,33 @@ pub(crate) fn transcription(value: Option<&Value>) -> Option<Object> {
     json!({"transcript":text, "localTranscript":text, "speechStatus":"speech"}).as_object().cloned()
 }
 
+/// What a transcription says of its file runs.
+pub(crate) struct Runs {
+    pub is_no_speech: bool,
+    /// The transcript is more than a copy of the live text.
+    pub has_current: bool,
+    pub has_earlier: bool,
+}
+
+pub(crate) fn needs_file_run(file: &Path, meta: &Object) -> bool {
+    let runs = transcription(meta.get("transcription")).map(|transcription| Runs {
+        is_no_speech: text(Some(&transcription), "speechStatus") == Some("no_speech"),
+        has_current: text(Some(&transcription), "transcript").is_some() && !is_realtime_copy(&transcription),
+        has_earlier: objects(Some(&transcription), PREVIOUS)
+            .into_iter()
+            .any(|run| text(Some(run), "transcript").or(text(Some(run), "text")).is_some()),
+    });
+    awaits_file_run(file, meta.get("duration").and_then(Value::as_f64), runs)
+}
+
 /// A recording that no file run has read yet. A verdict of no speech and a tap shorter
 /// than a second are done.
-pub(crate) fn needs_file_run(file: &Path, meta: &Object) -> bool {
+pub(crate) fn awaits_file_run(file: &Path, seconds: Option<f64>, runs: Option<Runs>) -> bool {
     let base = file_base(file);
-    if !is_audio(file) || strip_derived_audio_suffix(&base) != base {
-        return false;
-    }
-    if meta.get("duration").and_then(Value::as_f64).is_some_and(|seconds| seconds < 1.0) {
-        return false;
-    }
-    let Some(transcription) = transcription(meta.get("transcription")) else { return true };
-    if transcription.get("speechStatus").and_then(Value::as_str) == Some("no_speech") {
-        return false;
-    }
-    let has_current = text(Some(&transcription), "transcript").is_some() && !is_realtime_copy(&transcription);
-    let has_earlier = objects(Some(&transcription), PREVIOUS)
-        .into_iter()
-        .any(|run| text(Some(run), "transcript").or(text(Some(run), "text")).is_some());
-    !has_current && !has_earlier
+    is_audio(file)
+        && strip_derived_audio_suffix(&base) == base
+        && !seconds.is_some_and(|seconds| seconds < 1.0)
+        && !runs.is_some_and(|runs| runs.is_no_speech || runs.has_current || runs.has_earlier)
 }
 
 pub(crate) fn is_audio(file: &Path) -> bool {

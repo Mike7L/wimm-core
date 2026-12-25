@@ -139,7 +139,7 @@ final class AlenaVoiceIO {
         }
     }
 
-    /// Stops at once. Returns what the listener had heard of the reply.
+    /// Stops at once. Returns what the listener had heard of the reply; nil when she was silent or that is unknown.
     @discardableResult
     func stopSpeaking() -> String? {
         guard let current = speech else { return nil }
@@ -149,7 +149,7 @@ final class AlenaVoiceIO {
         if running { player.play() }
         sink.setMuted(false)
         let heard = current.marks.last(where: { $0.frame <= current.played })?.end ?? 0
-        return AlenaRequest.heardPart(of: current.text, utf16Offset: heard)
+        return try? AlenaWords(core: RustCore.shared, surface: .phone).heard(of: current.text, utf16Offset: heard)
     }
 
     private func marked(_ ends: [Int], id: UUID) {

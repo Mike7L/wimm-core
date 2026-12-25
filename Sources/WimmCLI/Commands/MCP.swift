@@ -27,10 +27,11 @@ struct MCP: ParsableCommand {
                 FileHandle.standardError.write(Data("mcp: the library folder \(base) does not exist\n".utf8))
                 throw ExitCode.failure
             }
-            try? FileManager.default.createDirectory(at: RetranscriptionQueue().directory, withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: AgentMarkStore().directory, withIntermediateDirectories: true)
             // Requests left over from a worker that died (or a Mac that slept) resume.
             do {
-                if try RetranscriptionQueue().hasQueued, let executable = Bundle.main.executableURL {
+                try RustCoreLibrary.openToWrite()
+                if try RetranscriptionQueue.entries().contains(where: { $0.state == .queued }), let executable = Bundle.main.executableURL {
                     Self.startDetachedWorker(executable: executable)
                 }
             } catch { FileHandle.standardError.write(Data("mcp: \(error.localizedDescription)\n".utf8)) }
@@ -56,9 +57,9 @@ struct MCP: ParsableCommand {
     /// this server — and the agent session that would kill it. Its output goes
     /// to `AgentState/retranscription-worker.log`; stdout here is the protocol.
     static func startDetachedWorker(executable: URL) {
-        let queue = RetranscriptionQueue()
-        try? FileManager.default.createDirectory(at: queue.directory, withIntermediateDirectories: true)
-        let logPath = queue.directory.appendingPathComponent("retranscription-worker.log").path
+        let directory = AgentMarkStore().directory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let logPath = directory.appendingPathComponent("retranscription-worker.log").path
         func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let command = "nohup \(quoted(executable.path)) transcript drain-queue </dev/null >>\(quoted(logPath)) 2>&1 &"
 
@@ -81,21 +82,5 @@ struct MCP: ParsableCommand {
         }
         var status: Int32 = 0
         waitpid(pid, &status, 0)
-    }
-}
-
-/// Child half of `LibraryRecallSource`: recording paths on stdin, built notes on stdout.
-struct MCPBuild: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "mcp-build",
-        abstract: "Internal: build notes for the secretary",
-        shouldDisplay: false
-    )
-
-    @Flag(name: .long, help: "Include content fingerprints for secretary preparation")
-    var fingerprints = false
-
-    func run() async throws {
-        await LibraryRecallSource.serveBuild(includeFingerprints: fingerprints)
     }
 }

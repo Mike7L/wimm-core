@@ -29,7 +29,7 @@ struct OCR: AsyncParsableCommand {
             guard recent >= 1 else {
                 throw ValidationError("--recent must be at least 1")
             }
-            if apply { try RustCoreLibrary.openToWrite() }
+            _ = try RustCoreLibrary.open()
             try await runRecentPhotoNotes(limit: recent)
             return
         }
@@ -126,68 +126,42 @@ struct OCR: AsyncParsableCommand {
 
     // MARK: - Batch Recent Photo Notes
 
-    private struct PhotoTarget {
-        enum Kind {
-            case standaloneNote
-            case screenshotOfAudio
-        }
-        let noteURL: URL
-        let imageURL: URL
-        let kind: Kind
+    /// A picture that is a note of its own, or the screenshot beside a recording.
+    private struct PhotoNote {
+        let note: URL
+        let image: URL
     }
 
-    private struct NoteCandidate {
-        let noteURL: URL
-        let sortDate: Date
-        let targets: [PhotoTarget]
+    /// Newest first. The library is read whole: the report says how many there are.
+    private static func photoNotes() async throws -> [PhotoNote] {
+        let view = try LibraryView()
+        var rows: [String: LibraryRow] = [:]
+        var ask = LibraryView.Ask.all, left = 0
+        repeat {
+            let answer = try await view.look(ask)
+            for row in answer.rows { rows[row.file] = row }
+            for file in answer.gone { rows[file] = nil }
+            (ask, left) = (.step, answer.left)
+        } while left > 0
+        let folder = FileStore.recordingsDirectory()
+        return rows.values.sorted { ($0.date, $0.file) > ($1.date, $1.file) }.compactMap { row in
+            let note = folder.appendingPathComponent(row.file)
+            switch row.kind {
+            case .image: return PhotoNote(note: note, image: note)
+            case .audio:
+                let screenshot = FileStore.screenshotURL(forRecordingURL: note)
+                return FileManager.default.fileExists(atPath: screenshot.path) ? PhotoNote(note: note, image: screenshot) : nil
+            case .text, .pdf, .document: return nil
+            }
+        }
     }
 
     private func runRecentPhotoNotes(limit: Int) async throws {
-        let fileRepo = FileRepository()
-        let allNotes = await fileRepo.recordings(order: .descending)
-        let fm = FileManager.default
-
-        var candidates: [NoteCandidate] = []
-        for noteURL in allNotes {
-            let sidecarURL = FileStore.metadataURL(forRecordingURL: noteURL)
-            let root = (try? Data(contentsOf: sidecarURL))
-                .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-
-            var targets: [PhotoTarget] = []
-            var seenImagePaths = Set<String>()
-            let ext = noteURL.pathExtension.lowercased()
-
-            if LibraryImageInventory.isImage(noteURL),
-               fm.fileExists(atPath: noteURL.path) {
-                targets.append(PhotoTarget(noteURL: noteURL, imageURL: noteURL, kind: .standaloneNote))
-                seenImagePaths.insert(noteURL.standardizedFileURL.path)
-            }
-
-            if FileStore.isAudioFile(noteURL) {
-                let screenURL = FileStore.screenshotURL(forRecordingURL: noteURL)
-                let standardized = screenURL.standardizedFileURL.path
-                if !seenImagePaths.contains(standardized),
-                   fm.fileExists(atPath: screenURL.path) {
-                    targets.append(PhotoTarget(noteURL: noteURL, imageURL: screenURL, kind: .screenshotOfAudio))
-                    seenImagePaths.insert(standardized)
-                }
-            }
-
-            guard !targets.isEmpty else { continue }
-            let sortDate = Self.noteDate(for: noteURL, sidecar: root)
-            candidates.append(NoteCandidate(noteURL: noteURL, sortDate: sortDate, targets: targets))
-        }
-
-        candidates.sort { a, b in
-            if a.sortDate != b.sortDate { return a.sortDate > b.sortDate }
-            return a.noteURL.lastPathComponent > b.noteURL.lastPathComponent
-        }
-
-        let selected = Array(candidates.prefix(limit))
-        let totalImages = selected.reduce(0) { $0 + $1.targets.count }
+        let found = try await Self.photoNotes()
+        let selected = found.prefix(limit)
         print("Recent photo notes OCR\(apply ? " [apply]" : " [dry-run]")")
-        print("Matched notes: \(selected.count) (requested: \(limit), total in library: \(candidates.count))")
-        print("Total photos across selected notes: \(totalImages)")
+        print("Matched notes: \(selected.count) (requested: \(limit), total in library: \(found.count))")
+        print("Total photos across selected notes: \(selected.count)")
 
         let importer = DocumentImporter(ocrEngine: .vision)
         var succeeded = 0
@@ -196,89 +170,45 @@ struct OCR: AsyncParsableCommand {
         var sceneCount = 0
         var docCount = 0
 
-        for (noteIdx, candidate) in selected.enumerated() {
-            for target in candidate.targets {
-                let startedAt = Date()
-                let imgName = target.imageURL.lastPathComponent
-                do {
-                    if try Self.isTooSmallToRead(target.imageURL) {
-                        empty += 1
-                        continue
-                    }
-                    let text = try await importer.extractTextFromImage(at: target.imageURL)
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if apply {
-                        switch target.kind {
-                        case .standaloneNote:
-                            try NoteOCRStore.saveDocumentOCR(
-                                for: candidate.noteURL,
-                                text: trimmed,
-                                provider: TextExtractionProvider.vision,
-                                model: "VNRecognizeText",
-                                startedAt: startedAt
-                            )
-                        case .screenshotOfAudio:
-                            try NoteOCRStore.saveOCR(
-                                for: candidate.noteURL,
-                                text: trimmed,
-                                provider: TextExtractionProvider.vision,
-                                model: "VNRecognizeText",
-                                startedAt: startedAt
-                            )
-                        }
-                    }
-
-                    // Counted once saved: a save that fails is one of the failures below.
-                    if trimmed.isEmpty {
-                        empty += 1
-                    } else {
-                        succeeded += 1
-                        if trimmed.hasPrefix("[scene:") {
-                            sceneCount += 1
-                        } else {
-                            docCount += 1
-                        }
-                    }
-
-                    let preview = trimmed
-                        .replacingOccurrences(of: "\n", with: " ⏎ ")
-                    let snippet = preview.count > 120 ? String(preview.prefix(120)) + "…" : preview
-                    print("[\(noteIdx + 1)/\(selected.count)] \(candidate.noteURL.lastPathComponent) -> \(imgName) (\(trimmed.count) chars): \(snippet.isEmpty ? "(empty)" : snippet)")
-                } catch {
-                    failed += 1
-                    print("[\(noteIdx + 1)/\(selected.count)] \(candidate.noteURL.lastPathComponent) -> \(imgName): FAILED \(error.localizedDescription)")
+        for (index, photo) in selected.enumerated() {
+            let startedAt = Date()
+            let name = "[\(index + 1)/\(selected.count)] \(photo.note.lastPathComponent) -> \(photo.image.lastPathComponent)"
+            do {
+                if try Self.isTooSmallToRead(photo.image) {
+                    empty += 1
+                    continue
                 }
+                let text = try await importer.extractTextFromImage(at: photo.image)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if apply {
+                    let save = photo.image == photo.note ? NoteOCRStore.saveDocumentOCR : NoteOCRStore.saveOCR
+                    try save(photo.note, text, TextExtractionProvider.vision, "VNRecognizeText", startedAt)
+                }
+
+                // Counted once saved: a save that fails is one of the failures below.
+                if text.isEmpty {
+                    empty += 1
+                } else {
+                    succeeded += 1
+                    if text.hasPrefix("[scene:") {
+                        sceneCount += 1
+                    } else {
+                        docCount += 1
+                    }
+                }
+
+                let preview = text.replacingOccurrences(of: "\n", with: " ⏎ ")
+                let snippet = preview.count > 120 ? String(preview.prefix(120)) + "…" : preview
+                print("\(name) (\(text.count) chars): \(snippet.isEmpty ? "(empty)" : snippet)")
+            } catch {
+                failed += 1
+                print("\(name): FAILED \(error.localizedDescription)")
             }
         }
 
         print("---")
         print("Done: \(succeeded) with output (documents: \(docCount), scene/mixed: \(sceneCount)), \(empty) empty, \(failed) failed.")
         if failed > 0 { throw ExitCode.failure }
-    }
-
-    private static func noteDate(for noteURL: URL, sidecar: [String: Any]) -> Date {
-        if let ts = sidecar["timestamp"] as? Double, ts > 0 {
-            return Date(timeIntervalSince1970: ts)
-        }
-        if let tsStr = sidecar["timestamp"] as? String, let date = ISO8601.parseEither(tsStr) {
-            return date
-        }
-        // Parse Wimm_YYYY-MM-DD_HH-mm-ss prefix if present
-        let name = noteURL.deletingPathExtension().lastPathComponent
-        let parts = name.split(separator: "_")
-        if parts.count >= 3, parts[0] == "Wimm" {
-            let dateStr = "\(parts[1])_\(parts[2])"
-            let df = DateFormatter()
-            df.locale = Locale(identifier: "en_US_POSIX")
-            df.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-            if let d = df.date(from: dateStr) {
-                return d
-            }
-        }
-        if let mtime = (try? noteURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
-            return mtime
-        }
-        return .distantPast
     }
 
     private static func isTooSmallToRead(_ url: URL) throws -> Bool {

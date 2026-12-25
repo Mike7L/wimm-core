@@ -16,8 +16,6 @@ final class StudioInboxModel {
     var answerDrafts: [Int: String] = [:]
     private(set) var questionsByBlock: [Int: [StudioInbox.Question]] = [:]
     private(set) var questionBlocks: [Int: Int] = [:]
-    @ObservationIgnored private var questionSourceBlocks: [String: Set<Int>] = [:]
-    @ObservationIgnored private var questionMarkerBlocks: [Int: Int] = [:]
 
     var openQuestions: [StudioInbox.Question] {
         questions.filter { !seen.questionsSeen.contains($0.number) }
@@ -53,9 +51,16 @@ final class StudioInboxModel {
 
     @ObservationIgnored private var documentURL: URL?
     @ObservationIgnored private var workspace: SecretaryWorkspace?
-    @ObservationIgnored private var lastText: String?
-    @ObservationIgnored private var fileDates: [URL: Date] = [:]
+    @ObservationIgnored private var document: PersonalDocument?
+    /// What the shown questions and passes were read from. Forgotten after a failure, so that the next look tries again.
+    @ObservationIgnored private var questionsRead: QuestionsRead?
+    @ObservationIgnored private var passesRead: Date?
     @ObservationIgnored private var diffTask: Task<Void, Never>?
+    @ObservationIgnored private var baselinesTask: Task<Void, Never>?
+    @ObservationIgnored private var questionsTask: Task<Void, Never>?
+    @ObservationIgnored private var passesTask: Task<Void, Never>?
+
+    private struct QuestionsRead: Equatable { let document: String, queue: Date? }
 
     /// Unread paragraph changes, in document order. Kept as stored values:
     /// every document block reads `changesByBlock` on each redraw.
@@ -72,9 +77,6 @@ final class StudioInboxModel {
     }
 
     private func refreshQuestionPlacement() {
-        questionBlocks = Dictionary(uniqueKeysWithValues: (openQuestions + answeredQuestions).compactMap { question in
-            StudioInbox.questionBlock(question, sourceBlocks: questionSourceBlocks, markerBlocks: questionMarkerBlocks).map { (question.number, $0) }
-        })
         let placements = openQuestions.compactMap { question in
             questionBlocks[question.number].map { (block: $0, question: question) }
         }
@@ -84,15 +86,7 @@ final class StudioInboxModel {
     /// Headings with an unread change somewhere below them, so a collapsed
     /// outline still shows where to look.
     func headingsWithChanges(in document: PersonalDocument) -> Set<Int> {
-        StudioInbox.ancestorHeadings(of: changes.map(\.blockID) + removals.compactMap(\.nearBlockID), in: document)
-    }
-
-    func unreadReplies(in threads: [DocumentCommentThread]) -> [DocumentCommentThread] {
-        let parse = ISO8601DateFormatter()
-        let since = seen.repliesSeenAt.flatMap(parse.date(from:)) ?? .distantPast
-        return threads.filter { thread in
-            thread.replies.contains { $0.author != DocumentCommentAuthor.owner && (parse.date(from: $0.at) ?? .distantPast) > since }
-        }.sorted { ($0.replies.last?.at ?? "") > ($1.replies.last?.at ?? "") }
+        Set((changes.map(\.blockID) + removals.compactMap(\.nearBlockID)).flatMap { document.headings(around: $0).map(\.id) })
     }
 
     func waiting(in threads: [DocumentCommentThread]) -> [DocumentCommentThread] {
@@ -102,11 +96,12 @@ final class StudioInboxModel {
     // MARK: - Loading
 
     func clearWorkspace() {
-        diffTask?.cancel()
+        for task in [diffTask, baselinesTask, questionsTask, passesTask] { task?.cancel() }
         documentURL = nil
         workspace = nil
-        fileDates = [:]
-        lastText = nil
+        document = nil
+        questionsRead = nil
+        passesRead = nil
         baseline = nil
         baselines = []
         diff = .empty
@@ -118,8 +113,7 @@ final class StudioInboxModel {
         questions = []
         seen = StudioInboxSeen()
         answerDrafts = [:]
-        questionSourceBlocks = [:]
-        questionMarkerBlocks = [:]
+        questionBlocks = [:]
         refreshQuestionPlacement()
         refreshUnread()
     }
@@ -128,71 +122,109 @@ final class StudioInboxModel {
         if documentURL != url {
             if documentURL != nil { clearWorkspace() }
             documentURL = url
-            workspace = SecretaryWorkspace(document: url)
             seen = StudioInboxSeen.load(for: url)
             refreshUnread()
         }
-        reloadWorkspaceFiles()
-        reloadBaselines()
-        if baseline == nil { baseline = defaultBaseline() }
-        if lastText != document.text {
+        if self.document?.sha256 != document.sha256 {
             // A paragraph ID is a position in this version of the document.
-            // Drop old placements while the diff for the new version computes.
+            // Drop old placements while the core reads the new version.
+            self.document = document
             diff = .empty
-            refreshUnread()
-            lastText = document.text
-            questionSourceBlocks = StudioInbox.questionSourceBlocks(in: document)
-            questionMarkerBlocks = StudioInbox.questionMarkerBlocks(in: document)
+            questionBlocks = [:]
             refreshQuestionPlacement()
-            recompute(document)
+            refreshUnread()
+            if baseline != nil { recompute(document) }
         }
+        if workspace == nil {
+            do { workspace = try SecretaryWorkspace(document: url) } catch { errorMessage = error.localizedDescription }
+        }
+        reloadWorkspaceFiles()
+        reloadBaselines(of: url)
     }
 
     /// Rereads the question queue and the pass journal when their dates change.
     func reloadWorkspaceFiles() {
-        guard let root = workspace?.root else { return }
-        let queue = root.appendingPathComponent("secretary/review_queue.md")
-        let log = root.appendingPathComponent("secretary/change_log.md")
-        if let text = readIfChanged(queue) {
-            questions = StudioInbox.openQuestions(in: text)
-            refreshQuestionPlacement()
-            refreshUnread()
+        guard let workspace, let document else { return }
+        let queue = workspace.root.appendingPathComponent("secretary/review_queue.md")
+        let read = QuestionsRead(document: document.sha256, queue: Self.modified(queue))
+        if questionsRead != read {
+            questionsRead = read
+            questionsTask?.cancel()
+            let answered = (seen.answers ?? [:]).values.map(\.question)
+            questionsTask = Task {
+                do {
+                    let found = try await Self.questions(queue: read.queue == nil ? nil : queue, answered: answered, in: document)
+                    guard !Task.isCancelled else { return }
+                    questions = found.questions
+                    questionBlocks = found.blocks
+                    refreshQuestionPlacement()
+                    refreshUnread()
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    questionsRead = nil
+                    errorMessage = error.localizedDescription
+                }
+            }
         }
-        if let text = readIfChanged(log) {
-            passes = StudioInbox.passes(in: text)
-            runBackups = Dictionary(passes.compactMap { pass -> (String, StudioInbox.Baseline)? in
-                guard let id = pass.runID, let backup = backup(ofRun: id) else { return nil }
-                return (id, backup)
-            }, uniquingKeysWith: { a, _ in a })
-            lastRun = workspace.flatMap { SecretaryRunHistory.recent($0, limit: 1).first }
+        let journal = workspace.root.appendingPathComponent("secretary/change_log.md")
+        if let date = Self.modified(journal), date != passesRead {
+            passesRead = date
+            passesTask?.cancel()
+            passesTask = Task {
+                do {
+                    let work = try await Self.passes(journal: journal, in: workspace)
+                    guard !Task.isCancelled else { return }
+                    (passes, runBackups, lastRun) = work
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    passesRead = nil
+                    errorMessage = error.localizedDescription
+                }
+            }
         }
     }
 
-    private func readIfChanged(_ url: URL) -> String? {
-        let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        guard let date, fileDates[url] != date else { return nil }
-        fileDates[url] = date
-        return try? String(contentsOf: url, encoding: .utf8)
+    nonisolated private static func modified(_ file: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
     }
 
-    private func backup(ofRun id: String) -> StudioInbox.Baseline? {
-        guard let workspace,
-              let data = try? Data(contentsOf: workspace.runDirectory(id).appendingPathComponent("run.json")),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let path = object["backup"] as? String else { return nil }
-        let url = workspace.root.appendingPathComponent(path)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return StudioInbox.Baseline(kind: .backup, url: url, date: StudioInbox.backupDate(url.lastPathComponent) ?? .distantPast)
+    nonisolated private static func questions(queue: URL?, answered: [StudioInbox.Question], in document: PersonalDocument) async throws -> StudioInbox.Questions {
+        try await StudioInbox.questions(queue: queue.map { try String(contentsOf: $0, encoding: .utf8) } ?? "", answered: answered, in: document)
     }
 
-    private func reloadBaselines() {
-        guard let url = documentURL else { return }
-        var list = StudioInbox.backups(for: url)
+    nonisolated private static func passes(journal: URL, in workspace: SecretaryWorkspace) async throws
+        -> ([StudioInbox.Pass], [String: StudioInbox.Baseline], SecretaryRunSummary?) {
+        let passes = try await StudioInbox.passes(journal: journal)
+        let copies = try await StudioInbox.backups(for: workspace.document)
+        var backups: [String: StudioInbox.Baseline] = [:]
+        for id in passes.compactMap(\.runID) {
+            guard let data = try? Data(contentsOf: workspace.runDirectory(id).appendingPathComponent("run.json")),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let path = object["backup"] as? String else { continue }
+            let file = workspace.root.appendingPathComponent(path)
+            guard FileManager.default.fileExists(atPath: file.path) else { continue }
+            backups[id] = copies.first { $0.url.lastPathComponent == file.lastPathComponent }
+                ?? StudioInbox.Baseline(kind: .backup, url: file, date: .distantPast)
+        }
+        return (passes, backups, SecretaryRunHistory.recent(workspace, limit: 1).first)
+    }
+
+    /// The versions to compare with. The first list also chooses one and compares.
+    private func reloadBaselines(of url: URL) {
+        baselinesTask?.cancel()
+        baselinesTask = Task {
+            do {
+                let copies = try await StudioInbox.backups(for: url)
+                guard !Task.isCancelled else { return }
+                baselines = (Self.seenBaseline(of: url).map { [$0] } ?? []) + copies
+                if baseline == nil, let document, let first = defaultBaseline() { select(first, document: document) }
+            } catch { if !Task.isCancelled { errorMessage = error.localizedDescription } }
+        }
+    }
+
+    private static func seenBaseline(of url: URL) -> StudioInbox.Baseline? {
         let snapshot = StudioInboxSeen.snapshotURL(for: url)
-        if let date = (try? snapshot.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
-            list.insert(.init(kind: .seen, url: snapshot, date: date), at: 0)
-        }
-        baselines = list
+        return modified(snapshot).map { .init(kind: .seen, url: snapshot, date: $0) }
     }
 
     /// The last "read" mark; before the first one, the newest copy made at
@@ -212,15 +244,17 @@ final class StudioInboxModel {
         diffTask?.cancel()
         guard let url = baseline?.url else { diff = .empty; refreshUnread(); return }
         isComputing = true
+        errorMessage = nil
         diffTask = Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> StudioInbox.Diff? in
-                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-                return StudioInbox.diff(baseline: text, current: document)
-            }.value
+            let result: StudioInbox.Diff
+            do { result = try await StudioInbox.diff(baseline: url, current: document) } catch {
+                guard !Task.isCancelled else { return }
+                result = .empty
+                errorMessage = (error as? NoteReadError)?.errorDescription ?? "Не удалось прочитать \(url.lastPathComponent)"
+            }
             guard !Task.isCancelled else { return }
-            diff = result ?? .empty
+            diff = result
             refreshUnread()
-            errorMessage = result == nil ? "Не удалось прочитать \(url.lastPathComponent)" : nil
             isComputing = false
         }
     }
@@ -245,8 +279,10 @@ final class StudioInboxModel {
         } catch { errorMessage = error.localizedDescription; return }
         seen.seenBlocks = []
         persist()
-        reloadBaselines()
-        baseline = baselines.first { $0.kind == .seen }
+        // A list begun before the copy was written would bring the old date back.
+        baselinesTask?.cancel()
+        baseline = Self.seenBaseline(of: url)
+        baselines = (baseline.map { [$0] } ?? []) + baselines.filter { $0.kind != .seen }
         recompute(document)
     }
 

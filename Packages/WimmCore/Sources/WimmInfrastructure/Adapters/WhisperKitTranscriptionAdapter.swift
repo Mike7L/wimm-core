@@ -38,7 +38,7 @@ public struct WhisperKitTranscriptionAdapter: TranscriptionPort, Sendable {
         TranscriptionCostLog.local(
             engine: "whisper/\(modelIdentifier)",
             noteFile: fileURL.lastPathComponent,
-            audioSeconds: await GeminiTranscriptionAdapter.audioDurationSeconds(of: fileURL),
+            audioSeconds: await RecordedDuration.fileSeconds(of: fileURL),
             text: trimmed)
         return trimmed
     }

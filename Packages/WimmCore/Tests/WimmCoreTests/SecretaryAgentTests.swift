@@ -1,3 +1,4 @@
+import WimmDomain
 import XCTest
 @testable import WimmInfrastructure
 @testable import WimmSecretary
@@ -32,6 +33,7 @@ final class SecretaryAgentTests: XCTestCase {
     }
 
     func testWorkspaceNeedsASecretaryFolder() throws {
+        try useBuiltCore()
         let workspace = try XCTUnwrap(SecretaryWorkspace(document: document))
         XCTAssertEqual(workspace.root.path, root.standardizedFileURL.path)
         XCTAssertEqual(workspace.doc, "docs/me.md")
@@ -40,7 +42,9 @@ final class SecretaryAgentTests: XCTestCase {
         let loose = FileManager.default.temporaryDirectory.appendingPathComponent("loose-\(UUID().uuidString).md")
         try "x".write(to: loose, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: loose) }
-        XCTAssertNil(SecretaryWorkspace(document: loose))
+        XCTAssertNil(try SecretaryWorkspace(document: loose))
+        RustCore.current = nil
+        XCTAssertThrowsError(try SecretaryWorkspace(document: document), "without the core it is unknown, not \"no\"")
     }
 
     func testLockIsExclusiveAndTakesOverADeadHolder() throws {
@@ -66,9 +70,9 @@ final class SecretaryAgentTests: XCTestCase {
         let read = [tool("search_notes", ["query", "limit"], limitMaximum: 20), tool("get_note", ["id"]),
                     tool("recent_notes", ["since", "limit"], limitMaximum: 20), tool("secretary_review_document", ["page"])]
         XCTAssertEqual(SecretaryCLICheck.missing(tools: read, pageLimit: 20), ["get_note.full", "get_note.read_receipts", "get_note.text_coverage", "get_note.image_evidence", "get_note.document_layout"])
-        // The real server advertises everything a run needs, under its cap.
-        XCTAssertEqual(SecretaryCLICheck.missing(tools: MCPRecallServer.tools(pageLimit: 20), pageLimit: 20), [])
-        XCTAssertEqual(SecretaryCLICheck.missing(tools: MCPRecallServer.tools(pageLimit: nil), pageLimit: 20), ["recent_notes.limit ≤ 20", "search_notes.limit ≤ 20"])
+        let uncapped = [tool("search_notes", ["query", "limit"]), tool("recent_notes", ["since", "limit"])] + read[1...1] + read[3...]
+        XCTAssertEqual(Set(SecretaryCLICheck.missing(tools: uncapped, pageLimit: 20)).subtracting(SecretaryCLICheck.missing(tools: read, pageLimit: 20)),
+                       ["recent_notes.limit ≤ 20", "search_notes.limit ≤ 20"])
     }
 
     /// The real pair, with `WIMM_MCP_RUST` as the caller sets it: a run is refused when anything is missing.

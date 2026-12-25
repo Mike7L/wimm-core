@@ -15,9 +15,13 @@ struct RecordingDetailView: View {
     @State private var noteBody: NoteBody?
     @State private var detailImage: UIImage?
     @State private var showPhotoViewer = false
-    @State private var card: NoteCard?
-    @State private var originText: String?
-    @State private var shareSource: NoteShareSource?
+    /// As last read, also while an open editor goes on from an older text.
+    @State private var note: LibraryNote?
+    /// Why the note could not be read. What was read before stays.
+    @State private var readError: String?
+    @State private var title: String?
+    @State private var summary: String?
+    @State private var isUserEdited = false
     @State private var isEditing = false
     @State private var bodyDraft = ""
     @State private var saveError: String?
@@ -32,13 +36,9 @@ struct RecordingDetailView: View {
     @State private var needsReload = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var reprocessError: String?
-    @State private var transcriptVariants: [NoteTranscriptVariant] = []
-    @State private var turns: SpeakerTurnsRecord?
-    @State private var about = NoteAbout()
+    @State private var readings: [NoteReading] = []
     @State private var showVersions = false
-    @State private var currentRun: TranscriptRun?
-    /// Screen 5: the scan's recognized text (OCR in the sidecar) and which view shows.
-    @State private var scanText: String?
+    /// Screen 5: the page or its text.
     @State private var showsScanText = false
     @FocusState private var editorFocused: Bool
 
@@ -57,8 +57,9 @@ struct RecordingDetailView: View {
     /// edit promotes it into refined_text.
     private var bodyText: String { noteBody?.text ?? "" }
 
-    private var isUserEdited: Bool {
-        card?.refined_edited_at != nil
+    /// What the recognition read on a scan's pages, or else the text the file holds.
+    private var scanText: String? {
+        kind == .pdf ? note?.more?.ocrText ?? note?.more?.documentText : nil
     }
 
     /// The photo importer stores a localized "Photo" placeholder as the
@@ -67,14 +68,14 @@ struct RecordingDetailView: View {
     private func isPlaceholder(_ text: String) -> Bool {
         guard kind == .image else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed == card?.title || trimmed == L10n.iOS.Capture.photo
+        return trimmed == title || trimmed == L10n.iOS.Capture.photo
     }
 
     /// Pasted text is saved as transcription, summary and refined_text at
     /// once, a long file's start as its summary — showing the same text twice
     /// helps nobody.
     private var summaryText: String? {
-        guard let summary = card?.summary, !summary.isEmpty else { return nil }
+        guard let summary, !summary.isEmpty else { return nil }
         if summary == bodyText { return nil }
         return bodyText.hasPrefix(summary.trimmingCharacters(in: .whitespacesAndNewlines)) ? nil : summary
     }
@@ -95,7 +96,7 @@ struct RecordingDetailView: View {
 
                 switch kind {
                 case .pdf:
-                    if let scanText, !scanText.isEmpty {
+                    if scanText != nil {
                         Picker(L10n.iOS.Note.scanView, selection: $showsScanText) {
                             Text(L10n.iOS.Note.page).tag(false)
                             Text(L10n.iOS.Note.text).tag(true)
@@ -149,8 +150,14 @@ struct RecordingDetailView: View {
                     .accessibilityHint(L10n.iOS.Note.versionsHint)
                 }
 
-                if !isEditing, let turns, showsTurns {
-                    SpeakerTurnsList(record: turns, player: player, url: recording.fileURL)
+                if let readError {
+                    Label(readError, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                if !isEditing, let speakers {
+                    SpeakerTurnsList(speakers: speakers, player: player, url: recording.fileURL)
                 } else if isEditing || (!bodyText.isEmpty && !isPlaceholder(bodyText) && !bodyIsScanText) {
                     noteBodyCard
                 }
@@ -159,20 +166,17 @@ struct RecordingDetailView: View {
                     sourcesSection
                 }
 
-                if card != nil {
-                    if let summaryText {
-                        DetailCard(title: L10n.iOS.Recording.summary, systemImage: "text.alignleft") {
-                            Text(summaryText)
-                                .font(.body)
-                                .textSelection(.enabled)
-                        }
+                if let summaryText {
+                    DetailCard(title: L10n.iOS.Recording.summary, systemImage: "text.alignleft") {
+                        Text(summaryText)
+                            .font(.body)
+                            .textSelection(.enabled)
                     }
-
                 }
 
                 NearbyNotesSection(recording: recording)
 
-                NoteAboutSection(about: about, shareSource: shareSource, originText: originText)
+                NoteAboutSection(note: note)
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
@@ -197,7 +201,7 @@ struct RecordingDetailView: View {
         .sheet(isPresented: $showVersions) {
             NoteVersionsSheet(
                 url: recording.fileURL,
-                variants: visibleVariants,
+                readings: visibleReadings,
                 bodyText: bodyText,
                 onUseAsText: { text in
                     showVersions = false
@@ -252,76 +256,40 @@ struct RecordingDetailView: View {
         }
     }
 
-    /// Shared in from another app: where it came from and when the original
-    /// was made. The rows above keep showing the import time.
-    @ViewBuilder
-    private func shareSourceRows(_ source: NoteShareSource) -> some View {
-        if let label = source.displayString {
-            Divider()
-            LabeledContent(L10n.iOS.Recording.source) {
-                if let url = source.url {
-                    Link(label, destination: url)
-                        .lineLimit(1)
-                } else {
-                    Text(label)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.trailing)
-                }
-            }
-        }
-        if let date = source.date {
-            Divider()
-            LabeledContent(L10n.iOS.Recording.sourceDate) {
-                Text(date.formatted(date: .abbreviated, time: .shortened))
-            }
-        }
-    }
-
     // MARK: - Re-run with external models
 
     private func reloadNote() async {
         let url = recording.fileURL
-        // One sidecar parse gives the card and the fields below.
-        let (metadata, sidecarCard) = await MetadataRepository().metadataAndNoteCard(for: url)
-        let loaded = await Task.detached(priority: .userInitiated) { NoteBody.load(url) }.value
-        // An open editor goes on from the text it showed.
-        if !isEditing {
-            card = sidecarCard ?? recording.note
-            noteBody = loaded
-        } else {
-            needsReload = true
+        do {
+            let read = try await Task.detached(priority: .userInitiated) { [core = appState.core] in
+                try LibraryNote.read(url, more: true, core: core)
+            }.value
+            let loaded = read.map { NoteBody($0, file: url) }
+            readError = nil
+            note = read
+            readings = read?.more.map(NoteReading.all) ?? []
+            // An open editor goes on from the text it showed.
+            if !isEditing {
+                title = read?.title
+                summary = read?.summary
+                isUserEdited = read?.editedAt != nil
+                noteBody = loaded
+            } else {
+                needsReload = true
+            }
+            earlierText = await Self.history.versions(for: url)
+                .last { $0.text != loaded?.text && $0.text != loaded?.source }?.text
+        } catch {
+            readError = error.localizedDescription
         }
-        earlierText = await Self.history.versions(for: url)
-            .last { $0.text != loaded.text && $0.text != loaded.source }?.text
         knownFileExists = FileManager.default.fileExists(atPath: url.path)
-        originText = NoteOrigin.displayString(
-            metadata: metadata,
-            fileName: recording.fileURL.lastPathComponent
-        )
-        shareSource = NoteShareSource(metadata: metadata)
-        transcriptVariants = NoteTranscriptVariant.variants(fromSidecar: metadata)
-            .map { $0.rendered(speakerLabel: L10n.Reader.NoteView.Variants.speakerLabel) }
-        let transcriptionValue = TranscriptRuns.transcription(fromSidecar: metadata)
-        turns = (transcriptionValue?[SpeakerTurnsRecord.sidecarKey])
-            .flatMap { SpeakerTurnsRecord(sidecarValue: $0) }
-            .flatMap { $0.isMultiSpeaker ? $0 : nil }
-        about = NoteAbout(metadata: metadata)
-        if kind == .pdf {
-            let ocr = (metadata["ocr"] as? [String: Any])?["text"] as? String
-            let extracted = (metadata["document"] as? [String: Any])?["text"] as? String
-            scanText = [ocr, extracted].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .first { !$0.isEmpty }
-        }
-        currentRun = transcriptionValue.flatMap { value in
-            TranscriptRuns.runs(in: value).first(where: \.isCurrent)
-        }
     }
 
     /// A single transcript identical to the body tells the reader nothing.
-    private var visibleVariants: [NoteTranscriptVariant] {
+    private var visibleReadings: [NoteReading] {
         let body = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if transcriptVariants.count == 1, transcriptVariants[0].text == body { return [] }
-        return transcriptVariants
+        if readings.count == 1, readings[0].text == body { return [] }
+        return readings
     }
 
     /// "Use as text" on a transcription: an ordinary body edit, so it is
@@ -419,8 +387,12 @@ struct RecordingDetailView: View {
         autosave?.cancel()
         writeBody(bodyDraft)
         // Sync may have put another text over one that was already saved.
-        if hasUnsyncedEdit, saveError == nil, let noteBody, NoteBody.load(noteBody.file).text != noteBody.text {
-            saveError = L10n.iOS.Recording.changedElsewhere
+        guard hasUnsyncedEdit, saveError == nil, let noteBody else { return }
+        do {
+            let now = try LibraryNote.read(noteBody.file, more: true, core: appState.core)
+            if now?.shownText != noteBody.text { saveError = L10n.iOS.Recording.changedElsewhere }
+        } catch {
+            saveError = error.localizedDescription
         }
     }
 
@@ -438,24 +410,20 @@ struct RecordingDetailView: View {
         let title = Self.extractTitle(from: text)
         // Before saving, so that a refused text is among the sources ("Earlier text").
         Task { [previous = bodyText] in
-            await Self.history.record(previous: previous, new: text, source: .manual, for: noteBody.file)
+            _ = try? await Self.history.record(previous: previous, new: text, source: .manual, for: noteBody.file)
         }
         do {
-            self.noteBody = try noteBody.saving(text, title: title, with: RustCore.shared)
+            try Self.history.keep(bodyText, for: noteBody.file)
+            self.noteBody = try noteBody.saving(text, title: title, with: appState.core)
         } catch {
             saveError = error as? NoteEdit.Failure == .changedElsewhere ? L10n.iOS.Recording.changedElsewhere : error.localizedDescription
             return false
         }
 
-        var newCard = card ?? NoteCard(
-            note_file: noteBody.file.lastPathComponent, lang: nil, title: title, summary: text)
-        newCard.refined_text = text
-        newCard.refined_edited_at = Date()
-        if kind == .text {
-            newCard.title = title
-            newCard.summary = text
-        }
-        card = newCard
+        // A recording keeps the title and the summary of its card.
+        if kind == .text || self.title == nil { self.title = title }
+        if kind == .text || summary == nil { summary = text }
+        isUserEdited = true
         hasUnsyncedEdit = true
         return true
     }
@@ -468,7 +436,7 @@ struct RecordingDetailView: View {
         // The view can disappear before the upload finishes. Refresh just
         // this row locally without waiting for CloudKit.
         Task { [appState, url = recording.fileURL] in
-            await appState.recordingList.publish(at: url)
+            await appState.recordingList.publish(at: [url])
             await appState.enqueueSync(for: url)
             // The upload may have merged another device's later text.
             await reloadNote()
@@ -500,9 +468,8 @@ struct RecordingDetailView: View {
         var result: [NoteSource] = []
 
         let raw = (noteBody?.source ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasRefined = !(card?.refined_text ?? "").isEmpty
-        let shownAsVariant = kind == .audio && !visibleVariants.isEmpty
-        if !raw.isEmpty, hasRefined, !isPlaceholder(raw), !shownAsVariant,
+        let shownAsVariant = kind == .audio && !visibleReadings.isEmpty
+        if !raw.isEmpty, noteBody?.refined != nil, !isPlaceholder(raw), !shownAsVariant, !isScanText(raw),
            raw != bodyText.trimmingCharacters(in: .whitespacesAndNewlines) {
             let (icon, title): (String, String)
             switch kind {
@@ -642,28 +609,31 @@ struct RecordingDetailView: View {
 
     /// "Текст: Parakeet · 14:09": which run the text is; the sheet has the rest.
     private var versionLine: String? {
-        guard let currentRun else {
-            return transcriptVariants.isEmpty ? nil : L10n.iOS.Note.versionLive
+        guard let run = readings.first(where: { $0.variant.isCurrent && $0.variant.kind != .realtime })?.variant else {
+            return readings.isEmpty ? nil : L10n.iOS.Note.versionLive
         }
-        let name = currentRun.kind.map { kind -> String in
-            switch kind {
-            case .local: "Parakeet"
-            case .cloud: currentRun.model ?? "Gemini"
-            case .realtime: L10n.iOS.Note.heardWhileRecording
-            }
-        } ?? (currentRun.model ?? currentRun.provider ?? "—")
-        let time = currentRun.startedAt.map { " · " + $0.formatted(date: .omitted, time: .shortened) } ?? ""
+        let name = switch run.kind {
+        case .local: "Parakeet"
+        case .cloud: run.model ?? "Gemini"
+        default: run.model ?? run.provider ?? "—"
+        }
+        let time = run.date.map { " · " + $0.formatted(date: .omitted, time: .shortened) } ?? ""
         return L10n.iOS.Note.versionLine(name + time)
     }
 
     /// A scan's body is its recognized text, already behind "Текст".
-    private var bodyIsScanText: Bool {
-        guard kind == .pdf, let scanText, !isUserEdited else { return false }
-        return bodyText.trimmingCharacters(in: .whitespacesAndNewlines) == scanText
+    private var bodyIsScanText: Bool { !isUserEdited && isScanText(bodyText) }
+
+    private func isScanText(_ text: String) -> Bool {
+        guard kind == .pdf, let more = note?.more else { return false }
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text == more.ocrText || text == more.documentText
     }
 
-    /// Turns replace the plain body unless the text was edited by hand.
-    private var showsTurns: Bool { !isUserEdited }
+    /// The turns of several voices replace the plain body unless the text was edited by hand.
+    private var speakers: LibraryNote.Speakers? {
+        !isUserEdited && readings.contains { $0.variant.kind == .speakers } ? note?.more?.speakers : nil
+    }
 
     private func formatDuration(_ seconds: Double) -> String {
         NotePlayerCard.formatDuration(seconds)

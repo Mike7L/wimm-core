@@ -1,55 +1,95 @@
-//! The comments on a document: `secretary/threads.jsonl`, one record a line, only added to. Swift's
-//! `DocumentCommentStore` writes it, and so do agents.
+//! The comments on a document: `secretary/threads.jsonl`, one record a line, only added to. `comment_store.rs` writes
+//! it, and so do agents.
 #[cfg(target_os = "macos")]
 use std::collections::HashSet;
 use std::ops::Deref;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::letters::nfc;
 
-#[derive(Clone, Deserialize)]
+/// The fields stand in the order of the alphabet, as every writer of the file puts them.
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Record {
-    pub(crate) id: String,
-    kind: Kind,
-    /// The document's path in the workspace.
-    doc: String,
+    pub(crate) at: String,
     pub(crate) author: String,
-    #[serde(rename = "at")]
-    _at: String,
-    reply_to: Option<String>,
-    status: Option<String>,
-    pub(crate) text: Option<String>,
-    /// Where the marked words stood.
-    pub(crate) section: Option<String>,
+    /// The document's path in the workspace.
+    pub(crate) doc: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) heading: Option<String>,
-    pub(crate) quote: Option<String>,
-    /// The emoji, and what it asks for.
-    pub(crate) reaction: Option<String>,
+    pub(crate) id: String,
+    /// What the reaction asks for.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) intent: Option<String>,
+    pub(crate) kind: Kind,
+    /// What stood before and after the marked words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) prefix: Option<String>,
+    /// The marked words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) quote: Option<String>,
+    /// An emoji.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reaction: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reply_to: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) section: Option<String>,
+    /// As written: a word that is no status changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) suffix: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) text: Option<String>,
+    /// Where a text came from that nobody typed: `voice:…#t=12.0-19.5`, `note:…`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) via: Option<String>,
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(crate) enum Kind {
     Comment,
     Reaction,
     Reply,
     Status,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Status {
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Status {
     Open,
     Answered,
-    Settled,
+    Applied,
+    Resolved,
+    Dropped,
+}
+
+impl Status {
+    const ALL: [Status; 5] = [Status::Open, Status::Answered, Status::Applied, Status::Resolved, Status::Dropped];
+
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Status::Open => "open",
+            Status::Answered => "answered",
+            Status::Applied => "applied",
+            Status::Resolved => "resolved",
+            Status::Dropped => "dropped",
+        }
+    }
+
+    fn of(word: &str) -> Option<Status> {
+        Status::ALL.into_iter().find(|status| status.word() == word)
+    }
 }
 
 /// A comment with what was said to it.
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Thread {
     pub(crate) root: Record,
     pub(crate) replies: Vec<Record>,
-    status: Status,
+    pub(crate) status: Status,
 }
 
 impl Thread {
@@ -66,9 +106,19 @@ impl Deref for Thread {
     }
 }
 
+fn lines(file: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let file = file.strip_prefix("\u{FEFF}".as_bytes()).unwrap_or(file);
+    file.split(|byte| *byte == b'\n').filter(|line| !line.iter().all(|byte| matches!(byte, b' ' | b'\r')))
+}
+
 /// A line that is no record is passed over.
 fn records(file: &[u8]) -> impl Iterator<Item = Record> + '_ {
-    file.split(|byte| *byte == b'\n').filter_map(|line| serde_json::from_slice(line).ok())
+    lines(file).filter_map(|line| serde_json::from_slice(line).ok())
+}
+
+/// How many lines are passed over: one that an agent broke may hold somebody's words.
+pub(crate) fn broken(file: &[u8]) -> usize {
+    lines(file).count() - records(file).count()
 }
 
 /// Whether a comment on the document waits for an answer.
@@ -80,12 +130,7 @@ pub(crate) fn has_open(file: &[u8], document: &str) -> bool {
 pub(crate) fn threads(file: &[u8], document: &str) -> Vec<Thread> {
     let (mut threads, document) = (Vec::<Thread>::new(), nfc(document));
     for record in records(file).filter(|record| nfc(&record.doc) == document) {
-        let status = record.status.as_deref().and_then(|status| match status {
-            "open" => Some(Status::Open),
-            "answered" => Some(Status::Answered),
-            "applied" | "resolved" | "dropped" => Some(Status::Settled),
-            _ => None,
-        });
+        let status = record.status.as_deref().and_then(Status::of);
         if matches!(record.kind, Kind::Comment | Kind::Reaction) {
             if threads.iter().all(|thread| thread.id != record.id) {
                 threads.push(Thread { root: record, replies: Vec::new(), status: status.unwrap_or(Status::Open) });

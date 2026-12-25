@@ -8,15 +8,16 @@ import WimmInfrastructure
 /// real change, so opening the window and closing it leaves nothing behind.
 @MainActor @Observable
 final class EveningModel {
-    let day: Date
+    let day: String
     let interval: DateInterval
     private(set) var file: URL?
-    /// The note as written: what is on disk after the last save.
-    private(set) var savedBody = ""
-    var document: EveningJournal.Document
+    private(set) var document = EveningJournal.Document(title: "", sections: [])
+    /// The digest as last generated. Equal to the "День" on screen: the user has not touched it.
     private(set) var generatedDigest: String?
-    let prompts: [String]
+    private(set) var prompts: [String] = []
     private(set) var dayNotes: [EveningJournal.DayNote] = []
+    /// Lines for notes of the day that an edited digest does not link to yet.
+    private(set) var missingLines: [String] = []
     private(set) var closedAt: Date?
     private(set) var answerAudio: [(url: URL, prompt: String)] = []
     var errorMessage: String?
@@ -24,27 +25,71 @@ final class EveningModel {
     @ObservationIgnored var onNoteChanged: (([URL]) -> Void)?
     /// A spoken answer's own audio note is saved; the host asks for its local file run.
     @ObservationIgnored var onAnswerRecorded: ((URL) -> Void)?
+    /// The note's text as last read or saved here.
+    @ObservationIgnored private var savedBody = ""
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// The last of the calls that find or write the note.
+    @ObservationIgnored private var turn: Task<Bool, Never>?
+    @ObservationIgnored private var isLooking = false
     /// A real edit is waiting to be written; without one an unwritten evening stays unwritten.
     @ObservationIgnored private var hasPendingEdit = false
 
-    init(day: Date) {
-        self.day = day
-        interval = EveningJournal.interval(for: day)
-        if let entry = EveningJournalStore.find(day: day) {
-            file = entry.file
-            savedBody = entry.body
-            var parsed = EveningJournal.Document(markdown: entry.body)
-            if parsed.title.isEmpty { parsed.title = EveningJournal.title(for: day) }
-            document = parsed
-            generatedDigest = entry.generatedDigest
-            prompts = entry.prompts.isEmpty ? EveningJournal.prompts(for: day) : entry.prompts
-            closedAt = entry.closedAt
-            answerAudio = EveningJournalStore.answerAudio(of: entry.file, in: parsed)
-        } else {
-            document = EveningJournal.Document(title: EveningJournal.title(for: day), sections: [])
-            prompts = EveningJournal.prompts(for: day)
+    /// The evening it is now, or that of `day` ("2026-12-24"). Throws when it is unknown whether the evening has a
+    /// note: a window without it would write a second one.
+    init(day: String? = nil) throws {
+        let opened: EveningJournal.Open.Answer = try Self.core().call(EveningJournal.Open(day: day))
+        self.day = opened.day
+        interval = DateInterval(start: opened.since, end: opened.until)
+        show(opened)
+    }
+
+    private func show(_ opened: EveningJournal.Open.Answer) {
+        file = opened.file.map(Self.url)
+        savedBody = opened.body
+        document = opened.document
+        generatedDigest = opened.digest
+        // The window counts its steps by the questions: those on screen stay.
+        prompts += opened.prompts.filter { !prompts.contains($0) }
+        closedAt = opened.closed_at
+        show(opened.answers)
+    }
+
+    private func show(_ answers: [EveningJournal.Spoken]) {
+        answerAudio = answers.map { (Self.url($0.file), $0.prompt) }
+    }
+
+    private static func url(_ name: String) -> URL { FileStore.recordingsDirectory().appendingPathComponent(name) }
+
+    private static func core() throws -> RustCore {
+        guard let core = RustCore.current else { throw NoteReadError(code: "no_core") }
+        return core
+    }
+
+    private func ask<Answer: Decodable & Sendable>(_ request: some RustCoreRequest & Sendable) async throws -> Answer {
+        let core = try Self.core()
+        return try await Task.detached(priority: .userInitiated) { try core.call(request) }.value
+    }
+
+    private func inTurn(_ work: @escaping @MainActor () async -> Bool) async -> Bool {
+        let before = turn
+        let task = Task {
+            _ = await before?.value
+            return await work()
         }
+        turn = task
+        return await task.value
+    }
+
+    // MARK: - Another Mac's note
+
+    /// The evening note may have arrived from another Mac since the window opened. What was typed here meanwhile is
+    /// joined to it by the core with the next save.
+    private func findNote() async throws {
+        guard file == nil, !hasPendingEdit else { return }
+        let found: EveningJournal.Open.Answer = try await ask(EveningJournal.Open(day: day))
+        guard found.file != nil, !hasPendingEdit else { return }
+        show(found)
+        remakeDigest(.follow)
     }
 
     // MARK: - Day notes and digest
@@ -52,63 +97,55 @@ final class EveningModel {
     /// Called whenever the library changes. A digest nobody has edited follows
     /// the library; an edited one only offers what is missing (`missingLines`).
     func update(notes: [StudioLibraryNote]) {
-        let ownBase = file?.deletingPathExtension().lastPathComponent
-        let cited = EveningJournal.citedMetadataNames(in: document)
-        dayNotes = notes.compactMap { note in
-            guard interval.contains(note.absoluteDate),
-                  note.fileURL.deletingPathExtension().lastPathComponent != ownBase else { return nil }
+        remakeDigest(.follow, notes: notes.filter { interval.contains($0.absoluteDate) }.map { note in
             let kind: EveningJournal.DayNote.Kind = switch note.kind {
             case .voice: .voice
             case .text: .text
             case .image: .image
             case .pdf: .pdf
             }
-            let metadata = note.metadataURL ?? FileStore.metadataURL(forRecordingURL: note.fileURL)
-            // A spoken answer is already under its question.
-            guard !cited.contains(metadata.lastPathComponent) else { return nil }
             return EveningJournal.DayNote(date: note.absoluteDate, title: note.studioTitle, kind: kind,
-                                          metadataName: metadata.lastPathComponent, minutes: note.minutes)
-        }.sorted { $0.date < $1.date }
-        if isDigestUntouched {
-            let fresh = EveningJournal.digestMarkdown(EveningJournal.digest(dayNotes))
-            if document.body(of: EveningJournal.digestHeading) != fresh {
-                document.setBody(fresh, of: EveningJournal.digestHeading)
-                generatedDigest = fresh
-                // A note that already exists follows too; an unwritten one waits for a real change.
-                if file != nil { scheduleSave() }
+                                          metadataName: StudioNoteLink.sidecarName(of: note), minutes: note.minutes)
+        })
+        guard file == nil, !isLooking else { return }
+        if hasPendingEdit {
+            if saveTask == nil { scheduleSave() }
+            return
+        }
+        isLooking = true
+        Task {
+            _ = await inTurn { [self] in
+                isLooking = false
+                // The core logs a failure; nothing is written before the next look succeeds.
+                return (try? await findNote()) != nil
             }
         }
     }
 
-    var digestBody: String { document.body(of: EveningJournal.digestHeading) ?? "" }
+    /// Asked without leaving the main actor: the answer is the whole page, and nothing may be typed meanwhile.
+    private func remakeDigest(_ how: EveningJournal.Digest.How, notes: [EveningJournal.DayNote]? = nil) {
+        do {
+            let made: EveningJournal.Digest.Answer = try Self.core().call(EveningJournal.Digest(
+                day: day, file: file?.lastPathComponent, document: document, digest: generatedDigest,
+                notes: notes ?? dayNotes, how: how))
+            document = made.document
+            generatedDigest = made.digest
+            dayNotes = made.notes
+            missingLines = made.missing
+            if made.is_to_save { scheduleSave() }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    var digestBody: String { body(of: EveningJournal.digestHeading) }
 
     /// No digest yet, or the one on screen is exactly what was generated.
-    var isDigestUntouched: Bool {
-        guard let current = document.body(of: EveningJournal.digestHeading) else { return true }
-        return current == generatedDigest || current.isEmpty
-    }
+    var isDigestUntouched: Bool { digestBody.isEmpty || digestBody == generatedDigest }
 
-    /// Notes of the day an edited digest does not link to yet.
-    var missingLines: [EveningJournal.DigestLine] {
-        guard !isDigestUntouched else { return [] }
-        let linked = EveningJournal.linkedMetadataNames(in: digestBody)
-        let missing = dayNotes.filter { !linked.contains($0.metadataName) }
-        return EveningJournal.digest(missing)
-    }
+    func addMissingLines() { remakeDigest(.add_missing) }
 
-    func addMissingLines() {
-        let lines = EveningJournal.digestMarkdown(missingLines)
-        guard !lines.isEmpty else { return }
-        let body = digestBody.isEmpty ? lines : digestBody + "\n" + lines
-        setBody(body, of: EveningJournal.digestHeading)
-    }
-
-    func rebuildDigest() {
-        let fresh = EveningJournal.digestMarkdown(EveningJournal.digest(dayNotes))
-        generatedDigest = fresh
-        document.setBody(fresh, of: EveningJournal.digestHeading)
-        scheduleSave()
-    }
+    func rebuildDigest() { remakeDigest(.rebuild) }
 
     // MARK: - Editing
 
@@ -117,16 +154,15 @@ final class EveningModel {
     func setBody(_ text: String, of heading: String) {
         guard text != body(of: heading) else { return }
         document.setBody(text, of: heading)
+        if heading == EveningJournal.digestHeading {
+            // Asked about an emptied digest, the core would fill it again under the user's hands.
+            if isDigestUntouched { missingLines = [] } else { remakeDigest(.follow) }
+        }
         scheduleSave()
     }
 
-    func appendSpoken(_ text: String, to heading: String) {
-        let current = body(of: heading)
-        setBody(current.isEmpty ? text : current + "\n\n" + text, of: heading)
-    }
-
     /// Writes one second after the last keystroke.
-    func scheduleSave() {
+    private func scheduleSave() {
         hasPendingEdit = true
         saveTask?.cancel()
         saveTask = Task { [weak self] in
@@ -137,56 +173,77 @@ final class EveningModel {
     }
 
     /// `creating` writes the note even with nothing edited (closing the day is a real act).
-    func saveNow(creating: Bool = false) async {
+    /// False when something is left that could not be written.
+    @discardableResult
+    func saveNow(creating: Bool = false) async -> Bool {
         saveTask?.cancel(); saveTask = nil
-        guard file != nil || hasPendingEdit || creating else { return }
-        let body = document.droppingEmptyQuestions().markdown
-        guard body != savedBody || file == nil else { return }
+        return await inTurn { [self] in await write(creating: creating) }
+    }
+
+    private func write(creating: Bool) async -> Bool {
+        guard hasPendingEdit || creating else { return true }
         do {
-            let file = try ensureFile()
-            let digest = generatedDigest.map { text in
-                (text: text, notes: Array(EveningJournal.linkedMetadataNames(in: text)).sorted())
-            }
-            try await EveningJournalStore.save(body: body, previous: savedBody, file: file, digest: digest)
-            savedBody = body
             hasPendingEdit = false
+            let sent = document
+            let saved: EveningJournal.Save.Answer = try await ask(EveningJournal.Save(
+                day: day, file: file?.lastPathComponent, body: savedBody, document: sent, digest: generatedDigest))
+            let file = Self.url(saved.file)
+            if saved.is_merged {
+                var opened = saved.opened
+                if opened == nil { opened = try await ask(EveningJournal.Open(day: day)) }
+                // Typed while the texts were joined: saving this page as that note would replace the other Mac's text.
+                guard document == sent, let opened else { return await write(creating: true) }
+                show(opened)
+                remakeDigest(.follow)
+            } else {
+                self.file = file
+                savedBody = saved.body
+            }
             errorMessage = nil
-            onNoteChanged?([file])
+            if saved.is_new { DeviceLocation.stampCurrent(for: file) }
+            if !saved.is_digest_saved { log("[Evening] the generated digest was not noted in \(saved.file)") }
+            if saved.is_written { onNoteChanged?([file]) }
+            return true
         } catch {
+            hasPendingEdit = true
             errorMessage = "Не удалось сохранить: \(error.localizedDescription)"
+            return false
         }
     }
 
     /// The evening note, created on first need.
-    func ensureFile() throws -> URL {
-        if let file { return file }
-        let entry = try EveningJournalStore.create(day: day)
-        file = entry.file
-        savedBody = entry.body
-        return entry.file
+    func ensureFile() async -> Bool {
+        if file != nil { return true }
+        return await saveNow(creating: true)
     }
 
     /// A finished spoken answer: its own audio note is signed, and the text
     /// as heard goes under the question with a link to that note.
     func attachAnswer(audio: URL, text: String, prompt: String) {
         do {
-            try EveningJournalStore.recordAnswer(audio, text: text, prompt: prompt, day: day)
+            let given: EveningJournal.Attach.Answer = try Self.core().call(EveningJournal.Attach(
+                day: day, file: audio.lastPathComponent, text: text, prompt: prompt, document: document))
+            document = given.document
+            show(given.answers)
+            if !given.is_signed { errorMessage = "Ответ сохранён, но не подписан" }
         } catch {
+            // The words are nowhere else yet.
+            let sidecar = FileStore.metadataURL(forRecordingURL: audio).lastPathComponent
+            let link = "[голос](\(sidecar.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sidecar))"
+            document.setBody([body(of: prompt), "\(text) (\(link))"].filter { !$0.isEmpty }.joined(separator: "\n\n"), of: prompt)
             errorMessage = "Ответ сохранён, но не подписан: \(error.localizedDescription)"
         }
-        let name = FileStore.metadataURL(forRecordingURL: audio).lastPathComponent
-        appendSpoken(EveningJournal.answerMarkdown(text: text, metadataName: name), to: prompt)
-        answerAudio = EveningJournalStore.answerAudio(of: file, in: document)
+        scheduleSave()
+        DeviceLocation.stampCurrent(for: audio)
         onNoteChanged?([audio])
         onAnswerRecorded?(audio)
     }
 
     func closeDay() async {
-        await saveNow(creating: true)
-        guard let file else { return }
+        guard await saveNow(creating: true), let file else { return }
         do {
-            try EveningJournalStore.markClosed(file)
-            closedAt = Date()
+            let closed: EveningJournal.Close.Answer = try await ask(EveningJournal.Close(file: file.lastPathComponent))
+            closedAt = closed.closed_at
             onNoteChanged?([file])
         } catch {
             errorMessage = error.localizedDescription

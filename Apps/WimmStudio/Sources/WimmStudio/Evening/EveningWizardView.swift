@@ -20,6 +20,11 @@ struct EveningRootView: View {
     @State private var photos = EveningPhotos()
     @State private var showsWholeNote = false
 
+    /// A library that is not read yet would empty the digest of an evening that is written already.
+    private func followLibrary() {
+        if recentNotes.revision > 0 { model.update(notes: recentNotes.allNotes) }
+    }
+
     var body: some View {
         Group {
             if showsWholeNote {
@@ -33,9 +38,9 @@ struct EveningRootView: View {
                                   initialStep: initialStep)
             }
         }
-        .task { model.update(notes: recentNotes.allNotes) }
-        .task { if loadsPhotos { await photos.load(day: model.day) } }
-        .onChange(of: recentNotes.revision) { model.update(notes: recentNotes.allNotes) }
+        .task { followLibrary() }
+        .task { if loadsPhotos { await photos.load(at: model.interval.start) } }
+        .onChange(of: recentNotes.revision) { followLibrary() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             if let answer = recorder.finishForTermination() {
                 model.attachAnswer(audio: answer.url, text: answer.text, prompt: answer.prompt)
@@ -75,9 +80,9 @@ enum EveningAnswerFlow {
             await finishRecording(recorder, model: model)
             return
         }
+        guard await model.ensureFile(), recorder.phase == .idle else { return }
         do {
-            _ = try model.ensureFile()
-            await recorder.start(prompt: heading, audioURL: try EveningJournalStore.newAnswerAudioURL())
+            await recorder.start(prompt: heading, audioURL: try EveningVoiceRecorder.newAudioURL())
         } catch {
             model.errorMessage = error.localizedDescription
         }
@@ -207,7 +212,7 @@ struct EveningWizardView: View {
                 Button { go(to: steps[index - 1]) } label: { Label("Назад", systemImage: "chevron.left") }
                     .disabled(isBusy)
             }
-            if let error = model.errorMessage ?? recorder.errorMessage ?? photos.errorMessage {
+            if let error = model.errorMessage ?? recorder.errorMessage ?? photos.errorMessage ?? recentNotes.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.callout)
                     .lineLimit(2)
             }

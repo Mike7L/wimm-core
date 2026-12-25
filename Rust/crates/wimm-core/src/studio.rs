@@ -6,11 +6,18 @@
 //! Every call answers `{"ok":{…}}` or `{"error":{"code":…,"message":…}}`. An
 //! error's text is fixed by its code, so it never carries note text, a path, an
 //! ID or the request.
+use crate::agents_ops;
+use crate::alena::{self, Alena};
 #[cfg(target_os = "macos")]
 use crate::holds;
 use crate::library::{trashed_notes, SnapshotError, StudioLibrary};
+use crate::library_view::Views;
 use crate::conversation::{self, Conversations};
+use crate::document_ops;
+use crate::family::Fault;
+use crate::journals_ops;
 use crate::model::{self, ModelError, Models};
+use crate::money_ops;
 use crate::note_change;
 use crate::note_edit;
 use crate::open_items;
@@ -28,6 +35,7 @@ use crate::sidecar::Refusal;
 use crate::sync;
 use crate::trash;
 use crate::trash_files;
+use crate::view_ops;
 use crate::waiting;
 use crate::workspace_transfer;
 use crate::Store;
@@ -43,7 +51,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Grows with every change that a caller of the secretary's operations must have:
 /// `SecretaryCore.interface` in Swift says what that program needs.
-const SECRETARY_INTERFACE: u32 = 11;
+const SECRETARY_INTERFACE: u32 = 12;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -51,11 +59,14 @@ struct Core {
     store: Store,
     library: Mutex<StudioLibrary>,
     snapshots: Mutex<Snapshots>,
+    /// Each has a lock of its own, which is never held together with `library`.
+    views: Mutex<Views>,
     /// Held while the document is read: several pushes at once would each hold a
     /// parsed one, and the extension has little memory.
     document: Mutex<()>,
     models: Models,
     conversations: Conversations,
+    alena: Alena,
 }
 
 /// Snapshots stay valid across refreshes until they are released. Numbers are
@@ -72,6 +83,7 @@ enum Failure {
     InvalidRequest,
     UnknownOp,
     UnknownSnapshot,
+    UnknownView,
     LibraryMissing,
     LibraryUnreadable,
     PhoneSnapshotMissing,
@@ -85,8 +97,38 @@ enum Failure {
     NoteUnreadable,
     NoteChanged,
     UnknownExchange,
+    NotOpen,
     SyncLedger,
     Internal,
+}
+
+impl From<alena::Fault> for Failure {
+    fn from(fault: alena::Fault) -> Failure {
+        match fault {
+            alena::Fault::PrivateMode => Failure::PrivateMode,
+            alena::Fault::Invalid => Failure::InvalidRequest,
+            alena::Fault::UnknownOp => Failure::UnknownOp,
+            alena::Fault::NotOpen => Failure::NotOpen,
+            alena::Fault::UnknownExchange => Failure::UnknownExchange,
+            alena::Fault::LibraryMissing => Failure::LibraryMissing,
+            alena::Fault::LibraryUnreadable => Failure::LibraryUnreadable,
+        }
+    }
+}
+
+impl From<Fault> for Failure {
+    fn from(fault: Fault) -> Failure {
+        match fault {
+            Fault::PrivateMode => Failure::PrivateMode,
+            Fault::Invalid => Failure::InvalidRequest,
+            Fault::UnknownOp => Failure::UnknownOp,
+            Fault::UnknownSnapshot => Failure::UnknownSnapshot,
+            Fault::UnknownView => Failure::UnknownView,
+            Fault::LibraryMissing => Failure::LibraryMissing,
+            Fault::LibraryUnreadable => Failure::LibraryUnreadable,
+            Fault::Note(refusal) => refusal.into(),
+        }
+    }
 }
 
 impl From<ModelError> for Failure {
@@ -145,6 +187,7 @@ impl Failure {
             Failure::InvalidRequest => "invalid_request",
             Failure::UnknownOp => "unknown_op",
             Failure::UnknownSnapshot => "unknown_snapshot",
+            Failure::UnknownView => "unknown_view",
             Failure::LibraryMissing => "library_missing",
             Failure::LibraryUnreadable => "library_unreadable",
             Failure::PhoneSnapshotMissing => "phone_snapshot_missing",
@@ -158,6 +201,7 @@ impl Failure {
             Failure::NoteUnreadable => "note_unreadable",
             Failure::NoteChanged => "note_changed",
             Failure::UnknownExchange => "unknown_exchange",
+            Failure::NotOpen => "not_open",
             Failure::SyncLedger => "sync_ledger",
             Failure::Internal => "internal",
         }
@@ -169,6 +213,7 @@ impl Failure {
             Failure::InvalidRequest => "the request is not valid",
             Failure::UnknownOp => "the operation is not known",
             Failure::UnknownSnapshot => "the snapshot is not open",
+            Failure::UnknownView => "the view is not open",
             Failure::LibraryMissing => "the library has no Recordings folder",
             Failure::LibraryUnreadable => "the library could not be listed",
             Failure::PhoneSnapshotMissing => "the app has not written the notes for the extension",
@@ -182,6 +227,7 @@ impl Failure {
             Failure::NoteUnreadable => "the note could not be read, so it was not changed",
             Failure::NoteChanged => "the note changed meanwhile",
             Failure::UnknownExchange => "the exchange with the model is not open",
+            Failure::NotOpen => "the reader or the talk is not open",
             Failure::SyncLedger => "the record of what iCloud has cannot be used until the program starts again",
             Failure::Internal => "the operation failed",
         }
@@ -400,8 +446,8 @@ fn listing(n: &crate::Note, text: &str) -> Value {
 
 impl Core {
     fn new(store: Store) -> Core {
-        Core { store: store.clone(), library: Mutex::new(StudioLibrary::new(store)), snapshots: Mutex::default(), document: Mutex::default(),
-               models: Models::default(), conversations: Conversations::default() }
+        Core { store: store.clone(), library: Mutex::new(StudioLibrary::new(store)), snapshots: Mutex::default(), views: Mutex::default(), document: Mutex::default(),
+               models: Models::default(), conversations: Conversations::default(), alena: Alena::default() }
     }
 
     fn exchange(&self, op: &str, mut request: Map<String, Value>) -> Result<Value, Failure> {
@@ -539,10 +585,11 @@ impl Core {
         // What a model has already answered is read in any case; `feed` asks about private
         // mode itself before it gives out another request.
         if op == "model_feed" {
-            return Ok(self.models.feed(fields(request)?)?);
+            return Ok(self.alena.feed(&self.models, fields(request)?, Utc::now())?);
         }
         if op == "model_close" {
             let q: ModelClose = fields(request)?;
+            self.alena.end(q.exchange);
             self.models.close(q.exchange);
             return Ok(json!({}));
         }
@@ -554,6 +601,29 @@ impl Core {
             let q: AskClose = fields(request)?;
             self.conversations.close(q.ask);
             return Ok(json!({}));
+        }
+        // Which of her operations need a word on private mode, she says herself.
+        if op.starts_with("alena_") || op == "notes_evict" {
+            let around = alena::Around { store: &self.store, library: &self.library, models: &self.models };
+            return Ok(self.alena.answer(&around, &op, request)?);
+        }
+        // These families say themselves which of theirs need a word on private mode, for the same reason.
+        if agents_ops::OPS.contains(&op.as_str()) {
+            return Ok(agents_ops::answer(&self.store, |number| self.snapshot(number).ok(), &op, request)?);
+        }
+        if money_ops::OPS.contains(&op.as_str()) {
+            return Ok(money_ops::answer(&self.store, &op, request)?);
+        }
+        if journals_ops::OPS.contains(&op.as_str()) {
+            return Ok(journals_ops::answer(&self.store, &op, request, Local::now())?);
+        }
+        // The user's own notes in the user's own window: no model, and nothing leaves the device.
+        if view_ops::OPS.contains(&op.as_str()) {
+            return Ok(view_ops::answer(&self.store, &self.views, &op, request)?);
+        }
+        // The user's own document and comments in the user's own window: files outside the library, and no model.
+        if op.starts_with("document_") || op.starts_with("comments_") {
+            return Ok(document_ops::answer(&op, request)?);
         }
         // Bytes and prices, no note.
         if op == "secretary_estimate" {
@@ -893,6 +963,98 @@ mod tests {
     }
 
     const FAR: i64 = 4_102_444_800_000; // 2100
+
+    /// The user's own window: no word on private mode, and a view's number means nothing elsewhere.
+    #[test]
+    fn a_window_keeps_a_view_of_the_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path());
+        store.ensure_dirs().unwrap();
+        let name = "Wimm_2026-11-01_10-00-00_AAAAAAAA.txt";
+        fs::write(store.recordings_dir().join(name), "Полить герань").unwrap();
+        let client = Client::open(dir.path());
+        let open = json!({"op":"library_open", "folder":"recordings", "keep":"all"});
+        let view = client.ok(open.clone())["view"].as_u64().unwrap();
+        let look = json!({"op":"library_view", "view":view, "ask":"moved", "newest":{"least":30, "since":null}, "rows":null, "only":null});
+        assert_eq!(client.ok(look.clone())["newest"][0]["text"], "Полить герань");
+        let mut private = open;
+        private["private"] = json!(false);
+        assert_eq!(client.code(private), "invalid_request");
+        client.ok(json!({"op":"library_close", "view":view}));
+        assert_eq!(client.code(look), "unknown_view");
+    }
+
+    #[test]
+    fn her_operations_say_themselves_which_need_a_word_on_private_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::open(dir.path());
+        let open = json!({"op":"alena_open", "surface":"phone", "document":{"text":"# Дом"}, "as_of":FAR, "zone":"UTC", "search":false});
+        assert_eq!(client.code(open.clone()), "private_mode");
+        let mut allowed = open;
+        allowed["private"] = json!(false);
+        let reader = client.ok(allowed)["reader"].clone();
+        let read = json!({"op":"alena_read", "private":false, "reader":reader, "name":"document_outline", "arguments":"{}"});
+        assert!(client.ok(read.clone())["text"].as_str().unwrap().contains("# Дом"));
+        client.ok(json!({"op":"notes_evict"}));
+        client.ok(json!({"op":"alena_close", "reader":reader}));
+        assert_eq!(client.code(read), "not_open");
+        assert_eq!(client.code(json!({"op":"alena_close", "reader":reader, "more":1})), "invalid_request");
+        assert_eq!(client.code(json!({"op":"alena_sing", "private":false})), "unknown_op");
+        assert_eq!(client.ok(json!({"op":"alena_hear", "surface":"phone", "ask":"stop", "text":"Стоп"}))["is"], true);
+        // An exchange that is not hers goes on as before.
+        let start = json!({"op":"model_start", "private":false, "provider":"claude", "model":"claude-opus-5-6", "system":"s", "messages":[],
+                           "tools":[], "search":false, "log_text":false});
+        let exchange = client.ok(start)["exchange"].clone();
+        assert_eq!(client.ok(json!({"op":"model_feed", "private":false, "exchange":exchange, "line":"data: {}"})), json!({}));
+        assert_eq!(client.code(json!({"op":"alena_tools", "private":false, "exchange":exchange, "results":[]})), "unknown_exchange");
+    }
+
+    /// One operation of each family that says itself what private mode refuses.
+    #[test]
+    fn agents_money_journals_and_the_document_answer_through_the_c_function() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::open(dir.path());
+        // The document's window works in private mode, so its operations have no such field.
+        let blocks = json!({"op":"document_blocks", "document":{"text":"# Дом"}});
+        assert_eq!(client.ok(blocks.clone())["blocks"][0]["shown"], "# Дом");
+        assert_eq!(client.code(json!({"op":"evening_open", "day":"вчера"})), "invalid_request");
+        assert_eq!(client.code(json!({"op":"agent_inbox", "private":false, "reader":"a", "now":FAR})), "library_missing");
+        assert_eq!(client.code(json!({"op":"stats"})), "library_missing");
+        Store::at(dir.path()).ensure_dirs().unwrap();
+        let inbox = json!({"op":"agent_inbox", "private":false, "reader":"a", "now":FAR});
+        assert_eq!(client.ok(inbox.clone()), json!({"nothing":true, "cursor":FAR}));
+        let request = json!({"op":"transcript_request", "private":false, "extension":"m4a", "bytes":5, "inline_limit":100});
+        assert_eq!(client.ok(request.clone())["mime"], "audio/mp4");
+        let evening = json!({"op":"evening_open", "day":"2026-12-24"});
+        assert_eq!(client.ok(evening.clone())["document"]["title"], "Вечер, 24 декабря");
+
+        for asked in [&inbox, &request] {
+            let mut unstated = asked.clone();
+            unstated.as_object_mut().unwrap().remove("private");
+            assert_eq!(client.code(unstated), "private_mode", "{asked}");
+            let mut private = asked.clone();
+            private["private"] = json!(true);
+            assert_eq!(client.code(private), "private_mode", "{asked}");
+        }
+        for asked in [inbox, request, evening, blocks] {
+            let mut more = asked.clone();
+            more["more"] = json!(1);
+            assert_eq!(client.code(more), "invalid_request", "{asked}");
+        }
+        // These need no word on private mode, and what is no operation is not taken for one.
+        assert_eq!(client.ok(json!({"op":"queue_entries"})), json!({"entries":[]}));
+        assert_eq!(client.ok(json!({"op":"price_of", "model":"m", "usage":{}})), json!({"unknown":"no_table"}));
+        for op in ["document_sing", "comments_sing", "queue_sing"] {
+            assert_eq!(client.code(json!({"op":op, "private":false})), "unknown_op");
+        }
+        // A snapshot of the library is the same one for every family.
+        let snapshot = client.ok(json!({"op":"snapshot", "private":false, "exclude":""}))["snapshot"].clone();
+        let text = |snapshot: Value| json!({"op":"note_text", "private":false, "snapshot":snapshot, "id":"нет", "full":true});
+        assert_eq!(client.ok(text(snapshot)), json!({"nothing":true}));
+        assert_eq!(client.code(text(json!(99))), "unknown_snapshot");
+        let missing = json!({"op":"evening_close", "file":"Wimm_2026-12-24_20-00-00_A1B2C3D4.md"});
+        assert_eq!(client.code(missing), "note_missing");
+    }
 
     fn search(snapshot: u64, query: &str, offset: usize, limit: usize) -> Value {
         json!({"op":"search", "private":false, "snapshot":snapshot, "query":query,

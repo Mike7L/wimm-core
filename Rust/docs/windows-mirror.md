@@ -37,9 +37,8 @@ reconstructs each note's identity (`stable_id`), `file_name`, and `NoteKind`
 directly from its sidecar:
 
 1. **Extension inference** (`crates/wimm-core/src/library.rs`):
-   - `fileExtension` (stamped automatically by Wimm Studio in
-     `FileStore.mutateMetadata` / `MarkdownNoteCapture` and by Rust in
-     `RecordingIdentity::persist` / `markdown::save`)
+   - `fileExtension` (stamped by the core with every write of a sidecar:
+     `note_change.rs`, `RecordingIdentity::persist`, `markdown::save`)
    - Fallback to path extensions in `recordingURL`, `audioPath`, `sourcePath`
    - Fallback heuristic when no extension is present (`transcription` /
      `duration` → `audio`, `ocr.text` → `image`, `document.text` → `document`)

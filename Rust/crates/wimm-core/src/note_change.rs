@@ -8,7 +8,7 @@
 mod card;
 mod fields;
 mod media;
-mod speakers;
+pub(crate) mod speakers;
 mod transcript;
 
 use std::path::{Path, PathBuf};

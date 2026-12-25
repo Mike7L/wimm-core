@@ -42,6 +42,7 @@ final class WimmStudioTests: XCTestCase {
         }
         let document = root.appendingPathComponent("docs/me.md")
         try "# Документ\n".write(to: document, atomically: true, encoding: .utf8)
+        try useBuiltCore()
         let model = DocumentModel(url: document)
         let view = SecretaryWindowView(secretary: model.secretary, inbox: StudioInboxModel(), actions: SecretaryWindowActions(
             document: { document }, pendingThreads: { 0 }, canStart: { true }, answerComments: {}, runPass: {}))
@@ -105,36 +106,6 @@ final class WimmStudioTests: XCTestCase {
         XCTAssertEqual(ns.substring(with: bulletSentence), "• Пункт списка без точки")
     }
 
-    func testTimelineUses700CharsPerMinuteAnd10SecondsForTextlessImage() {
-        let now = Date()
-        let textNote = Note(
-            id: UUID(), index: 0,
-            fileURL: URL(fileURLWithPath: "/tmp/note.txt"),
-            fileCreated: now, start: 0, end: 0,
-            text: String(repeating: "а", count: 1_400),
-            isFailed: false, hasRaw: false
-        )
-        XCTAssertEqual(StudioTimeline.minutes(of: textNote), 2.0, accuracy: 0.0001)
-
-        let textlessImage = Note(
-            id: UUID(), index: 1,
-            fileURL: URL(fileURLWithPath: "/tmp/photo.heic"),
-            fileCreated: now, start: 0, end: 0,
-            text: "",
-            isFailed: false, hasRaw: false
-        )
-        XCTAssertEqual(StudioTimeline.minutes(of: textlessImage), 10.0 / 60.0, accuracy: 0.0001)
-
-        let ocrImage = Note(
-            id: UUID(), index: 2,
-            fileURL: URL(fileURLWithPath: "/tmp/scan.png"),
-            fileCreated: now, start: 0, end: 0,
-            text: String(repeating: "б", count: 700),
-            isFailed: false, hasRaw: false
-        )
-        XCTAssertEqual(StudioTimeline.minutes(of: ocrImage), 1.0, accuracy: 0.0001)
-    }
-
     func testReplyFollowsTheLiveNoteThenItsSavedRow() {
         let file = URL(fileURLWithPath: "/tmp/example.aac")
         let id = UUID()
@@ -184,35 +155,9 @@ final class WimmStudioTests: XCTestCase {
         XCTAssertTrue(full.showsMicMode)
     }
 
-    func testCustomReactionAndVoiceViaRoundTripInDocumentComments() throws {
-        let loc = DocumentCommentLocation(fileURL: URL(fileURLWithPath: "/tmp/threads.jsonl"), doc: "docs/me_structured.md")
-        let target = CommentTarget(
-            documentURL: URL(fileURLWithPath: "/tmp/me_structured.md"),
-            section: "work",
-            heading: "Работа",
-            selector: TextQuoteSelector(quote: "люблю горы", prefix: "Я ", suffix: " и море")
-        )
-
-        let customReaction = CommentRecords.root(in: loc, target: target, text: nil, reaction: "🔥")
-        XCTAssertEqual(customReaction.kind, .reaction)
-        XCTAssertEqual(customReaction.reaction, "🔥")
-        XCTAssertEqual(customReaction.intent, "custom")
-
-        let voiceComment = CommentRecords.root(
-            in: loc,
-            target: target,
-            text: "Уточнить про Кавказ",
-            reaction: nil,
-            via: "voice:Recordings/Wimm_2026-10-25_17-30-00_ABCD1234.m4a.meta.json#t=4.2-11.8"
-        )
-        let data = try JSONEncoder().encode(voiceComment)
-        let decoded = try JSONDecoder().decode(DocumentCommentRecord.self, from: data)
-        XCTAssertEqual(decoded.via, "voice:Recordings/Wimm_2026-10-25_17-30-00_ABCD1234.m4a.meta.json#t=4.2-11.8")
-        XCTAssertEqual(decoded.quote, "люблю горы")
-    }
-
     @MainActor
     func testDocumentModelAndResponsiveHUDPanelResizeWithoutIdentityLoss() async throws {
+        _ = try openTestLibrary()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -225,8 +170,11 @@ final class WimmStudioTests: XCTestCase {
         await model.load()
         let document = try XCTUnwrap(model.document)
         let bodyBlock = try XCTUnwrap(document.blocks.last)
-        let selector = TextQuoteSelector(quote: "Первое предложение о чае.", prefix: "", suffix: " Второе")
-        let target = try XCTUnwrap(model.target(for: bodyBlock, selector: selector))
+        let quoted = QuotedText(NSRange(location: 0, length: 25), of: bodyBlock.shown)
+        let pointed = await model.target(for: bodyBlock, quoted)
+        let target = try XCTUnwrap(pointed)
+        XCTAssertEqual(target.selector.quote, "Первое предложение о чае.")
+        XCTAssertEqual(target.heading, "Привычки")
 
         await model.add(target, text: nil, reaction: "🔥")
         XCTAssertEqual(model.threads.count, 1)
@@ -243,6 +191,17 @@ final class WimmStudioTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "Новая заметка после абзаца")
         XCTAssertEqual(model.threads.count, 2)
         XCTAssertTrue(model.threads.last?.root.via?.hasPrefix("note:Recordings/") == true)
+
+        // An edit of the shown text is written; one over somebody else's text is refused and the file stays.
+        let edited = await model.replace(bodyBlock, with: "Чай и горы.")
+        XCTAssertTrue(edited)
+        XCTAssertEqual(try String(contentsOf: docURL, encoding: .utf8), "# Обо мне\n\n## Привычки\n\nЧай и горы.\n")
+        XCTAssertEqual(model.document?.blocks.last?.markdown, "Чай и горы.")
+        try "# Чужая правка\n".write(to: docURL, atomically: true, encoding: .utf8)
+        let stale = await model.replace(try XCTUnwrap(model.document?.blocks.last), with: "Ещё правка.")
+        XCTAssertFalse(stale)
+        XCTAssertEqual(model.errorMessage, "The document changed on disk. Reload it before editing again.")
+        XCTAssertEqual(try String(contentsOf: docURL, encoding: .utf8), "# Чужая правка\n")
 
         // Verify ResponsiveHUDPanel can smoothly resize across pill -> bar -> full without crashing:
         let capture = CaptureSession()
@@ -335,36 +294,6 @@ final class WimmStudioTests: XCTestCase {
         let bottom = ResponsiveHUDPanel.resizedFrame(start, delta: NSPoint(x: 0, y: -200),
                                                    handle: .bottomRight, bounds: bounds)
         XCTAssertEqual(bottom, start)
-    }
-
-    func testNoteAnalysisConfigurationIsDisabledByDefaultAndToggleable() {
-        let originalShared = SharedUserDefaults.store.object(forKey: DefaultsKey.processingNoteCardEnabled)
-        let originalStandard = UserDefaults.standard.object(forKey: DefaultsKey.processingNoteCardEnabled)
-        defer {
-            if let originalShared {
-                SharedUserDefaults.store.set(originalShared, forKey: DefaultsKey.processingNoteCardEnabled)
-            } else {
-                SharedUserDefaults.store.removeObject(forKey: DefaultsKey.processingNoteCardEnabled)
-            }
-            if let originalStandard {
-                UserDefaults.standard.set(originalStandard, forKey: DefaultsKey.processingNoteCardEnabled)
-            } else {
-                UserDefaults.standard.removeObject(forKey: DefaultsKey.processingNoteCardEnabled)
-            }
-        }
-
-        SharedUserDefaults.store.removeObject(forKey: DefaultsKey.processingNoteCardEnabled)
-        UserDefaults.standard.removeObject(forKey: DefaultsKey.processingNoteCardEnabled)
-
-        XCTAssertFalse(ProcessingCfg.noteCardEnabled, "Analysis must be disabled by default in Studio")
-        XCTAssertFalse(ProcessingCfg.analysisEnabled)
-
-        ProcessingCfg.noteCardEnabled = true
-        XCTAssertTrue(ProcessingCfg.noteCardEnabled)
-        XCTAssertTrue(ProcessingCfg.analysisEnabled)
-
-        ProcessingCfg.noteCardEnabled = false
-        XCTAssertFalse(ProcessingCfg.noteCardEnabled)
     }
 
     func testHUDIslandGeometryAttachesToNearestEdgeAndKeepsAnchor() {

@@ -34,7 +34,7 @@ pub enum ModelError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Provider {
+pub(crate) enum Provider {
     Claude,
     Gemini,
 }
@@ -42,7 +42,7 @@ enum Provider {
 /// How much the model may think. The names are those the event log has always had.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Depth {
+pub(crate) enum Depth {
     // Claude
     Least,
     Low,
@@ -59,56 +59,56 @@ enum Depth {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Start {
-    provider: Provider,
-    model: String,
-    system: String,
-    messages: Vec<Message>,
+    pub(crate) provider: Provider,
+    pub(crate) model: String,
+    pub(crate) system: String,
+    pub(crate) messages: Vec<Message>,
     /// None: the least the model accepts.
-    depth: Option<Depth>,
+    pub(crate) depth: Option<Depth>,
     /// Sent as given. Whether the model takes one is the caller's rule.
-    temperature: Option<f64>,
-    tools: Vec<Tool>,
+    pub(crate) temperature: Option<f64>,
+    pub(crate) tools: Vec<Tool>,
     /// The provider's own web search.
-    search: bool,
+    pub(crate) search: bool,
     /// The log keeps texts, so each `send` brings the one to log.
-    log_text: bool,
+    pub(crate) log_text: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Message {
-    role: Role,
-    text: String,
+pub(crate) struct Message {
+    pub(crate) role: Role,
+    pub(crate) text: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Role {
+pub(crate) enum Role {
     User,
     Model,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Tool {
-    name: String,
-    description: String,
+pub(crate) struct Tool {
+    pub(crate) name: String,
+    pub(crate) description: String,
     /// JSON Schema as text.
-    parameters: String,
+    pub(crate) parameters: String,
 }
 
 /// Exactly one of `line`, `refused`, `end` and `results`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Feed {
-    exchange: u64,
+    pub(crate) exchange: u64,
     /// Only a stated `false` lets another request out. What has arrived is paid
     /// for and read in any case.
     private: Option<bool>,
     line: Option<String>,
     refused: Option<HttpError>,
     end: Option<bool>,
-    results: Option<Vec<String>>,
+    pub(crate) results: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -145,6 +145,14 @@ pub struct Models {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl Feed {
+    /// The results of the calls of `exchange`, for a request that may go out.
+    pub(crate) fn results(exchange: u64, results: Vec<String>) -> Feed {
+        Feed { exchange, private: Some(false), line: None, refused: None, end: None, results: Some(results) }
+    }
 }
 
 impl Models {

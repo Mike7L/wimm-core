@@ -1,29 +1,9 @@
 import Foundation
 
 public enum Config {
-    // Unified model picker for JSON LLM tasks (aka analysis: note cards, induction).
-    // Order of precedence: UserDefaults.analysisModel -> env (provider-specific) -> sensible default.
-    // Computed each access so changes in Settings apply immediately.
-    public static var model: String {
-        ModelSelection.model(for: .understand)
-    }
-    
-    // Model for "Smart" capabilities (reasoning, deep thinking)
-    public static var smartModel: String {
-        ModelSelection.model(for: .think)
-    }
-
-    /// Transcription model (provider-aware).
-    /// - If provider is Gemini: UserDefaults -> GEMINI_TRANSCRIBE_MODEL/GEMINI_MODEL -> default gemini-3.5-flash.
-    /// - If provider is OpenRouter: UserDefaults -> OPENROUTER_TRANSCRIBE_MODEL/OPENROUTER_MODEL -> default openai/gpt-4o-mini.
+    /// UserDefaults -> GEMINI_TRANSCRIBE_MODEL/GEMINI_MODEL -> the default Gemini model.
     /// Computed each access so changes in Settings apply immediately.
-    public static var transcribeModel: String {
-        ModelSelection.model(for: .hear)
-    }
-
-    public static func model(for capability: ModelCapability) -> String {
-        ModelSelection.model(for: capability)
-    }
+    public static var transcribeModel: String { ModelSelection.transcribeModel }
 
     public static var documentOcrEngine: DocumentOCREngine {
         if let raw = UserDefaults.standard.string(forKey: DefaultsKey.documentOCREngine),
@@ -48,28 +28,6 @@ public enum Config {
         }
         return ModelSelection.defaultGeminiModel
     }
-
-    public static var documentOcrOpenRouterModel: String {
-        if let saved = UserDefaults.standard.string(forKey: DefaultsKey.documentOCROpenRouterModel)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !saved.isEmpty {
-            return saved
-        }
-        if let env = ProcessInfo.processInfo.environment["OPENROUTER_DOC_OCR_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !env.isEmpty {
-            return env
-        }
-        return "openbmb/minicpm-v-2_6"
-    }
-
-    // MARK: - Agent
-
-    public static var agentMaxRetries: Int {
-        if UserDefaults.standard.object(forKey: DefaultsKey.agentMaxRetries) == nil {
-            return 2 // Default to 2 retries
-        }
-        return UserDefaults.standard.integer(forKey: DefaultsKey.agentMaxRetries)
-    }
-
 }
 
 public enum AudioCfg {
@@ -118,38 +76,6 @@ public enum TranscodeCfg {
     }
 }
 
-public enum ProcessingCfg {
-    public static var ocrEnabled: Bool {
-        if let val = UserDefaults.standard.object(forKey: DefaultsKey.processingOCREnabled) as? Bool {
-            return val
-        }
-        return true
-    }
-
-    public static var noteCardEnabled: Bool {
-        get {
-            if let val = SharedUserDefaults.store.object(forKey: DefaultsKey.processingNoteCardEnabled) as? Bool {
-                return val
-            }
-            if let val = UserDefaults.standard.object(forKey: DefaultsKey.processingNoteCardEnabled) as? Bool {
-                return val
-            }
-            return false
-        }
-        set {
-            SharedUserDefaults.store.set(newValue, forKey: DefaultsKey.processingNoteCardEnabled)
-            UserDefaults.standard.set(newValue, forKey: DefaultsKey.processingNoteCardEnabled)
-        }
-    }
-
-    /// Alias for noteCardEnabled (LLM analysis of notes).
-    public static var analysisEnabled: Bool {
-        get { noteCardEnabled }
-        set { noteCardEnabled = newValue }
-    }
-
-}
-
 public enum TranscriptionCfg {
     public static let defaultInlineDataMaxMB: Double = 10.0
     public static let minInlineDataMaxMB: Double = 1.0
@@ -175,15 +101,11 @@ public enum TranscriptionCfg {
     public static var inlineDataMaxBytes: Int64 {
         Int64((inlineDataMaxMB * 1024 * 1024).rounded(.down))
     }
-
-    public static var maxFileBytes: Int64 { inlineDataMaxBytes }
 }
 
 // LLM/network related configuration
 public enum LLMCfg {
-    public enum Provider: String, Sendable { case gemini, openrouter }
-
-    /// Timeout in seconds for regular LLM JSON calls
+    /// Timeout in seconds for one answer of a model.
     public static let requestTimeout: TimeInterval = {
         if let s = ProcessInfo.processInfo.environment["WIMM_LLM_TIMEOUT"], let v = Double(s) { return v }
         return 180

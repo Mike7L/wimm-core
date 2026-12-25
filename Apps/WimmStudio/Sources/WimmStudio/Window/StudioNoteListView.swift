@@ -80,10 +80,10 @@ struct StudioNoteList: Sendable, Equatable {
                       cited: Set<String>) -> Bool {
             switch self {
             case .all: return true
-            case .unmarked: return marks[note.fileURL.lastPathComponent] == nil
-            case .cited: return note.metadataURL.map { cited.contains($0.lastPathComponent) } ?? false
+            case .unmarked: return marks[note.fileName] == nil
+            case .cited: return note.metadataName.map(cited.contains) ?? false
             case .pending, .applied, .noise, .failed:
-                return marks[note.fileURL.lastPathComponent] == status
+                return marks[note.fileName] == status
             }
         }
     }
@@ -116,7 +116,7 @@ struct StudioNoteList: Sendable, Equatable {
         var current: (start: Date, notes: [StudioLibraryNote])?
         var listed = Set<UUID>()
         var shown = notes.reversed().filter { note in
-            only.map { $0.contains(note.fileURL.lastPathComponent) }
+            only.map { $0.contains(note.fileName) }
                 ?? (filter.includes(note) && mark.includes(note, marks: marks, cited: cited))
         }
         var added: UUID?
@@ -225,6 +225,8 @@ struct StudioNoteListView<NoteView: View>: View {
     let panels: StudioWindowModel
     /// This Mac's sync ledger per note (`StudioCloudSync`); nil while sync is off.
     var cloudStates: NoteCloudStates? = nil
+    /// Why `notes` may be old or missing.
+    var errorMessage: String? = nil
     /// The open note's whole view (`StudioNotePanel` in embedded mode), with the
     /// list's fold and neighbours for its head line.
     @ViewBuilder let noteView: (StudioLibraryNote, StudioOpenNoteControls) -> NoteView
@@ -257,6 +259,7 @@ struct StudioNoteListView<NoteView: View>: View {
     private var selection: StudioWindowModel.NoteSelection? { panels.noteSelection }
     private var source: [StudioLibraryNote] { showsTrash && selection == nil ? trash.notes : notes }
     private var sourceIsLoading: Bool { showsTrash && selection == nil ? trash.isLoading : isLoading }
+    private var sourceError: String? { showsTrash && selection == nil ? trash.errorMessage : errorMessage }
     private var isNarrowed: Bool { mark != .all || showsTrash }
 
     private struct BuildKey: Equatable {
@@ -284,6 +287,12 @@ struct StudioNoteListView<NoteView: View>: View {
         VStack(spacing: 0) {
             header
             Divider()
+            if let sourceError {
+                Label(sourceError, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 11)).foregroundStyle(.orange).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+            }
             content
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -489,6 +498,9 @@ struct StudioNoteListView<NoteView: View>: View {
             Spacer()
             ProgressView().controlSize(.small)
             Spacer()
+        } else if sourceError != nil, source.isEmpty {
+            // Not «Заметок нет»: nobody knows that.
+            Spacer()
         } else {
             ContentUnavailableView {
                 Label(emptyTitle, systemImage: selection != nil ? "tray" : showsTrash ? "trash" : filter.systemImage)
@@ -617,7 +629,7 @@ struct StudioNoteListView<NoteView: View>: View {
     }
 
     private func isCited(_ note: StudioLibraryNote) -> Bool {
-        guard !citedNames.isEmpty, let name = note.metadataURL?.lastPathComponent else { return false }
+        guard !citedNames.isEmpty, let name = note.metadataName else { return false }
         return citedNames.contains(name)
     }
 }
@@ -781,37 +793,44 @@ extension NoteCloudState {
     }
 }
 
-/// The library Trash as list entries, read with the same store as the library
-/// (`StudioLibraryStore` over `FileRepository(directory:)`), only while the list
-/// shows it. Read-only: nothing here moves or restores a file.
+/// The library Trash as list entries, read only while the list shows it.
 @MainActor @Observable
 final class StudioTrashNotes {
     private(set) var notes: [StudioLibraryNote] = []
     private(set) var isLoading = false
+    private(set) var errorMessage: String?
     private(set) var revision: UInt64 = 0
-    @ObservationIgnored private let store: StudioLibraryStore
+    @ObservationIgnored private let list = StudioLibraryList(folder: .trash)
+    @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(directory: URL = FileStore.trashDirectory()) {
-        store = StudioLibraryStore(limit: 0, repository: FileRepository(directory: directory), today: { nil })
+    /// One reading after another: the view that asks is restarted while the last one still runs.
+    func reload() async {
+        let previous = task
+        let task = Task { await previous?.value; await read() }
+        self.task = task
+        await task.value
     }
 
-    func reload() async {
+    private func read() async {
         isLoading = true
-        let snapshot = await store.update()
-        isLoading = false
-        if snapshot.revision != revision || snapshot.entries.count != notes.count {
-            notes = snapshot.entries
-            revision = snapshot.revision
+        defer { isLoading = false }
+        do {
+            var unread = try await list.look(.all).left
+            while unread > 0 { unread = try await list.look(.step).left }
+            errorMessage = nil
+            guard await list.news > 0 else { return }
+            notes = await list.notes().all
+            revision &+= 1
+        } catch {
+            log("[Notes] trash failed: \((error as? NoteReadError)?.code ?? "unreadable answer")")
+            errorMessage = error.localizedDescription
         }
     }
 }
 
 extension StudioLibraryNote {
     /// The note's file sits in the library Trash (a note opened from «Корзина»).
-    var isInTrash: Bool {
-        fileURL.deletingLastPathComponent().standardizedFileURL.path
-            == FileStore.trashDirectory().standardizedFileURL.path
-    }
+    var isInTrash: Bool { folder == StudioNotePath.folder(.trash) }
 }
 
 /// The note list's AppKit scroll view, for the one step `scrollTo` cannot take.

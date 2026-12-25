@@ -21,19 +21,6 @@ final class VikTasksTests: XCTestCase {
     let folder = StoragePaths.baseDirectory().appendingPathComponent(UUID().uuidString, isDirectory: true)
     var journal: URL { folder.appendingPathComponent("history.json") }
 
-    func testOnlyExplicitCommands() async {
-        XCTAssertEqual(VikTaskCommand.parse("Задача для AntiGravity: тест"), .draft("тест", continuing: false))
-        XCTAssertEqual(VikTaskCommand.parse("Продолжи анти гравити, ещё"), .draft("ещё", continuing: true))
-        XCTAssertEqual(VikTaskCommand.parse("Запусти Антигравити."), .start)
-        XCTAssertNil(VikTaskCommand.parse("Он сказал запусти Antigravity"))
-        XCTAssertNil(VikTaskCommand.parse("запусти Antigravity потом"))
-        XCTAssertNil(VikTaskCommand.parse("Да"))
-        XCTAssertEqual(VikTaskCommand.answer("Да."), .start)
-        XCTAssertEqual(VikTaskCommand.answer("нет, не надо"), .cancel)
-        XCTAssertNil(VikTaskCommand.answer("да а что там с погодой сегодня"))
-        XCTAssertNil(VikTaskCommand.answer("запусти секретаря"))
-    }
-
     let session = UUID().uuidString
     var success: String {
         """
@@ -122,7 +109,6 @@ final class VikTasksTests: XCTestCase {
         try await wait { store.jobs.last?.state == .answered }
         _ = store.handle(.resume, folder: folder.deletingLastPathComponent().path)
         XCTAssertEqual(store.jobs.map(\.state), [.queued, .answered])
-        XCTAssertEqual(VikTaskCommand.parse("возобнови очередь Antigravity"), .resume)
         _ = store.handle(.resume, folder: folder.path)
         try await wait { store.jobs.first?.state == .answered }
     }
@@ -201,7 +187,8 @@ final class VikTasksTests: XCTestCase {
 
     /// One draft the way the phone leaves it: a marked note with its sidecar.
     private func phoneDraft(_ text: String? = nil, at date: Date? = nil) throws -> PhoneTaskDraft.Item {
-        try putPhoneDraft(text ?? draftText, at: date ?? drafted, in: folder.appendingPathComponent("Recordings"))
+        if RustCore.current == nil { _ = try openTestLibrary() }
+        return try putPhoneDraft(text ?? draftText, at: date ?? drafted)
     }
 
     func testPhoneDraftStartsOnceUnderItsNoteID() async throws {

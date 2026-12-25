@@ -202,7 +202,7 @@ public struct PhoneNotes: Sendable {
         }
         // The Swift reader of 1.21 and before left a file as large as this one.
         try? FileManager.default.removeItem(
-            at: directory.appendingPathComponent(LibraryRecallSource.cacheFileName))
+            at: directory.appendingPathComponent("recall-v3.stream"))
         try Self.check()
         return done
     }
@@ -285,8 +285,22 @@ public struct PhoneNotes: Sendable {
 
     /// Read here and not in Rust, whose time zone inside the extension is not proven.
     private static func dates(since: String?, until: String?) throws -> (Int64?, Int64?) {
-        let parser = MCPRecallServer { RecallLibrary([]) }
-        return (try parser.date(since, name: "since").map(milliseconds), try parser.date(until, name: "until").map(milliseconds))
+        (try date(since).map(milliseconds), try date(until).map(milliseconds))
+    }
+
+    /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS]` or ISO 8601 with a zone; an empty text is no date. Without a
+    /// zone it is local: the owner thinks in wall-clock time. A date alone is its midnight.
+    static func date(_ text: String?, timeZone: TimeZone = .current) throws -> Date? {
+        guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        if let date = ISO8601.parseEither(raw) { return date }
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        local.timeZone = timeZone
+        for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+            local.dateFormat = format
+            if let date = local.date(from: raw) { return date }
+        }
+        throw NoteReadError(code: "invalid_request")
     }
 
     private static func milliseconds(_ date: Date) -> Int64 {

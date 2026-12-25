@@ -3,43 +3,15 @@ import WimmDomain
 @testable import WimmInfrastructure
 
 final class AudioSpeechClassificationTests: XCTestCase {
-    func testCountAndSilenceAreDifferentEvidence() {
-        XCTAssertNil(AudioSpeechLabel.speakerCount(0))
-        XCTAssertNil(AudioSpeechLabel.speakerCount(-1))
-        for (count, expected) in [(1, AudioSpeechLabel.onePerson), (2, .twoPeople), (3, .threeOrMore), (12, .threeOrMore)] {
-            let metadata: [String: Any] = ["transcription": ["speakerTurns": ["speakers": count]]]
-            XCTAssertEqual(AudioSpeechClassification.detected(in: metadata, speechStatus: .speech), expected)
+    func testALabelNeedsAtLeastOneVoice() {
+        for (count, expected) in [(-1, nil), (0, nil), (1, AudioSpeechLabel.onePerson), (2, .twoPeople), (3, .threeOrMore), (12, .threeOrMore)] {
+            XCTAssertEqual(AudioSpeechLabel.speakerCount(count), expected)
         }
-        XCTAssertNil(AudioSpeechClassification.detected(in: ["transcription": ["speakerTurns": ["speakers": 0]]], speechStatus: .speech))
-        XCTAssertNil(AudioSpeechClassification.detected(in: [:], speechStatus: nil))
-        XCTAssertEqual(AudioSpeechClassification.detected(in: [:], speechStatus: .noSpeech), .noSpeech)
     }
 
-    func testExplicitNoSpeechWinsOverOldDetection() {
-        let metadata: [String: Any] = ["transcription": [
-            "speechClassification": ["label": "owner"], "speakerTurns": ["speakers": 3]]]
-        XCTAssertEqual(AudioSpeechClassification.detected(in: metadata, speechStatus: .noSpeech), .noSpeech)
-    }
-
-    func testACorrectionIsReadBesideWhatWasDetected() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("note.m4a")
-        try Data([0]).write(to: file)
-        try putSidecar(["audioSpeechLabelOverride": "owner", "transcription": [
-            "transcript": "original words", "speechStatus": "speech", "speakerTurns": ["speakers": 2]]], for: file)
-        func build() async -> Note {
-            await NoteBuilder.build(file: file, index: 0, metaRepo: MetadataRepository(), transcriptRepo: TranscriptRepository())
-        }
-        let corrected = await build()
-        XCTAssertEqual(corrected.audioSpeechLabel, .owner)
-        XCTAssertEqual(corrected.detectedAudioSpeechLabel, .twoPeople)
-        XCTAssertEqual(corrected.text, "original words")
-        try putSidecar(["audioSpeechLabelOverride": nil], for: file)
-        let automatic = await build()
-        XCTAssertEqual(automatic.audioSpeechLabel, .twoPeople)
-        XCTAssertNil(automatic.audioSpeechLabelOverride)
+    func testACorrectionIsRead() {
+        XCTAssertEqual(AudioSpeechClassification.override(in: ["audioSpeechLabelOverride": "owner"]), .owner)
+        XCTAssertNil(AudioSpeechClassification.override(in: ["transcription": ["speakerTurns": ["speakers": 2]]]))
     }
 
     func testOwnerRequiresSeveralConsistentComparisons() {

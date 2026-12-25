@@ -43,7 +43,7 @@
   pass boundaries. Never re-mark backlog from current files. Apply
   `user_exclusion` per exact source. Held and punctuation-only notes cannot
   pin the boundary. Applied/noise re-runs with only punctuation changes stay
-  settled (`NoteFingerprint.wording`).
+  settled (`Fingerprint::wording`, `src/fingerprint.rs`).
 - Only Rust chooses what a pass is offered and counts what waits (`src/prepare.rs`,
   `src/waiting.rs`, `Mark::needs_pass`, `Holds`). Both use one rule: a note that one
   counts and the other does not is skipped or holds the boundary for good.
@@ -61,10 +61,10 @@
 - Only Rust sets, releases and undoes holds (`src/holds.rs`). The run lock is one
   file for both languages (`SecretaryRunLock`, `src/workspace.rs`). Only Rust writes
   registry rows (`src/registry_edit.rs`).
-- Treat imported `SessionJournal` chats as notes. A journal rewritten within
+- Treat imported agent chats (`src/sessions.rs`) as notes. A journal rewritten within
   an hour waits but still counts as pending (`is_growing_journal`). Never import
   scripted runs under `secretary/runs/` or logs whose first user message is
-  a single JSON object (`isScriptedPrompt`).
+  a single JSON object (`is_scripted`).
 
 ## Document changes
 
@@ -78,15 +78,15 @@
   names the number. Always include unmarked ones subject to the queue limit.
   `packet::questions` (`src/packet.rs`) cuts and counts overflow in that order
   without failing, for the packet and after a reading round.
-  Keep `SecretaryReviewQueue` and web `parseQuestions` aligned on option
-  sublists. A tap creates a «По Q… — …» note without queue edits or model calls.
+  Keep `src/document_changes/questions.rs` and web `parseQuestions` aligned on
+  option sublists. A tap creates a «По Q… — …» note without queue edits or model calls.
 - Open matters with `**[D]**` in secretary edits. Close via `closed_items`
   with a source. `src/open_items.rs` assigns and removes `**[D12]**` markers and
   keeps closed numbers under «Закрытые дела» in the queue.
   Never infer matters, deadlines or closure by text, date or age.
-- Keep `StudioInbox.comparable` and web `comparable` aligned. Neither Q nor D
+- Keep `comparable` in `src/document_changes.rs` and on the web aligned. Neither Q nor D
   placement counts as text change. Strip D markers in
-  `DocumentFeedLogic.readingMarkdown` too.
+  `DocumentFeed.readingMarkdown` too.
 
 ## iPhone
 

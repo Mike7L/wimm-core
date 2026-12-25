@@ -3,29 +3,6 @@ import SwiftUI
 import WimmDomain
 import WimmInfrastructure
 
-/// The main screen's way into the queue: shows that something is running
-/// and how much is left, without opening anything.
-struct ProcessingQueueButton: View {
-    @ObservedObject var queue: ProcessingQueue
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: queue.isRunning ? "gearshape.2.fill" : "tray.full")
-                    .symbolEffect(.pulse, isActive: queue.isRunning)
-                if queue.activeCount > 0 {
-                    Text("\(queue.activeCount)")
-                        .font(.caption.weight(.semibold))
-                        .monospacedDigit()
-                }
-            }
-        }
-        .accessibilityLabel(L10n.iOS.Queue.title)
-        .accessibilityValue(queue.activeCount > 0 ? "\(queue.activeCount)" : "")
-    }
-}
-
 struct ProcessingQueueView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject var queue: ProcessingQueue
@@ -35,6 +12,7 @@ struct ProcessingQueueView: View {
     @State private var selectedModel = Config.transcribeModel
     @State private var showAddConfirmation = false
     @State private var showNothingFound = false
+    @State private var scanError: String?
 
     private var activeJobs: [ProcessingJob] { queue.jobs.filter { $0.state.isActive } }
     private var finishedJobs: [ProcessingJob] { queue.jobs.filter { !$0.state.isActive }.reversed() }
@@ -130,6 +108,9 @@ struct ProcessingQueueView: View {
             .alert(L10n.iOS.Queue.nothingFound, isPresented: $showNothingFound) {
                 Button(L10n.Common.ok, role: .cancel) {}
             }
+            .alert(scanError ?? "", isPresented: Binding(get: { scanError != nil }, set: { if !$0 { scanError = nil } })) {
+                Button(L10n.Common.ok, role: .cancel) {}
+            }
         }
     }
 
@@ -142,8 +123,12 @@ struct ProcessingQueueView: View {
     private func scan() async {
         isScanning = true
         defer { isScanning = false }
-        found = await appState.unprocessedNotes()
-        guard !Task.isCancelled else { return }
+        do {
+            found = try await appState.unprocessedNotes()
+        } catch {
+            if !Task.isCancelled { scanError = error.localizedDescription }
+            return
+        }
         selectedModel = PrivateMode.isEnabled ? ParakeetModel.ultra : Config.transcribeModel
         if found.isEmpty { showNothingFound = true } else { showAddConfirmation = true }
     }

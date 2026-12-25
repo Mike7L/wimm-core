@@ -1,4 +1,5 @@
 import SwiftUI
+import WimmDomain
 import WimmInfrastructure
 
 public struct DocumentParagraphNoteControl: View {
@@ -6,7 +7,7 @@ public struct DocumentParagraphNoteControl: View {
     let plainText: String
     let scale: CGFloat
     let canRecord: Bool
-    let target: (TextQuoteSelector) -> CommentTarget?
+    let target: (QuotedText) async -> CommentTarget?
     let create: (String) async -> Bool
     @State private var isExpanded = false
     @State private var newNoteDraft = ""
@@ -15,7 +16,7 @@ public struct DocumentParagraphNoteControl: View {
     @FocusState private var isNewNoteFocused: Bool
 
     public init(capture: CaptureSession, plainText: String, scale: CGFloat, canRecord: Bool = true,
-                target: @escaping (TextQuoteSelector) -> CommentTarget?, create: @escaping (String) async -> Bool) {
+                target: @escaping (QuotedText) async -> CommentTarget?, create: @escaping (String) async -> Bool) {
         self.capture = capture; self.plainText = plainText; self.scale = scale
         self.canRecord = canRecord
         self.target = target; self.create = create
@@ -36,17 +37,11 @@ public struct DocumentParagraphNoteControl: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
-                        let selector = DocumentNoteWriter.tailSelector(of: plainText)
-                        if let target = target(selector) {
-                            if !capture.isRecording {
-                                Task {
-                                    await capture.start()
-                                    capture.point(at: target)
-                                }
-                            } else {
-                                capture.point(at: target)
-                            }
+                        Task {
+                            guard let target = await target(DocumentNoteWriter.tail(of: plainText)) else { return }
                             isExpanded = false
+                            if !capture.isRecording { await capture.start() }
+                            capture.point(at: target)
                         }
                     } label: {
                         Label(capture.isRecording ? "Привязать к записи" : "Голосом", systemImage: "mic.fill")

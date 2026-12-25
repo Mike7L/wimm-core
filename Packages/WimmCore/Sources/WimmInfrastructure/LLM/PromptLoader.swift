@@ -4,13 +4,8 @@ import WimmDomain
 /// Utility to load LLM prompts from the application bundle.
 /// Prompts are stored as `.txt` files in the `Prompts` directory.
 public enum PromptLoader {
-    /// Loads a prompt by name and optionally replaces placeholders.
-    /// - Parameters:
-    ///   - name: The name of the prompt file (without extension).
-    ///   - variables: A dictionary of key-value pairs to replace in the prompt text.
-    ///                Placeholders in the text should be in the format `{{key}}`.
-    /// - Returns: The loaded and processed prompt string.
-    public static func load(_ name: String, variables: [String: String] = [:]) -> String {
+    /// The prompt in the file `name` (without extension).
+    public static func load(_ name: String) -> String {
         // Try multiple bundle sources for maximum compatibility
         var candidateBundles: [Bundle] = []
         
@@ -47,15 +42,7 @@ public enum PromptLoader {
         }
         
         do {
-            var text = try String(contentsOf: finalURL, encoding: .utf8)
-            
-            // Replace variables
-            for (key, value) in variables {
-                let placeholder = "{{\(key)}}"
-                text = text.replacingOccurrences(of: placeholder, with: value)
-            }
-            
-            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return try String(contentsOf: finalURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
             log("ERROR: Failed to load prompt '\(name)': \(error)")
             return "Error: Failed to load prompt '\(name)'."

@@ -14,6 +14,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use chrono::{DateTime, Local, TimeDelta};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -280,7 +281,7 @@ fn joined(provider: Option<&str>, model: Option<&str>) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn is_placeholder(text: &str) -> bool {
+pub(crate) fn is_placeholder(text: &str) -> bool {
     let lower = text.to_lowercase();
     let lower = swift_trim(&lower);
     PLACEHOLDERS.iter().any(|known| lower.strip_prefix(known).is_some_and(|rest| rest.is_empty() || rest.starts_with(" (")))
@@ -336,7 +337,7 @@ fn is_refined_by_model(meta: &Object, card: Option<&Object>) -> bool {
     stamp(card, "processed_at").is_some() || (!unprocessed && text(Some(meta), "embedding_model").is_some())
 }
 
-fn added_at(meta: &Object) -> Option<DateTime<Local>> {
+pub(crate) fn added_at(meta: &Object) -> Option<DateTime<Local>> {
     [
         raw(meta, "addedAt"),
         object(meta, "origin").and_then(|origin| raw(origin, "addedAt")),
@@ -347,16 +348,34 @@ fn added_at(meta: &Object) -> Option<DateTime<Local>> {
     .find_map(parse_whole)
 }
 
+/// Where a note was made.
+pub(crate) struct Place {
+    pub latitude: f64,
+    pub longitude: f64,
+    /// Metres.
+    pub accuracy: Option<f64>,
+    /// Written inside an imported photo or video, not where the device was.
+    pub is_from_media: bool,
+}
+
+impl Place {
+    /// `None` outside the globe and for 0, 0, which stands for "no fix".
+    pub fn of(meta: &Object) -> Option<Place> {
+        let place = object(meta, "location")?;
+        let (latitude, longitude) = (number(place.get("latitude"))?, number(place.get("longitude"))?);
+        if latitude.abs() > 90.0 || longitude.abs() > 180.0 || (latitude == 0.0 && longitude == 0.0) {
+            return None;
+        }
+        let accuracy = number(place.get("accuracy")).filter(|metres| *metres >= 0.0);
+        Some(Place { latitude, longitude, accuracy, is_from_media: raw(place, "source") == Some("media") })
+    }
+}
+
 /// `location: 55.75580, 37.61730 (±25 m, device)`
 fn location(meta: &Object) -> Option<String> {
-    let place = object(meta, "location")?;
-    let (latitude, longitude) = (number(place.get("latitude"))?, number(place.get("longitude"))?);
-    if latitude.abs() > 90.0 || longitude.abs() > 180.0 || (latitude == 0.0 && longitude == 0.0) {
-        return None;
-    }
-    let accuracy = number(place.get("accuracy")).filter(|metres| *metres >= 0.0);
+    let Place { latitude, longitude, accuracy, is_from_media } = Place::of(meta)?;
     let accuracy = accuracy.map(|metres| format!("±{:.0} m, ", metres.round())).unwrap_or_default();
-    let source = if raw(place, "source") == Some("media") { "from the media file" } else { "device" };
+    let source = if is_from_media { "from the media file" } else { "device" };
     Some(format!("location: {latitude:.5}, {longitude:.5} ({accuracy}{source})"))
 }
 
@@ -372,21 +391,33 @@ fn short_file(meta: &Object) -> Option<(f64, f64)> {
 
 // MARK: - Voices
 
-struct Voice {
+#[derive(Serialize)]
+pub(crate) struct Voice {
+    #[serde(rename = "voice")]
     number: i64,
     card: Option<String>,
     score: Option<f64>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct Turn {
+    speaker: i64,
+    /// Seconds.
+    start: f64,
+    end: f64,
+    text: String,
+}
+
 /// The transcript split by voice, with the people cards the voices were compared to.
-struct Split {
+#[derive(Serialize)]
+pub(crate) struct Split {
     speakers: i64,
-    turns: Vec<(i64, String)>,
+    turns: Vec<Turn>,
     voices: Vec<Voice>,
 }
 
 impl Split {
-    fn of(meta: &Object) -> Option<Split> {
+    pub fn of(meta: &Object) -> Option<Split> {
         let stored = object(object(meta, "transcription")?, "speakerTurns")?;
         let whole = |of: &Object, key: &str| number(of.get(key)).map(|value| value as i64);
         let is_card = |card: &&str| {
@@ -396,7 +427,10 @@ impl Split {
             speakers: whole(stored, "speakers")?,
             turns: objects(Some(stored), "turns")
                 .into_iter()
-                .filter_map(|turn| Some((whole(turn, "speaker")?, raw(turn, "text")?.to_string())))
+                .filter_map(|turn| {
+                    let [start, end] = ["start", "end"].map(|key| number(turn.get(key)).unwrap_or_default());
+                    Some(Turn { speaker: whole(turn, "speaker")?, start, end, text: raw(turn, "text")?.to_string() })
+                })
                 .collect(),
             voices: objects(Some(stored), "voices")
                 .into_iter()
@@ -409,14 +443,14 @@ impl Split {
     }
 
     fn numbers(&self) -> Vec<i64> {
-        let mut numbers: Vec<i64> = self.turns.iter().map(|(speaker, _)| *speaker).collect();
+        let mut numbers: Vec<i64> = self.turns.iter().map(|turn| turn.speaker).collect();
         numbers.sort_unstable();
         numbers.dedup();
         numbers
     }
 
     /// Only a split that separates people is worth showing.
-    fn is_multi_speaker(&self) -> bool {
+    pub fn is_multi_speaker(&self) -> bool {
         self.speakers > 1 && self.numbers().len() > 1
     }
 
@@ -455,12 +489,12 @@ impl Split {
 
     /// The transcript as turns, only when the split is of exactly these words.
     fn by_voice(&self, transcript: &str) -> Option<String> {
-        let spoken = self.turns.iter().flat_map(|(_, text)| text.split_whitespace()).map(compose);
+        let spoken = self.turns.iter().flat_map(|turn| turn.text.split_whitespace()).map(compose);
         if !self.is_multi_speaker() || !spoken.eq(transcript.split_whitespace().map(compose)) {
             return None;
         }
         let turns: Vec<String> =
-            self.turns.iter().map(|(speaker, text)| format!("{}: {text}", self.label(*speaker))).collect();
+            self.turns.iter().map(|turn| format!("{}: {}", self.label(turn.speaker), turn.text)).collect();
         Some(turns.join("\n\n"))
     }
 }

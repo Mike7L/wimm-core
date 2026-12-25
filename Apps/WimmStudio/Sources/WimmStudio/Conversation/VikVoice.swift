@@ -11,6 +11,7 @@ protocol VikVoicePlaying: AnyObject {
     /// The word being said now, with its neighbours; fires when it changes.
     var onWords: ((VikSpokenWords.Window) -> Void)? { get set }
     func prepare()
+    /// The text is read as it is: references to sources are taken out before.
     func enqueue(_ text: String)
     func stop()
     /// Wakes a model the system may have unloaded after a long quiet; no-op when warm.
@@ -159,16 +160,14 @@ final class VikVoice: NSObject, VikVoicePlaying, AVSpeechSynthesizerDelegate {
                 activeMode = .system(identifier)
             }
         }
-        // Citations stay visible in the HUD and saved reply, but aren't read aloud.
-        let spoken = VikAssistant.withoutCitations(text)
-        let line = words.add(spoken)
+        let line = words.add(text)
         switch activeMode ?? .system(nil) {
         case .tera(let voice):
-            neural.enqueue(spoken, speaker: .angel, index: line, voice: voice, speed: Float(Self.speed))
+            neural.enqueue(text, speaker: .angel, index: line, voice: voice, speed: Float(Self.speed))
         case .system(let identifier):
-            let utterance = AVSpeechUtterance(string: spoken)
+            let utterance = AVSpeechUtterance(string: text)
             utterance.voice = identifier.flatMap(AVSpeechSynthesisVoice.init(identifier:))
-                ?? AVPersonalDocumentSpeechSynthesizer.bestVoice(for: spoken)
+                ?? AVPersonalDocumentSpeechSynthesizer.bestVoice(for: text)
                 ?? AVSpeechSynthesisVoice(language: "ru-RU")
             utterance.rate = PersonalDocumentSpeech.utteranceRate(forMultiplier: Self.speed)
             utterances[ObjectIdentifier(utterance)] = line

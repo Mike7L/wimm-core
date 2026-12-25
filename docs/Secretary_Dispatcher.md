@@ -17,8 +17,8 @@ and *what to show*. The rules stay in the `_ME` workspace (protocol, skills,
 `AGENTS.md`), so nothing in Swift duplicates them and any agent that can read
 files, call MCP and edit Markdown can do the work.
 
-Rejected for now: **our own agent loop in Wimm** (Swift tool loop over
-OpenRouter/Gemini). It would have to re-implement grep, section edits and the
+Rejected for now: **our own agent loop in Wimm** (a tool loop over a model's
+API). It would have to re-implement grep, section edits and the
 registry and then be measured against a workflow that already works. It stays
 the one way to a *private* secretary later (see §6).
 
@@ -117,9 +117,8 @@ Verification never edits anything; it produces findings shown with the result.
 | `pass` — full secretary pass (open threads first, then new and changed notes; registry, marks, boundary) | **by hand** (2026-10-25): the wand menu and the panel in the Personal document window, `wimm-cli secretary pass`; later threshold of new notes / nightly | **1** by hand, 2 automatic |
 | `answers` — voice answers to open Q | new note mentions Q | 3 |
 
-A pass adds the read-only `changed_notes` and `marked_notes` tools
-(`SecretaryRunKind.wimmTools`), gets at least an hour instead of 20 minutes,
-and keeps `entries.json` in its run folder. The editor returns reviewed S
+A pass adds the read-only `changed_notes` and `marked_notes` tools,
+gets at least an hour instead of 20 minutes, and keeps `entries.json` in its run folder. The editor returns reviewed S
 numbers; Wimm performs mark writes, registry verification and boundary
 advancement afterwards (§10). A pass with no open threads simply lists none.
 
@@ -131,7 +130,7 @@ advancement afterwards (§10). A pass with no open threads simply lists none.
    triggers (comment idle for 2 min, new-note threshold, nightly), diff view
    with restore.
 3. Questions Q as secretary-authored threads in the document; voice answers.
-4. Our own private executor (pseudonymized `LLMJSONClient` tool loop) when
+4. Our own private executor (a pseudonymized tool loop) when
    private mode needs a secretary. Before that: outside agents on a masked
    workspace copy, `Secretary_Masked_Workspace.md`.
 
@@ -263,10 +262,10 @@ Levers, in the order the task listed them:
    cap): rebuild with `make_app.sh -i`. The `~/.local/share` copy is also the
    user-level `wimm` MCP of interactive sessions — reinstall it from a release
    build when convenient; the dispatcher no longer depends on it being fresh.
-3. **Page size** (done). `MCPRecallServer(pageLimit:)` from
+3. **Page size** (done). The MCP server's
    `WIMM_MCP_PAGE_LIMIT` caps `changed_notes`, `marked_notes`, `recent_notes`
    and `search_notes` and says so in each `limit` schema (`maximum`). Secretary
-   runs set 20 (`SecretaryRunKind.mcpPageLimit`, Claude via `mcp.json`, Codex
+   runs set 20 (Claude via `mcp.json`, Codex
    via `-c mcp_servers.wimm.env`) and `task.md` asks for `limit: 20`. A 50-note
    page was 13.6k tokens in every later request; 20 notes are 5.4k. A pass
    reads a handful of notes per page anyway, and the planner already knows the
@@ -645,8 +644,8 @@ No paid secretary run was used for this change.
 
 ### Packet host-context reduction (2026-10-30)
 
-L0 uses `MCPRecallServer.readNote(full: true, format: .secretaryPacket)`.
-This typed rendering omits host id, file/sidecar paths, sidecar hash, update/sync
+A packet has its own rendering of a note (now `src/evidence.rs` in the Rust core).
+It omits host id, file/sidecar paths, sidecar hash, update/sync
 stamps and the original-image inventory. Version hashes and source paths remain
 in local receipts/registry; image assets stay in the library.
 Fallback-title and text-scope explanations are shortened. Captured dates,

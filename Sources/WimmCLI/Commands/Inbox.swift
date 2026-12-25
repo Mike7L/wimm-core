@@ -8,7 +8,7 @@ import WimmInfrastructure
 /// since this agent session last looked, or nothing at all. Read-only over
 /// the library; its own cursor per reader, unrelated to the secretary's pass
 /// boundary and marks. No model call.
-struct Inbox: AsyncParsableCommand {
+struct Inbox: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "inbox",
         abstract: "Print what changed in the notes since this reader last looked (agent hook)"
@@ -24,7 +24,7 @@ struct Inbox: AsyncParsableCommand {
     /// with nothing printed and the cursor where it was.
     static let hookDeadlineSeconds = 3.0
 
-    func run() async throws {
+    func run() throws {
         // A closed pipe is a failed write (cursor stays), not a signal death.
         signal(SIGPIPE, SIG_IGN)
         let environment = ProcessInfo.processInfo.environment
@@ -34,9 +34,12 @@ struct Inbox: AsyncParsableCommand {
             if isatty(STDIN_FILENO) == 0 { input = FileHandle.standardInput.readDataToEndOfFile() }
         }
         let id = AgentInbox.reader(explicit: reader, environment: environment, hookInput: input) ?? (hook ? nil : "cli")
-        let outcome = await AgentInbox.run(reader: id) { text in
-            try Self.writeAll(Data(text.utf8), to: STDOUT_FILENO)
-        }
+        let outcome: AgentInbox.Outcome
+        do {
+            outcome = try AgentInbox.run(reader: id, core: RustCoreLibrary.open()) { text in
+                try Self.writeAll(Data(text.utf8), to: STDOUT_FILENO)
+            }
+        } catch where hook { return }
         guard !hook else { return }
         switch outcome {
         case .nothingNew: print("Nothing new.")

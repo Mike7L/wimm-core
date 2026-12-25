@@ -25,9 +25,11 @@ enum MCPRustServer {
         } else {
             // A session that names no tools gets all of them. Rust offers those that write only by
             // name, so here they are named.
-            if environment[MCPRecallServer.toolsEnvironmentKey] == nil {
-                let tools = MCPRecallServer.ordinaryTools + SecretaryDocumentTools.mcpTools(document: { nil }).map(\.name)
-                setenv(MCPRecallServer.toolsEnvironmentKey, tools.joined(separator: ","), 1)
+            if environment[MCPEnvironment.tools] == nil {
+                let tools = ["search_notes", "recent_notes", "changed_notes", "get_note", "get_note_image", "request_retranscription",
+                             "retranscription_queue", "mark_notes", "marked_notes", "set_pass_boundary", "create_note",
+                             "document_outline", "document_section", "document_find", "document_blocks", "document_open_items"]
+                setenv(MCPEnvironment.tools, tools.joined(separator: ","), 1)
             }
             if let reason = obstacle(executable: path, arguments: arguments) { return "\(path) cannot serve: \(reason)" }
         }

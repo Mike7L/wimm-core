@@ -144,7 +144,7 @@ final class SecretaryUserHoldTests: XCTestCase {
                                               ofItemAtPath: FileStore.metadataURL(forRecordingURL: media).path)
         let released = try SecretaryUserHold.perform(.release, document: document, files: ["lost.txt"], reason: "user resumed", apply: true, core: core)
         XCTAssertEqual(released.held, ["S1": "lost.txt"])
-        XCTAssertEqual(try store.pass()?.asOf, LibraryRecallSource.lastChange(of: media))
+        XCTAssertEqual(try store.pass()?.asOf, mtime)
         XCTAssertLessThan(try XCTUnwrap(store.pass()?.asOf), started)
     }
 }

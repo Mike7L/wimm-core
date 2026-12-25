@@ -48,14 +48,3 @@ public struct DocumentLayoutEvidence: Codable, Sendable {
         selectionStateStatus = "not_extracted; printed yes/no alternatives do not establish a selected checkbox"
     }
 }
-
-public struct DocumentPageEvidence: Codable, Sendable {
-    public let page: Int
-    public let text: String
-    public let provider: String
-    public let analysis: ImageBatchRecord?
-    public let error: String?
-    public init(page: Int, text: String, provider: String, analysis: ImageBatchRecord? = nil, error: String? = nil) {
-        self.page = page; self.text = text; self.provider = provider; self.analysis = analysis; self.error = error
-    }
-}

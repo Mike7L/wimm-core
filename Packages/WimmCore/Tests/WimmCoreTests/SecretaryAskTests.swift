@@ -28,7 +28,7 @@ final class SecretaryAskTests: XCTestCase {
             try "Пиши только сказанное.".write(to: root.appendingPathComponent(path), atomically: true, encoding: .utf8)
         }
         try "## Открытые вопросы\n\nНет.\n".write(to: root.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
-        try JSONEncoder().encode(PriceTable(version: "test", models: ["claude-haiku-5-5": ModelPrice(input: 1, output: 5)])).write(to: prices)
+        try testPriceTable.write(to: prices, atomically: true, encoding: .utf8)
         var rows: [[String: Any]] = []
         for i in 0..<2 {
             let file = root.appendingPathComponent("library/Recordings/n\(i).txt")
@@ -165,6 +165,7 @@ final class SecretaryAskTests: XCTestCase {
         XCTAssertTrue(try String(contentsOf: root.appendingPathComponent("asked"), encoding: .utf8).contains("экспорт Markdown пока только план"))
         XCTAssertEqual(try store.mark(forFile: "n0.txt")?.status, .applied)
         // Its trail is whole, and nothing waits any more.
+        try useBuiltCore()
         let workspace = try XCTUnwrap(SecretaryWorkspace(document: document))
         XCTAssertEqual(SecretaryRunLog.entry(id: record.id, in: workspace).problems, [])
         do { _ = try await ask.pass(document: document, sourceKB: 64); XCTFail("expected nothing to do") }
@@ -225,6 +226,7 @@ final class SecretaryAskTests: XCTestCase {
         let wimm = try XCTUnwrap((servers["mcpServers"] as? [String: Any])?["wimm"] as? [String: Any])
         XCTAssertEqual(wimm["command"] as? String, Self.cli.path)
         XCTAssertEqual((wimm["env"] as? [String: String])?["WIMM_MCP_TOOLS"], SecretaryCLICheck.tools.joined(separator: ","))
+        try useBuiltCore()
         let workspace = try XCTUnwrap(SecretaryWorkspace(document: document))
         XCTAssertEqual(SecretaryRunLog.entry(id: record.id, in: workspace).problems, [])
         do { _ = try await ask.comments(document: document, cli: Self.cli); XCTFail("expected nothing to do") }

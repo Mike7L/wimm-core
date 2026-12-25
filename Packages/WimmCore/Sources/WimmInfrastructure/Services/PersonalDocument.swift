@@ -1,189 +1,146 @@
-import CryptoKit
 import Foundation
+import WimmDomain
 
-/// A view of an ordinary Markdown file. Source ranges keep edits local: no
-/// Markdown round trip, rewritten reference definitions, or sidecar writes.
+/// An ordinary Markdown file as the Rust core cuts it (`Rust/crates/wimm-core/src/document_blocks.rs`). Source ranges
+/// keep edits local: no Markdown round trip, rewritten reference definitions, or sidecar writes.
 public struct PersonalDocument: Sendable {
+    public struct Source: Identifiable, Sendable, Equatable {
+        public let id: String
+        public let target: String
+    }
+
     public struct Block: Identifiable, Sendable {
         public enum Kind: Sendable { case heading(Int), body, hidden }
+        /// Its place among the blocks of this version of the text.
         public let id: Int
         public let kind: Kind
         public let markdown: String
         public let range: NSRange
         public let anchor: String?
+        /// The nearest heading above it.
+        public let under: Int?
+        /// The Markdown without the sources that it cites; empty for a hidden block.
+        public let shown: String
+        public let sources: [Source]
+
+        public var isHidden: Bool { if case .hidden = kind { true } else { false } }
+        public var isHeading: Bool { if case .heading = kind { true } else { false } }
+        public var title: String {
+            markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+                .drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
+        }
     }
 
     public let text: String
+    /// Of `text`. A write names it, so that nobody else's edit is replaced.
+    public let sha256: String
     public let blocks: [Block]
     public let references: [String: String]
 
-    public init(text: String) {
-        self.text = text
-        let source = text as NSString
-        let linePattern = try! NSRegularExpression(pattern: "[^\\r\\n]+(?:\\r\\n|\\n|\\r|$)|(?:\\r\\n|\\n|\\r)")
-        let lines = linePattern.matches(in: text, range: NSRange(location: 0, length: source.length))
-        let reference = try! NSRegularExpression(pattern: "^\\[([^\\]]+)\\]:\\s*(\\S+)")
-        let anchorPattern = try! NSRegularExpression(pattern: "^<a\\s+id=\"([^\"]+)\"\\s*></a>$")
-        var refs: [String: String] = [:]
-        var result: [Block] = []
-        var pendingRange: NSRange?
-        var pendingAnchor: String?
-        var fence: String?
-
-        func append(_ range: NSRange, kind: Block.Kind, anchor: String? = nil) {
-            result.append(Block(id: result.count, kind: kind, markdown: source.substring(with: range), range: range, anchor: anchor))
+    private struct Answer: Decodable {
+        struct Block: Decodable {
+            let id: Int, kind: String, start: Int, length: Int
+            let level: Int?, anchor: String?, under: Int?, shown: String?, sources: [[String]]?
         }
-        func flush() {
-            if let range = pendingRange { append(range, kind: .body) }
-            pendingRange = nil
-        }
-
-        for match in lines {
-            let full = match.range
-            let raw = source.substring(with: full)
-            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            let contentLength = (raw.trimmingCharacters(in: .newlines) as NSString).length
-            let range = NSRange(location: full.location, length: contentLength)
-            if let active = fence {
-                if let start = pendingRange { pendingRange = NSUnionRange(start, range) }
-                if line.hasPrefix(active) { fence = nil; flush() }
-                continue
-            }
-            if line.hasPrefix("```") || line.hasPrefix("~~~") {
-                flush(); fence = String(line.prefix(3)); pendingRange = range
-                continue
-            }
-            if line.isEmpty { flush(); continue }
-            let ns = line as NSString
-            if let ref = reference.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
-                flush()
-                refs[ns.substring(with: ref.range(at: 1))] = ns.substring(with: ref.range(at: 2))
-                append(range, kind: .hidden)
-                continue
-            }
-            if let anchor = anchorPattern.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
-                flush(); pendingAnchor = ns.substring(with: anchor.range(at: 1)); append(range, kind: .hidden)
-                continue
-            }
-            if line.hasPrefix("<!--") { flush(); append(range, kind: .hidden); continue }
-            let level = line.prefix(while: { $0 == "#" }).count
-            if (1...6).contains(level), line.dropFirst(level).first?.isWhitespace == true {
-                flush(); append(range, kind: .heading(level), anchor: pendingAnchor); pendingAnchor = nil
-            } else {
-                pendingRange = pendingRange.map { NSUnionRange($0, range) } ?? range
-            }
-        }
-        flush()
-        blocks = result
-        references = refs
+        let text: String, sha256: String, blocks: [Block], references: [String: String]
     }
 
-    public func replacing(blockID: Int, with markdown: String) -> String? {
-        guard let block = blocks.first(where: { $0.id == blockID }) else { return nil }
-        return (text as NSString).replacingCharacters(in: block.range, with: markdown)
-    }
+    // Asynchronous, so that no window waits while the whole text is cut.
+    public init(text: String) async throws { try self.init(["text": text]) }
+    public init(file: URL) async throws { try self.init(["file": file.path]) }
 
-    public func sources(in block: Block) -> [(id: String, target: String)] {
-        let pattern = try! NSRegularExpression(pattern: "(?<!!)\\[([^\\]]+)\\](?![(:])")
-        let ns = block.markdown as NSString
-        var seen: Set<String> = []
-        return pattern.matches(in: block.markdown, range: NSRange(location: 0, length: ns.length)).compactMap { match in
-            let key = ns.substring(with: match.range(at: 1))
-            guard let target = references[key], seen.insert(key).inserted else { return nil }
-            return (key, target)
+    private init(_ source: [String: String]) throws {
+        let answer: Answer = try RustCore.document("document_blocks", ["document": source])
+        let whole = answer.text as NSString
+        text = answer.text
+        sha256 = answer.sha256
+        references = answer.references
+        blocks = answer.blocks.map { block in
+            let range = NSRange(location: block.start, length: block.length)
+            return Block(id: block.id, kind: block.kind == "hidden" ? .hidden : block.level.map(Block.Kind.heading) ?? .body,
+                         markdown: whole.substring(with: range), range: range, anchor: block.anchor, under: block.under,
+                         shown: block.shown ?? "", sources: (block.sources ?? []).map { Source(id: $0[0], target: $0[1]) })
         }
     }
 
-    public func displayMarkdown(for block: Block) -> String {
-        var value = block.markdown
-        for source in sources(in: block) { value = value.replacingOccurrences(of: "[\(source.id)]", with: "") }
-        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// The headings that enclose a block, outermost first. A heading encloses itself.
+    public func headings(around id: Int) -> [Block] {
+        var path: [Block] = [], next: Int? = id
+        while let id = next, blocks.indices.contains(id) {
+            if blocks[id].isHeading { path.append(blocks[id]) }
+            next = blocks[id].under
+        }
+        return path.reversed()
     }
 
-    public static func sha256(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    /// The section a block belongs to: its nearest heading, by its stable anchor when it has one, else by its title.
+    public func section(of block: Block) -> (id: String, heading: String)? {
+        headings(around: block.id).last.map { ($0.anchor ?? $0.title, $0.title) }
+    }
+
+    // MARK: - Writing
+
+    public func replacing(_ block: Block, with markdown: String) -> String {
+        (text as NSString).replacingCharacters(in: block.range, with: markdown)
+    }
+
+    private struct Written: Decodable { let sha256: String }
+
+    /// Writes the whole text, made from `previous`. What another program wrote meanwhile stays: that is a refusal
+    /// (`CoreRefusal.isChangedOnDisk`).
+    public static func save(_ text: String, over previous: PersonalDocument, to file: URL) async throws {
+        let _: Written = try FileAccess.replace.run(file) {
+            try RustCore.document("document_save", ["file": $0.path, "text": text, "expected_sha256": previous.sha256])
+        }
+    }
+
+    /// Replaces one block and no other byte. Returns the SHA-256 of the new text.
+    public static func replaceBlock(_ id: Int, with markdown: String, in file: URL,
+                                    expectedSHA256: String, expectedBlockSHA256: String) async throws -> String {
+        let written: Written = try FileAccess.replace.run(file) {
+            try RustCore.document("document_replace_block", [
+                "file": $0.path, "block": id, "text": markdown,
+                "expected_sha256": expectedSHA256, "expected_block_sha256": expectedBlockSHA256,
+            ])
+        }
+        return written.sha256
     }
 }
 
-public enum PersonalDocumentError: LocalizedError, Equatable, Sendable {
-    case changedOnDisk
-    case blockNotFound(Int)
+extension CoreRefusal {
+    /// Another program wrote the document since it was read; nothing was written over it.
+    public var isChangedOnDisk: Bool { code == "changed_on_disk" }
+}
 
-    public var errorDescription: String? {
+extension RustCore {
+    /// An operation on the document, its comments or the secretary's files (`Rust/crates/wimm-core/src/document_ops.rs`).
+    /// They are for the user's own windows and run in private mode too: whoever sends the text to a model asks first.
+    /// Reads whole files, so not for the main thread.
+    public static func document<Answer: Decodable>(_ op: String, _ request: [String: Any]) throws -> Answer {
+        guard let core = RustCore.current else { throw NoteReadError(code: "no_core") }
+        return try core.ask(op, request)
+    }
+}
+
+/// iCloud, editors and agents use the same files. The core cannot ask them to wait, so its whole call runs inside a
+/// coordinated access, on the path that the coordinator hands over.
+enum FileAccess {
+    case read, append, replace
+
+    func run<T>(_ file: URL, _ call: (URL) throws -> T) throws -> T {
+        var result: Result<T, Error>?, failure: NSError?
+        let coordinator = NSFileCoordinator()
+        let body = { (target: URL) in result = Result { try call(target) } }
         switch self {
-        case .changedOnDisk:
-            return "The document changed on disk. Your draft is kept. Save a copy or reload before continuing."
-        case .blockNotFound(let id):
-            return "Block \(id) was not found in the document."
+        case .read: coordinator.coordinate(readingItemAt: file, options: [], error: &failure, byAccessor: body)
+        case .append: coordinator.coordinate(writingItemAt: file, options: [], error: &failure, byAccessor: body)
+        case .replace: coordinator.coordinate(writingItemAt: file, options: .forReplacing, error: &failure, byAccessor: body)
         }
-    }
-}
-
-public actor PersonalDocumentStore {
-    public let url: URL
-    public init(url: URL) { self.url = url }
-
-    public func load() throws -> PersonalDocument {
-        PersonalDocument(text: try String(contentsOf: url, encoding: .utf8))
-    }
-
-    private func coordinatedUpdate<T>(_ update: (String) throws -> (String, T)) throws -> T {
-        var coordinationError: NSError?
-        var failure: Error?
-        var result: T?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
-            do {
-                let current = try String(contentsOf: target, encoding: .utf8)
-                let (next, value) = try update(current)
-                if next != current {
-                    try Data(next.utf8).write(to: target, options: .atomic)
-                }
-                result = value
-            } catch { failure = error }
-        }
-        if let coordinationError { throw coordinationError }
-        if let failure { throw failure }
-        return result!
-    }
-
-    /// The equality check and replacement share a coordinated access. Another
-    /// editor's changes are never silently replaced by a stale UI draft.
-    public func save(_ text: String, expecting previous: String) throws {
-        try coordinatedUpdate { current in
-            guard current == previous else { throw PersonalDocumentError.changedOnDisk }
-            return (text, ())
-        }
-    }
-
-    /// Replaces one block inside a coordinated write after verifying both the file's
-    /// SHA-256 digest and the target block's current Markdown SHA-256 digest.
-    /// Returns the new file's SHA-256 digest.
-    public func replaceBlock(
-        id blockID: Int,
-        with markdown: String,
-        expectingSHA256 expectedSHA256: String,
-        expectingBlockSHA256 expectedBlockSHA256: String
-    ) throws -> String {
-        let expectedFile = expectedSHA256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let expectedBlock = expectedBlockSHA256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return try coordinatedUpdate { current in
-            guard !expectedFile.isEmpty, PersonalDocument.sha256(current) == expectedFile else {
-                throw PersonalDocumentError.changedOnDisk
-            }
-            guard !expectedBlock.isEmpty else {
-                throw PersonalDocumentError.changedOnDisk
-            }
-            let document = PersonalDocument(text: current)
-            guard let block = document.blocks.first(where: { $0.id == blockID }) else {
-                throw PersonalDocumentError.blockNotFound(blockID)
-            }
-            guard PersonalDocument.sha256(block.markdown) == expectedBlock else {
-                throw PersonalDocumentError.changedOnDisk
-            }
-            guard let next = document.replacing(blockID: blockID, with: markdown) else {
-                throw PersonalDocumentError.blockNotFound(blockID)
-            }
-            return (next, PersonalDocument.sha256(next))
-        }
+        if let result { return try result.get() }
+        guard let failure else { throw CocoaError(.fileWriteUnknown) }
+        // An agent in a sandbox (Codex's workspace-write) cannot reach the coordination service. Its comment is one
+        // whole line added at the end, which harms nobody. The document is never written like that.
+        guard self != .replace else { throw failure }
+        return try call(file)
     }
 }

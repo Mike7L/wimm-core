@@ -71,7 +71,7 @@ struct StudioMainView: View {
                 Task { @MainActor in
                     let note = await StudioQuestionSource.note(id, document: document, documentURL: url,
                                                                recentNotes: recentNotes)
-                    if let note { panels.open(note) } else { inbox.errorMessage = "Запись \(id) не найдена в библиотеке." }
+                    if let note { panels.open(note) } else { inbox.errorMessage = recentNotes.errorMessage ?? "Запись \(id) не найдена в библиотеке." }
                 }
             }
             actions.revealBlock = { block in
@@ -305,6 +305,7 @@ private struct StudioNotesPanelHost<NoteView: View>: View {
     var body: some View {
         StudioNoteListView(notes: recentNotes.allNotes, revision: recentNotes.revision,
                            isLoading: recentNotes.isLoading, document: document,
-                           panels: panels, cloudStates: cloudSync?.cloudStates, noteView: noteView)
+                           panels: panels, cloudStates: cloudSync?.cloudStates,
+                           errorMessage: recentNotes.errorMessage, noteView: noteView)
     }
 }

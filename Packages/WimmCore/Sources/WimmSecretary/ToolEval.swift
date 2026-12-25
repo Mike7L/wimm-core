@@ -3,7 +3,7 @@ import WimmDomain
 import WimmInfrastructure
 
 /// The model-free eval of the read tools (`wimm-cli eval tools`): fixed calls on both
-/// surfaces — Alyona's `VikContextTools` and the MCP server — and literal checks that
+/// surfaces — Alyona's reader and the MCP server — and literal checks that
 /// the expected notes and text come back. No model is called, nothing is written but the
 /// run's own result files. Cases built from real usage hold personal text and live in
 /// the library (`AgentState/ToolEval/`), never in the repository.
@@ -173,11 +173,11 @@ public enum ToolEval {
     }
 
     /// Keys whose values only repeat what was asked (queries, unmatched words, missing IDs).
-    static let echoKeys: Set<String> = ["query", "queries", "reports", "unmatchedTerms", "omittedForBudget", "missing"]
+    static let echoKeys: Set<String> = ["query", "queries", "reports", "unmatchedTerms", "omittedForBudget",
+                                        "unmatched_terms", "omitted_for_budget", "missing"]
 
     /// The part of one result an expectation may match: no errors, no echo of the
-    /// arguments, and JSON strings unescaped (Alyona's encoder writes `\/`), so the same
-    /// literal grades alike on both surfaces.
+    /// arguments, and JSON strings unescaped, so the same literal grades alike on both surfaces.
     static func searchable(_ result: CallResult) -> String {
         guard !result.isError else { return "" }
         if let data = result.output.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) {
@@ -251,7 +251,7 @@ public enum ToolEval {
 
     // MARK: Replay of Alyona's saved reads
 
-    /// The model's and code's reads that `VikContextTools.read` can run again.
+    /// The model's and code's reads that her reader can run again.
     public static let vikReadTools: Set<String> = [
         "previous_note", "notes_today", "notes_last_hour", "search_notes", "read_note", "document_outline",
         "document_find", "document_section", "document_blocks", "open_items", "secretary_questions",
@@ -262,12 +262,13 @@ public enum ToolEval {
     /// limit. Block IDs belong to the document of that day, so calls that name them
     /// are left out. Nil for a file of another shape or with no replayable read.
     public static func replayCase(fileName: String, text: String) -> Case? {
-        guard let entry = VikReplyLog.parse(text) else { return nil }
-        let source = VikReplyLog.source(of: text)
-        let note = source.flatMap { $0.hasPrefix("Recordings/") ? $0 : nil }
+        let head = text.split(separator: "\n", maxSplits: 3, omittingEmptySubsequences: false)
+        guard head.count == 4, head[0] == "# Алёна", let saved = date(String(head[1])), head[2].hasPrefix("Источник: ") else { return nil }
+        let source = String(head[2].dropFirst("Источник: ".count))
+        let note = source.hasPrefix("Recordings/") ? source : nil
         // A spoken question starts at its note; a typed one has no note, and its reply was
         // saved seconds after it: that bound can only add a note, never lose one it saw.
-        let asOf = note.flatMap { FileStore.recordingDateFromFileName(URL(fileURLWithPath: $0)) } ?? entry.date
+        let asOf = note.flatMap { FileStore.recordingDateFromFileName(URL(fileURLWithPath: $0)) } ?? saved
         var calls: [Call] = []
         if let context = text.range(of: "\n## Прочитанный контекст\n") {
             for line in text[context.upperBound...].split(separator: "\n") where line.hasPrefix("### ") {
@@ -324,35 +325,16 @@ public enum ToolEval {
     }
 }
 
-/// Runs cases against the live library and document: Alyona's reads through
-/// `VikContextTools`, the agents' through an in-process `MCPRecallServer` limited to
-/// read tools. Refuses in private mode, like every reader.
-public struct ToolEvalRunner: Sendable {
+#if os(macOS)
+/// Runs cases against the live library and document as the surfaces themselves read them:
+/// Alyona's reads through her reader in the core, the agents' through the program `wimm mcp`,
+/// limited to read tools. Refuses in private mode, like every reader.
+public final class ToolEvalRunner {
     /// The MCP tools an eval may call: reads only, so no mark, note or queue is ever written.
     public static let mcpReadTools: Set<String> = [
         "search_notes", "recent_notes", "get_note", "get_note_image", "document_outline", "document_section",
         "document_find", "document_blocks", "document_open_items",
     ]
-
-    public let document: URL?
-    public let reviewQueue: URL?
-    public let library: @Sendable () async -> RecallLibrary
-    public let files: VikContextTools.Files
-    public let load: VikContextTools.Load
-    /// The Rust reader for a question note, as Studio and the iPhone use it.
-    /// `nil` reads through Swift.
-    public let reader: (@Sendable (URL) -> VikContextTools.Reader)?
-    public let baseDirectory: URL
-    public let timeZone: TimeZone
-
-    public init(document: URL?, reviewQueue: URL?, library: @escaping @Sendable () async -> RecallLibrary,
-                files: @escaping VikContextTools.Files = { await FileRepository().recordings() },
-                load: @escaping VikContextTools.Load = { await LibraryRecallSource.loadFiles($0) },
-                reader: (@Sendable (URL) -> VikContextTools.Reader)? = nil,
-                baseDirectory: URL = StoragePaths.baseDirectory(), timeZone: TimeZone = .current) {
-        self.document = document; self.reviewQueue = reviewQueue; self.library = library
-        self.files = files; self.load = load; self.reader = reader; self.baseDirectory = baseDirectory; self.timeZone = timeZone
-    }
 
     public enum RunError: LocalizedError {
         case privateMode, badDate(String)
@@ -364,66 +346,62 @@ public struct ToolEvalRunner: Sendable {
         }
     }
 
-    public func run(_ testCase: ToolEval.Case, surfaces: [ToolEval.Surface] = ToolEval.Surface.allCases,
-                    documentText: String? = nil) async throws -> [ToolEval.Outcome] {
+    private let core: RustCore
+    private let mcp: URL?
+    private let document: URL?
+    private let reviewQueue: URL?
+    private let library: URL
+    private var server: MCPProgram?
+
+    /// `core` is open on `library`; `mcp` is the program `wimm`, not needed without that surface.
+    public init(core: RustCore, mcp: URL?, document: URL?, reviewQueue: URL?,
+                library: URL = StoragePaths.baseDirectory()) {
+        self.core = core; self.mcp = mcp; self.document = document; self.reviewQueue = reviewQueue; self.library = library
+    }
+
+    /// How many notes there are; throws when they cannot be read.
+    public func noteCount() throws -> Int {
+        try AlenaReader(core: core, surface: .studio, document: .text(""), search: false).preload(requireNotes: true).count ?? 0
+    }
+
+    public func run(_ testCase: ToolEval.Case, surfaces: [ToolEval.Surface] = ToolEval.Surface.allCases) throws -> [ToolEval.Outcome] {
         if PrivateMode.isEnabled { throw RunError.privateMode }
         guard let asOf = testCase.date else { throw RunError.badDate(testCase.asOf) }
-        let text = documentText ?? document.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-        var outcomes: [ToolEval.Outcome] = []
-        for surface in surfaces {
+        return try surfaces.map { surface in
             let calls = testCase.calls[surface]
-            var results: [ToolEval.CallResult] = []
-            if !calls.isEmpty {
-                switch surface {
-                case .vik: results = try await runVik(testCase, calls: calls, asOf: asOf, document: text)
-                case .mcp: results = await runMCP(calls, asOf: asOf)
-                }
-            }
-            outcomes.append(ToolEval.grade(testCase, surface: surface, results: results))
+            let results = calls.isEmpty ? [] : surface == .vik ? try runVik(testCase, calls: calls, asOf: asOf) : try runMCP(calls)
+            return ToolEval.grade(testCase, surface: surface, results: results)
         }
-        return outcomes
     }
 
-    private func runVik(_ testCase: ToolEval.Case, calls: [ToolEval.Call], asOf: Date, document: String) async throws -> [ToolEval.CallResult] {
-        // A typed question has no note: Studio uses this placeholder, whose missing date makes asOf the bound.
-        let source = testCase.currentNote.map { baseDirectory.appendingPathComponent($0) }
-            ?? baseDirectory.appendingPathComponent("vik-typed-question")
-        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = timeZone
-        let queue = reviewQueue
-        let library = self.library
-        let tools = VikContextTools(document: document, source: source, asOf: asOf, calendar: calendar,
-                                    isAllowed: { true }, files: files, load: load,
-                                    library: { await library() }, reader: reader?(source), replies: { _ in [] },
-                                    reviewQueue: { queue.flatMap { try? String(contentsOf: $0, encoding: .utf8) } })
-        var results: [ToolEval.CallResult] = []
-        for call in calls {
+    private func runVik(_ testCase: ToolEval.Case, calls: [ToolEval.Call], asOf: Date) throws -> [ToolEval.CallResult] {
+        let reader = try AlenaReader(core: core, surface: .studio, document: document.map { .path($0) } ?? .text(""),
+                                     queue: reviewQueue.map { .path($0) }, note: testCase.currentNote.map(library.appendingPathComponent),
+                                     asOf: asOf, search: false)
+        return try calls.map { call in
             let args = call.args.text
-            let started = Date()
-            let output = try await tools.read(call.tool, arguments: args)
+            let read = try reader.read(call.tool, arguments: args)
             // A case that expects evidence may well meet a read that finds nothing: that is
             // an answer, graded by the expectations. A replay counts it as an error.
-            let isError = output.hasPrefix("error:") || (testCase.expect.isEmpty && output.hasPrefix("not_found:"))
-            results.append(.init(tool: call.tool, args: args, isError: isError, bytes: output.utf8.count,
-                                 output: output, milliseconds: Int(Date().timeIntervalSince(started) * 1000)))
+            let isError = read.text.hasPrefix("error:") || (testCase.expect.isEmpty && read.text.hasPrefix("not_found:"))
+            return .init(tool: call.tool, args: args, isError: isError, bytes: read.bytes, output: read.text, milliseconds: read.ms)
         }
-        return results
     }
 
-    private func runMCP(_ calls: [ToolEval.Call], asOf: Date) async -> [ToolEval.CallResult] {
-        let document = self.document
-        let server = MCPRecallServer(now: { asOf }, timeZone: timeZone, allowedTools: Self.mcpReadTools,
-                                     extraTools: SecretaryDocumentTools.mcpTools(document: { document }),
-                                     extraInstructions: SecretaryDocumentTools.instructions, library: library)
-        var results: [ToolEval.CallResult] = []
-        for (index, call) in calls.enumerated() {
+    private func runMCP(_ calls: [ToolEval.Call]) throws -> [ToolEval.CallResult] {
+        guard let mcp else { throw CocoaError(.executableNotLoadable) }
+        let server = try self.server ?? MCPProgram(mcp, library: library, document: document)
+        // One that failed is started anew for the next case.
+        self.server = nil
+        let results = try calls.enumerated().map { index, call in
             let args = call.args.text
-            let request = "{\"jsonrpc\":\"2.0\",\"id\":\(index + 1),\"method\":\"tools/call\",\"params\":{\"name\":\(ToolEval.JSON.string(call.tool).text),\"arguments\":\(args)}}"
             let started = Date()
-            let reply = await server.handle(line: request) ?? ""
+            let reply = try server.ask(#"{"jsonrpc":"2.0","id":\#(index + 1),"method":"tools/call","params":{"name":\#(ToolEval.JSON.string(call.tool).text),"arguments":\#(args)}}"#)
             let (output, isError) = Self.toolText(reply)
-            results.append(.init(tool: call.tool, args: args, isError: isError, bytes: output.utf8.count,
-                                 output: output, milliseconds: Int(Date().timeIntervalSince(started) * 1000)))
+            return ToolEval.CallResult(tool: call.tool, args: args, isError: isError, bytes: output.utf8.count,
+                                       output: output, milliseconds: Int(Date().timeIntervalSince(started) * 1000))
         }
+        self.server = server
         return results
     }
 
@@ -438,3 +416,48 @@ public struct ToolEvalRunner: Sendable {
         return (text, result["isError"] as? Bool ?? false)
     }
 }
+
+/// `wimm mcp` over stdio, as an agent's client has it. Ends when its input closes.
+private final class MCPProgram {
+    struct Ended: LocalizedError { let errorDescription: String? = "wimm mcp ended without an answer" }
+
+    private let process = Process(), requests = Pipe(), replies = Pipe()
+    private var unread = Data()
+
+    init(_ program: URL, library: URL, document: URL?) throws {
+        var environment = ProcessInfo.processInfo.environment
+        // Settings of a secretary's run would change the answers.
+        for name in [MCPEnvironment.pageLimit, MCPEnvironment.readLog, MCPEnvironment.review] {
+            environment[name] = nil
+        }
+        environment[MCPEnvironment.tools] = ToolEvalRunner.mcpReadTools.sorted().joined(separator: ",")
+        environment["WIMM_DOCUMENT"] = document?.path
+        // It draws the pictures.
+        environment["WIMM_SWIFT_CLI"] = Bundle.main.executablePath
+        process.executableURL = program
+        process.arguments = ["--library", library.path, "mcp"]
+        process.environment = environment
+        process.standardInput = requests
+        process.standardOutput = replies
+        // A program that ended is an error here, not a signal that ends this one.
+        _ = fcntl(requests.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        try process.run()
+        _ = try ask(#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"wimm-eval","version":"1"}}}"#)
+    }
+
+    deinit { try? requests.fileHandleForWriting.close() }
+
+    func ask(_ request: String) throws -> String {
+        try requests.fileHandleForWriting.write(contentsOf: Data((request + "\n").utf8))
+        while true {
+            if let end = unread.firstIndex(of: UInt8(ascii: "\n")) {
+                defer { unread = Data(unread[(end + 1)...]) }
+                return String(decoding: unread[..<end], as: UTF8.self)
+            }
+            let more = replies.fileHandleForReading.availableData
+            guard !more.isEmpty else { throw Ended() }
+            unread += more
+        }
+    }
+}
+#endif

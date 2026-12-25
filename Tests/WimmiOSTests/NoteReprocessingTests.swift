@@ -5,42 +5,36 @@ import WimmInfrastructure
 
 @MainActor
 final class NoteReprocessingTests: XCTestCase {
-    private var directory: URL!
+    private var core: RustCore!
     private var savedHear: String!
-    private var savedThink: String!
 
     override func setUp() async throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        core = try openTestLibrary()
         savedHear = Config.transcribeModel
-        savedThink = Config.smartModel
-        // Distinct ids so the stub can tell the two keys apart.
-        ModelSelection.setModel("gemini-test-hear", for: .hear)
-        ModelSelection.setModel("vendor/test-think", for: .think)
+        ModelSelection.setTranscribeModel("gemini-test-hear")
     }
 
     override func tearDown() async throws {
-        ModelSelection.setModel(savedHear, for: .hear)
-        ModelSelection.setModel(savedThink, for: .think)
-        try? FileManager.default.removeItem(at: directory)
+        ModelSelection.setTranscribeModel(savedHear)
+        core = nil
     }
 
     private func audioNote(_ name: String = "note.m4a") throws -> URL {
-        let url = directory.appendingPathComponent(name)
+        let url = FileStore.recordingsDirectory().appendingPathComponent(name)
         try Data().write(to: url)
         return url
     }
 
     func testMissingTranscriptionKeyFailsBeforeAnyWork() async throws {
         let url = try audioNote()
-        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
+        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), core: core, startServices: false)
         state.keyedModels = []
 
         do {
             _ = try await state.perform(ProcessingJob(url: url, kind: .transcribeCloud))
             XCTFail("Expected missing key")
         } catch let error as NoteReprocessingError {
-            XCTAssertEqual(error, .missingKey(.gemini))
+            XCTAssertEqual(error, .missingKey)
         }
         XCTAssertEqual(state.calls, [])
         XCTAssertEqual(state.syncedURLs, [])
@@ -48,7 +42,7 @@ final class NoteReprocessingTests: XCTestCase {
 
     func testRetranscribePublishesAndSyncs() async throws {
         let url = try audioNote()
-        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
+        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), core: core, startServices: false)
 
         _ = try await state.perform(ProcessingJob(url: url, kind: .transcribeCloud))
         await state.waitForSync()
@@ -62,7 +56,7 @@ final class NoteReprocessingTests: XCTestCase {
     /// only; the hear model in Settings stays what it was.
     func testTranscribeAgainWithAKindUsesItsModelWithoutChangingSettings() async throws {
         let url = try audioNote()
-        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
+        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), core: core, startServices: false)
         state.keyedModels.insert(ParakeetModel.ultra)
 
         _ = try await state.perform(ProcessingJob(url: url, kind: .transcribeLocal))
@@ -77,11 +71,11 @@ final class NoteReprocessingTests: XCTestCase {
 
     func testAutomaticBatchKeepsTheConfirmedModelAndRechecksTheFile() async throws {
         let url = try audioNote()
-        let state = StubEngineAppState(startServices: false)
+        let state = StubEngineAppState(core: core, startServices: false)
         state.keyedModels.insert(ParakeetModel.ultra)
-        ModelSelection.setModel(ParakeetModel.ultra, for: .hear)
+        ModelSelection.setTranscribeModel(ParakeetModel.ultra)
         let job = ProcessingJob(url: url, kind: .auto)
-        ModelSelection.setModel("gemini-test-hear", for: .hear)
+        ModelSelection.setTranscribeModel("gemini-test-hear")
         let done = try await state.perform(job)
         XCTAssertEqual(done, .done)
         XCTAssertEqual(state.calls, ["transcribe:\(ParakeetModel.ultra)"])
@@ -96,7 +90,7 @@ final class NoteReprocessingTests: XCTestCase {
 
     func testRetranscribeShowsNewTextWithoutACard() async throws {
         let url = try audioNote()
-        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
+        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), core: core, startServices: false)
         state.keyedModels = ["gemini-test-hear"]
         state.transcript = "Новый текст от модели. Дальше."
 
@@ -104,14 +98,12 @@ final class NoteReprocessingTests: XCTestCase {
 
         XCTAssertEqual(state.calls, ["transcribe:gemini-test-hear"])
         XCTAssertEqual(state.recordings.first?.displayTitle, "Новый текст от модели. Дальше.")
-        XCTAssertNil(state.recordings.first?.note)
     }
 
     func testRetranscriptionRejectsTextNotes() async throws {
-        let url = directory.appendingPathComponent("typed.txt")
+        let url = FileStore.recordingsDirectory().appendingPathComponent("typed.txt")
         try "заметка".write(to: url, atomically: true, encoding: .utf8)
-        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
-        state.keyedModels = ["vendor/test-think"]
+        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), core: core, startServices: false)
 
         do {
             _ = try await state.perform(ProcessingJob(url: url, kind: .transcribeCloud))
@@ -127,14 +119,14 @@ final class NoteReprocessingTests: XCTestCase {
         // UICollectionView aborted with "invalid number of items in section".
         let old = try audioNote("old.m4a")
         let newer = try audioNote("newer.m4a")
-        let state = RecordingListModel()
+        let state = RecordingListModel(core: core)
         let lastYear = Date(timeIntervalSince1970: 1_700_000_000)
         try FileManager.default.setAttributes([.creationDate: lastYear], ofItemAtPath: old.path)
         try putFinishedRecording(old, duration: 7)
-        await state.publish(at: newer)
-        await state.publish(at: old)
+        await state.publish(at: [newer])
+        await state.publish(at: [old])
         try FileManager.default.setAttributes([.creationDate: Date()], ofItemAtPath: old.path)
-        await state.publish(at: old)
+        await state.publish(at: [old])
 
         XCTAssertEqual(state.recordings.map(\.id), ["newer.m4a", "old.m4a"])
         XCTAssertEqual(state.recordings[1].timestamp, lastYear)
@@ -144,11 +136,11 @@ final class NoteReprocessingTests: XCTestCase {
     func testPublishingANewNoteInsertsItInDateOrder() async throws {
         let fresh = try audioNote("fresh.m4a")
         let old = try audioNote("old.m4a")
-        let state = RecordingListModel()
+        let state = RecordingListModel(core: core)
         let lastYear = Date(timeIntervalSince1970: 1_700_000_000)
         try FileManager.default.setAttributes([.creationDate: lastYear], ofItemAtPath: old.path)
-        await state.publish(at: old)
-        await state.publish(at: fresh)
+        await state.publish(at: [old])
+        await state.publish(at: [fresh])
 
         XCTAssertEqual(state.recordings.map(\.id), ["fresh.m4a", "old.m4a"])
     }
@@ -169,13 +161,12 @@ final class NoteReprocessingTests: XCTestCase {
 
     func testRotatorPlaceholderIsNotAKey() {
         XCTAssertFalse(ConfiguredKeys.containsRealKey(["REPLACE_WITH_YOUR_KEY"]))
-        XCTAssertFalse(ConfiguredKeys.containsRealKey(["REPLACE_WITH_OPENROUTER_KEY"]))
         XCTAssertTrue(ConfiguredKeys.containsRealKey(["AIzaSyExampleExampleExample123"]))
     }
 
     func testSecondTapWhileRunningIsIgnored() async throws {
         let url = try audioNote()
-        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), startServices: false)
+        let state = StubEngineAppState(audioRecorder: ReliableRecorder(), core: core, startServices: false)
         state.holdTranscription = true
 
         let queue = state.processingQueue
@@ -195,7 +186,7 @@ final class NoteReprocessingTests: XCTestCase {
 
 @MainActor
 private final class StubEngineAppState: AppState {
-    var keyedModels: Set<String> = ["gemini-test-hear", "vendor/test-think"]
+    var keyedModels: Set<String> = ["gemini-test-hear"]
     var transcript = "Транскрипт"
     var holdTranscription = false
     private(set) var calls: [String] = []

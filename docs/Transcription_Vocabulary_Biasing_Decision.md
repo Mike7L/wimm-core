@@ -1,8 +1,10 @@
 # Transcription vocabulary biasing decision
 
-Update (2026-09-08): explicit personal vocabulary is implemented; see
-[Personal glossary](Personal_Glossary.md). The bundled v3 artifact and prompt
-remain unchanged. Requests containing user-confirmed personal entries use
+> The code is gone since 2026-12-25: the bundled and the personal vocabulary, and
+> the model analysis that used them. The text below is history.
+
+Update (2026-09-08): explicit personal vocabulary is implemented.
+The bundled v3 artifact and prompt remain unchanged. Requests containing user-confirmed personal entries use
 `context-v4-personal` with an additional generic integrity contract. The v3
 A/B scores below do not establish the accuracy of this extension.
 

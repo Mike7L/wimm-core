@@ -81,7 +81,6 @@ final class CaptureLiveFailureTests: XCTestCase {
         let mic = FailureTestMicrophone()
         let live = FailingLiveASR()
         let capture = CaptureSession(sourceFactory: { mic }, liveFactory: { live })
-        capture.allowsNoteCardAnalysis = false
         var finalized: [Result<String, Error>] = []
         capture.onLiveFinalized = { _, _, result in finalized.append(result) }
         defer { capture.finishForTermination() }

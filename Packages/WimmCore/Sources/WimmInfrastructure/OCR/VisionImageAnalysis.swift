@@ -35,8 +35,4 @@ public struct VisionImageAnalysis: Codable, Sendable {
         }
         return blocks.joined(separator: "\n\n")
     }
-
-    /// Diagnostic only. No confidence-based caption omission is enabled from this flag.
-    /// A human must judge whether tags lose relationships/details present in a caption.
-    public var hasSceneSearchLabels: Bool { scene != nil }
 }

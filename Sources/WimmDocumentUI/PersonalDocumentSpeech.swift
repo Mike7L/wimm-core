@@ -73,8 +73,8 @@ public final class PersonalDocumentSpeech {
 
     public func startFromBeginning(in document: PersonalDocument) {
         let candidate = document.blocks.first { block in
-            !Self.isEditorialPreamble(block) && Self.spokenText(for: block, in: document) != nil
-        } ?? document.blocks.first { Self.spokenText(for: $0, in: document) != nil }
+            !Self.isEditorialPreamble(block) && Self.spokenText(for: block) != nil
+        } ?? document.blocks.first { Self.spokenText(for: $0) != nil }
         guard let candidate else { stop(); return }
         start(from: candidate.id, in: document)
     }
@@ -82,7 +82,7 @@ public final class PersonalDocumentSpeech {
     public func start(from blockID: Int, in document: PersonalDocument) {
         if let block = document.blocks.first(where: { $0.id == blockID }),
            Self.isEditorialPreamble(block),
-           let text = Self.spokenText(for: block, in: document) {
+           let text = Self.spokenText(for: block) {
             let rest = Self.spokenParagraphs(in: document).filter { $0.id > blockID }
             paragraphs = [SpokenParagraph(id: block.id, text: text, heading: nil)] + rest
             index = 0
@@ -213,7 +213,7 @@ public final class PersonalDocumentSpeech {
         var result: [SpokenParagraph] = []
         for block in document.blocks {
             if isEditorialPreamble(block) { continue }
-            guard let text = spokenText(for: block, in: document) else { continue }
+            guard let text = spokenText(for: block) else { continue }
             if case .heading(let level) = block.kind {
                 stack.removeAll { $0.level >= level }
                 result.append(SpokenParagraph(id: block.id, text: text, heading: stack.last?.title))
@@ -229,7 +229,7 @@ public final class PersonalDocumentSpeech {
         document.blocks.compactMap { block in
             guard block.id >= startID else { return nil }
             if block.id != startID, isEditorialPreamble(block) { return nil }
-            guard let text = spokenText(for: block, in: document) else { return nil }
+            guard let text = spokenText(for: block) else { return nil }
             return (block.id, text)
         }
     }
@@ -238,9 +238,8 @@ public final class PersonalDocumentSpeech {
         block.markdown.hasPrefix("**Редакция:")
     }
 
-    public static func spokenText(for block: PersonalDocument.Block, in document: PersonalDocument) -> String? {
-        if case .hidden = block.kind { return nil }
-        let markdown = document.displayMarkdown(for: block)
+    public static func spokenText(for block: PersonalDocument.Block) -> String? {
+        let markdown = block.shown
         guard !markdown.isEmpty,
               markdown.range(of: #"^!\[[^\]]*\]\([^)]+\)$"#, options: .regularExpression) == nil else {
             return nil
@@ -420,8 +419,6 @@ public final class AVPersonalDocumentSpeechSynthesizer: NSObject, PersonalDocume
 public final class NeuralPersonalDocumentSpeechSynthesizer: NSObject, PersonalDocumentSpeechSynthesizing, AVAudioPlayerDelegate {
     public static let teraVoiceIdentifierPrefix = "wimm.neural.teratts2."
     public static let teraVoiceIdentifier = teraVoiceIdentifier(for: .ruF2)
-    public static var isTeraInstalled: Bool { TeraSpeech.isInstalled }
-    public static var canPrepareTera: Bool { TeraSpeech.canPrepare }
 
     public static func teraVoiceIdentifier(for voice: TeraSpeech.Voice) -> String {
         teraVoiceIdentifierPrefix + voice.rawValue

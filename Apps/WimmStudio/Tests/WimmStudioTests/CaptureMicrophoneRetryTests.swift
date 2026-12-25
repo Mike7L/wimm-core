@@ -37,7 +37,6 @@ final class CaptureMicrophoneRetryTests: XCTestCase {
         let attempts = AttemptCounter(failures: 2, error: formatRefusal)
         let capture = CaptureSession(sourceFactory: { RetryTestMicrophone(counter: attempts) },
                                      liveFactory: { RetryTestASR() })
-        capture.allowsNoteCardAnalysis = false
         defer { capture.finishForTermination() }
 
         await capture.start()
@@ -51,7 +50,6 @@ final class CaptureMicrophoneRetryTests: XCTestCase {
         let attempts = AttemptCounter(failures: .max, error: formatRefusal)
         let capture = CaptureSession(sourceFactory: { RetryTestMicrophone(counter: attempts) },
                                      liveFactory: { RetryTestASR() })
-        capture.allowsNoteCardAnalysis = false
         capture.microphoneRetryWindow = .milliseconds(300)
         defer { capture.finishForTermination() }
 
@@ -69,7 +67,6 @@ final class CaptureMicrophoneRetryTests: XCTestCase {
         let stuck = StuckMicrophone()
         let capture = CaptureSession(sourceFactory: { stuck },
                                      liveFactory: { RetryTestASR() })
-        capture.allowsNoteCardAnalysis = false
         capture.microphoneStartTimeout = .milliseconds(200)
         capture.microphoneRetryWindow = .milliseconds(100)
         defer { capture.finishForTermination() }

@@ -6,8 +6,7 @@ import WimmInfrastructure
 
 final class StudioNoteRoutingTests: XCTestCase {
     private func entry(_ file: URL) -> StudioLibraryNote {
-        StudioLibraryNote(Note(id: UUID(), index: 0, fileURL: file, fileCreated: Date(), start: 0, end: 0,
-                               text: "Заметка", isFailed: false, hasRaw: false, title: "Источник"))
+        .sample(file.path, preview: "Заметка")
     }
 
     func testOriginalAndSidecarLinksResolveToTheSameNoteIncludingFragments() throws {

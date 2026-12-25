@@ -15,11 +15,10 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     private var resultCloud: MemoryTransport!
     private var session: URLSession!
     private var files: [URL] = []
-    private let prices = PriceTable(version: "test", models: ["claude-haiku-5-5": ModelPrice(input: 1, output: 5)])
 
     private var document: URL { mac.appendingPathComponent("docs/me.md") }
     private var registry: URL { document.deletingPathExtension().appendingPathExtension("sources.json") }
-    private var workspace: SecretaryWorkspace { SecretaryWorkspace(document: document)! }
+    private var workspace: SecretaryWorkspace { try! SecretaryWorkspace(document: document)! }
     private var macCore: RustCore!
     private var phoneCore: RustCore!
     private var copy: SecretaryPhoneWorkspace {
@@ -50,6 +49,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: phone.appendingPathComponent("Recordings"), withDestinationURL: mac.appendingPathComponent("recordings"))
         macCore = try XCTUnwrap(RustCore(builtCoreFunctions(), base: mac))
         phoneCore = try XCTUnwrap(RustCore(builtCoreFunctions(), base: phone))
+        RustCore.current = macCore
         workspaceCloud = MemoryTransport(); resultCloud = MemoryTransport()
         session = ClaudeFixtureProtocol.session()
         ClaudeFixtureProtocol.reset()
@@ -58,7 +58,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         try "Пиши только сказанное.".write(to: mac.appendingPathComponent("secretary/protocol/packet.md"), atomically: true, encoding: .utf8)
         try "Пиши только сказанное.".write(to: mac.appendingPathComponent("secretary/protocol/packet-edits.md"), atomically: true, encoding: .utf8)
         try "## Открытые вопросы\n\nНет.\n".write(to: mac.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
-        try JSONEncoder().encode(prices).write(to: mac.appendingPathComponent("config/model_prices.json"))
+        try testPriceTable.write(to: mac.appendingPathComponent("config/model_prices.json"), atomically: true, encoding: .utf8)
         var rows: [[String: Any]] = []
         for i in 0..<2 {
             let file = try addNote(i, "Заметка \(i): Маяк, экспорт Markdown пока только план.")
@@ -72,7 +72,8 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     }
 
     override func tearDown() {
-        session.invalidateAndCancel()
+        RustCore.current = nil
+        session?.invalidateAndCancel()
         try? FileManager.default.removeItem(at: mac.deletingLastPathComponent())
     }
 
@@ -274,8 +275,9 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
 
     func testNoPassWithoutAWorkspaceOrWithOpenThreadsOnTheMac() async throws {
         do { _ = try await pass(); XCTFail("expected a refusal") } catch { XCTAssertEqual(error as? SecretaryPhoneWorkspace.Failure, .noWorkspace) }
-        try await DocumentCommentStore(document: document).append(
-            DocumentCommentRecord(id: "c-1", kind: .comment, doc: "docs/me.md", author: "owner", at: "t", text: "Почему так?", quote: "факт"))
+        let quote = TextQuoteSelector(quote: "факт", prefix: "", suffix: "")
+        try await DocumentCommentStore(document: document)
+            .add(on: CommentTarget(documentURL: document, section: nil, heading: nil, selector: quote), text: "Почему так?", reaction: nil)
         await macSync.syncNow()
         await phoneSync.syncNow()
         XCTAssertEqual(copy.status()?.openThreads, 1)
@@ -288,7 +290,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     func testNothingWaitingSendsNothing() async throws {
         for file in ["n0.txt", "n1.txt"] {
             let url = mac.appendingPathComponent("recordings/\(file)")
-            let fingerprint = NoteFingerprint.read(forRecordingURL: url)
+            let fingerprint = try typedNoteFingerprint(url)
             try macMarks.update([file: .init(status: .applied, source: nil, markedAt: Date(), noteId: file,
                                              text: fingerprint.text, analysis: fingerprint.analysis)])
         }

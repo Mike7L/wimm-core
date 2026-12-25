@@ -42,29 +42,29 @@
 
 | Term | Source and handling |
 | --- | --- |
-| Live | During recording, saved by `FileStore.storeLiveText` in `transcription.localTranscript`. Use `TranscriptRuns.needsFileRun` since live alone never counts as a file run. |
+| Live | During recording, saved by `FileStore.storeLiveText` in `transcription.localTranscript`. Live alone never counts as a file run: the rule is `needs_file_run` (`runs.rs`), and a list row carries `needs_run`. |
 | Local | On-device Parakeet over the original, never `_micro`. Studio requests it after every recording (`onTranscriptMissing`), iPhone when installed (`transcribeAfterRecording`). |
 | Cloud | Gemini file run only on request. |
 
-- Keep `parakeet:` (including `parakeet:ultra`) on `ModelRouter`'s Gemini
-  fallback branch while dispatching **on device** by prefix via
-  `TranscriptKind.ofModel`. On Mac keep it loaded under critical pressure
+- Dispatch `parakeet:` (including `parakeet:ultra`) **on device** by prefix
+  (`ParakeetModel.isParakeet`), before the private-mode check, and count it as
+  local in `TranscriptKind.ofModel`. On Mac keep it loaded under critical pressure
   (`LocalModelResources.releaseUnderPressure`). Never switch live recognition
   to `SlidingWindowAsrManager`.
 - Keep `provider: parakeet` for local runs in `transcription.transcript` and
-  `previousRuns`. Derive run kinds by provider (`TranscriptKinds.swift`). Accept legacy iPhone
+  `previousRuns`. Derive run kinds by provider (`runs.rs`). Accept legacy iPhone
   string `transcription`. `recordRunSuccess` moves old text to
   `transcription.previousRuns` and throws when the text was not saved. Report
   that as a failure and never retry the audio within that run. A failed manual run or `[[NO_SPEECH]]` must
   preserve good run text. Record no-speech over a promoted live copy
-  (`TranscriptRuns.isRealtimeCopy`). Clearing a hallucination requires explicit
+  (`is_realtime_copy` in `runs.rs`). Clearing a hallucination requires explicit
   `wimm-cli transcript clear-no-speech --apply`.
 
 ## Voices and TTS
 
 - Split speakers detached after the job. Write only against an unchanged
-  transcript. `SpeakerTurnsBackfill` counts interruptions up to
-  `maxInterruptedAttempts`. The failure marker is the only retry counter.
+  transcript. Rust counts failures and interruptions and picks what can still
+  be split (`speakers_waiting`). The failure marker is the only retry counter.
   On iPhone require foreground, no recording, a cool device and Low Power
   Mode off (`runGate` / `SpeakerSplitGate`). Defer refusals and errors while
   closed to catch-up without spending attempts. Mac has no gate. Use

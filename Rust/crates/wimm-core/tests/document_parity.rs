@@ -1,4 +1,4 @@
-//! Frozen Swift output of the five document tools. scripts/check-recall.sh also compares the live Swift tools.
+//! Frozen Swift output of the five document tools.
 //! `document_differences.json` lists every call where Rust answers otherwise, with its exact answer and why.
 use serde_json::{json, Value};
 use std::fs;

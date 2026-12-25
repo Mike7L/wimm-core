@@ -24,13 +24,13 @@ The tools described below belong to the local `wimm-cli mcp` server.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `create_note` | `title`, `markdown` | Creates a new `.md` note; returns its recall id and file path. No paid analysis. |
+| `create_note` | `title`, `markdown` | Creates a new `.md` note; returns its recall id and file path. |
 | `search_notes` | `query`, optional `since` / `until` / `updated_since`, `limit` (≤ 50) | Best matches: header line, facts line, a snippet around the first match |
 | `recent_notes` | optional `days`, `since`, `until`, `updated_since`, `include_empty` (default true), `limit` (≤ 100) | Newest first: header line, facts line, summary or text preview |
 | `get_note` | `id` (full or unambiguous prefix, or the file name), optional `full` | Provenance lines + every text variant as its own labeled block (capped at 20k chars in total; `full: true` returns every distinct variant without display truncation) |
 | `get_note_image` | `id`, `image_index` (1-based from `get_note`), optional `page` (PDF), optional `crop` (`x`, `y`, `width`, `height`, normalized bottom-left) | One original image or PDF page owned by the note (optionally cropped); refused in private mode, no free file paths |
 | `changed_notes` | `since` (date, or `"last_pass"`), `cursor`, `skip_unchanged_marked`, `limit` (≤ 200) | Oldest change first, keyset-paged; each note says what changed and how it relates to the agent's mark |
-| `request_retranscription` | `ids` (≤ 200), optional `model`, `analyze` (default false: a paid NoteCard call per note), `reason` | Queues audio notes — or the audio attachments of a text note (Evernote) — for a fresh transcription (see *Agent writes*) |
+| `request_retranscription` | `ids` (≤ 200), optional `model`, `reason` | Queues audio notes for a fresh transcription (see *Agent writes*) |
 | `retranscription_queue` | optional `state`, `limit` | Requests newest first with their outcome |
 | `mark_notes` | `marks: [{id, status, source?, comment?}]` (≤ 500) | Stores the agent's status per note: `applied` / `pending` / `noise` / `failed`, or `clear` |
 | `marked_notes` | optional `status`, `source`, `changed_since_mark`, `limit`, `offset` | Marked notes, newest mark first |
@@ -51,13 +51,13 @@ full path and matches nothing in the name.
 | `document_blocks` | `ids` (≤ 50) | Exact blocks; unknown IDs in `missing` |
 | `document_open_items` (2026-11-25) | optional `offset`, `limit_bytes` | Every paragraph marked `**[D12]**` (an open matter) in document order: `number`, block `id`, `path`, `text`; `total`, `next_offset`. The whole result stays under 45 000 bytes (`Open_Items_Markers_Plan_2026-11-25.md`) |
 
-These are the reads of `wimm-cli doc` (`SecretaryDocumentReader`), served by the
-process that is already running. The reason is the agent's round trip: a tool
+These are the reads of `wimm-cli doc`, served by the process that is already
+running (`document.rs` in the Rust core). The reason is the agent's round trip: a tool
 call costs the agent seconds, so the gain is in fewer calls (several sections
 or searches in one) and in not re-parsing the document for each.
 
-- The document is parsed once per file version (`SecretaryDocumentTools.Cache`,
-  keyed by path, size and modification time; a check is one `stat`). The search
+- The document is parsed once per file version (kept by
+  path, size and modification time; a check is one `stat`). The search
   index (terms, citations, lowercased text per block) is built on the first
   `document_find`.
 - Every result carries `version` (12 hex digits of the file's SHA-256). Block
@@ -67,12 +67,11 @@ or searches in one) and in not re-parsing the document for each.
   Studio, else the conventional workspace file; never an arbitrary file.
 - Read-only, refused in private mode like every reading tool, hidden from a
   session whose `WIMM_MCP_TOOLS` does not list them (secretary runs).
-- Literal checks compare bytes when both texts are one scalar per character
-  with lowercase equal to case folding (`SecretaryPacket.isPlain`); anything
-  else takes the string path. The secretary's packet context search uses the
-  same code and returns the same blocks.
+- The secretary's packet context search uses the same code and returns the same
+  blocks.
 
-Measured on an invented document (release build, 2026-11-15; 1 MB / 6 MB):
+Measured with the Swift server of that day on an invented document (release build,
+2026-11-15; 1 MB / 6 MB):
 
 | Read | `wimm-cli doc` before | `wimm-cli doc` now | MCP, document loaded |
 |---|---:|---:|---:|
@@ -89,9 +88,8 @@ slower than before because the snapshot classifies every block up front.
 `create_note` takes a non-empty `title` (up to 1,000 UTF-8 bytes) and
 `markdown` (up to 1,000,000 bytes). It stores the body verbatim in a new
 ordinary `.md` file, with a recording identity, capture date, title and
-`origin.source: agent-discussion` in its merged sidecar. It runs no analysis
-and makes no provider request. The note is discoverable on the next library
-refresh (the MCP cache can take a few seconds). A discussion summary remains
+`origin.source: agent-discussion` in its merged sidecar. It makes no provider
+request. The next call finds the note. A discussion summary remains
 agent-authored material, not independent evidence for its claims.
 
 Each call creates a new note. On an uncertain response, look for the note
@@ -143,22 +141,18 @@ The header line is unchanged; a facts line follows it:
 ### get_note
 
 ```
-id / date / kind / file            (unchanged)
+id / date / kind
 added: 2026-11-19T10:02:11+01:00 (added to the library)   (only when it differs from date:
                                     an imported photo/video is dated by when it was shot)
-meta: /…/Wimm_…_421FDA8E.meta.json
-sha256: <hex of that file, = shasum -a 256>
-updated: 2026-10-24 12:59:10       (mtimes, read at call time)
-sync_updated: <syncUpdatedAt>
-duration / speech / failure: <transcriptionFailure.reason>
-transcription: gemini/gemini-flash-lite-latest (<startedAt>)
+duration / speech / failure
 device: iPhone (iPhone15,2)
 location: 48.20849, 16.37208 (±25 m, device)   (sidecar `location`; "from the media file" =
                                     where an imported photo/video was shot; absent = unknown)
-title / summary
-title_source: model (analysis <processed_at>) …  | fallback — no model analysis …
+mark / retranscription            (the agent's mark and an open request)
+audio_file: …                      (only when the file stopped growing early)
 coverage: ~15 s text for 4101 s audio — …   (only when the longest transcript
                                               has < 3 chars per audio second)
+asr_quality: …
 
 --- transcript (gemini/gemini-flash-lite-latest) ---
 --- realtime transcript --- = transcript       (live text captured while recording)
@@ -176,13 +170,12 @@ coverage: ~15 s text for 4101 s audio — …   (only when the longest transcrip
   kept outside the sidecar (old notes) appears as `--- text ---`. The
   "No speech detected" / "Transcription failed" placeholders are never shown
   as text — `speech:` says it.
-- `maxNoteChars` (20k) is shared: short blocks stay whole, the longest are
+- The limit of 20,000 characters is shared: short blocks stay whole, the longest are
   cut to an equal share; repeats cost one line.
-- The sidecar is read fresh on each call, so `sha256` matches the file now,
-  not the cached library. Only the named fields are printed — never the raw
-  sidecar (it can hold clipboard text, window titles, failure details).
-- The note id is `URL.stableUUID` of the file, not the id in its file name;
-  `meta:` is the link back to the file.
+- The sidecar is read fresh on each call. Only the named fields are printed —
+  never the raw sidecar (it can hold clipboard text, window titles, failure
+  details).
+- The note id is `URL.stableUUID` of the file, not the id in its file name.
 
 The server's `instructions` tell the agent to answer only from note text,
 quote it, and cite id + date.
@@ -217,66 +210,24 @@ The server is the Rust program `wimm`, which the script installs beside
 `WimmCLI`; `WimmCLI mcp` becomes that program. A dev build takes the installed
 one, or the one `WIMM_MCP_RUST` names by its absolute path. When it cannot
 serve, the session ends and stderr says why: there is no Swift server since
-2026-12-23. How Rust reads the library is in `Rust/README.md`.
+2026-12-23. Its code is `Rust/crates/wimm-core/src/mcp.rs`; how Rust reads the
+library is in `Rust/README.md`.
 
-`WimmCLI` itself loads `libwimm_core.dylib`, so far for `secretary registry` and
-every `secretary pass`, the dry run included. It looks for it in the same places (`WIMM_CORE_LIBRARY` names another).
+`WimmCLI` itself loads `libwimm_core.dylib` for `secretary`, `doc replace-block`,
+`comments`, `inbox`, `transcript`, `speakers`, `cost`, `stats`,
+`audit-transcripts`, `sync`, `eval` and everything that writes a note. It looks for
+it in the same places (`WIMM_CORE_LIBRARY` names another); without it such a command
+ends with an error.
 `WimmCLI secretary core-check` says whether it loads and is new enough.
 
-## How the Swift loader reads the library
+## How search finds notes
 
-The secretary's packets and tool eval use it.
-
-- `LibraryRecallSource` lists notes with the same `FileRepository` +
-  `NoteBuilder` the Reader uses (the old WimmTUI `FileSystemAdapter` stack
-  and its `list`/`search` commands were removed 2026-11-21). Canceled notes
-  are skipped.
-- Changed notes are built by a **child process** (`wimm-cli mcp-build`,
-  hidden): paths in on stdin; out on stdout a header with exact byte totals,
-  then per note a JSON line with its position in the request and the byte
-  length of each field, followed by exactly that many bytes of UTF-8 (the
-  fields as written, then lowercased). Parsing ~6.8k sidecars leaves a few
-  hundred MB of freed-but-dirty pages behind, and on macOS 26
-  `malloc_zone_pressure_relief` returns none of them — in-process, the
-  server sat at ~300 MB for ~95 MB of text. The child takes that garbage
-  with it. If the child fails, the server builds in process.
-- Everything per note happens on the child's 8 build workers: building,
-  lowercasing, encoding. The server only copies bytes into its buffers and
-  never makes a `String` of note text; it reads the pipe in 1 MB blocks.
-  (Reading `FileHandle.bytes` from the actor cost a task switch and an actor
-  lock per byte — ~5 s of what was a 7–8.5 s first load end to end.)
-- The server's long-lived state is a few contiguous arrays: the text
-  buffers, and `KnownFiles` (paths back to back, a stamp and a library slot
-  per file). Small objects that survive a load — URLs kept as dictionary
-  keys, ~7k out of a ~25k-entry listing — sit scattered among its garbage
-  and keep those pages from going back to the system.
-- All note text lives in two contiguous buffers (`RecallLibrary`: as
-  written, and lowercased), with only ranges per note; search is `memmem`
-  straight over the folded buffer, and strings are materialized only for
-  the notes a call returns.
-- Measured on ~6.8k notes (release build, 2026-10-24): first answer ~3 s
-  after a cold start (the load starts in the background at startup), peak
-  ~120 MB, ~65 MB once settled; a query ~5 ms. Freed pages go back to the
-  system lazily — measure footprint ~30 s after a load, not right after.
-- Each check after the 5 s burst window is one `readdir` + `fstatat` pass
-  over the recordings directories, hashed into a fingerprint: unchanged →
-  nothing else runs (~0.2–0.7 s; it was 1.5–2 s, with the full
-  `FileRepository` listing on every check). Same names → the previous
-  listing is reused. Only notes whose file or sidecar mtime changed are
-  rebuilt.
-- Search is a linear lexical scan (as in `Search_Index_Decision.md`): every
-  query word must occur in title, summary, text or attachment text (a crude
-  stem drops Russian vowel endings and English plural -s); title
-  and summary matches weigh more, newer notes win ties.
-- The list facts (`duration`, `speech`, `chars`, `device`, `updated`) are
-  computed at build time from a second read of the sidecar
-  (`RecallSidecar`, in the build child); `updated` is the later mtime of
-  file and sidecar and live as plain fields per entry (and in the child's record `Layout`),
-  outside the text buffers; `updated_since` and `include_empty` filter on
-  them before the limit.
-- Child record lines are split on the 0x0A byte only — `bytes.lines` also
-  breaks on U+2028, which `JSONEncoder` leaves unescaped. Note text never
-  goes through a line split: it follows its line as a counted payload.
+A linear scan over all notes (`Search_Index_Decision.md`), without an index on
+disk: every query word must occur in title, summary, text or attachment text (a
+crude stem drops Russian vowel endings and English plural -s); title and summary
+matches weigh more, newer notes win ties. The note texts stay in memory between
+calls, and only notes whose file or sidecar changed are read again.
+`include_empty` and `updated_since` filter before the limit.
 
 ## Agent writes (2026-10-24)
 
@@ -285,12 +236,12 @@ Added for the knowledge-base secretary (`_ME`), which keeps a registry of
 comparing sha256 values. Two kinds of write, and **neither edits note
 content directly**:
 
-**Marks and the pass boundary** — `AgentMarkStore`,
+**Marks and the pass boundary** — `marks.rs` and `marking.rs`,
 `<base>/AgentState/marks.json`, keyed by file name. Deliberately *outside*
 the sidecars: a mark must not move a note's mtime or sha256 (it would come
 back from `changed_notes` as a change), it is agent bookkeeping rather than
 note content, and so it is neither synced nor shown in the Reader. Each mark
-stores a `NoteFingerprint` — one hash of everything the note says (all
+stores a fingerprint (`fingerprint.rs`) — one hash of everything the note says (all
 transcripts incl. earlier runs, local transcript, typed text, document /
 OCR / attachment text, refined text once edited by hand) and one of the
 model analysis (title, summary, unedited refined text, `processed_at`).
@@ -309,12 +260,11 @@ mtime): `transcript`, `analysis`, `edited`, `sync`, else `metadata`. A hint,
 not a diff — a transcript synced in from the iPhone carries the phone's run
 time. The fingerprint above is the reliable signal for marked notes.
 
-**Retranscription** — `RetranscriptionQueue`,
+**Retranscription** — `retranscription.rs`,
 `<base>/AgentState/retranscription-queue.json` (open requests + the last 500
 finished). `request_retranscription` only enqueues audio notes (one open
 request per file) and starts `wimm-cli transcript drain-queue` **detached**
-(`posix_spawn` with `POSIX_SPAWN_SETSID` of a shell that backgrounds it under
-`nohup` and exits): the worker is reparented to launchd and outlives the MCP
+(a shell backgrounds it under `nohup` and exits): the worker is reparented to launchd and outlives the MCP
 server and the agent session. One worker at a time (`flock` on
 `.retranscription-worker.lock`); it re-claims entries a dead worker left
 `running`, and the server restarts it at startup when requests are left.
@@ -324,9 +274,8 @@ A queue file that cannot be read is an error and stays as it is: nothing is
 queued or run until it is restored or moved aside, and `get_note` and
 `changed_notes` say so in one line.
 
-The worker runs the ordinary `TranscriptionService.transcribe` (as `wimm-cli
-transcript retry`) and, after a transcript with speech and `analyze: true`,
-`NoteProcessor.reprocess`. So the sidecar is written by `recordRunSuccess`
+The worker is Swift (`RetranscriptionWorker`) and runs the ordinary
+`TranscriptionService.transcribe`. So the sidecar is written by `recordRunSuccess`
 through `NoteChange` (Rust `note_change`): the replaced transcript moves to
 `transcription.previousRuns` (shown by `get_note` as `earlier transcript
 N`), and the note comes back from `changed_notes` with `changes:
@@ -348,8 +297,7 @@ their replies carry ids, file names and outcomes, never note text; every
 reading tool still fails closed. The worker re-checks before each run (private
 mode may have been switched on since the request).
 
-Outcome of a run with speech: `speech: <old> → <new> words (<chars> chars)`,
-plus `; analyzed` when the analysis ran.
+Outcome of a run with speech: `speech: <old> → <new> words (<chars> chars)`.
 
 **Audio attachments (removed 2026-11-21).** Evernote audio that used to sit
 in a note's `attachments` became notes of its own in the split migration, so
@@ -358,14 +306,12 @@ nothing ("not audio"). Old queue entries with `parentFile` / `attachmentID`
 still decode, and the worker refuses them.
 
 **The same run from a terminal**: `wimm-cli transcript retranscribe <id>
-[--model M] [--lang L] [--analyze] [--apply]` resolves the note exactly as
+[--model M] [--lang L] [--apply]` resolves the note exactly as
 `get_note` does (id, prefix, or file name), prints the note, the model
 (on-device or cloud) and the current word count, and is a dry-run until
 `--apply`. It runs synchronously in the CLI process — no queue — through the
 same `NoteRetranscription.run` the worker uses, and prints the old → new word
-counts. `transcript retry <path>` remains the path-based variant. Neither re-runs the
-note analysis (a paid NoteCard call) unless `--analyze` is passed
-(2026-11-17; before that both analyzed by default).
+counts.
 
 Sidecar coordination: sidecar writes are serialized across processes —
 the Rust core (`sidecar.rs`) holds an in-process lock plus a cross-process

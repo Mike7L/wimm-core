@@ -24,11 +24,11 @@ final class LibraryPathFormTests: XCTestCase {
         try? FileManager.default.removeItem(at: base)
     }
 
-    func testListedNoteHasTheURLBuiltFromTheLibraryFolder() async throws {
+    func testListedNoteHasTheURLBuiltFromTheLibraryFolder() throws {
         let built = FileStore.recordingsDirectory().appendingPathComponent("Wimm_2031-03-04_10-00-00.txt")
         try Data("invented".utf8).write(to: built)
 
-        let listed = await FileRepository().recordings()
+        let listed = try FileManager.default.contentsOfDirectory(at: FileStore.recordingsDirectory(), includingPropertiesForKeys: nil)
         XCTAssertEqual(listed, [built])
         XCTAssertEqual(listed.map(\.path), [built.path])
         XCTAssertEqual(listed.map { StoragePaths.relativePath(for: $0) }, ["Recordings/Wimm_2031-03-04_10-00-00.txt"])

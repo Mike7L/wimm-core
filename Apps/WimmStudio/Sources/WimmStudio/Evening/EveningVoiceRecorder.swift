@@ -40,6 +40,17 @@ final class EveningVoiceRecorder {
 
     var isRecording: Bool { phase == .recording }
 
+    /// Where the next answer goes: an ordinary recording in the library, with
+    /// the identity sidecar seeded before capture like any Studio recording.
+    static func newAudioURL() throws -> URL {
+        try FileStore.ensureDirectoryExists()
+        try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
+        let identity = RecordingIdentity(createdAt: Date())
+        let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
+        identity.persist(for: url)
+        return url
+    }
+
     func start(prompt: String, audioURL: URL) async {
         guard !Self.exitingForUpdate, phase == .idle else { return }
         phase = .starting

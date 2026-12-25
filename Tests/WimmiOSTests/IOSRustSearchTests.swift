@@ -1,28 +1,11 @@
 import XCTest
 import WimmDomain
 import WimmInfrastructure
-import WimmSecretary
 @testable import WimmiOSApp
 
-/// The linked Rust core on a physical iPhone; a simulator build has no library.
+/// The Rust core linked into the app.
 final class IOSRustSearchTests: XCTestCase {
-    func testSimulatorBuildSaysItCannotReadNotes() async throws {
-        #if targetEnvironment(simulator)
-        let source = URL(fileURLWithPath: "/question")
-        let tools = VikContextTools(document: "", source: source, isAllowed: { true },
-                                    reader: IOSRustSearch.reader(excluding: source))
-        let result = try await tools.read("search_notes", arguments: #"{"query":"маяк"}"#)
-        XCTAssertTrue(result.hasPrefix("error:") && result.contains("core_missing"), result)
-        #else
-        throw XCTSkip("Simulator only")
-        #endif
-    }
-
-    func testLinkedCoreReadsNotesAsSwiftDoes() async throws {
-        #if targetEnvironment(simulator)
-        throw XCTSkip("Physical iPhone only")
-        #else
-        let search = try XCTUnwrap(IOSRustSearch.shared)
+    func testLinkedCoreReadsNotesInLocalTime() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let folder = root.appendingPathComponent("Recordings")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -32,19 +15,26 @@ final class IOSRustSearchTests: XCTestCase {
         try "Ёлка у маяка".write(to: lighthouse, atomically: true, encoding: .utf8)
         try "Пристань".write(to: harbour, atomically: true, encoding: .utf8)
 
-        let reader = search.reader(base: root, excluding: root.appendingPathComponent("question"))
-        let found = try await reader.search("елка", nil, .distantFuture, 0, 10)
+        let core = try XCTUnwrap(RustCore(.linked, base: root))
+        let reader = try AlenaReader(core: core, surface: .phone, document: .text(""), search: false)
+        struct Page: Decodable {
+            struct Item: Decodable { let id: String, date: Date }
+            let items: [Item], total: Int
+        }
+        struct Note: Decodable { let text: String }
+        func read<Answer: Decodable>(_ name: String, _ arguments: [String: String]) throws -> Answer {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let text = try reader.read(name, arguments: String(decoding: JSONEncoder().encode(arguments), as: UTF8.self)).text
+            return try decoder.decode(Answer.self, from: Data(text.utf8))
+        }
+        let found: Page = try read("search_notes", ["query": "елка"])
         XCTAssertEqual(found.total, 1)
-        let all = try await reader.search("", nil, .distantFuture, 0, 10)
         // A name's time is local: a core without the phone's time zone would be hours off,
         // in winter or in summer.
+        let all: Page = try read("search_notes", ["since": "2026-01-01"])
         XCTAssertEqual(all.items.map(\.date), [harbour, lighthouse].map { FileStore.recordingDateFromFileName($0) })
-        let id = try XCTUnwrap(found.items.first?.id)
-        let note = try await reader.read(id, .distantFuture)
-        XCTAssertEqual(note?.text, "Ёлка у маяка")
-        await search.evict()
-        let retained = await search.hasCache
-        XCTAssertFalse(retained)
-        #endif
+        let note: Note = try read("read_note", ["id": XCTUnwrap(found.items.first?.id)])
+        XCTAssertTrue(note.text.contains("Ёлка у маяка"))
     }
 }

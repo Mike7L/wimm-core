@@ -2,10 +2,9 @@ import XCTest
 import os
 import WimmDomain
 import WimmInfrastructure
-@testable import WimmSecretary
 @testable import WimmStudio
 
-/// Alyona's real prompt, message and read tools through the real Gemini tool
+/// Alyona's real question and reads through the real Gemini tool
 /// loop, with the cloud replaced by a scripted model. Checks the wiring a unit
 /// test of either side cannot: a search hit's ID reaches `read_note`, the read
 /// evidence reaches the model, and the answer streams out. No network.
@@ -34,17 +33,14 @@ final class VikAgentLoopTests: XCTestCase {
     }
 
     func testSearchThenReadThenAnswerThroughTheRealLoop() async throws {
-        let source = StoragePaths.baseDirectory().appendingPathComponent("Wimm_2026-11-06_19-00-00_CURRENT.aac")
+        let recordings = try openTestLibrary()
+        try Data("Тётя Роза переехала в Киль весной.".utf8)
+            .write(to: recordings.appendingPathComponent("Wimm_2026-09-27_10-00-00_AAAAAAAA.txt"))
+        let source = recordings.appendingPathComponent("Wimm_2026-11-06_19-00-00_CCCCCCCC.txt")
         let asked = try XCTUnwrap(FileStore.recordingDateFromFileName(source))
-        let library = RecallLibrary([
-            RecallNote(id: "old-kiel", date: asked.addingTimeInterval(-40 * 86400), kind: "text", title: nil, summary: nil,
-                       text: "Тётя Роза переехала в Киль весной.", filePath: "/fixture/old-kiel.txt"),
-        ])
-        let tools = VikContextTools(document: "# Документ\n\n## Семья\n\nПусто.", source: source, asOf: asked.addingTimeInterval(5),
-                                    isAllowed: { true }, files: { [] }, library: { library })
-        let context = try await tools.preloaded()
-        let message = VikModelRequest.message(note: "Алёна, куда переехала тётя Роза?", context: context,
-                                           query: "куда переехала тётя Роза?", now: asked)
+        let reader = try AlenaReader(core: RustCore.current, surface: .studio, document: .text("# Документ\n\n## Семья\n\nПусто."),
+                                     note: source, asOf: asked.addingTimeInterval(5), search: false)
+        let id = OSAllocatedUnfairLock(initialState: "")
         let step = OSAllocatedUnfairLock(initialState: 0)
         ScriptedGemini.handler = { request in
             let body = try ScriptedGemini.body(request)
@@ -53,42 +49,49 @@ final class VikAgentLoopTests: XCTestCase {
             switch n {
             case 1:
                 let system = ((body["systemInstruction"] as? [String: Any])?["parts"] as? [[String: String]])?.first?["text"]
-                XCTAssertEqual(system, VikModelRequest.prompt)
+                XCTAssertTrue(system?.contains("Алёна") == true)
                 let first = try XCTUnwrap((contents[0]["parts"] as? [[String: String]])?.first?["text"])
                 XCTAssertTrue(first.contains("<now>") && first.contains("## Семья"), "Clock and preloaded outline go first")
                 let declared = ((body["tools"] as? [[String: Any]])?.first?["functionDeclarations"] as? [[String: Any]])?
                     .compactMap { $0["name"] as? String } ?? []
-                XCTAssertTrue(declared.contains("search_notes") && declared.contains("secretary_questions"))
+                XCTAssertTrue(declared.contains("search_notes") && declared.contains("read_note"))
                 return try ScriptedGemini.sse([["functionCall": ["name": "search_notes", "args": ["query": "Роза Киль"], "id": "s1"]]])
             case 2:
                 let result = try ScriptedGemini.lastResult(contents)
-                XCTAssertTrue(result.contains("old-kiel"), result)
-                return try ScriptedGemini.sse([["functionCall": ["name": "read_note", "args": ["id": "old-kiel"], "id": "r1"]]])
+                let page = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
+                let hit = try XCTUnwrap((page["items"] as? [[String: Any]])?.first?["id"] as? String, result)
+                id.withLock { $0 = hit }
+                return try ScriptedGemini.sse([["functionCall": ["name": "read_note", "args": ["id": hit], "id": "r1"]]])
             default:
                 let result = try ScriptedGemini.lastResult(contents)
                 XCTAssertTrue(result.contains("переехала в Киль"), result)
-                return try ScriptedGemini.sse([["text": "В Киль, весной [N:old-kiel]."]])
+                return try ScriptedGemini.sse([["text": "В Киль, весной [N:\(id.withLock { $0 })]."]])
             }
         }
-        let chat = GeminiChatStream(model: "gemini-3.8-flash", operation: .conversation, origin: "VikAgentLoopTests", core: core,
-                                    transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
-        var answer = ""
-        for try await piece in chat.stream(system: VikModelRequest.prompt, messages: [.init(role: .user, text: message)],
-                                           thinking: .lowLevel, tools: tools.tools) { answer += piece }
-        XCTAssertEqual(answer, "В Киль, весной [N:old-kiel].")
-        XCTAssertEqual(VikAssistant.withoutCitations(answer), "В Киль, весной.")
+        let exchange = AlenaExchange(reader: reader, model: "gemini-3.8-flash", origin: "VikAgentLoopTests",
+                                     transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
+        var answer = "", said: [String] = [], called: [String] = []
+        for try await event in exchange.stream(
+            AlenaQuestion("куда переехала тётя Роза?", input: .note("Алёна, куда переехала тётя Роза?")), mayGoOn: { true }) {
+            switch event {
+            case .text(let piece): answer += piece
+            case .say(let sentence): said.append(sentence)
+            case .called(let name): called.append(name)
+            default: break
+            }
+        }
+        XCTAssertEqual(answer, "В Киль, весной [N:\(id.withLock { $0 })].")
+        XCTAssertEqual(said, ["В Киль, весной."])
+        XCTAssertEqual(called, ["search_notes", "read_note"])
         XCTAssertEqual(step.withLock { $0 }, 3)
-        let evidence = await tools.transcript()
-        XCTAssertTrue(evidence.contains("### search_notes") && evidence.contains("### read_note"),
-                      "The saved exchange keeps what was read")
     }
 }
 
 extension VikAgentLoopTests {
     /// Search and function tools in one request; the server-side search parts go back verbatim.
     func testWebSearchSharesTheRequestWithFunctionToolsAndReportsItsQueries() async throws {
-        let source = StoragePaths.baseDirectory().appendingPathComponent("Wimm_2026-11-06_19-00-00_CURRENT.aac")
-        let tools = VikContextTools(document: "", source: source, isAllowed: { true }, files: { [] })
+        let tool = GeminiChatStream.Tool(name: "questions", description: "Nothing.",
+                                         parametersJSON: "{\"type\":\"object\",\"properties\":{}}") { _ in "" }
         let step = OSAllocatedUnfairLock(initialState: 0)
         let searchParts: [[String: Any]] = [
             ["toolCall": ["toolType": "GOOGLE_SEARCH_WEB", "args": ["queries": ["spotify web player vs desktop app battery"]], "id": "t1"],
@@ -105,7 +108,7 @@ extension VikAgentLoopTests {
             XCTAssertEqual(config["includeServerSideToolInvocations"] as? Bool, true)
             XCTAssertEqual((config["functionCallingConfig"] as? [String: String])?["mode"], "VALIDATED")
             if step.withLock({ $0 += 1; return $0 }) == 1 {
-                return try ScriptedGemini.sse(searchParts + [["functionCall": ["name": "secretary_questions", "args": [:], "id": "f1"]]])
+                return try ScriptedGemini.sse(searchParts + [["functionCall": ["name": "questions", "args": [:], "id": "f1"]]])
             }
             let contents = try XCTUnwrap(body["contents"] as? [[String: Any]])
             let echoed = try XCTUnwrap(contents[1]["parts"] as? [[String: Any]])
@@ -117,12 +120,11 @@ extension VikAgentLoopTests {
         let chat = GeminiChatStream(model: "gemini-3.8-flash-search-ok", operation: .conversation, origin: "VikAgentLoopTests", core: core,
                                     transport: LLMTransport(geminiRotator: APIKeyRotator()), session: session)
         var answer = ""
-        for try await piece in chat.stream(system: VikModelRequest.prompt, messages: [.init(role: .user, text: "что экономичнее?")],
-                                           thinking: .lowLevel, tools: tools.tools,
+        for try await piece in chat.stream(system: "s", messages: [.init(role: .user, text: "что экономичнее?")],
+                                           thinking: .lowLevel, tools: [tool],
                                            webSearch: .init { found in queries.withLock { $0 += found } }) { answer += piece }
         XCTAssertEqual(answer, "В интернете пишут, что приложение экономичнее.")
         XCTAssertEqual(queries.withLock { $0 }, ["spotify web player vs desktop app battery"])
-        XCTAssertTrue(VikModelRequest.prompt.contains("Никогда не вставляй в поисковый запрос"))
     }
 
     /// A model that refuses the preview combination still answers, without search, and is not asked again.

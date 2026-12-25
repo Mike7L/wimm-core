@@ -5,36 +5,6 @@ import WimmInfrastructure
 
 enum VikTaskCommand: Equatable {
     case draft(String, continuing: Bool), start, status, cancel, resume
-
-    static func parse(_ text: String) -> Self? {
-        let name = #"(?:anti[\s-]*gravity|анти[\s-]*гравити)"#
-        let end = #"[\s.!?]*$"#
-        func match(_ prefix: String, _ suffix: String) -> Range<String.Index>? {
-            text.range(of: "(?iu)^" + prefix + #"\s+"# + name + suffix, options: .regularExpression)
-        }
-        if match("возобнови очередь", end) != nil { return .resume }
-        if match("запусти", end) != nil { return .start }
-        if match("(?:статус|результат)", end) != nil { return .status }
-        if match("(?:отмени|останови)", end) != nil { return .cancel }
-        for (prefix, continuing) in [(#"(?:задача\s+для|поручи)"#, false), ("продолжи", true)] {
-            if let range = match(prefix, #"(?![\p{L}\p{N}])[\s,.!?:;—–-]*"#) {
-                return .draft(String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines),
-                              continuing: continuing)
-            }
-        }
-        return nil
-    }
-
-    /// A bare yes or no while a prepared task waits (user's decision 2026-12-16):
-    /// the same words that answer the secretary's question, nothing longer.
-    static func answer(_ text: String) -> Self? {
-        guard VikSecretaryCommand.parse(text, offered: false) == nil else { return nil }
-        switch VikSecretaryCommand.parse(text, offered: true) {
-        case .run: return .start
-        case .decline: return .cancel
-        case nil: return nil
-        }
-    }
 }
 
 struct VikJob: Codable, Identifiable {
@@ -265,12 +235,14 @@ final class VikTasks {
     func startPhoneDraft(_ id: UUID, shown: String, folder: String, now: Date = Date()) async -> String {
         // Read off the main actor first, so every check below is one uninterrupted step.
         let file = phoneDrafts.first { $0.id == id }?.file
-        let onDisk = await Task.detached { file.flatMap { PhoneTaskDraft.item(at: $0, now: now) } }.value
+        let onDisk = await Task.detached { Result { try file.flatMap { try PhoneTaskDraft.waiting(among: [$0], now: now).first } } }.value
         guard !isPrivate(), !PrivateMode.isEnabled else { suspend(); return "В приватном режиме поручения недоступны." }
         if let warning { return warning }
         guard ready, let worker else { return "Журнал загружается. Подтверди запуск чуть позже." }
         guard !phoneDraftWasStarted(id) else { return "Это поручение уже запускалось." }
-        guard let item = onDisk, item.id == id else {
+        let draft: PhoneTaskDraft.Item?
+        do { draft = try onDisk.get() } catch { return error.localizedDescription }
+        guard let item = draft, item.id == id else {
             phoneDrafts.removeAll { $0.id == id }
             return "Черновик уже убран или устарел."
         }

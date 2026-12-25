@@ -3,7 +3,6 @@ import Foundation
 import CryptoKit
 import WimmDomain
 import WimmInfrastructure
-import WimmSecretary
 
 // Real-time input clock with deterministic samples. Never opens a device.
 private final class Replay: LiveAudioSource, @unchecked Sendable {
@@ -49,9 +48,16 @@ private final class Replay: LiveAudioSource, @unchecked Sendable {
 struct CaptureLoad {
     @MainActor static func main() async throws {
         guard StoragePaths.isTestProcess, CommandLine.arguments.count == 3 else { exit(2) }
-        let engine = try RustStudioSearch(url: URL(fileURLWithPath: CommandLine.arguments[1]))
-        let root = StoragePaths.baseDirectory()
-        let corpus = root.appendingPathComponent("corpus")
+        struct Page: Decodable {
+            struct Item: Decodable { let id: String }
+            let items: [Item]
+            let total: Int
+        }
+        let functions = try RustCore.Functions(library: URL(fileURLWithPath: CommandLine.arguments[1]))
+        // The capture writes its note through the current core, apart from the notes that are read.
+        RustCore.current = RustCore(functions, base: StoragePaths.baseDirectory())
+        guard let core = RustCore(functions, base: StoragePaths.baseDirectory().appendingPathComponent("corpus")) else { exit(2) }
+        let notes = AlenaNotes(core: core, idleSeconds: 900)
         let speech = URL(fileURLWithPath: CommandLine.arguments[2])
         let warm = ParakeetLiveTranscriber()
         try await warm.prepare()
@@ -62,31 +68,24 @@ struct CaptureLoad {
             let input = try Replay(speech)
             let capture = CaptureSession(sourceFactory: { input }, liveFactory: { ParakeetLiveTranscriber() },
                                          speechFactory: { SpeechDetector() })
-            capture.allowsNoteCardAnalysis = false
             var finalized = false
             capture.onLiveFinalized = { _, _, result in
                 if case .success(let text) = result { finalized = !text.isEmpty }
             }
-            if mode == "cold" { await engine.evict() }
+            if mode == "cold" { notes.evict() }
             let load = Task.detached(priority: .userInitiated) { () throws -> Int in
                 if mode == "off" || mode == "warmup" { return 0 }
                 var count = 0
                 while !input.completed {
                     // Open a new exchange on every pass, including the shared cache refresh.
-                    let tools = VikContextTools(document: "", source: speech, isAllowed: { true },
-                                                reader: engine.reader(base: corpus, excluding: speech), replies: { _ in [] })
+                    let reader = try AlenaReader(core: core, surface: .studio, document: .text(""), search: false)
                     let query = count % 2 == 0 ? "маяк" : "парус"
-                    let hits = try await tools.read("search_notes", arguments: #"{"query":"\#(query)"}"#)
-                    let decoder = JSONDecoder()
-                    decoder.dateDecodingStrategy = .iso8601
-                    let page = try decoder.decode(VikContextTools.SearchPage.self, from: Data(hits.utf8))
+                    let hits = try reader.read("search_notes", arguments: #"{"query":"\#(query)"}"#).text
+                    let page = try JSONDecoder().decode(Page.self, from: Data(hits.utf8))
                     guard page.items.count == 10, let id = page.items.first?.id else { throw CocoaError(.fileReadUnknown) }
-                    let body = try await tools.read("read_note", arguments: #"{"id":"\#(id)"}"#)
-                    let period = try await tools.read("search_notes", arguments: #"{"since":"2026-01-01","until":"2026-01-01"}"#)
-                    let session = try await tools.sessionLog(since: .distantPast)
-                    guard body.contains(query), session.contains("библиотека"),
-                          try decoder.decode(VikContextTools.SearchPage.self, from: Data(period.utf8)).total == 14000
-                    else { throw CocoaError(.fileReadUnknown) }
+                    let body = try reader.read("read_note", arguments: #"{"id":"\#(id)"}"#).text
+                    let period = try reader.read("search_notes", arguments: #"{"since":"2026-01-01","until":"2026-01-01"}"#).text
+                    guard body.contains(query), try JSONDecoder().decode(Page.self, from: Data(period.utf8)).total == 14000 else { throw CocoaError(.fileReadUnknown) }
                     count += 1
                     try await Task.sleep(for: .milliseconds(50))
                 }

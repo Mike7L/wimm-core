@@ -6,7 +6,7 @@ import WimmInfrastructure
 struct Meta: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Metadata tools",
-        subcommands: [MetaBackfillText.self, MetaLinkConversation.self]
+        subcommands: [MetaLinkConversation.self]
     )
 }
 
@@ -49,8 +49,8 @@ struct MetaLinkConversation: AsyncParsableCommand {
             url = FileStore.recordingsDirectory().appendingPathComponent(expanded)
         }
         try RustCoreLibrary.openToWrite([url])
-        try RecallSidecar.linkConversation(
-            forRecordingURL: url,
+        try NoteChange.linkConversation(
+            of: url,
             source: source,
             doc: doc,
             section: section,

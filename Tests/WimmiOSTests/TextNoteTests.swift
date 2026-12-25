@@ -5,26 +5,9 @@ import WimmInfrastructure
 
 @MainActor
 final class TextNoteTests: XCTestCase {
-    private var base: URL!
-
-    override func setUp() async throws {
-        base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        setenv("WIMM_BASE_DIR", base.path, 1)
-    }
-
-    override func tearDown() async throws {
-        unsetenv("WIMM_BASE_DIR")
-        try? FileManager.default.removeItem(at: base)
-    }
-
     func testWrittenEntryBecomesAPublishedTextNoteAndSyncs() async throws {
-        #if targetEnvironment(simulator)
-        throw XCTSkip("the simulator has no Rust core; ShareInboxImportTests check the note")
-        #else
-        let state = SyncRecordingAppState(audioRecorder: ReliableRecorder(), startServices: false)
-        // The app's own core is bound to the folder of its first use.
-        state.importCore = try XCTUnwrap(RustCore(.linked, base: base))
+        let core = try openTestLibrary()
+        let state = SyncRecordingAppState(audioRecorder: ReliableRecorder(), core: core, startServices: false)
 
         try await state.createTextNote("  Купить хлеб. И молоко.\n")
         await state.waitForSync()
@@ -32,14 +15,15 @@ final class TextNoteTests: XCTestCase {
         let note = try XCTUnwrap(state.recordings.first)
         XCTAssertEqual(note.fileURL.pathExtension, "txt")
         XCTAssertEqual(try String(contentsOf: note.fileURL, encoding: .utf8), "Купить хлеб. И молоко.")
-        XCTAssertEqual(note.note?.refined_text, "Купить хлеб. И молоко.")
-        XCTAssertFalse(note.note?.title.isEmpty ?? true)
+        XCTAssertEqual(note.titlePreview, "Купить хлеб. И молоко.")
+        let read = try XCTUnwrap(LibraryNote.read(note.fileURL, more: true, core: core))
+        XCTAssertEqual(read.refined, "Купить хлеб. И молоко.")
+        XCTAssertFalse(read.title?.isEmpty ?? true)
         XCTAssertEqual(state.syncedURLs.map(\.lastPathComponent), [note.fileURL.lastPathComponent])
-        #endif
     }
 
     func testBlankEntryCreatesNothing() async throws {
-        let state = SyncRecordingAppState(audioRecorder: ReliableRecorder(), startServices: false)
+        let state = SyncRecordingAppState(audioRecorder: ReliableRecorder(), core: try openTestLibrary(), startServices: false)
 
         try await state.createTextNote(" \n\t ")
 

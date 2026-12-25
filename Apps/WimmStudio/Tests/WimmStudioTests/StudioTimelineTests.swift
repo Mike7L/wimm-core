@@ -16,11 +16,8 @@ final class StudioTimelineTests: XCTestCase {
         calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))!
     }
 
-    private func entry(_ name: String, at date: Date, text: String = "") -> StudioLibraryNote {
-        let file = URL(fileURLWithPath: "/tmp/studio-timeline/\(name)")
-        return StudioLibraryNote(Note(id: UUID(), index: 0, fileURL: file, fileCreated: date, start: 0, end: 0,
-                                      text: text, isFailed: false,
-                                      metadataURL: FileStore.metadataURL(forRecordingURL: file), hasRaw: false))
+    private func entry(_ name: String, at date: Date, text: String? = nil) -> StudioLibraryNote {
+        .sample("/tmp/studio-timeline/\(name)", at: date, preview: text)
     }
 
     private func panels() -> StudioWindowModel {

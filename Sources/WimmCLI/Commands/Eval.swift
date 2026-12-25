@@ -6,11 +6,12 @@ import WimmInfrastructure
 import WimmSecretary
 
 /// `wimm-cli eval` — the model-free eval of the read tools (`ToolEval`). `tools` runs
-/// the cases (and, with `--replay-vik`, every read Alyona saved) on Alyona's tools and on
-/// the MCP read tools against the live library and document, grades them, and keeps the
+/// the cases (and, with `--replay-vik`, every read Alyona saved) on Alyona's reader and on
+/// the read tools of `wimm mcp` against the live library and document, grades them, and keeps the
 /// outputs under `AgentState/ToolEval/runs/<stamp>/`. `compare` lists what changed
 /// between two runs: run before and right after a change to the tools. No model is
-/// called; cases and results hold personal text and stay in the library.
+/// called; cases and results hold personal text and stay in the library. `WIMM_CORE_LIBRARY` and
+/// `WIMM_MCP_RUST` name other builds of the two (`RustPart`).
 struct Eval: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "eval",
@@ -51,9 +52,6 @@ struct Eval: AsyncParsableCommand {
         @Option(name: .long, help: "Personal document (default: WIMM_DOCUMENT, else Studio's)")
         var document: String?
 
-        @Option(name: .long, help: "Read Alyona's notes through this libwimm_core.dylib, as Studio does (default: Swift)")
-        var rustLibrary: String?
-
         @Flag(name: .long, help: "Print every outcome, not only the ones that need a look")
         var verbose = false
 
@@ -79,30 +77,17 @@ struct Eval: AsyncParsableCommand {
             }
             let folder = try Self.runFolder(output, stamp: started)
             let surfaces = surface.map { [$0] } ?? ToolEval.Surface.allCases
-            let rustURL = rustLibrary.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            var reader: (@Sendable (URL) -> VikContextTools.Reader)?
-            var rustHash: String?
-            if let rustURL {
-                guard surfaces.contains(.vik) else { throw ValidationError("--rust-library is for the vik surface.") }
-                do {
-                    // Now, not after the run: a build meanwhile would replace the file.
-                    rustHash = SHA256.hash(data: try Data(contentsOf: rustURL)).map { String(format: "%02x", $0) }.joined()
-                    let rust = try RustStudioSearch(url: rustURL)
-                    let base = StoragePaths.baseDirectory()
-                    reader = { rust.reader(base: base, excluding: $0) }
-                } catch { throw ValidationError("The Rust library did not load: \(error.localizedDescription)") }
-            }
+            let core = try RustCoreLibrary.open()
+            let libraryPath = try RustPart.path(of: "libwimm_core.dylib", setting: RustCoreLibrary.environmentKey)
+            let program = surfaces.contains(.mcp) ? try RustPart.path(of: "wimm", setting: MCPRustServer.environmentKey) : nil
+            // Now, not after the run: a build meanwhile would replace the files.
+            let libraryHash = try Self.hash(ofFile: libraryPath), programHash = try program.map(Self.hash(ofFile:))
 
             let documentURL = document.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? MCP.personalDocument()
             let documentData = documentURL.flatMap { try? Data(contentsOf: $0) }
-            let documentText = documentData.map { String(decoding: $0, as: UTF8.self) } ?? ""
             let queue = documentURL.map {
                 $0.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("secretary/review_queue.md")
             }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
-            let mode: LibraryRecallSource.BuildMode = Bundle.main.executableURL.map {
-                .subprocess(executable: $0, arguments: [MCPBuild.configuration.commandName!])
-            } ?? .inProcess
-            let source = LibraryRecallSource(buildMode: mode)
             // Both surfaces read one frozen copy, so an edit during the run cannot split them.
             let frozen = try documentData.map { data -> URL in
                 let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ToolEval-\(UUID().uuidString)", isDirectory: true)
@@ -113,17 +98,18 @@ struct Eval: AsyncParsableCommand {
                 return copy
             }
             defer { if let frozen { try? FileManager.default.removeItem(at: frozen.deletingLastPathComponent()) } }
-            let runner = ToolEvalRunner(document: frozen, reviewQueue: queue, library: { await source.load() }, reader: reader)
+            let runner = ToolEvalRunner(core: core, mcp: program.map { URL(fileURLWithPath: $0) }, document: frozen, reviewQueue: queue)
+            let notes = try runner.noteCount()
 
             var outcomes: [ToolEval.Outcome] = []
             // One surface at a time: a failed read of Alyona's says nothing about MCP.
             for testCase in list {
                 for surface in surfaces {
-                    do { outcomes += try await runner.run(testCase, surfaces: [surface], documentText: documentText) }
+                    do { outcomes += try runner.run(testCase, surfaces: [surface]) }
                     catch let error as ToolEvalRunner.RunError { throw ValidationError(error.localizedDescription) }
                     catch {
                         outcomes.append(ToolEval.Outcome(caseId: testCase.id, surface: surface, status: .error, calls: [],
-                                                         missingNoteIds: [], missingText: [], problems: ["\(error)"],
+                                                         missingNoteIds: [], missingText: [], problems: [error.localizedDescription],
                                                          knownGap: testCase.knownGap))
                     }
                 }
@@ -136,10 +122,9 @@ struct Eval: AsyncParsableCommand {
             try (lines.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("results.jsonl"), atomically: true, encoding: .utf8)
             let run = RunInfo(startedAt: ToolEval.iso(started), cases: replayOnly ? nil : casesURL.path, caseCount: list.count,
                               document: documentURL?.path,
-                              documentSHA256: documentData.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() },
-                              notes: await source.load().count, surfaces: surfaces,
-                              rustLibrary: rustURL?.path,
-                              rustLibrarySHA256: rustHash)
+                              documentSHA256: documentData.map(Self.hash), notes: notes, surfaces: surfaces,
+                              rustLibrary: libraryPath, rustLibrarySHA256: libraryHash,
+                              mcpProgram: program, mcpProgramSHA256: programHash)
             try encoder.encode(run).write(to: folder.appendingPathComponent("run.json"))
             Eval.write(Self.summary(outcomes, verbose: verbose))
             Eval.write("saved: \(folder.path)")
@@ -151,15 +136,19 @@ struct Eval: AsyncParsableCommand {
             let caseCount: Int
             let document: String?
             let documentSHA256: String?
-            /// As Swift counts them, also in a run through Rust.
             let notes: Int
             let surfaces: [ToolEval.Surface]
-            let rustLibrary: String?
-            let rustLibrarySHA256: String?
+            let rustLibrary, rustLibrarySHA256: String
+            let mcpProgram, mcpProgramSHA256: String?
         }
 
+        static func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
+        static func hash(ofFile path: String) throws -> String { try hash(Data(contentsOf: URL(fileURLWithPath: path))) }
+
         static func replayCases() -> [ToolEval.Case] {
-            let files = (try? FileManager.default.contentsOfDirectory(at: VikReplyLog.directory, includingPropertiesForKeys: nil)) ?? []
+            let folder = StoragePaths.baseDirectory().appendingPathComponent("Conversation/vik", isDirectory: true)
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
             return files.filter { $0.pathExtension == "md" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { url in
                 (try? String(contentsOf: url, encoding: .utf8)).flatMap { ToolEval.replayCase(fileName: url.lastPathComponent, text: $0) }
             }
@@ -240,8 +229,8 @@ struct Eval: AsyncParsableCommand {
     }
 
     /// `wimm-cli eval search-leaks` — Alyona's saved web queries checked for words she had
-    /// read in the same exchange (`VikSearchAudit`). Read-only; prints queries and words.
-    struct SearchLeaks: AsyncParsableCommand {
+    /// read in the same exchange. Read-only; prints queries and words.
+    struct SearchLeaks: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "search-leaks",
             abstract: "Check Alyona's saved web queries for words read from notes or the document"
@@ -256,34 +245,22 @@ struct Eval: AsyncParsableCommand {
         @Flag(name: .long, help: "Exit with status 1 when a strong suspect is found")
         var strict = false
 
-        func run() async throws {
+        func run() throws {
             guard !PrivateMode.isEnabled else {
                 throw ValidationError("Private mode: the search audit reads note text and is refused.")
             }
             if let days, days <= 0 { throw ValidationError("--days must be positive") }
-            let since = days.map { Date().addingTimeInterval(-Double($0) * 86_400) }
-            let files = (try? FileManager.default.contentsOfDirectory(at: VikReplyLog.directory, includingPropertiesForKeys: nil)) ?? []
-            let reports = files.filter { $0.pathExtension == "md" }.compactMap { url -> (URL, VikSearchAudit.Report)? in
-                guard let text = try? String(contentsOf: url, encoding: .utf8),
-                      let report = VikSearchAudit.audit(text),
-                      since.map({ report.date >= $0 }) != false else { return nil }
-                return (url, report)
-            }.sorted { $0.1.date < $1.1.date }
-            let queries = reports.flatMap { $0.1.queries }
-            let suspects = queries.filter { !$0.hits.isEmpty }
-            let strong = queries.filter(\.isStrong).count
-            Eval.write("\(reports.count) exchanges with a web search, \(queries.count) queries, " +
-                       "\(suspects.count) with read words (\(strong) strong) in \(VikReplyLog.directory.path)")
-            let stamp = DateFormatter(); stamp.dateFormat = "yyyy-MM-dd HH:mm"
-            for (url, report) in reports where all || !report.suspects.isEmpty {
-                Eval.write("\(stamp.string(from: report.date))  \(url.deletingPathExtension().lastPathComponent.prefix(8))  request: «\(report.request.prefix(160))»")
-                for query in report.queries where all || !query.hits.isEmpty {
-                    let mark = query.isStrong ? "!!" : query.hits.isEmpty ? "  " : " !"
-                    let words = query.hits.map { "\($0.word) (\($0.sections.joined(separator: ", ")))" }.joined(separator: "; ")
-                    Eval.write("  \(mark) «\(query.text)»\(words.isEmpty ? "" : " — \(words)")")
-                }
+            struct Leaks: RustCoreRequest {
+                struct Answer: Decodable { let text: String; let strong: Int }
+                let op = "alena_leaks"
+                let `private` = PrivateMode.isEnabled
+                let since: Int64?
+                let all: Bool
             }
-            if strict, strong > 0 { throw ExitCode(1) }
+            let since = days.map { Int64((Date().timeIntervalSince1970 - Double($0) * 86_400) * 1000) }
+            let leaks: Leaks.Answer = try RustCoreLibrary.open().call(Leaks(since: since, all: all))
+            Eval.write(leaks.text)
+            if strict, leaks.strong > 0 { throw ExitCode(1) }
         }
     }
 }

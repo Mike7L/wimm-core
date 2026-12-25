@@ -66,7 +66,7 @@ public actor SecretaryWorkspaceSync {
         do {
             switch role {
             case .mac(let document):
-                guard let url = document(), SecretaryWorkspace(document: url) != nil else { return }
+                guard let url = document(), try SecretaryWorkspace(document: url) != nil else { return }
                 if checksRemote { try await installPhoneResult(into: url) }
                 try await publishWorkspace(of: url)
             case .phone(let copy):

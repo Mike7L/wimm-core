@@ -79,6 +79,22 @@ final class PhoneNotesTests: XCTestCase {
         XCTAssertThrowsError(try notes.search(.init(query: "маяк", since: "вчера")))
     }
 
+    func testTimesWithoutAZoneAreLocal() throws {
+        func date(_ text: String) throws -> Date? { try PhoneNotes.date(text, timeZone: XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))) }
+        let utc = ISO8601DateFormatter()
+        // 21:46 in Berlin (CEST, +02:00) on 2026-10-23.
+        XCTAssertEqual(try date("2026-10-23T21:46:00"), utc.date(from: "2026-10-23T19:46:00Z"))
+        XCTAssertEqual(try date("2026-10-23T21:46"), utc.date(from: "2026-10-23T19:46:00Z"))
+        XCTAssertEqual(try date("2026-10-23 21:46:30"), utc.date(from: "2026-10-23T19:46:30Z"))
+        XCTAssertEqual(try date("2026-10-23"), utc.date(from: "2026-10-22T22:00:00Z"))
+        // An explicit zone wins.
+        XCTAssertEqual(try date("2026-10-23T21:46:00Z"), utc.date(from: "2026-10-23T21:46:00Z"))
+        XCTAssertEqual(try date("2026-10-23T21:46:00.5+02:00")?.timeIntervalSince1970,
+                       try XCTUnwrap(utc.date(from: "2026-10-23T19:46:00Z")).timeIntervalSince1970 + 0.5)
+        XCTAssertNil(try date(" "))
+        XCTAssertThrowsError(try date("23.10.2026"))
+    }
+
     func testDocumentRequestsArePassedOnAsTheRelaySentThem() throws {
         let notes = try notes()
         Stub.shared.reset(#"{"ok":{"text":null,"count":0,"snippets":[]}}"#)
@@ -153,7 +169,7 @@ final class PhoneNotesTests: XCTestCase {
             }
         }
 
-        let old = PhoneNotes.directory.appendingPathComponent(LibraryRecallSource.cacheFileName)
+        let old = PhoneNotes.directory.appendingPathComponent("recall-v3.stream")
         try FileManager.default.createDirectory(at: PhoneNotes.directory, withIntermediateDirectories: true)
         try Data("old".utf8).write(to: old)
         Stub.shared.reset(#"{"ok":{"path":"/x","notes":1,"failed":0,"read":1,"written":true}}"#)
@@ -232,14 +248,15 @@ final class PhoneNotesTests: XCTestCase {
 
     /// A draft that the real core saves is one that Studio offers, and the note
     /// has the ID by which the app lists it.
-    func testTheRustCoreSavesNotesAndDrafts() async throws {
+    func testTheRustCoreSavesNotesAndDrafts() throws {
+        let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: root))
         let notes = try XCTUnwrap(PhoneNotes(functions: builtCoreFunctions(), base: root))
         let text = "Сверь расписание парома на субботу.\nРезультат: список рейсов."
         XCTAssertThrowsError(try notes.createDraft(text, client: "claude", allowed: false)) {
             XCTAssertEqual($0 as? NoteReadError, NoteReadError(code: "create_disabled"))
         }
         let draft = try notes.createDraft(text, client: "claude", allowed: true)
-        let item = try XCTUnwrap(PhoneTaskDraft.waiting().first)
+        let item = try XCTUnwrap(PhoneTaskDraft.waiting(core: core).first)
         XCTAssertEqual(item.text, text)
         XCTAssertEqual(item.client, "claude")
         let handOffs = root.appendingPathComponent("sync/share_handoff")
@@ -250,11 +267,9 @@ final class PhoneNotesTests: XCTestCase {
 
         let plain = try notes.create(.init(title: "Калитка", markdown: "У зелёной калитки семь ступеней."))
         XCTAssertEqual(try notes.create(.init(title: "Калитка", markdown: "У зелёной калитки семь ступеней.")).id, plain.id)
-        XCTAssertEqual(PhoneTaskDraft.waiting().count, 1, "the plain note is no draft")
+        XCTAssertEqual(try PhoneTaskDraft.waiting(core: core).count, 1, "the plain note is no draft")
         for saved in [draft, plain] {
-            let note = await NoteBuilder.build(file: saved.file, index: 0, metaRepo: MetadataRepository(),
-                                               transcriptRepo: TranscriptRepository())
-            XCTAssertEqual(note.id.uuidString, saved.id)
+            XCTAssertEqual(try LibraryNote.read(saved.file, core: core)?.id.uuidString, saved.id)
         }
         XCTAssertEqual(try notes.note(.init(id: plain.id)).snippets, ["У зелёной калитки семь ступеней."])
     }

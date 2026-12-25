@@ -27,7 +27,6 @@ final class VisionImageAnalysisTests: XCTestCase {
         let decoded = try JSONDecoder().decode(VisionImageAnalysis.self, from: JSONEncoder().encode(value))
         XCTAssertEqual(decoded.detectedData, value.detectedData)
         XCTAssertEqual(decoded.issues, ["classification_failed"])
-        XCTAssertTrue(decoded.hasSceneSearchLabels) // Labels alone don't authorize caption omission.
     }
 
     func testRealVisionDecodesSyntheticQRWithoutFollowingURL() async throws {

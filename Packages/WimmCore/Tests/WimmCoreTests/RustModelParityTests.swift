@@ -139,7 +139,7 @@ final class RustModelParityTests: XCTestCase {
 }
 
 /// Answers each request with the next scripted reply and keeps what was sent.
-private final class ScriptedModel: URLProtocol {
+final class ScriptedModel: URLProtocol {
     struct State { var replies: [RustModelParityTests.Case.Reply] = []; var bodies: [Data] = [] }
     static let state = OSAllocatedUnfairLock(initialState: State())
 

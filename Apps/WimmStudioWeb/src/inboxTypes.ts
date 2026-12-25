@@ -12,7 +12,7 @@ export interface InboxChange {
   kind: 'added' | 'edited';
   previous?: string;
   text: string;
-  /** Read-mark key, the same as Studio's StudioInbox.hash. */
+  /** Read-mark key, the same as Studio's (`hash` in document_changes.rs). */
   hash: string;
   /** Level-2 section the paragraph lives in: one story ring each. */
   story: string;

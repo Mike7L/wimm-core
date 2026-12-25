@@ -20,23 +20,6 @@ public enum AudioSpeechClassification {
         }
     }
 
-    public static func detected(in metadata: [String: Any], speechStatus: TranscriptionSpeechStatus?) -> AudioSpeechLabel? {
-        if speechStatus == .noSpeech { return .noSpeech }
-        let transcription = FileStore.transcriptionDictionary(from: metadata["transcription"]) ?? [:]
-        if let result = transcription[key] as? [String: Any],
-           let raw = result["label"] as? String, let label = AudioSpeechLabel(rawValue: raw) {
-            return label
-        }
-        if let split = transcription[SpeakerTurnsRecord.sidecarKey] as? [String: Any] {
-            if let result = split[key] as? [String: Any],
-               let raw = result["label"] as? String, let label = AudioSpeechLabel(rawValue: raw) {
-                return label
-            }
-            if let count = split["speakers"] as? Int { return .speakerCount(count) }
-        }
-        return nil
-    }
-
     public static func override(in metadata: [String: Any]) -> AudioSpeechLabel? {
         (metadata[overrideKey] as? String).flatMap(AudioSpeechLabel.init(rawValue:))
     }

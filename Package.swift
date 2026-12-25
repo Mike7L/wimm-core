@@ -124,7 +124,6 @@ var targetDefinitions: [Target] = [
     .testTarget(
         name: "WimmServicesTests",
         dependencies: [
-            "WimmTestSupport",
             .product(name: "WimmDomain", package: "WimmCore"),
             .product(name: "WimmInfrastructure", package: "WimmCore"),
         ],
@@ -142,17 +141,6 @@ var targetDefinitions: [Target] = [
         ],
         path: "Tests/WimmCLITests",
         swiftSettings: [.swiftLanguageMode(.v6)]
-    ),
-    .target(
-        name: "WimmTestSupport",
-        dependencies: [
-            "WimmTranscription",
-            .product(name: "WimmDomain", package: "WimmCore"),
-        ],
-        path: "Sources/WimmTestSupport",
-        swiftSettings: [
-            .swiftLanguageMode(.v6),
-        ]
     ),
     .executableTarget(
         name: "WimmStudio",

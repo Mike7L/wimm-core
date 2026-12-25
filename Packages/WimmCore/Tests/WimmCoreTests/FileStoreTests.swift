@@ -87,104 +87,16 @@ final class FileStoreTests: XCTestCase {
         XCTAssertTrue(isValid, "Base directory on iOS should be in a standard location")
     }
     #endif
-    
-    // MARK: - allScreenshotURLs Tests
-    
-    private func makeTempDir() throws -> URL {
-        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("wimm-filestore-tests-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        return tmp
-    }
-    
-    func testAllScreenshotURLs_findsLegacyHEIC() throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        
-        let recording = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.m4a")
-        let heic = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.heic")
-        FileManager.default.createFile(atPath: heic.path, contents: Data("fake".utf8))
-        
-        let urls = FileStore.allScreenshotURLs(forRecordingURL: recording)
-        XCTAssertEqual(urls.count, 1)
-        XCTAssertEqual(urls.first?.lastPathComponent, "Wimm_2026-02-10_23-43-41.heic")
-    }
-    
-    func testAllScreenshotURLs_findsMultiScreen() throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        
-        let recording = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.m4a")
-        for i in 1...3 {
-            let screen = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41_screen\(i).heic")
-            FileManager.default.createFile(atPath: screen.path, contents: Data("fake".utf8))
-        }
-        
-        let urls = FileStore.allScreenshotURLs(forRecordingURL: recording)
-        XCTAssertEqual(urls.count, 3)
-        XCTAssertEqual(urls[0].lastPathComponent, "Wimm_2026-02-10_23-43-41_screen1.heic")
-        XCTAssertEqual(urls[2].lastPathComponent, "Wimm_2026-02-10_23-43-41_screen3.heic")
-    }
-    
-    /// One note = one media: an old-form `{base}_Attach_*` file is neither the
-    /// note's screenshot nor a reader of the note's sidecar.
+
+    /// One note = one media: an old-form `{base}_Attach_*` file does not read the note's sidecar.
     func testOldFormAttachFileIsNotPartOfTheNote() throws {
-        let dir = try makeTempDir()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wimm-filestore-tests-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
+        try Data("{}".utf8).write(to: dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.meta.json"))
 
-        let recording = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.m4a")
         let attach = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41_Attach_screenshot_AAA.heic")
-        FileManager.default.createFile(atPath: attach.path, contents: Data("fake".utf8))
-        FileManager.default.createFile(atPath: dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.meta.json").path,
-                                       contents: Data("{}".utf8))
-
-        XCTAssertTrue(FileStore.allScreenshotURLs(forRecordingURL: recording).isEmpty)
         XCTAssertEqual(FileStore.metadataURL(forRecordingURL: attach).lastPathComponent,
                        "Wimm_2026-02-10_23-43-41_Attach_screenshot_AAA.meta.json")
-    }
-    
-    func testAllScreenshotURLs_returnsEmptyWhenNoScreenshots() throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        
-        let recording = dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.m4a")
-        
-        let urls = FileStore.allScreenshotURLs(forRecordingURL: recording)
-        XCTAssertTrue(urls.isEmpty)
-    }
-
-    // MARK: - Preview image shape
-
-    func testPreviewImageSessionBase_recognizesPreviewShapes() {
-        let dir = URL(fileURLWithPath: "/tmp")
-        XCTAssertEqual(
-            FileStore.previewImageSessionBase(dir.appendingPathComponent("Scan_20150518_111223.heic")),
-            "Scan_20150518_111223"
-        )
-        XCTAssertEqual(
-            FileStore.previewImageSessionBase(dir.appendingPathComponent("Wimm_2026-02-10_23-43-41_screen2.heic")),
-            "Wimm_2026-02-10_23-43-41"
-        )
-        // Legacy screenshots were PNG.
-        XCTAssertEqual(
-            FileStore.previewImageSessionBase(dir.appendingPathComponent("Wimm_2026-02-10_23-43-41.png")),
-            "Wimm_2026-02-10_23-43-41"
-        )
-        // A JPEG is preview-shaped like heic/png (2026-11-24); alone it is still its own note.
-        XCTAssertEqual(FileStore.previewImageSessionBase(dir.appendingPathComponent("photo.jpg")), "photo")
-        XCTAssertNil(FileStore.previewImageSessionBase(dir.appendingPathComponent("photo.gif")))
-        XCTAssertNil(FileStore.previewImageSessionBase(dir.appendingPathComponent("Scan_20150518_111223.pdf")))
-        // "_screen" without an index is part of the name, not a screen suffix.
-        XCTAssertEqual(
-            FileStore.previewImageSessionBase(dir.appendingPathComponent("green_screen.heic")),
-            "green_screen"
-        )
-    }
-
-    func testIsDerivedPreviewImage_onlyMatchesItsOwnSession() {
-        let dir = URL(fileURLWithPath: "/tmp")
-        let preview = dir.appendingPathComponent("Scan_20150518_111223.heic")
-        XCTAssertTrue(FileStore.isDerivedPreviewImage(preview, sessionBase: "Scan_20150518_111223"))
-        XCTAssertFalse(FileStore.isDerivedPreviewImage(preview, sessionBase: "Scan_20150518_111224"))
     }
 }

@@ -9,7 +9,7 @@ read-only CLI and MCP server (`notes`, `mcp`, `info`) also build on Linux.
 
 | Crate | What it is |
 |---|---|
-| `crates/wimm-core` | Library layout, sidecars, recorder (cpal → AAC/ADTS), transcription through the Swift CLI, recall, MCP server |
+| `crates/wimm-core` | Library layout, sidecars, recorder (cpal → AAC/ADTS), transcription through the Swift CLI, recall, MCP server; and what Studio, the iPhone and `wimm-cli` call over the C ABI (`src/studio.rs`): the note lists and the open note, Alyona, the secretary, the document, sync, Trash, costs |
 | `crates/wimm-cli` | `wimm`: `record`, `transcribe`, `devices`, `notes …`, `mcp`, `hud`, `info` |
 | [`crates/wimm-worker`](crates/wimm-worker/README.md) | Studio helper for the local assignment queue, headless execution and the Herdr link to other machines (Unix) |
 | `crates/wimm-hud` | `wimm-hud`: GPUI panel that rests as a pill on a screen edge — record button, timer, level meter, live text, the notes and a reader |
@@ -86,7 +86,7 @@ only pipes audio to it and reads the result. Both texts stay on the Mac.
   final text as `transcription.localTranscript`, the way Studio does. `wimm
   record` shows the last words beside the meter, the HUD in its status line.
 - **Local** — a Parakeet run over the finished file: `wimm-cli transcript
-  retranscribe <file> --model parakeet:ultra --no-analyze --apply`, which
+  retranscribe <file> --model parakeet:ultra --apply`, which
   writes `provider: parakeet` into the sidecar. `wimm record` waits for it; the
   HUD starts it as a process of its own, so it survives closing the HUD.
 
@@ -149,12 +149,11 @@ claude mcp add wimm-rust -e WIMM_BASE_DIR="$HOME/Library/Application Support/Wim
 ```
 
 Tools: `search_notes`, `recent_notes`, `get_note`, `changed_notes`,
-`marked_notes`, `retranscription_queue`, `create_note` — the names and arguments of the Swift server's
-core tools, with its listings and its `get_note`
-(`crates/wimm-core/src/evidence.rs`) — and the five read-only
+`marked_notes`, `retranscription_queue`, `create_note` (`get_note` is
+`crates/wimm-core/src/evidence.rs`) — and the five read-only
 document tools `document_outline`, `document_section`, `document_find`,
-`document_blocks` and `document_open_items`, a port of the Swift reader with
-the same block IDs and result shapes (`crates/wimm-core/src/document.rs`). They
+`document_blocks` and `document_open_items`
+(`crates/wimm-core/src/document.rs`). They
 read one document and take no path: `WIMM_DOCUMENT`, else the single `.md`
 file a mirror keeps beside `Recordings/`, else the document
 open in Studio, which the Swift `wimm-cli` names on each call. `WIMM_MCP_TOOLS=a,b` limits the
@@ -234,7 +233,9 @@ wimm.exe --library C:\Users\<User>\WimmData mcp
 
 ## Not ported
 
-Cloud transcription, speaker split, silence splitting, asking for a
-retranscription over MCP, sync, the secretary, location stamps.
+The programs `wimm` and `wimm-hud` have no cloud transcription, speaker split,
+silence splitting, sync, secretary, Alyona or location stamps. The core holds the
+rules of most of these for the Apple apps, which bring the connections, CloudKit
+and Core ML.
 Without the Swift `wimm-cli`, notes recorded here have no transcript until a
 Swift app transcribes them.

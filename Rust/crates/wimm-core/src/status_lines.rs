@@ -21,7 +21,8 @@ use crate::splice::{Edit, Kind};
 
 /// Of a line without its label.
 const LENGTH: usize = 800;
-const MONTHS: [&str; 12] =
+/// As they stand after a day's number.
+pub(crate) const MONTHS: [&str; 12] =
     ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
 
 #[derive(Debug, Serialize)]

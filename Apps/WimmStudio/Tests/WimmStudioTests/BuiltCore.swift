@@ -12,6 +12,12 @@ func builtCore(at base: URL = FileManager.default.temporaryDirectory.appendingPa
 }
 
 extension XCTestCase {
+    /// The real core as this program's own, for a test that has no notes.
+    func useBuiltCore() throws {
+        RustCore.current = try builtCore()
+        addTeardownBlock { RustCore.current = nil }
+    }
+
     /// An empty library for this test, with the real core on it: what `StoragePaths` names and `NoteChange` writes to.
     /// Returns its `Recordings`.
     func openTestLibrary() throws -> URL {

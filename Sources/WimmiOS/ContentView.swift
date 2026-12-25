@@ -17,13 +17,12 @@
         @State private var showQueue = false
         @State private var editMode: EditMode = .inactive
         @State private var selection: Set<String> = []
-        @State private var hasChats = false
         @State private var documentHits: [DocumentSearch.Hit] = []
 
         var body: some View {
             NavigationStack {
                 RecordingsList(searchText: searchText, filter: filter, documentHits: documentHits,
-                               selection: $selection, hasChats: $hasChats)
+                               selection: $selection)
                     .environment(\.editMode, $editMode)
                     .navigationTitle(L10n.iOS.Tabs.notes)
                     .navigationBarTitleDisplayMode(.large)
@@ -33,10 +32,10 @@
                         prompt: Text(L10n.iOS.List.searchPromptWithDocument)
                     )
                     .safeAreaInset(edge: .top, spacing: 0) {
-                        NoteFilterBar(filter: $filter, showsChats: hasChats || filter == .chat)
+                        NoteFilterBar(filter: $filter, showsChats: appState.recordingList.hasChats || filter == .chat)
                     }
                     .overlay {
-                        if appState.recordingList.isLoading && appState.recordings.isEmpty {
+                        if appState.recordingList.isLoading && !appState.recordingList.isWaiting && appState.recordings.isEmpty {
                             ProgressView(L10n.iOS.Root.loading)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(.regularMaterial)
@@ -49,7 +48,7 @@
                     }
                     .refreshable {
                         await appState.syncNow(fullScan: true)
-                        await appState.recordingList.reload()
+                        await appState.recordingList.reload(all: true)
                     }
                     .toolbar {
                         if editMode.isEditing {
@@ -126,27 +125,17 @@
             try? await Task.sleep(for: .milliseconds(200))
             if Task.isCancelled { return }
             let hits = await Task.detached(priority: .userInitiated) { () -> [DocumentSearch.Hit] in
-                guard let snapshot = IOSDocumentCopy.load() else { return [] }
-                return DocumentSearch.hits(in: PersonalDocument(text: snapshot.text), query: query, limit: 5)
+                guard let snapshot = IOSDocumentCopy.load(), let document = try? await PersonalDocument(text: snapshot.text) else { return [] }
+                return DocumentSearch.hits(in: document, query: query, limit: 5)
             }.value
             if !Task.isCancelled { documentHits = hits }
         }
     }
 
     extension NotesTab {
-        /// Selected audio notes, in list order.
         fileprivate var selectedAudioURLs: [URL] {
             guard !selection.isEmpty else { return [] }
-            // A selected note can be outside the current filter's page.
-            let visible = appState.recordings.filter { selection.contains($0.id) }
-            let remaining = selection.subtracting(visible.map(\.id))
-            var audio = visible.filter { $0.mediaKind == .audio }.map(\.fileURL)
-            if !remaining.isEmpty {
-                audio += appState.recordingList.allURLs.filter {
-                    remaining.contains($0.lastPathComponent) && NoteContent.kind(of: $0) == .audio
-                }
-            }
-            return audio
+            return appState.recordingList.notes(selection).filter { $0.mediaKind == .audio }.map(\.fileURL)
         }
     }
 
@@ -206,11 +195,10 @@
         let filter: RecordingFilter
         let documentHits: [DocumentSearch.Hit]
         @Binding var selection: Set<String>
-        @Binding var hasChats: Bool
 
         @State private var groups: [RecordingDayGroup] = []
         @State private var isFiltered = false
-        @State private var searchIndex = RecordingSearchIndex()
+        @State private var searchProblem: String?
         @State private var shownRun: PhotoRunSelection?
 
         private var list: RecordingListModel { appState.recordingList }
@@ -218,25 +206,28 @@
 
         private var refreshKey: RecordingsRefreshKey {
             RecordingsRefreshKey(
-                query: RecordingSearchIndex.normalize(searchText),
+                query: DocumentSearch.normalize(searchText),
                 revision: list.revision,
                 filter: filter,
                 groupsPhotos: !isEditing
             )
         }
 
-        /// Filtering and day grouping run in the index actor, never on the
-        /// main thread; a newer keystroke cancels the older pass.
+        /// The core searches the notes; a newer keystroke cancels the older pass.
         private func refresh(_ key: RecordingsRefreshKey) async {
             if !key.query.isEmpty {
                 try? await Task.sleep(for: .milliseconds(150))
                 if Task.isCancelled { return }
             }
-            let recordings = appState.recordings
-            guard let result = await searchIndex.groups(recordings: recordings, key: key),
+            var found: Set<String>?, problem: String?
+            if !key.query.isEmpty {
+                do { found = try await list.find(key.query) } catch { (found, problem) = ([], error.localizedDescription) }
+            }
+            guard let result = await RecordingDayGroup.groups(appState.recordings, filter: key.filter, found: found,
+                                                              groupsPhotos: key.groupsPhotos),
                   !Task.isCancelled else { return }
-            groups = result.groups
-            hasChats = result.hasChats || list.foundOlderChats
+            groups = result
+            searchProblem = problem
             isFiltered = !key.query.isEmpty || key.filter != .all
         }
 
@@ -286,11 +277,19 @@
                     }
                 }
                 if list.hasMore && !list.isLoading && list.scope == scope && !groups.isEmpty {
-                    // The end of the built rows: the next page loads as it scrolls into view.
-                    HStack { Spacer(); ProgressView(); Spacer() }
-                        .listRowBackground(Color.clear)
-                        .selectionDisabled()
-                        .onAppear { Task { await list.showMore() } }
+                    if let failure = list.failure {
+                        // Tried again by hand: a row that asks as it appears would come back after each failure.
+                        Button { Task { await list.showMore() } } label: { Label(failure, systemImage: "exclamationmark.triangle") }
+                            .font(.system(size: 13))
+                            .listRowBackground(Color.clear)
+                            .selectionDisabled()
+                    } else {
+                        // The end of the built rows: the next page loads as it scrolls into view.
+                        HStack { Spacer(); ProgressView(); Spacer() }
+                            .listRowBackground(Color.clear)
+                            .selectionDisabled()
+                            .onAppear { Task { await list.showMore() } }
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -304,20 +303,24 @@
                 guard !Task.isCancelled else { return }
                 await list.setScope(scope)
             }
-            .onChange(of: list.foundOlderChats) { _, found in
-                if found { hasChats = true }
-            }
             .task(id: refreshKey) { await refresh(refreshKey) }
             .sheet(item: $shownRun) { run in
                 PhotoRunSheet(recordings: run.recordings)
                     .environmentObject(appState)
             }
             .overlay {
-                if groups.isEmpty && documentHits.isEmpty && list.isLoading {
+                if !groups.isEmpty || !documentHits.isEmpty {
+                    EmptyView()
+                } else if let problem = searchProblem ?? list.failure {
+                    // Notes that could not be read are not an empty library.
+                    ContentUnavailableView(problem, systemImage: "exclamationmark.triangle")
+                } else if list.isWaiting {
+                    ContentUnavailableView(L10n.iOS.Secretary.recordingFirst, systemImage: "mic.circle")
+                } else if list.isLoading {
                     ProgressView()
-                } else if isFiltered && groups.isEmpty && documentHits.isEmpty && !appState.recordings.isEmpty {
+                } else if isFiltered && !appState.recordings.isEmpty {
                     ContentUnavailableView.search(text: searchText)
-                } else if appState.recordings.isEmpty && !list.isLoading {
+                } else if appState.recordings.isEmpty {
                     ContentUnavailableView(
                         L10n.iOS.List.emptyTitle,
                         systemImage: "mic.circle",

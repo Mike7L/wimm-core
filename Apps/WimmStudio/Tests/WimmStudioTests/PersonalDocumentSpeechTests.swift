@@ -98,7 +98,7 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         XCTAssertEqual(s, 0)
     }
 
-    func testReadyTeraSynthesizesAndAdvancesParagraphs() async {
+    func testReadyTeraSynthesizesAndAdvancesParagraphs() async throws {
         let fallback = MockFallbackSynthesizer()
         var synthesized: [(text: String, voice: TeraSpeech.Voice, speed: Float)] = []
         var playedSampleCounts: [Int] = []
@@ -127,7 +127,8 @@ final class PersonalDocumentSpeechTests: XCTestCase {
         )
 
         let speech = PersonalDocumentSpeech(synthesizer: synth)
-        let doc = PersonalDocument(text: """
+        try useBuiltCore()
+        let doc = try await PersonalDocument(text: """
         Первый абзац документа на русском языке.
 
         Второй абзац документа на русском языке.

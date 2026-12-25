@@ -90,7 +90,7 @@ struct SecretaryWindowView: View {
     @State private var openPart: SecretaryPassPart?
     @AppStorage("Secretary.budgetUSD") private var budget: Double = 2
 
-    private var workspace: SecretaryWorkspace? { actions.document().flatMap(SecretaryWorkspace.init(document:)) }
+    private var workspace: SecretaryWorkspace? { actions.document().flatMap { try? SecretaryWorkspace(document: $0) } }
     private var selectedRun: SecretaryRunSummary? {
         history.first { $0.id == selectedRunID } ?? history.first
     }

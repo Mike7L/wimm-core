@@ -1,180 +1,81 @@
+import CryptoKit
+import WimmDomain
 import XCTest
 @testable import WimmInfrastructure
 
+/// The document over the real core: what the core answers arrives whole, and no failure writes the file.
 final class PersonalDocumentTests: XCTestCase {
-    func testLocalEditPreservesReferencesAnchorsAndOtherText() throws {
-        let original = "# Личный документ\r\n\r\n<a id=\"work\"></a>\r\n## Работа\r\n\r\nМоя **мысль**. [S01]\r\n\r\n![Схема](../images/one.png)\r\n\r\n[S01]: ../recordings/note.meta.json\r\n"
-        let doc = PersonalDocument(text: original)
-        let block = try XCTUnwrap(doc.blocks.first(where: { $0.markdown.contains("Моя") }))
-        XCTAssertEqual(doc.sources(in: block).map(\.id), ["S01"])
-        XCTAssertEqual(doc.displayMarkdown(for: block), "Моя **мысль**.")
-        XCTAssertEqual(doc.references["S01"], "../recordings/note.meta.json")
-        XCTAssertEqual(doc.blocks.first(where: { $0.markdown == "## Работа" })?.anchor, "work")
-        let updated = try XCTUnwrap(doc.replacing(blockID: block.id, with: "Новая мысль. [S01]"))
-        XCTAssertEqual(updated, original.replacingOccurrences(of: "Моя **мысль**. [S01]", with: "Новая мысль. [S01]"))
-    }
+    private var file: URL!
 
-    func testFencesDoNotCreateFakeHeadingsOrReferenceDefinitions() throws {
-        let doc = PersonalDocument(text: "# Title\n\n```markdown\n## Code\n\n[S01]: fake.json\n```\n\n## Real\nText")
-        XCTAssertTrue(doc.references.isEmpty)
-        let headings = doc.blocks.compactMap { block -> String? in
-            if case .heading = block.kind { return block.markdown }; return nil
-        }
-        XCTAssertEqual(headings, ["# Title", "## Real"])
-        XCTAssertTrue(doc.blocks.contains { $0.markdown.contains("```markdown\n## Code") })
-    }
-
-    func testSaveRejectsExternalEditEvenWithUnchangedTimestamp() async throws {
+    override func setUpWithError() throws {
+        try useBuiltCore()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("personal.md")
-        try "Original".write(to: url, atomically: true, encoding: .utf8)
-        let store = PersonalDocumentStore(url: url)
-        let snapshot = try await store.load()
-        let modified = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate!
-        try "Secretary update".write(to: url, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        file = folder.appendingPathComponent("personal.md")
+    }
+
+    private func sha256(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    private func onDisk() throws -> String { try String(contentsOf: file, encoding: .utf8) }
+
+    func testBlocksCarryTheirPlaceSourcesAndHeadings() async throws {
+        let text = "# Дом 😀\r\n\r\n<a id=\"work\"></a>\r\n## Работа\r\n\r\nМоя **мысль**. [S01]\r\n\r\n[S01]: ../recordings/note.meta.json\r\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let document = try await PersonalDocument(file: file)
+        XCTAssertEqual(document.text, text)
+        XCTAssertEqual(document.sha256, sha256(text))
+        XCTAssertEqual(document.references["S01"], "../recordings/note.meta.json")
+        let block = try XCTUnwrap(document.blocks.first { $0.markdown == "Моя **мысль**. [S01]" })
+        XCTAssertEqual(block.sources, [.init(id: "S01", target: "../recordings/note.meta.json")])
+        XCTAssertEqual(block.shown, "Моя **мысль**.")
+        XCTAssertEqual(document.headings(around: block.id).map(\.title), ["Дом 😀", "Работа"])
+        XCTAssertEqual(document.section(of: block)?.id, "work")
+        XCTAssertEqual(document.section(of: block)?.heading, "Работа")
+        XCTAssertTrue(document.blocks.contains { $0.isHidden && $0.shown.isEmpty })
+        XCTAssertEqual(document.replacing(block, with: "Новая мысль. [S01]"), text.replacingOccurrences(of: "Моя **мысль**.", with: "Новая мысль."))
+    }
+
+    func testASaveNeverReplacesAnotherEdit() async throws {
+        try "Original".write(to: file, atomically: true, encoding: .utf8)
+        let first = try await PersonalDocument(file: file)
+        try await PersonalDocument.save("First", over: first, to: file)
+        try await PersonalDocument.save("Second", over: PersonalDocument(text: "First"), to: file)
+        XCTAssertEqual(try onDisk(), "Second")
         do {
-            try await store.save("Owner edit", expecting: snapshot.text)
+            try await PersonalDocument.save("Owner edit", over: first, to: file)
             XCTFail("A stale draft must not overwrite the secretary")
-        } catch PersonalDocumentError.changedOnDisk {}
-        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "Secretary update")
+        } catch let refusal as CoreRefusal { XCTAssertTrue(refusal.isChangedOnDisk) }
+        XCTAssertEqual(try onDisk(), "Second")
     }
 
-    func testRepeatedAutosaveUsesLastSavedRevision() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("personal.md")
-        try "Original".write(to: url, atomically: true, encoding: .utf8)
-        let store = PersonalDocumentStore(url: url)
-        try await store.save("First", expecting: "Original")
-        try await store.save("Second", expecting: "First")
-        let loaded = try await store.load()
-        XCTAssertEqual(loaded.text, "Second")
+    func testAReplacedBlockNamesTheNewTextAndARefusalItsCode() async throws {
+        let text = "# Заголовок\n\nАбзац.\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        func replace(_ block: Int, over old: String) async throws -> String {
+            try await PersonalDocument.replaceBlock(block, with: "Правка.", in: file, expectedSHA256: sha256(text), expectedBlockSHA256: sha256(old))
+        }
+        for (block, old, code) in [(999, "Абзац.", "block_not_found"), (1, "Другой.", "changed_on_disk")] {
+            do { _ = try await replace(block, over: old); XCTFail("expected \(code)") } catch let refusal as CoreRefusal {
+                XCTAssertEqual(refusal.code, code)
+                XCTAssertNotEqual(refusal.reason, code)
+            }
+            XCTAssertEqual(try onDisk(), text)
+        }
+        let next = try await replace(1, over: "Абзац.")
+        XCTAssertEqual(try onDisk(), "# Заголовок\n\nПравка.\n")
+        XCTAssertEqual(next, sha256(try onDisk()))
     }
 
-    func testReplaceBlockUpdatesTargetAndReturnsNewSHA256() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("personal.md")
-        let original = "# Личный документ\r\n\r\n<a id=\"work\"></a>\r\n## Работа\r\n\r\nМоя **мысль**. [S01]\r\n\r\n[S01]: ../recordings/note.meta.json\r\n"
-        try original.write(to: url, atomically: true, encoding: .utf8)
-
-        let store = PersonalDocumentStore(url: url)
-        let loaded = try await store.load()
-        let block = try XCTUnwrap(loaded.blocks.first(where: { $0.markdown.contains("Моя") }))
-        let newSHA = try await store.replaceBlock(
-            id: block.id,
-            with: "Новая мысль. [S01]",
-            expectingSHA256: PersonalDocument.sha256(original),
-            expectingBlockSHA256: PersonalDocument.sha256(block.markdown)
-        )
-        let expectedUpdated = original.replacingOccurrences(of: "Моя **мысль**. [S01]", with: "Новая мысль. [S01]")
-        XCTAssertEqual(newSHA, PersonalDocument.sha256(expectedUpdated))
-        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), expectedUpdated)
-    }
-
-    func testReplaceBlockRejectsExternalEditBetweenReadAndWrite() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("personal.md")
-        let original = "# Заголовок\n\nИсходный абзац.\n"
-        try original.write(to: url, atomically: true, encoding: .utf8)
-
-        let store = PersonalDocumentStore(url: url)
-        let snapshot = try await store.load()
-        let block = try XCTUnwrap(snapshot.blocks.first(where: { $0.markdown.contains("Исходный") }))
-        let baseSHA = PersonalDocument.sha256(snapshot.text)
-        let blockSHA = PersonalDocument.sha256(block.markdown)
-
-        let modified = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate!
-        let external = "# Заголовок\n\nЧужая правка секретаря.\n"
-        try external.write(to: url, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
-
-        do {
-            _ = try await store.replaceBlock(
-                id: block.id,
-                with: "Правка из веба.",
-                expectingSHA256: baseSHA,
-                expectingBlockSHA256: blockSHA
-            )
-            XCTFail("Stale SHA-256 must not overwrite an external edit")
-        } catch PersonalDocumentError.changedOnDisk {}
-        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), external)
-    }
-
-    func testReplaceBlockRejectsMismatchedBlockSHA256EvenWhenFileSHA256Matches() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("personal.md")
-        let onDisk = "# Заголовок\n\nТекст блока B.\n"
-        try onDisk.write(to: url, atomically: true, encoding: .utf8)
-
-        let store = PersonalDocumentStore(url: url)
-        let snapshot = try await store.load()
-        let block = try XCTUnwrap(snapshot.blocks.first(where: { $0.markdown == "Текст блока B." }))
-
-        do {
-            _ = try await store.replaceBlock(
-                id: block.id,
-                with: "Правка из веба.",
-                expectingSHA256: PersonalDocument.sha256(onDisk),
-                expectingBlockSHA256: PersonalDocument.sha256("Текст блока A.")
-            )
-            XCTFail("Mismatched block SHA-256 must refuse even when file SHA-256 and block id match")
-        } catch PersonalDocumentError.changedOnDisk {}
-        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), onDisk)
-    }
-
-    func testReplaceBlockRejectsMissingBlockAndEmptyHash() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("personal.md")
-        let original = "# Заголовок\n\nАбзац.\n"
-        try original.write(to: url, atomically: true, encoding: .utf8)
-
-        let store = PersonalDocumentStore(url: url)
-        let baseSHA = PersonalDocument.sha256(original)
-        let blockSHA = PersonalDocument.sha256("Абзац.")
-
-        do {
-            _ = try await store.replaceBlock(
-                id: 999,
-                with: "Другой текст",
-                expectingSHA256: baseSHA,
-                expectingBlockSHA256: blockSHA
-            )
-            XCTFail("Unknown block ID must fail")
-        } catch PersonalDocumentError.blockNotFound(999) {}
-        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), original)
-
-        do {
-            _ = try await store.replaceBlock(
-                id: 0,
-                with: "Другой текст",
-                expectingSHA256: "   ",
-                expectingBlockSHA256: blockSHA
-            )
-            XCTFail("Empty expectedSHA256 must fail")
-        } catch PersonalDocumentError.changedOnDisk {}
-        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), original)
-
-        do {
-            _ = try await store.replaceBlock(
-                id: 1,
-                with: "Другой текст",
-                expectingSHA256: baseSHA,
-                expectingBlockSHA256: "   "
-            )
-            XCTFail("Empty expectedBlockSHA256 must fail")
-        } catch PersonalDocumentError.changedOnDisk {}
-        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), original)
+    func testWithoutTheCoreNothingIsReadOrWritten() async throws {
+        try "Original".write(to: file, atomically: true, encoding: .utf8)
+        let document = try await PersonalDocument(file: file)
+        RustCore.current = nil
+        do { try await PersonalDocument.save("Edit", over: document, to: file); XCTFail("expected an error") } catch {
+            XCTAssertEqual(error as? NoteReadError, NoteReadError(code: "no_core"))
+        }
+        do { _ = try await PersonalDocument(file: file); XCTFail("expected an error") } catch {}
+        XCTAssertEqual(try onDisk(), "Original")
     }
 }

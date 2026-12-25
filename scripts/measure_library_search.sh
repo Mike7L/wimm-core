@@ -15,8 +15,8 @@ swiftc -parse-as-library -O -num-threads "$WIMM_BUILD_JOBS" -target arm64-apple-
     -I "$bin/include" -I .build/checkouts/FluidAudio/Sources/FastClusterWrapper/include \
     -I .build/checkouts/FluidAudio/Sources/MachTaskSelfWrapper/include \
     scripts/StudioSearchMeasure.swift \
-    "$bin"/{WimmDomain,WimmInfrastructure,WimmSecretary,WimmTeraRuntime,WimmParakeetRuntime,FluidAudio,FastClusterWrapper,MachTaskSelfWrapper,LuxTtsG2pResources}.o \
+    "$bin"/{WimmDomain,WimmInfrastructure,WimmTeraRuntime,WimmParakeetRuntime,FluidAudio,FastClusterWrapper,MachTaskSelfWrapper,LuxTtsG2pResources}.o \
     -L "$bin" -ltext_processing_rs -lc++ -lsqlite3 -Xlinker -dead_strip -o "$tmp/measure"
-for mode in fresh shared swift flow swift-today rust-today; do
+for mode in fresh shared flow; do
     "$tmp/measure" "$mode" "$lib"
 done

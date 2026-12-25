@@ -21,11 +21,11 @@ struct StudioDocumentCitedNotes: Equatable, Sendable {
             var urlSet: Set<String> = []
             var urlPaths: [String] = []
             for block in document.blocks {
-                for source in document.sources(in: block) {
+                for source in block.sources {
                     let name = (source.target as NSString).lastPathComponent
                     if metaSet.insert(name).inserted { metaNames.append(name) }
                 }
-                if let url = DocumentMediaGallery.inlineImageURL(document.displayMarkdown(for: block), baseURL: baseURL) {
+                if let url = DocumentMediaGallery.inlineImageURL(block.shown, baseURL: baseURL) {
                     let key = URL(fileURLWithPath: url.path).standardizedFileURL.path
                     if urlSet.insert(key).inserted { urlPaths.append(key) }
                 }
@@ -88,17 +88,13 @@ struct StudioCitedImages: View {
             .task(id: entries) {
                 let entries = entries
                 let result = await Task.detached(priority: .utility) {
-                    let metadata = MetadataRepository(), transcripts = TranscriptRepository()
                     var images: [ImageSource] = [], seen: Set<URL> = []
-                    for entry in entries {
+                    for entry in entries where [.audio, .image].contains(entry.contentKind) {
                         guard !Task.isCancelled else { break }
-                        let file = entry.fileURL
-                        let note = await NoteBuilder.build(file: file, index: 0, metaRepo: metadata,
-                                                           transcriptRepo: transcripts, includeSearchMetadata: false)
-                        var candidates: [URL] = []
-                        if AttachmentType(fromExtension: note.fileURL.pathExtension) == .image { candidates.append(note.fileURL) }
-                        if let screenshot = note.screenshotURL { candidates.append(screenshot) }
-                        for url in candidates where seen.insert(url).inserted { images.append(.init(url: url, note: entry)) }
+                        // A note that cannot be read shows no picture here; opened, it says why.
+                        guard let picture = (try? LibraryNote.read(entry.fileURL))?.pictures.first else { continue }
+                        let url = StudioNotePath.url(entry.folder, picture)
+                        if seen.insert(url).inserted { images.append(.init(url: url, note: entry)) }
                         if images.count >= 12 { break }
                     }
                     return Array(images.prefix(12))

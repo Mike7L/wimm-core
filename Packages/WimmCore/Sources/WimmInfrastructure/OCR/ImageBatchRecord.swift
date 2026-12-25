@@ -26,10 +26,6 @@ public struct ImageBatchRecord: Codable, Sendable {
         self.source = source; self.sourceSHA256 = sourceSHA256; self.engine = engine
         self.pipeline = Self.currentPipeline; self.seconds = 0
     }
-    public var isComplete: Bool {
-        guard error == nil, let vision else { return false }
-        return engine == "vision" || vision.isDenseDocument || vision.issues.contains("image_too_small_for_recognition") || caption != nil
-    }
     public var text: String {
         guard let vision else { return "" }
         if let caption { return LocalPhotoOCRProvider.combine(caption: caption.caption, text: vision.text) }
@@ -41,23 +37,13 @@ public struct ImageBatchRecord: Codable, Sendable {
     }
     public mutating func stampCaptionRun() {
         guard let caption else { return }
-        let brief = caption.promptMode == "brief_retry"
         modelSnapshot = ModelSnapshot(identifier:LocalPhotoModel.identifier,
             configuredRevision:"da28692b5f139cb0ec58a356b437486b7dac7462",
             promptVersion:caption.promptVersion,configSHA256:caption.modelConfigSHA256,seed:42,
-            maxTokens:brief ? 64 : 128,maximumImageSide:LocalPhotoModel.maximumImageSide,
-            temperature:0.1,repetitionPenalty:brief ? 1.15 : 1.1,runtimeVersions:caption.runtimeVersions)
+            maxTokens:128,maximumImageSide:LocalPhotoModel.maximumImageSide,
+            temperature:0.1,repetitionPenalty:1.1,runtimeVersions:caption.runtimeVersions)
     }
     public var provider: String { caption == nil ? "vision" : "on-device" }
-    /// The whole reading as a sidecar keeps it, with a path that holds on every device.
-    func sidecarValue() throws -> [String: Any] {
-        var value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as! [String: Any]
-        value["source"] = FileStore.relativePath(for: URL(fileURLWithPath: source))
-        return value
-    }
-    public static func id(for source: String) -> String {
-        SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
     public static func hash(_ url: URL) throws -> String {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

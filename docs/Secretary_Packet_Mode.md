@@ -145,10 +145,10 @@ No plan is applied while a context request remains unresolved.
 
 ### Default image status blocks (2026-10-31)
 
-Packet reads (`NoteReadFormat.secretaryPacket`) no longer print image status
+Packet reads no longer print image status
 blocks that only restate a default: `barcodes []`, `detected data []`, legacy
 `layout status`, `MLX description status: not recorded`, and `diagnostics` with
-no issues (`MCPRecallServer.packetImageStatus`). One header line,
+no issues. One header line,
 `image_status: N default status blocks omitted …`, says so. The receipt still
 lists each one with state `default_status`, which counts as supplied. Provenance
 shrinks to `image=<file name>; image_sha256; engine; model; completed_at`
@@ -854,8 +854,8 @@ Task note `9D48EB2E` (three manual passes of 4 November, runs
   format, review queue, outline) that appears byte for byte on a page of one of
   the last ten earlier runs is replaced by a pointer to that page. Changed
   sections are always shown in full; sources and document blocks are never
-  replaced. `SecretaryPacketFiles.earlierPages`.
-- **Punctuation-only re-runs stay settled.** `NoteFingerprint.wording` hashes
+  replaced.
+- **Punctuation-only re-runs stay settled.** `Fingerprint::wording` hashes
   the set of distinct texts with case, punctuation and spacing dropped; marks
   store it (`Mark.wording`). A `noise`/`applied` note whose wording is
   unchanged is not re-admitted to a packet, and `changed_notes` says
@@ -958,9 +958,8 @@ a dropped link, dispatcher request and its failure path) and `tests/reply_parity
      timestamps, file name/extension (`file: <name>`), duration, document page
      count, device/origin, geolocation/timezone when present in `.meta.json`,
      and all distinct transcripts/OCR texts.
-   - Currently `MCPRecallServer.readNote` (`format: .secretaryPacket`) omits
-     `file:` and `updated:`, and `RecallSidecar` does not project page count.
-     Since 2026-11-19 it prints `location:` and `added:`
+   - The rendering (`src/evidence.rs`) prints `location:` and `added:` since
+     2026-11-19, but no file name, change time or page count
      (`Note_Place_And_Dates_Decision_2026-11-19.md`).
 
 3. **Targeted retry after a rejected edit group (without clogging the queue):**

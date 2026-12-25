@@ -8,7 +8,9 @@ public enum DocumentNoteWriter {
                               document: PersonalDocument, documentURL: URL) async throws -> URL {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw CocoaError(.fileWriteInvalidFileName) }
-        let comments = DocumentCommentStore(document: documentURL)
+        // Asked first: without the core no note is left that points nowhere.
+        let comments = try DocumentCommentStore(document: documentURL)
+        let selector = try await tail(of: plainBlockText).selector()
         try FileStore.ensureDirectoryExists()
         try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
         let identity = RecordingIdentity()
@@ -16,13 +18,12 @@ public enum DocumentNoteWriter {
         try Data(trimmed.utf8).write(to: noteURL, options: .atomic)
 
         let section = document.section(of: block)
-        let selector = DocumentNoteWriter.tailSelector(of: plainBlockText)
         let firstLine = String(trimmed.split(whereSeparator: \.isNewline).first ?? Substring(trimmed)).prefix(80)
         identity.persist(for: noteURL, with: [
             "title": String(firstLine),
             "origin": [
                 "source": "personal-document",
-                "doc": comments.location.doc,
+                "doc": comments.doc,
                 "section": section?.id ?? "",
                 "heading": section?.heading ?? "",
                 "quote": selector.quote,
@@ -31,26 +32,15 @@ public enum DocumentNoteWriter {
 
         let sidecarRel = StoragePaths.relativePath(for: FileStore.metadataURL(forRecordingURL: noteURL))
         let target = CommentTarget(documentURL: documentURL, section: section?.id, heading: section?.heading, selector: selector)
-        let record = CommentRecords.root(
-            in: comments.location,
-            target: target,
-            text: trimmed,
-            reaction: "📝",
-            via: "note:\(sidecarRel)"
-        )
-        try await comments.append(record)
+        try await comments.add(on: target, text: trimmed, reaction: "📝", via: "note:\(sidecarRel)")
         DeviceLocation.stampCurrent(for: noteURL)
         return noteURL
     }
 
-    public static func tailSelector(of plainText: String) -> TextQuoteSelector {
-        let ns = plainText as NSString
-        guard ns.length > 0 else { return TextQuoteSelector(quote: "", prefix: "", suffix: "") }
-        if let sentence = TextUnits.sentence(at: max(0, ns.length - 1), in: plainText) {
-            return TextQuoteSelector(selecting: sentence, in: plainText)
-        }
-        let len = min(ns.length, 64)
-        return TextQuoteSelector(selecting: NSRange(location: ns.length - len, length: len), in: plainText)
+    /// The last sentence of a paragraph, else its last characters: what a comment on the whole paragraph quotes.
+    public static func tail(of plainText: String) -> QuotedText {
+        let length = (plainText as NSString).length, last = min(length, 64)
+        let sentence = length > 0 ? TextUnits.sentence(at: length - 1, in: plainText) : nil
+        return QuotedText(sentence ?? NSRange(location: length - last, length: last), of: plainText)
     }
-
 }

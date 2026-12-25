@@ -20,7 +20,6 @@ final class CaptureInputSwitchTests: XCTestCase {
             systemDefaultUIDProvider: { self.builtIn.uid },
             observeHardwareChanges: false
         )
-        capture.allowsNoteCardAnalysis = false
         defer { capture.finishForTermination() }
         capture.onRecordingStarting = { [weak capture] in
             XCTAssertEqual(capture?.phase, .starting)
@@ -60,7 +59,6 @@ final class CaptureInputSwitchTests: XCTestCase {
             preferences: defaults,
             observeHardwareChanges: false
         )
-        capture.allowsNoteCardAnalysis = false
         defer { capture.finishForTermination() }
 
         XCTAssertEqual(capture.displayedInputDevice, builtIn)
@@ -110,7 +108,6 @@ final class CaptureInputSwitchTests: XCTestCase {
             preferences: defaults,
             observeHardwareChanges: false
         )
-        capture.allowsNoteCardAnalysis = false
         defer { capture.finishForTermination() }
 
         await capture.start()

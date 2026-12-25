@@ -8,7 +8,7 @@ final class RecordingRecoveryTests: XCTestCase {
         let open = dir.appendingPathComponent("Wimm_2026-11-21_10-00-00_aaaaaaaa.m4a")
         let done = dir.appendingPathComponent("Wimm_2026-11-21_11-00-00_bbbbbbbb.m4a")
         for url in [open, done] { FileManager.default.createFile(atPath: url.path, contents: Data("a".utf8)) }
-        FileManager.default.createFile(atPath: FileStore.microURL(forRecordingURL: open).path, contents: Data("m".utf8))
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("Wimm_2026-11-21_10-00-00_aaaaaaaa_micro.m4a").path, contents: Data("m".utf8))
         try putSidecar(recorderState(of: open, transcription: "как услышано", isComplete: false), for: open)
         try putSidecar(recorderState(of: done, isComplete: true), for: done)
 

@@ -6,7 +6,7 @@ import WimmInfrastructure
 import WimmSecretary
 
 /// The «Алёна» panel: a second view of the same `VikAssistant` the HUD shows.
-/// The feed only displays today's saved exchanges (`VikReplyLog`); nothing in it
+/// The feed only displays today's saved exchanges (`VikReply`); nothing in it
 /// is ever attached to a request. A typed question goes through `ask(text:)`.
 /// A spoken question is dictated into the input field and sent on the pause as
 /// before; editing it there makes it a typed question (`takeOverDictation`).
@@ -17,7 +17,7 @@ struct VikPanel: View {
     let panels: StudioWindowModel
     let openModelsWindow: @MainActor () -> Void
 
-    @State private var feed: [VikReplyLog.Saved] = []
+    @State private var feed: [VikReply] = []
     @State private var draft = ""
     @State private var showTasks = false
     @FocusState private var fieldFocused: Bool
@@ -246,9 +246,9 @@ struct VikPanel: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    Button("Запустить") { vik.answerSecretaryOffer(.run) }
+                    Button("Запустить") { vik.answerSecretaryOffer(run: true) }
                         .buttonStyle(.borderedProminent)
-                    Button("Не сейчас") { vik.answerSecretaryOffer(.decline) }
+                    Button("Не сейчас") { vik.answerSecretaryOffer(run: false) }
                 }
                 .controlSize(.small)
             }
@@ -286,9 +286,9 @@ struct VikPanel: View {
                         dayLabel
                     }
                     ForEach(feed) { saved in
-                        exchange(time: saved.entry.date, typed: saved.isTyped, request: saved.entry.request,
-                                 answer: saved.entry.answer, error: nil, live: false)
-                            .id(saved.url)
+                        exchange(time: saved.date, typed: saved.typed, request: saved.request,
+                                 answer: saved.answer, error: nil, live: false)
+                            .id(saved.file)
                     }
                     if showsCurrent {
                         exchange(time: nil, typed: vik.isTextExchange,
@@ -305,7 +305,7 @@ struct VikPanel: View {
             .onChange(of: scrollKey) { _, _ in
                 withAnimation(.easeOut(duration: 0.15)) {
                     if showsCurrent { proxy.scrollTo(Self.currentID, anchor: .bottom) }
-                    else if let last = feed.last { proxy.scrollTo(last.url, anchor: .bottom) }
+                    else if let last = feed.last { proxy.scrollTo(last.file, anchor: .bottom) }
                 }
             }
         }
@@ -318,7 +318,7 @@ struct VikPanel: View {
     /// A question still being dictated is in the input field, not in the feed.
     private var showsCurrent: Bool {
         if dictating { return false }
-        if let saved = vik.savedReply, feed.contains(where: { $0.url == saved }) { return false }
+        if let saved = vik.savedReply, feed.contains(where: { $0.file == saved.path }) { return false }
         return vik.phase != .idle || !vik.request.isEmpty
     }
 
@@ -541,8 +541,9 @@ struct VikPanel: View {
     }
 
     private func reloadFeed() async {
-        let loaded = await Task.detached(priority: .utility) { VikReplyLog.saved(on: Date()) }.value
-        if loaded != feed { feed = loaded }
+        let loaded = await Task.detached(priority: .utility) { VikReply.saved(on: Date()) }.value
+        // A failed read leaves what is shown.
+        if let loaded, loaded != feed { feed = loaded }
     }
 }
 

@@ -1,0 +1,88 @@
+[
+  {
+    "queue": "analyze is a number",
+    "tool": "retranscription_queue",
+    "arguments": {},
+    "reason": "Nobody reads \"analyze\" any more, so nothing in it makes a queue unreadable.",
+    "rust": "1 request(s):\n\n[N] Wimm_2026-12-01_10-00-00_A0000001.m4a · m\n  queued 2026-12-05T09:01:00+01:00 (m)"
+  },
+  {
+    "queue": "analyze is a number",
+    "tool": "changed_notes",
+    "arguments": {
+      "limit": 1
+    },
+    "reason": "Nobody reads \"analyze\" any more, so nothing in it makes a queue unreadable.",
+    "rust": "total: 10\nreturned: 1\nremaining: 9\nnext_cursor: 1796457601000000.-.EE94B484-4BBE-DCF3-E096-245D88115C89\nlast_pass: 2026-12-05T09:00:05+01:00 (set 2026-12-05T09:03:20+01:00) — проход 3\n\n[EE94B484-4BBE-DCF3-E096-245D88115C89] 2026-12-01 10:00 · audio · updated 2026-12-05T09:00:01+01:00\n  duration: 20.0 s · speech: speech · chars: 17 · updated: 2026-12-05 09:00:01\n  mark: applied · source S1 · marked 2026-12-05T09:01:00+01:00 · since mark: unchanged\n  retranscription: queued 2026-12-05T09:01:00+01:00 (m)\n  Позвонить на маяк"
+  },
+  {
+    "queue": "analyze is a number",
+    "tool": "changed_notes",
+    "arguments": {
+      "since": "2027-01-01"
+    },
+    "reason": "Nobody reads \"analyze\" any more, so nothing in it makes a queue unreadable.",
+    "rust": "total: 0\nreturned: 0\nremaining: 0\nlast_pass: 2026-12-05T09:00:05+01:00 (set 2026-12-05T09:03:20+01:00) — проход 3\n\nNo changed notes."
+  },
+  {
+    "queue": "analyze is a number",
+    "tool": "get_note",
+    "arguments": {
+      "id": "Wimm_2026-12-01_10-00-00_A0000001.m4a"
+    },
+    "reason": "Nobody reads \"analyze\" any more, so nothing in it makes a queue unreadable.",
+    "rust": "id: EE94B484-4BBE-DCF3-E096-245D88115C89\ndate: 2026-12-01T10:00:00+01:00 (captured)\nkind: audio\nduration: 20.0 s\nspeech: speech\nmark: applied · source S1 · marked 2026-12-05T09:01:00+01:00 · since mark: unchanged\nretranscription: queued 2026-12-05T09:01:00+01:00 (m)\n\nasr_quality: not recorded for 1 transcript(s); unknown, not healthy\n--- primary transcript (gemini, 2026-12-05T09:00:10+01:00, 3 words) ---\nПозвонить на маяк"
+  },
+  {
+    "queue": "analyze is a number",
+    "tool": "get_note",
+    "arguments": {
+      "id": "Wimm_2026-12-02_11-00-00_чай.md"
+    },
+    "reason": "Nobody reads \"analyze\" any more, so nothing in it makes a queue unreadable.",
+    "rust": "id: A57B5EC6-4293-2785-9CD0-FF2DE770ADFE\ndate: 2026-12-02T11:00:00+01:00 (captured)\nkind: text\nmark: noise · marked 2026-12-05T09:02:00+01:00 · since mark: unchanged\n\n--- primary document ---\nЗаварить чай"
+  },
+  {
+    "queue": "no analyze",
+    "tool": "retranscription_queue",
+    "arguments": {},
+    "reason": "Nobody reads \"analyze\" any more: a request without it is a request.",
+    "rust": "1 request(s):\n\n[N] Wimm_2026-12-01_10-00-00_A0000001.m4a · m\n  queued 2026-12-05T09:01:00+01:00 (m)"
+  },
+  {
+    "queue": "no analyze",
+    "tool": "changed_notes",
+    "arguments": {
+      "limit": 1
+    },
+    "reason": "Nobody reads \"analyze\" any more: a request without it is a request.",
+    "rust": "total: 10\nreturned: 1\nremaining: 9\nnext_cursor: 1796457601000000.-.EE94B484-4BBE-DCF3-E096-245D88115C89\nlast_pass: 2026-12-05T09:00:05+01:00 (set 2026-12-05T09:03:20+01:00) — проход 3\n\n[EE94B484-4BBE-DCF3-E096-245D88115C89] 2026-12-01 10:00 · audio · updated 2026-12-05T09:00:01+01:00\n  duration: 20.0 s · speech: speech · chars: 17 · updated: 2026-12-05 09:00:01\n  mark: applied · source S1 · marked 2026-12-05T09:01:00+01:00 · since mark: unchanged\n  retranscription: queued 2026-12-05T09:01:00+01:00 (m)\n  Позвонить на маяк"
+  },
+  {
+    "queue": "no analyze",
+    "tool": "changed_notes",
+    "arguments": {
+      "since": "2027-01-01"
+    },
+    "reason": "Nobody reads \"analyze\" any more: a request without it is a request.",
+    "rust": "total: 0\nreturned: 0\nremaining: 0\nlast_pass: 2026-12-05T09:00:05+01:00 (set 2026-12-05T09:03:20+01:00) — проход 3\n\nNo changed notes."
+  },
+  {
+    "queue": "no analyze",
+    "tool": "get_note",
+    "arguments": {
+      "id": "Wimm_2026-12-01_10-00-00_A0000001.m4a"
+    },
+    "reason": "Nobody reads \"analyze\" any more: a request without it is a request.",
+    "rust": "id: EE94B484-4BBE-DCF3-E096-245D88115C89\ndate: 2026-12-01T10:00:00+01:00 (captured)\nkind: audio\nduration: 20.0 s\nspeech: speech\nmark: applied · source S1 · marked 2026-12-05T09:01:00+01:00 · since mark: unchanged\nretranscription: queued 2026-12-05T09:01:00+01:00 (m)\n\nasr_quality: not recorded for 1 transcript(s); unknown, not healthy\n--- primary transcript (gemini, 2026-12-05T09:00:10+01:00, 3 words) ---\nПозвонить на маяк"
+  },
+  {
+    "queue": "no analyze",
+    "tool": "get_note",
+    "arguments": {
+      "id": "Wimm_2026-12-02_11-00-00_чай.md"
+    },
+    "reason": "Nobody reads \"analyze\" any more: a request without it is a request.",
+    "rust": "id: A57B5EC6-4293-2785-9CD0-FF2DE770ADFE\ndate: 2026-12-02T11:00:00+01:00 (captured)\nkind: text\nmark: noise · marked 2026-12-05T09:02:00+01:00 · since mark: unchanged\n\n--- primary document ---\nЗаварить чай"
+  }
+]

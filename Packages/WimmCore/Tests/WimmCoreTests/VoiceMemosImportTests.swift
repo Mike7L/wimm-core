@@ -47,7 +47,7 @@ final class VoiceMemosImportTests: XCTestCase {
         XCTAssertNil(meta?["attachments"])
         XCTAssertNil(meta?["transcription"])
         XCTAssertEqual((meta?["voiceMemos"] as? [String: Any])?["file"] as? String, "a.m4a")
-        let created = try FileStore.fileCreationDate(file)
+        let created = try XCTUnwrap(file.resourceValues(forKeys: [.creationDateKey]).creationDate)
         XCTAssertEqual(created.timeIntervalSince1970, 1673657989, accuracy: 1)
         // Source untouched, no leftovers.
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent("a.m4a").path))

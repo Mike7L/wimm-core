@@ -5,16 +5,9 @@ import WimmTranscription
 @testable import WimmStudio
 
 /// The file run asked for at every note boundary must not make the main actor wait for
-/// the queue file, and the launch sweep reads the folder as names.
+/// the queue file, and the sweeps ask for the right recordings.
 @MainActor
 final class StudioTranscriptQueueTests: XCTestCase {
-    private func temporaryFolder() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-        return dir
-    }
-
     private func waitUntil(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<500 {
             if predicate() { return }
@@ -26,15 +19,14 @@ final class StudioTranscriptQueueTests: XCTestCase {
     /// Another process (the CLI worker) may hold the queue's lock for a while. The note
     /// boundary returns at once all the same; the request is written when the lock is free.
     func testANoteBoundaryDoesNotWaitForTheQueueLock() async throws {
-        let dir = try temporaryFolder()
-        let queue = RetranscriptionQueue(directory: dir)
-        let catchUp = StudioTranscriptCatchUp(queue: queue)
+        let dir = try openTestLibrary()
+        let catchUp = StudioTranscriptCatchUp()
         let missing = dir.appendingPathComponent("Wimm_2026-11-03_00-00-00_DEADBEEF.m4a")
 
         let held = expectation(description: "queue lock held")
         let release = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
-            try? AgentStateLock.withLock(in: dir, name: "retranscription-queue") {
+            try? AgentStateLock.withLock(in: AgentMarkStore().directory, name: "retranscription-queue") {
                 held.fulfill()
                 release.wait()
             }
@@ -49,90 +41,50 @@ final class StudioTranscriptQueueTests: XCTestCase {
                           "the note boundary waited for the queue file on the main actor")
 
         // The file does not exist, so the drain that follows records it without a model.
-        await waitUntil { (try? queue.entries())?.first?.state == .failed }
-        XCTAssertEqual(try queue.entries().map(\.file), [missing.path])
-        XCTAssertEqual(try queue.entries().first?.reason, "studio: local file run after recording")
+        await waitUntil { (try? RetranscriptionQueue.entries())?.first?.state == .failed }
+        XCTAssertEqual(try RetranscriptionQueue.entries().map(\.file), [missing.path])
+        XCTAssertEqual(try RetranscriptionQueue.entries().first?.reason, "studio: local file run after recording")
     }
 
     func testTwoNotesClosingTogetherAreBothQueued() async throws {
-        let dir = try temporaryFolder()
-        let queue = RetranscriptionQueue(directory: dir)
-        let catchUp = StudioTranscriptCatchUp(queue: queue)
+        let dir = try openTestLibrary()
+        let catchUp = StudioTranscriptCatchUp()
         let first = dir.appendingPathComponent("Wimm_2026-11-03_00-00-00_AAAA0001.m4a")
         let second = dir.appendingPathComponent("Wimm_2026-11-03_00-00-10_AAAA0002.m4a")
 
         catchUp.transcriptMissing(first)
         catchUp.transcriptMissing(second)
 
-        await waitUntil { (try? queue.entries())?.filter { $0.state == .failed }.count == 2 }
-        XCTAssertEqual(Set(try queue.entries().map(\.file)), [first.path, second.path])
+        await waitUntil { (try? RetranscriptionQueue.entries())?.filter { $0.state == .failed }.count == 2 }
+        XCTAssertEqual(Set(try RetranscriptionQueue.entries().map(\.file)), [first.path, second.path])
     }
 
-    /// The sweep's first cut reads names only. It may keep too much, never too little:
-    /// the exact check picks the same recordings from it as from the full URL listing.
-    func testTheNameCutKeepsEveryRecordingTheSweepWouldPick() async throws {
-        let dir = try temporaryFolder()
-        let now = Date()
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        func base(_ ago: TimeInterval, _ id: String) -> String {
-            "Wimm_\(formatter.string(from: now.addingTimeInterval(-ago)))_\(id)"
+    /// The recording under way and one that was asked for before are left out; a recording that has just come
+    /// from the iPhone is taken however fresh it is.
+    func testChoosesRecordingsWithoutAFileRun() async throws {
+        let library = try openTestLibrary(), now = Date()
+        func add(_ ago: TimeInterval) throws -> URL {
+            let file = library.appendingPathComponent(RecordingIdentity(createdAt: now.addingTimeInterval(-ago)).fileName(extension: "m4a"))
+            try Data([0]).write(to: file)
+            try putSidecar(["duration": 60, "transcription": ["localTranscript": "живой текст"]], for: file)
+            return file
         }
-        func write(_ name: String, sidecar: [String: Any]?) throws {
-            let url = dir.appendingPathComponent(name)
-            try Data([0]).write(to: url)
-            if let sidecar {
-                try JSONSerialization.data(withJSONObject: sidecar)
-                    .write(to: FileStore.metadataURL(forRecordingURL: url))
-            }
-        }
-        let live: [String: Any] = ["duration": 60.0, "transcription": ["localTranscript": "живой текст"]]
-        let day = 86_400.0
-        let wanted = [base(3600, "C0000001") + ".m4a", base(3600, "C0000002") + ".AAC",
-                      base(13.9 * day, "C0000003") + ".m4a"]
-        for name in wanted { try write(name, sidecar: live) }
-        let old = base(30 * day, "C0000004") + ".m4a"
-        try write(old, sidecar: live)
-        let atTheEdge = base(14.5 * day, "C0000005") + ".m4a"
-        try write(atTheEdge, sidecar: live)
-        try write(base(3600, "C0000006") + ".heic", sidecar: [:])
-        try write(base(3600, "C0000007") + ".txt", sidecar: [:])
-        try write(base(3600, "C0000008") + "_micro.m4a", sidecar: nil)
-        try write("no-date.m4a", sidecar: live)
-        try write(".hidden.m4a", sidecar: nil)
+        let older = try add(7200), newer = try add(3600), active = try add(1800), asked = try add(5400), fresh = try add(30)
+        _ = try RetranscriptionQueue.add([asked], model: StudioTranscriptCatchUp.model, reason: "test")
 
-        let listed = try FileManager.default.contentsOfDirectory(
-            at: dir, includingPropertiesForKeys: [], options: [.skipsHiddenFiles])
-        // The folder as the listing spells it (/private/var/… for a temp folder).
-        let folder = try XCTUnwrap(listed.first).deletingLastPathComponent()
-        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        let cut = StudioTranscriptCatchUp.recentAudio(named: names, in: folder, now: now)
-        let cutNames = Set(cut.map(\.lastPathComponent))
-
-        XCTAssertTrue(cutNames.isSuperset(of: wanted))
-        XCTAssertFalse(cutNames.contains(old), "a month-old recording is ruled out by its name")
-        XCTAssertTrue(cutNames.contains(atTheEdge), "the edge of the window is left to the exact check")
-        XCTAssertTrue(cutNames.contains("no-date.m4a"), "a name without a readable date is kept")
-        XCTAssertFalse(cutNames.contains(".hidden.m4a"))
-        XCTAssertTrue(cutNames.allSatisfy { FileStore.isAudioFile(URL(fileURLWithPath: $0)) })
-
-        let queue = RetranscriptionQueue(directory: dir.appendingPathComponent("queue"))
-        let active = folder.appendingPathComponent(wanted[0])
-        let candidates = await StudioTranscriptCatchUp.launchCandidates(in: folder, excluding: active,
-                                                                         queue: queue, now: now)
-        XCTAssertEqual(Set(candidates.map(\.lastPathComponent)), Set(wanted.dropFirst()))
+        let swept = await StudioCatchUps.notesWithoutText("transcripts", active: active)
+        XCTAssertEqual(swept, [older, newer])
+        let synced = await StudioCatchUps.notesWithoutText("transcripts", among: [fresh, asked])
+        XCTAssertEqual(synced, [fresh])
         let cancelled = await Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return await StudioTranscriptCatchUp.launchCandidates(in: folder, excluding: nil, queue: queue, now: now)
+            return await StudioCatchUps.notesWithoutText("transcripts")
         }.value
-        XCTAssertTrue(cancelled.isEmpty)
+        XCTAssertEqual(cancelled, [])
 
-        for minimumAge in [0, StudioTranscriptCatchUp.minimumAge] {
-            let fromURLs = StudioTranscriptCatchUp.needingRun(listed, queue: queue, minimumAge: minimumAge, now: now)
-            let fromNames = StudioTranscriptCatchUp.needingRun(cut, queue: queue, minimumAge: minimumAge, now: now)
-            XCTAssertEqual(Set(fromNames.map(\.path)), Set(fromURLs.map(\.path)), "minimumAge \(minimumAge)")
-            XCTAssertEqual(Set(fromNames.map(\.lastPathComponent)), Set(wanted), "minimumAge \(minimumAge)")
-        }
+        // What ran before is unknown.
+        try Data("{".utf8).write(to: AgentMarkStore().directory.appendingPathComponent("retranscription-queue.json"))
+        let unknown = await StudioCatchUps.notesWithoutText("transcripts")
+        XCTAssertEqual(unknown, [])
     }
 }

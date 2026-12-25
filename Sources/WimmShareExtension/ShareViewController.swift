@@ -568,7 +568,6 @@ private final class ShareSendRun: @unchecked Sendable {
         var sentAll = true
         for file in files {
             do {
-                // The simulator has no Rust core.
                 guard let core = RustCore.shared else { throw NoteReadError(code: "no_core") }
                 let outcome = try await ShareInboxImport.importFile(at: file, into: core, voiceMemosName: voiceMemosName)
                 guard case .imported(let note) = outcome else { continue }

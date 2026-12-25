@@ -4,136 +4,55 @@ import WimmInfrastructure
 @testable import WimmStudio
 
 final class StudioInboxTests: XCTestCase {
-    func testDiffFindsAddedEditedAndRemovedParagraphs() {
-        let baseline = """
-        # Doc
+    /// The model over the real core: what changed since the copy before the last pass, the questions with their
+    /// paragraphs, and the pass itself.
+    @MainActor
+    func testTheInboxShowsWhatAPassLeft() async throws {
+        _ = try openTestLibrary()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["docs/.backups", "secretary/runs/20261031-184217-1f66"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        func write(_ text: String, _ name: String) throws { try Data(text.utf8).write(to: root.appendingPathComponent(name)) }
+        let copy = "docs/.backups/me.2026-10-31-184217-before-secretary.md"
+        try write("# Дом\n\n## Кухня\n\nСмету пришлют до пятницы.\n\nПлитку берём ту же.\n", copy)
+        let text = "# Дом\n\n## Кухня\n\nСмету пришлют до пятницы, мастер уже есть. **[Q2]**\n\nПлитку берём ту же.\n"
+        try write(text, "docs/me.md")
+        try write("## Открытые вопросы\n\n- Q2. Кто мастер?\n", "secretary/review_queue.md")
+        try write("2026-10-31T18:42:17+01:00 · 20261031-184217-1f66 · packet · S1 · Задач: 1.\n", "secretary/change_log.md")
+        try write(#"{"backup":"\#(copy)"}"#, "secretary/runs/20261031-184217-1f66/run.json")
 
-        ## Работа
+        let url = root.appendingPathComponent("docs/me.md"), inbox = StudioInboxModel()
+        let document = try await PersonalDocument(file: url)
+        func settle(_ done: () -> Bool) async throws {
+            for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        inbox.update(document: document, url: url)
+        try await settle { !inbox.changes.isEmpty && !inbox.questions.isEmpty && !inbox.passes.isEmpty }
+        let body = try XCTUnwrap(document.blocks.first { $0.markdown.hasPrefix("Смету") })
+        XCTAssertEqual(inbox.changes.map(\.blockID), [body.id])
+        XCTAssertEqual(inbox.changes.first?.previous, "Смету пришлют до пятницы.")
+        XCTAssertEqual(inbox.questionsByBlock[body.id]?.map(\.number), [2])
+        XCTAssertEqual(inbox.passes.map(\.runID), ["20261031-184217-1f66"])
+        XCTAssertEqual(inbox.runBackups["20261031-184217-1f66"], inbox.baseline)
+        XCTAssertEqual(inbox.headingsWithChanges(in: document), Set(document.headings(around: body.id).map(\.id)))
+        XCTAssertNil(inbox.errorMessage)
 
-        Пётр работал в кафе на Рюгене до конца сезона.
+        // Another version of the text: no place in the old one is shown for it.
+        let next = try await PersonalDocument(text: "Вступление.\n\n" + text)
+        inbox.update(document: next, url: url)
+        XCTAssertTrue(inbox.changes.isEmpty)
+        XCTAssertTrue(inbox.questionsByBlock.isEmpty)
+        try await settle { !inbox.changes.isEmpty && !inbox.questionsByBlock.isEmpty }
+        XCTAssertEqual(inbox.changes.map(\.blockID), [0, body.id + 1])
+        XCTAssertEqual(inbox.questionsByBlock.keys.sorted(), [body.id + 1])
 
-        Старый абзац, который потом убрали целиком.
-
-        ## Семья
-
-        Мама живёт в Бремене.
-        """
-        let current = PersonalDocument(text: """
-        # Doc
-
-        ## Работа
-
-        Пётр работал в кафе на Рюгене до конца октября 2026.
-
-        ## Семья
-
-        Мама живёт в Бремене.
-
-        Новый абзац про бабушку и её подвал.
-        """)
-        let diff = StudioInbox.diff(baseline: baseline, current: current)
-        XCTAssertEqual(diff.changes.map(\.kind), [.edited, .added])
-        XCTAssertEqual(diff.changes.first?.section, "Работа")
-        XCTAssertTrue(diff.changes.first?.previous?.contains("до конца сезона") == true)
-        XCTAssertEqual(diff.changes.last?.section, "Семья")
-        XCTAssertEqual(diff.removals.count, 1)
-        XCTAssertEqual(diff.removals.first?.section, "Работа")
-        let heading = current.blocks.first { StudioInbox.title($0) == "Работа" }?.id
-        XCTAssertEqual(diff.removals.first?.nearBlockID, heading)
-
-        let ancestors = StudioInbox.ancestorHeadings(of: diff.changes.map(\.blockID), in: current)
-        let titles = Set(current.blocks.filter { ancestors.contains($0.id) }.map(StudioInbox.title))
-        XCTAssertEqual(titles, ["Doc", "Работа", "Семья"])
-    }
-
-    func testMovedParagraphIsNotAChange() {
-        let baseline = "## A\n\nПервый.\n\n## B\n\nВторой.\n"
-        let current = PersonalDocument(text: "## B\n\nВторой.\n\n## A\n\nПервый.\n")
-        XCTAssertEqual(StudioInbox.diff(baseline: baseline, current: current), .empty)
-    }
-
-    func testOpenQuestionsComeFromTheOpenSectionOnly() {
-        let queue = """
-        # Очередь
-
-        ## Открытые вопросы
-
-        - Q36. Сохранять ли ответ ChatGPT (S4695, S5677)?
-
-
-        - Q31. Q31. Кто участвует в записи S7189?
-
-        Порядок — по срочности.
-
-        - **Q1. Finanzamt.** Есть ли доступ к ELSTER? [S1001] [W40]
-
-        ## Разрешено
-
-        - Q22. Закрыто.
-        """
-        let questions = StudioInbox.openQuestions(in: queue)
-        XCTAssertEqual(questions.map(\.number), [36, 31, 1])
-        XCTAssertEqual(questions[0].sources, ["S4695", "S5677"])
-        XCTAssertEqual(questions[1].text, "Кто участвует в записи S7189?")
-        XCTAssertEqual(questions[2].text, "Finanzamt. Есть ли доступ к ELSTER? [S1001] [W40]")
-        XCTAssertEqual(questions[2].sources, ["S1001"])
-    }
-
-    func testQuestionsRequireOneUnambiguousParagraphOutsideDiscussion() throws {
-        let document = PersonalDocument(text: """
-        # Документ
-
-        ## Машина
-
-        Регистрацию сняли в августе. [S1] [S2]
-
-        Машина стояла у дома. [S3]
-
-        Машина была застрахована. [S3]
-
-        ## Вопросы и наблюдения для обсуждения
-
-        - Что произошло? [S1] [S4]
-
-        [S1]: first.meta.json
-        [S2]: second.meta.json
-        [S3]: third.meta.json
-        [S4]: fourth.meta.json
-        """)
-        let index = StudioInbox.questionSourceBlocks(in: document)
-        let expected = try XCTUnwrap(document.blocks.first { $0.markdown.hasPrefix("Регистрацию") })
-        let questions = StudioInbox.openQuestions(in: """
-        ## Открытые вопросы
-        - Q1. Что произошло? [S1] [S2]
-        - Q2. Где она стояла? [S3]
-        - Q3. Кто знает? [S4]
-        - Q4. Что с машиной? [S1] [S3]
-        """)
-        XCTAssertEqual(questions.reversed().map { StudioInbox.questionBlock($0, sourceBlocks: index) },
-                       [expected.id, nil, nil, nil])
-    }
-
-    func testQuestionMarkerPlacesTheQuestionAndIsNotAChange() throws {
-        let before = "# Документ\n\n## Работа\n\nПодал анкету в клуб. [S1] **[?2]**\n\nЗадание отправил. [S1]\n\n[S1]: a.meta.json\n"
-        let after = before.replacingOccurrences(of: "**[?2]**", with: "**[Q64]**")
-        let document = PersonalDocument(text: after)
-        XCTAssertEqual(StudioInbox.diff(baseline: before, current: document), .empty)
-        let marked = try XCTUnwrap(document.blocks.first { $0.markdown.hasPrefix("Подал") })
-        let question = StudioInbox.Question(number: 64, text: "В клуб приняли?", sources: [])
-        XCTAssertEqual(StudioInbox.questionBlock(question, sourceBlocks: [:], markerBlocks: StudioInbox.questionMarkerBlocks(in: document)), marked.id)
-        XCTAssertNil(StudioInbox.questionBlock(question, sourceBlocks: [:]))
-    }
-
-    func testOpenItemMarkerIsNotAChange() {
-        let before = "# Документ\n\n## Работа\n\nНаписал в ведомство; ответа нет. [S1]\n\nЗадание отправил. [S1]\n\n[S1]: a.meta.json\n"
-        let opened = before.replacingOccurrences(of: "ответа нет. [S1]", with: "ответа нет. [S1] **[D]**")
-        let numbered = before.replacingOccurrences(of: "ответа нет. [S1]", with: "ответа нет. [S1] **[D12]** **[Q64]**")
-        XCTAssertEqual(StudioInbox.diff(baseline: before, current: PersonalDocument(text: numbered)), .empty)
-        XCTAssertEqual(StudioInbox.diff(baseline: opened, current: PersonalDocument(text: numbered)), .empty)
-        XCTAssertEqual(StudioInbox.diff(baseline: numbered, current: PersonalDocument(text: before)), .empty, "closing a matter")
-        XCTAssertEqual(StudioInbox.comparable("Ответа нет. [S1] **[D12]**"), StudioInbox.comparable("Ответа нет. [S1]"))
-        XCTAssertNotEqual(StudioInbox.comparable("Ответа нет. [S1] **[D12]**"), StudioInbox.comparable("Ответа нет. [S2] **[D12]**"),
-                          "a different reference is still a change")
+        inbox.markAllRead(next)
+        XCTAssertEqual(inbox.baseline?.kind, .seen)
+        try await settle { !inbox.isComputing }
+        XCTAssertTrue(inbox.changes.isEmpty)
+        inbox.clearWorkspace()
     }
 
     func testAnswerArchiveRoundTripsAndLoadsOlderInboxState() throws {
@@ -163,42 +82,5 @@ final class StudioInboxTests: XCTestCase {
         let kept = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.hasPrefix("seen.json.unreadable-") }
         XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged])
-    }
-
-    func testPassesAreNewestFirstWithProseSummary() {
-        let log = """
-        # Журнал
-
-        2026-10-31T18:42:17+01:00 · 20261031-184217-1f66 · packet · S7209, S4878 · Задач: 1.
-
-        2026-11-02 · ручной проход · S7240–S7266 · Внесено: отпуск, жильё.
-        """
-        let passes = StudioInbox.passes(in: log)
-        XCTAssertEqual(passes.count, 2)
-        XCTAssertEqual(passes[0].label, "ручной проход")
-        XCTAssertEqual(passes[0].summary, "Внесено: отпуск, жильё.")
-        XCTAssertNil(passes[0].runID)
-        XCTAssertEqual(passes[1].runID, "20261031-184217-1f66")
-        XCTAssertEqual(passes[1].date, "2026-10-31 18:42")
-    }
-
-    func testBackupsOfOneSecondAreAllListedNewestFirst() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-backups-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let folder = root.appendingPathComponent(".backups")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let newestFirst = ["me.2026-11-01-221706-before-secretary.md", "me.2026-11-01-221705-before-secretary_3.md",
-                           "me.2026-11-01-221705-before-secretary_2.md", "me.2026-11-01-221705-before-secretary.md"]
-        for name in newestFirst { try Data("Маяк".utf8).write(to: folder.appendingPathComponent(name)) }
-        let listed = StudioInbox.backups(for: root.appendingPathComponent("me.md"))
-        XCTAssertEqual(listed.map(\.url.lastPathComponent), newestFirst)
-        XCTAssertEqual(Set(listed.map(\.date)).count, 2, "the number after the name does not change the date")
-    }
-
-    func testBackupNamesCarryTheRunStart() {
-        let date = StudioInbox.backupDate("me_structured.2026-11-01-221705-before-secretary.md")
-        let parts = Calendar.current.dateComponents([.day, .hour, .minute], from: date!)
-        XCTAssertEqual([parts.day, parts.hour, parts.minute], [1, 22, 17])
-        XCTAssertNotNil(StudioInbox.backupDate("me_structured.md.20261030-manual-codex-1743-before-secretary"))
     }
 }

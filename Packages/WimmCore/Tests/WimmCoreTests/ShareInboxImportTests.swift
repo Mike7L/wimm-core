@@ -49,11 +49,10 @@ final class ShareInboxImportTests: XCTestCase {
         guard case .imported(let note) = outcome else { return XCTFail("not imported: \(outcome)") }
         let shared = ISO8601.parseEither("2026-12-09T14:46:36Z")!
         XCTAssertEqual(FileStore.recordingDateFromFileName(note), shared)
-        let sidecar = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: note))
-        let metadata = try XCTUnwrap(try JSONSerialization.jsonObject(with: sidecar) as? [String: Any])
-        XCTAssertEqual(NoteAddedDate.read(metadata: metadata), shared)
-        XCTAssertEqual(NoteShareSource(metadata: metadata)?.fileName, "talk-3-46 PM.md")
-        XCTAssertEqual(NoteShareSource(metadata: metadata)?.sharedAt, shared)
+        let more = try XCTUnwrap(LibraryNote.read(note, more: true, core: core())?.more)
+        XCTAssertEqual(more.addedAt, shared)
+        XCTAssertEqual(more.share?.fileName, "talk-3-46 PM.md")
+        XCTAssertEqual(more.share?.sharedAt, shared)
         XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), "# Разговор\nтекст")
         let left = try FileManager.default.contentsOfDirectory(atPath: ShareInboxImport.inboxDirectory().path)
         XCTAssertEqual(left, [], "the file and its .share.json leave the inbox")
@@ -104,15 +103,20 @@ final class ShareInboxImportTests: XCTestCase {
         guard case .imported(let note) = outcome else { return XCTFail("not imported: \(outcome)") }
         let shot = ISO8601.parseEither("2026-07-01T10:00:00Z")
         XCTAssertEqual(FileStore.recordingDateFromFileName(note), shot)
-        let sidecar = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: note))
-        let metadata = try XCTUnwrap(try JSONSerialization.jsonObject(with: sidecar) as? [String: Any])
+        let metadata = try sidecar(of: note)
         XCTAssertEqual(NoteLocation(sidecarValue: metadata[NoteLocation.metadataKey]),
                        NoteLocation(latitude: -33.5, longitude: 18.25, source: .media))
-        XCTAssertEqual(NoteShareSource(metadata: metadata), NoteShareSource(app: "Invented Camera", date: shot, dateBasis: .embedded))
+        XCTAssertEqual(try LibraryNote.read(note, more: true, core: core())?.more?.share,
+                       NoteShareSource(app: "Invented Camera", date: shot, dateBasis: .embedded))
         XCTAssertEqual(metadata[NoteOrigin.metadataKey] as? [String: String], NoteOrigin.metadataValue)
         let recording = try RecordingMetadata.load(for: note)
         XCTAssertTrue(recording.isComplete)
         XCTAssertEqual(recording.recordingURL.lastPathComponent, note.lastPathComponent)
+    }
+
+    private func sidecar(of note: URL) throws -> [String: Any] {
+        let data = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: note))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
     private func files(in folder: URL) throws -> [String] {
@@ -136,16 +140,15 @@ final class ShareInboxImportTests: XCTestCase {
 
         XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), body)
         XCTAssertEqual(FileStore.recordingDateFromFileName(note), now)
-        let metadata = await MetadataRepository().metadata(for: note)
+        let metadata = try sidecar(of: note)
         XCTAssertEqual(metadata["transcription"] as? String, body)
-        XCTAssertNil(NoteAddedDate.read(metadata: metadata))
         XCTAssertEqual(metadata[NoteOrigin.metadataKey] as? [String: String],
                        NoteOrigin.metadataValue.merging(addition.answers) { _, new in new })
-        let stored = await MetadataRepository().existingNoteCard(for: note)
-        let card = try XCTUnwrap(stored)
+        let card = try XCTUnwrap(LibraryNote.read(note, more: true, core: core()))
         XCTAssertEqual(card.title, "Купить хлеб")
-        XCTAssertEqual(card.refined_text, body)
-        XCTAssertEqual(card.refined_edited_at, now)
+        XCTAssertEqual(card.refined, body)
+        XCTAssertEqual(card.editedAt, now)
+        XCTAssertNil(card.more?.addedAt)
         XCTAssertEqual(try files(in: ShareInboxImport.inboxDirectory()), [])
     }
 
@@ -160,10 +163,10 @@ final class ShareInboxImportTests: XCTestCase {
         let note = try await ShareInboxImport.add(addition, into: core()) { try Data([0xFF, 1]).write(to: $0) }
 
         XCTAssertEqual(FileStore.recordingDateFromFileName(note), shot)
-        let metadata = await MetadataRepository().metadata(for: note)
+        let metadata = try sidecar(of: note)
         XCTAssertEqual(metadata["transcription"] as? String, "Photo")
         XCTAssertEqual(NoteLocation(sidecarValue: metadata[NoteLocation.metadataKey]), place)
-        XCTAssertNotNil(NoteAddedDate.read(metadata: metadata))
+        XCTAssertNotNil(try LibraryNote.read(note, more: true, core: core())?.more?.addedAt)
     }
 
     /// Only what nothing else holds waits for the next start. The rest is gone, and the user adds it again.
@@ -191,9 +194,8 @@ final class ShareInboxImportTests: XCTestCase {
         let outcome = try await ShareInboxImport.importFile(at: file, into: core())
         guard case .imported(let note) = outcome else { return XCTFail("not imported: \(outcome)") }
         XCTAssertEqual(try files(in: ShareInboxImport.inboxDirectory()), [])
-        let card = await MetadataRepository().existingNoteCard(for: note)
-        XCTAssertEqual(card?.title, "Scan", "never the made-up name in the inbox")
-        let metadata = await MetadataRepository().metadata(for: note)
+        XCTAssertEqual(try LibraryNote.read(note)?.title, "Scan", "never the made-up name in the inbox")
+        let metadata = try sidecar(of: note)
         XCTAssertEqual(NoteLocation(sidecarValue: metadata[NoteLocation.metadataKey]), place)
     }
 

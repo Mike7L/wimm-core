@@ -4,7 +4,6 @@ import Observation
 import WimmDocumentUI
 import WimmDomain
 import WimmInfrastructure
-import WimmSecretary
 
 @MainActor
 protocol VikCapturing: AnyObject {
@@ -37,7 +36,10 @@ extension CaptureSession: VikCapturing {}
 @MainActor @Observable
 final class VikAssistant {
     enum Phase: Equatable { case idle, listening, finishing, thinking, speaking, failed }
-    typealias ReplyStream = (_ query: String, _ note: String, _ tools: [GeminiChatStream.Tool]) -> AsyncThrowingStream<String, Error>
+    typealias Replies = AsyncThrowingStream<AlenaExchange.Event, Error>
+    /// Stands in for the model in tests. `note` is nil for a typed question and a check-in.
+    typealias ReplyStream = (_ query: String, _ note: String?,
+                             _ perform: @escaping @Sendable (AlenaExchange.Action) async throws -> String) -> Replies
 
     let tasks: VikTasks
     @ObservationIgnored private var isTaskReply = false
@@ -111,13 +113,8 @@ final class VikAssistant {
         log("[Vik] listening_cue")
     }
 
-    /// A direct offer can invite a reply even when the model omitted the question mark.
-    nonisolated static func asksTheUser(_ answer: String) -> Bool {
-        let spoken = withoutCitations(answer)
-        return spoken.contains("?") || spoken.range(
-            of: #"(?:^|[.!?]\s+)(?:Если хочешь,\s+(?:я\s+)?(?:могу|соберу|покажу|найду|расскажу|проверю|помогу)\b|Если скажешь\s+«[^»]+»,\s+я\b)"#,
-            options: [.regularExpression, .caseInsensitive]) != nil
-    }
+    /// Her last reply asked the user something (the core judges it).
+    @ObservationIgnored private var asksUser = false
     /// What a button press did («Запускаю секретаря.», a refusal); the host shows it as a receipt.
     @ObservationIgnored var onNotice: ((String) -> Void)?
     @ObservationIgnored private var offerSpoken = false
@@ -162,7 +159,7 @@ final class VikAssistant {
 
     private func updateWakeStandby() {
         guard wantsWakeStandby else { capture.setWakeStandby(nil); return }
-        capture.setWakeStandby { text in VikRequest.extract(from: text) != nil }
+        capture.setWakeStandby { [weak self] text in self?.address(in: text) != nil }
     }
     /// Quiet after a spoken question that sends it to Vik; 0 leaves only the
     /// ordinary note split. Read from the microphone level, not from live-text stability.
@@ -176,15 +173,16 @@ final class VikAssistant {
         }
     }
 
+    static let codeTaskFolderKey = "WimmStudio.vikCodeTaskFolder"
     /// Shared project folder. Antigravity requires an explicit path.
     var codeTaskFolder: String = "" {
         didSet {
             if oldValue != codeTaskFolder { tasks.folderChanged() }
             let trimmed = codeTaskFolder.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
-                preferences?.removeObject(forKey: VikCodeTask.folderKey)
+                preferences?.removeObject(forKey: Self.codeTaskFolderKey)
             } else {
-                preferences?.set(trimmed, forKey: VikCodeTask.folderKey)
+                preferences?.set(trimmed, forKey: Self.codeTaskFolderKey)
             }
         }
     }
@@ -219,30 +217,48 @@ final class VikAssistant {
         case .idle, .failed:
             guard let offer = secretaryOffer, enabled else { return nil }
             return .init(message: "Алёна: \(offer.question)", systemImage: "tray.full", actions: [
-                .init(title: "Запустить", isPrimary: true) { [weak self] in self?.answerSecretaryOffer(.run) },
-                .init(title: "Не сейчас") { [weak self] in self?.answerSecretaryOffer(.decline) },
+                .init(title: "Запустить", isPrimary: true) { [weak self] in self?.answerSecretaryOffer(run: true) },
+                .init(title: "Не сейчас") { [weak self] in self?.answerSecretaryOffer(run: false) },
             ])
         case .listening:
             let heard = Self.clipped(request, limit: 60, keepsEnd: true)
             return .init(message: heard.isEmpty ? status : "Алёна слушает: \(heard)", systemImage: "waveform")
         case .finishing, .thinking, .speaking:
             let current = nowSpeaking.isEmpty
-                ? answer.split(whereSeparator: \.isNewline).first.map(String.init) ?? "" : nowSpeaking
-            let said = Self.clipped(Self.withoutCitations(current), limit: 160)
+                ? answer.split(whereSeparator: \.isNewline).first.map { withoutCitations(String($0)) } ?? "" : nowSpeaking
+            let said = Self.clipped(current, limit: 160)
             return .init(message: said.isEmpty ? status : "\(micNote)Алёна: \(said)",
                          systemImage: phase == .speaking ? "speaker.wave.2.fill" : "ellipsis.bubble",
                          words: phase == .speaking ? spokenWords : nil)
         }
     }
 
-    /// `[N:ID]`, `[b12]`, `[D2]`, several in one bracket, and a bare note UUID
-    /// the model sometimes writes instead (replay 2026-11-07): never read aloud.
-    nonisolated static let citationPattern =
-        #"\s*\[(?:D\d+|b\d+|N:[A-Za-z0-9-]+)(?:\s*[,;]\s*(?:D\d+|b\d+|N:[A-Za-z0-9-]+))*\]|\s*\(?\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b\)?"#
+    /// What was said and how it is spoken, judged by the core.
+    private var words: AlenaWords { AlenaWords(core: RustCore.current, surface: .studio) }
 
-    nonisolated static func withoutCitations(_ text: String) -> String {
-        text.replacingOccurrences(of: citationPattern, with: "", options: .regularExpression)
+    /// The last live text and what the core heard in it: a tick looks ten times a second,
+    /// the text changes about once.
+    private struct Heard<Answer> {
+        private var last: (text: String, answer: Answer)?
+
+        mutating func callAsFunction(_ text: String, failed: Answer, _ ask: (String) throws -> Answer) -> Answer {
+            if let last, last.text == text { return last.answer }
+            let answer = (try? ask(text)) ?? failed
+            last = (text, answer)
+            return answer
+        }
     }
+    @ObservationIgnored private var addressHeard = Heard<String?>()
+    @ObservationIgnored private var stopHeard = Heard<Bool>()
+    @ObservationIgnored private var overHeard = Heard<Bool>()
+
+    /// What follows her name in a live text; nil when she was not addressed. A text the core
+    /// could not judge starts nothing: the final text is asked about again (`liveFinalized`).
+    private func address(in text: String) -> String? { addressHeard(text, failed: nil, words.extract) }
+
+    private func isStop(_ text: String) -> Bool { stopHeard(text, failed: false, words.isStop) }
+
+    private func withoutCitations(_ text: String) -> String { (try? words.withoutCitations(text)) ?? text }
 
     static func clipped(_ text: String, limit: Int, keepsEnd: Bool = false) -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -258,8 +274,10 @@ final class VikAssistant {
     /// Starts a secretary pass; nil when it started, else why not (spoken as is).
     @ObservationIgnored private let runSecretary: () -> String?
     @ObservationIgnored private let isPrivate: () -> Bool
-    /// The notes, read through the Rust core; nil leaves the note tools saying they cannot be read.
-    @ObservationIgnored private let library: VikLibrary?
+    /// The open document on disk, which she reads.
+    @ObservationIgnored private let documentFile: () -> URL?
+    /// The connection to the model.
+    @ObservationIgnored private let session: URLSession
     /// The secretary's `review_queue.md` of the open document's workspace, if any.
     @ObservationIgnored private let reviewQueue: () -> URL?
     @ObservationIgnored private let preferences: UserDefaults?
@@ -284,9 +302,9 @@ final class VikAssistant {
     @ObservationIgnored private var started = Date()
     @ObservationIgnored private var detectedAt: Date?
     @ObservationIgnored private var firstSound = false
-    @ObservationIgnored private var prefetch: Prefetch?
-    /// What the model's action tools did in this exchange; saved with the reply.
-    @ObservationIgnored private var actionLog: [String] = []
+    @ObservationIgnored private var reading: Reading?
+    /// The notes in the core's memory are dropped after this long without a question.
+    @ObservationIgnored private lazy var notes = RustCore.current.map { AlenaNotes(core: $0, idleSeconds: 15 * 60) }
     @ObservationIgnored private var draftOpened = false
     /// Local spoken acknowledgement while the model is still silent; nil = off.
     /// No model call: a fixed phrase through the same local voice.
@@ -301,6 +319,7 @@ final class VikAssistant {
 
     init(capture: any VikCapturing, voice: any VikVoicePlaying,
          document: @escaping () -> String = { "" },
+         documentFile: @escaping () -> URL? = { nil },
          isPrivate: @escaping () -> Bool = { PrivateMode.isEnabled },
          preferences: UserDefaults? = nil,
          finalizationTimeout: Duration = .seconds(20),
@@ -308,7 +327,7 @@ final class VikAssistant {
          reassureAfter: Duration? = .seconds(10),
          openCodeTask: @escaping (URL) -> Bool = { StoragePaths.isTestProcess ? false : NSWorkspace.shared.open($0) },
          runSecretary: @escaping () -> String? = { "Секретарь здесь недоступен." },
-         library: VikLibrary? = nil,
+         session: URLSession = .shared,
          reviewQueue: @escaping () -> URL? = { nil },
          taskStore: VikTasks? = nil,
          stream: ReplyStream? = nil) {
@@ -317,6 +336,7 @@ final class VikAssistant {
         self.capture = capture
         self.voice = voice
         self.document = document
+        self.documentFile = documentFile
         self.isPrivate = isPrivate
         self.preferences = preferences
         self.finalizationTimeout = finalizationTimeout
@@ -326,11 +346,11 @@ final class VikAssistant {
         self.keepMicOpen = preferences?.bool(forKey: Self.keepMicOpenKey) ?? false
         self.listensWithoutRecording = preferences?.bool(forKey: Self.listensWithoutRecordingKey) ?? false
         self.pauseSeconds = max(0, preferences?.object(forKey: Self.pauseKey) as? Double ?? Self.defaultPauseSeconds)
-        self.codeTaskFolder = preferences?.string(forKey: VikCodeTask.folderKey) ?? ""
+        self.codeTaskFolder = preferences?.string(forKey: Self.codeTaskFolderKey) ?? ""
         self.stream = stream
         self.openCodeTask = openCodeTask
         self.runSecretary = runSecretary
-        self.library = library
+        self.session = session
         self.reviewQueue = reviewQueue
     }
 
@@ -355,9 +375,10 @@ final class VikAssistant {
     /// Returns false when Alyona is busy, off or private.
     @discardableResult
     func offerSecretary(pending: Int, bytes: Int, now: Date = Date()) -> Bool {
-        guard enabled, !isPrivate(), phase == .idle || phase == .failed else { return false }
+        guard enabled, !isPrivate(), phase == .idle || phase == .failed,
+              let offer = try? VikSecretaryOffer(pending: pending, bytes: bytes, at: now) else { return false }
         if phase == .failed { phase = .idle; errorMessage = nil }
-        showSecretaryOffer(VikSecretaryOffer(pending: pending, bytes: bytes, at: now), spoken: false)
+        showSecretaryOffer(offer, spoken: false)
         speakOfferIfQuiet()
         return true
     }
@@ -394,9 +415,9 @@ final class VikAssistant {
     }
 
     /// A button press: same decision as the spoken yes/no, shown instead of spoken.
-    func answerSecretaryOffer(_ command: VikSecretaryCommand) {
+    func answerSecretaryOffer(run: Bool) {
         guard secretaryOffer != nil else { return }
-        let message = decideSecretary(command)
+        let message = decideSecretary(run: run, say: run ? "Запускаю секретаря." : "Хорошо, не запускаю.")
         if phase == .idle { voice.stop() }
         onNotice?(message)
     }
@@ -434,7 +455,10 @@ final class VikAssistant {
 
     /// The question in `text`: what follows the name, or the whole text of the addressed note.
     private func question(in text: String, file: URL?) -> String? {
-        if let query = VikRequest.extract(from: text) { return query }
+        address(in: text) ?? addressedText(text, file: file)
+    }
+
+    private func addressedText(_ text: String, file: URL?) -> String? {
         guard let file, file == addressedFile else { return nil }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -461,6 +485,9 @@ final class VikAssistant {
         updateWakeStandby()
         guard enabled else { endWorkSession(reason: "disabled"); endAnswerWait(reason: "disabled"); return }
         if let wait = answerWait, workClock() >= wait.until { endAnswerWait(reason: "expired") }
+        // Early reads wait only for the question that they were made for.
+        if let reading, !isResponding,
+           reading.typed ? isPrivate() || !Self.typedReadingIsFresh(opened: reading.opened) : phase != .listening { dropReading() }
         if tasks.draft != nil { tasks.expireDraft() }
         if !tasks.phoneDrafts.isEmpty { tasks.expirePhoneDrafts() }
         if !isPrivate(), phase == .idle { speakOfferIfQuiet() }
@@ -498,7 +525,7 @@ final class VikAssistant {
             guard capture.isRecording, let file = capture.recordingURL, file != sourceFile else { return }
             if question(in: capture.liveText, file: file) != nil {
                 cancel(reason: "new_address")
-            } else if VikRequest.isStop(capture.liveText) {
+            } else if isStop(capture.liveText) {
                 cancel(reason: "stop_phrase")
                 return
             } else {
@@ -516,12 +543,11 @@ final class VikAssistant {
         if draftFile != file {
             draftFile = file
             detectedAt = nil
-            dropPrefetch()
+            dropReading()
             if phase == .listening { phase = .idle; request = "" }
         }
         guard !handled.contains(file) else { return }
-        if interruption == file, VikRequest.isStop(capture.liveText),
-           VikRequest.extract(from: capture.liveText) == nil {
+        if interruption == file, isStop(capture.liveText), address(in: capture.liveText) == nil {
             addressedFile = nil
             interruption = nil
             cancel(reason: "stop_phrase")
@@ -529,7 +555,7 @@ final class VikAssistant {
         }
         adoptAnswer(file: file)
         guard let query = question(in: capture.liveText, file: file) else {
-            if phase == .listening { phase = .idle; request = ""; detectedAt = nil; dropPrefetch() }
+            if phase == .listening { phase = .idle; request = ""; detectedAt = nil; dropReading() }
             return
         }
         if phase != .listening {
@@ -541,11 +567,11 @@ final class VikAssistant {
             errorMessage = nil; answer = ""; savedReply = nil
             voice.prepare()
             voice.warmUp()
-            startPrefetch(file: file)
+            readAhead(file: file)
         }
         request = query
         // Spoken Send has the same authority as the button, even on a noisy mic.
-        if VikRequest.endsWithOver(query) {
+        if overHeard(query, failed: false, { try words.over($0) != nil }) {
             log("[Vik] spoken_send")
             submit(silenceRevision: nil)
             return
@@ -581,7 +607,7 @@ final class VikAssistant {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               file != wait.heardFile || text != wait.heardText else { return }
         answerWait = nil
-        guard VikRequest.extract(from: text) == nil else { log("[Vik] answer_wait_end reason=addressed"); return }
+        guard address(in: text) == nil else { log("[Vik] answer_wait_end reason=addressed"); return }
         addressedFile = file; answerFile = file
         log("[Vik] answer_adopted source=\(file.lastPathComponent)")
     }
@@ -623,15 +649,15 @@ final class VikAssistant {
         checkInQuiet = workPace.quiet(now: now)
         workPace.checkedIn(now)
         invalidate()
-        dropPrefetch()
+        dropReading()
         // Like a typed question it owns no capture and is spoken only while the user is quiet.
         isTextExchange = true; isCheckIn = true
         requestOrigin = .automatic
         sourceFile = nil
-        request = VikWorkSession.checkInRequest(quiet: checkInQuiet); answer = ""; errorMessage = nil; savedReply = nil
+        request = ""; answer = ""; errorMessage = nil; savedReply = nil
         resumeAfterReply = false
         started = Date(); firstSound = false; detectedAt = nil
-        log("[Vik] work_check_in quiet_min=\(VikWorkSession.minutes(checkInQuiet)) unanswered=\(workPace.unanswered) recording=\(capture.isRecording)")
+        log("[Vik] work_check_in quiet_min=\(Int(checkInQuiet / 60)) unanswered=\(workPace.unanswered) recording=\(capture.isRecording)")
         runReply(note: nil)
     }
 
@@ -665,7 +691,7 @@ final class VikAssistant {
         if isResponding { cancel(reason: "new_text") }
         invalidate()
         // The reads started while typing are kept for this question (`typingStarted`).
-        if prefetch?.typed != true { dropPrefetch() }
+        if reading?.typed != true { dropReading() }
         isTextExchange = true
         requestOrigin = .typed
         sourceFile = nil
@@ -674,7 +700,6 @@ final class VikAssistant {
         started = Date(); firstSound = false; detectedAt = nil
         log("[Vik] text_question chars=\(query.count) recording=\(capture.isRecording) keep_mic=\(keepMicOpen)")
         guard !isPrivate() else { fail("Алёна недоступна в приватном режиме."); return true }
-        guard query.utf8.count <= 64_000 else { fail("Вопрос слишком длинный для одного запроса."); return true }
         runReply(note: nil)
         return true
     }
@@ -684,22 +709,17 @@ final class VikAssistant {
     /// cost 2.4–2.8 s of silence (2026-11-22). No model call; nothing is read that the question itself would not read.
     func typingStarted() {
         guard enabled, stream == nil, !isPrivate(), phase == .idle || phase == .failed else { return }
-        let source = capture.recordingURL ?? Self.typedSource
-        if let prefetch, prefetch.typed, prefetch.file == source,
-           Self.typedPrefetchIsFresh(made: prefetch.made) { return }
-        startPrefetch(file: source, typed: true)
+        let file = capture.recordingURL
+        if let reading, reading.typed, reading.file == file, Self.typedReadingIsFresh(opened: reading.opened) { return }
+        readAhead(file: file, typed: true)
     }
 
     /// A typed question's early reads are frozen when typing began: older than this
     /// they could miss a note recorded meanwhile, so the question reads again.
-    nonisolated static let typedPrefetchLifetime: TimeInterval = 60
-    nonisolated static func typedPrefetchIsFresh(made: Date, now: Date = Date()) -> Bool {
-        now.timeIntervalSince(made) <= typedPrefetchLifetime
+    nonisolated static let typedReadingLifetime: TimeInterval = 60
+    nonisolated static func typedReadingIsFresh(opened: Date, now: Date = Date()) -> Bool {
+        now.timeIntervalSince(opened) <= typedReadingLifetime
     }
-
-    /// Where a typed question stands when nothing is recording: no file, so the
-    /// note reads count back from now.
-    static var typedSource: URL { StoragePaths.baseDirectory().appendingPathComponent("vik-typed-question") }
 
     /// Stops the voice of a typed reply; the text keeps streaming.
     private func muteTextReply(reason: String) {
@@ -818,18 +838,15 @@ final class VikAssistant {
         case .failure:
             fail("Не удалось завершить live-текст. Запрос не отправлен.\(hint)")
         case .success(let note):
-            guard let query = question(in: note, file: file), !query.isEmpty else {
-                fail("В финальном live-тексте нет полного обращения. Запрос не отправлен.\(hint)")
+            do {
+                guard let query = try words.extract(note) ?? addressedText(note, file: file), !query.isEmpty else {
+                    fail("В финальном live-тексте нет полного обращения. Запрос не отправлен.\(hint)")
+                    return
+                }
+                request = try words.over(query) ?? query
+            } catch {
+                fail("\(Self.sentence(error)) Запрос не отправлен.\(hint)")
                 return
-            }
-            guard note.utf8.count <= 64_000 else {
-                fail("Заметка слишком длинная для одного запроса. Она сохранена; задай вопрос отдельной записью.")
-                return
-            }
-            if VikRequest.endsWithOver(query), let boundary = query.lastIndex(where: \.isWhitespace) {
-                request = String(query[..<boundary]).trimmingCharacters(in: .whitespacesAndNewlines)
-            } else {
-                request = query
             }
             runReply(note: note)
         }
@@ -854,7 +871,7 @@ final class VikAssistant {
     /// `reason` goes to the log only: a reply that ends without `playback_complete`
     /// must say why (stop phrase, new address, capture command, lost lease…).
     func cancel(reason: String = "user") {
-        dropPrefetch()
+        dropReading()
         if isResponding || phase == .listening {
             logEnd(reason)
             if let file = isResponding ? sourceFile : draftFile { handled.insert(file) }
@@ -886,6 +903,12 @@ final class VikAssistant {
         queuedLines = []
         nowSpeaking = ""
         spokenWords = nil
+    }
+
+    /// Providers' errors come without a full stop, the core's own with one.
+    private static func sentence(_ error: Error) -> String {
+        let text = error.localizedDescription
+        return text.hasSuffix(".") ? text : text + "."
     }
 
     private func fail(_ message: String) {
@@ -928,10 +951,11 @@ final class VikAssistant {
     /// `note` is nil for a typed question: only the typed text goes to the model.
     private func runReply(note: String?) {
         let token = serial, checkIn = isCheckIn, quiet = checkInQuiet
+        var exchange: UInt64?
         isTaskReply = false
         phase = .thinking
         endAnswerWait(reason: "new_exchange")
-        actionLog = []; draftOpened = false
+        draftOpened = false; asksUser = false
         voice.prepare()
         voice.onStarted = { [weak self] in
             guard let self, self.serial == token, self.ownsCapture, self.isResponding else { return }
@@ -985,96 +1009,89 @@ final class VikAssistant {
             }
         }
         turn = Task { [weak self] in
-            guard let self else { return }
-            let doc = self.document(), query = self.request
-            let work = self.workSession
-            let input = VikModelRequest(query: query, note: note, quiet: checkIn ? quiet : nil)
-            let asked = input.asked
-            let command = input.command
-            guard self.isCurrentReply(token) else { return }
+            guard let self, self.isCurrentReply(token) else { return }
             guard !self.isPrivate() else { self.fail("Алёна недоступна в приватном режиме."); return }
-            // A typed question reads notes before now, the note being recorded excluded.
-            guard let source = self.sourceFile ?? (note == nil ? self.capture.recordingURL ?? Self.typedSource : nil)
-            else { return }
-            // The reads started at the address are reused when they cover this note and document.
-            let early = self.prefetch.flatMap {
-                $0.file == source && $0.document == doc && $0.typed == (note == nil) &&
-                    (!$0.typed || Self.typedPrefetchIsFresh(made: $0.made)) ? $0 : nil
-            }
-            if early == nil { self.dropPrefetch() }
-            let reader = early?.reader ?? self.contextTools(document: doc, source: source, isAllowed: { [weak self] in
-                await self?.allowsContext(token) ?? false
-            })
-            let tools = self.timed(reader.tools + (asked.map { self.actionTools(note: $0, source: source, token: token) } ?? []))
-            let reply: AsyncThrowingStream<String, Error>
-            let offered = self.secretaryOffer?.isFresh() == true
-            if asked != nil, let decision = VikSecretaryCommand.parse(command, offered: offered) { reply = self.secretaryReply(decision) }
-            else if asked != nil, let operation = VikTaskCommand.parse(command)
-                        ?? (self.tasks.draft == nil ? nil : VikTaskCommand.answer(command)) {
-                self.isTaskReply = true
-                let unaddressed = self.answerFile == source && !self.isTextExchange && VikRequest.extract(from: note ?? "") == nil
-                let message = (operation == .start || operation == .resume) && unaddressed
-                    ? "Для запуска обратись ко мне по имени или нажми кнопку в панели."
-                    : self.tasks.handle(operation, folder: self.codeTaskFolder)
-                reply = AsyncThrowingStream { $0.yield(message); $0.finish() }
-            }
-            else if let asked, let task = VikCodeTask.extract(from: command) { reply = self.codeTaskReply(task, note: asked, source: source) }
-            else if let stream = self.stream { reply = stream(query, note ?? "", tools) }
-            else {
-                let message: String
-                do {
-                    message = try await input.prepare(reader: reader, prefetched: early?.context, work: work)
-                } catch {
-                    guard self.isCurrentReply(token) else { return }
-                    self.fail(PrivateMode.isRefusal(error) ? "Алёна недоступна в приватном режиме." :
-                                "\(error.localizedDescription).\(self.hint)")
-                    return
-                }
-                guard self.isCurrentReply(token) else { return }
-                guard !self.isPrivate() else { self.fail("Алёна недоступна в приватном режиме."); return }
-                self.latency("context_preloaded")
-                let search = GeminiChatStream.WebSearch { [weak self] queries in await self?.searched(queries, token: token) }
-                reply = VikModelRequest.stream(message: message, tools: tools, search: search)
-            }
             do {
-                var sentences = VikSentences()
-                for try await piece in reply {
+                for try await event in try self.replies(note: note, quiet: checkIn ? quiet : nil, token: token) {
                     guard self.isCurrentReply(token) else { return }
                     guard !self.isPrivate() else { self.fail("Алёна недоступна в приватном режиме."); return }
-                    if self.answer.isEmpty { self.latency("first_text") }
-                    self.answer += piece
-                    // A check-in may be the one word for "nothing to say": heard whole before any of it is spoken.
-                    if !checkIn { for sentence in sentences.append(piece) { self.speak(sentence) } }
+                    switch event {
+                    case .asked(let number, let shown, _):
+                        exchange = number
+                        if let shown { self.request = shown }
+                        self.latency("context_preloaded")
+                    case .text(let piece):
+                        if self.answer.isEmpty { self.latency("first_text") }
+                        self.answer += piece
+                    case .say(let sentence): self.speak(sentence)
+                    case .queries(let count): log("[Vik] web_search queries=\(count)")
+                    // `tool_x_ms` is when the model asked, counted from the exchange's start; `took_ms` is the read itself.
+                    case .called(let name): self.latency("tool_\(name)")
+                    case .ran(let name, let milliseconds): log("[Vik] tool_\(name)_took_ms=\(milliseconds)")
+                    case .done(asks: _, silent: true):
+                        self.logEnd("check_in_silent")
+                        self.request = ""; self.answer = ""
+                        self.phase = .idle
+                        self.dropReading()
+                        self.invalidate()
+                        return
+                    case .done(let asks, silent: false):
+                        self.asksUser = asks
+                        // Not spoken (he is talking, or recording without headphones): shown instead.
+                        if checkIn, self.textMuted { self.onNotice?(self.withoutCitations(self.answer)) }
+                        await self.save(exchange: exchange, note: note, token: token)
+                        // Private mode that began meanwhile: `tick` ends the exchange and says so.
+                        guard self.isCurrentReply(token), !self.isPrivate() else { return }
+                        self.dropReading()
+                        self.latency("response_complete")
+                        self.streamFinished = true
+                        self.finishIfReady()
+                        return
+                    }
                 }
-                guard self.isCurrentReply(token) else { return }
-                if checkIn, VikWorkSession.isSilent(self.answer) {
-                    self.logEnd("check_in_silent")
-                    self.request = ""; self.answer = ""
-                    self.phase = .idle
-                    self.invalidate()
-                    return
-                }
-                guard !self.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    self.fail("Модель вернула пустой ответ.\(self.hint)")
-                    return
-                }
-                if checkIn { for sentence in sentences.append(self.answer) { self.speak(sentence) } }
-                for sentence in sentences.append("", final: true) { self.speak(sentence) }
-                // Not spoken (he is talking, or recording without headphones): shown instead.
-                if checkIn, self.textMuted { self.onNotice?(Self.withoutCitations(self.answer)) }
-                let readContext = await reader.transcript()
-                guard self.isCurrentReply(token), !self.isPrivate() else { return }
-                self.persist(note: note, context: ([readContext] + self.actionLog).filter { !$0.isEmpty }.joined(separator: "\n\n"))
-                self.latency("response_complete")
-                self.streamFinished = true
-                self.finishIfReady()
             } catch {
                 guard self.isCurrentReply(token) else { return }
-                self.fail(PrivateMode.isRefusal(error) ? "Алёна недоступна в приватном режиме." :
-                            "\(error.localizedDescription).\(self.hint)")
+                if self.isPrivate() || PrivateMode.isRefusal(error) { self.fail("Алёна недоступна в приватном режиме.") }
+                else if error is AlenaRefusal { self.fail(error.localizedDescription) }
+                else { self.fail("\(Self.sentence(error))\(self.hint)") }
             }
         }
     }
+
+    /// The answer in pieces: a fixed phrase's own, or the model's. `quiet` is set at a check-in, which nobody asked for.
+    private func replies(note: String?, quiet: TimeInterval?, token: UUID) throws -> Replies {
+        // A typed question reads notes before now, the note being recorded excluded.
+        let file = sourceFile ?? (note == nil ? capture.recordingURL : nil)
+        // The reads started at the address are reused when they cover this note and document.
+        let early = reading.flatMap {
+            $0.file == file && $0.document == document() && $0.typed == (note == nil) &&
+                (!$0.typed || Self.typedReadingIsFresh(opened: $0.opened)) ? $0 : nil
+        }
+        let reader = try (early ?? openReading(file: file, typed: note == nil)).reader
+        if quiet == nil, let say = try fixedReply(note: note, file: file) {
+            let spoken = try words.sentences(say)
+            return Replies { reply in
+                reply.yield(.text(say))
+                spoken.say.forEach { reply.yield(.say($0)) }
+                reply.yield(.done(asks: spoken.asks, silent: false))
+                reply.finish()
+            }
+        }
+        let perform: @Sendable (AlenaExchange.Action) async throws -> String = { [weak self] action in
+            guard let self else { throw CancellationError() }
+            return try await self.perform(action, note: note, file: file, token: token)
+        }
+        if let stream { return stream(request, note, perform) }
+        log("[Vik] context_early=\(early != nil)")
+        let model = ModelSelection.vikModel, thinking = ChatThinking.current(for: .vik)
+        let input: AlenaQuestion.Input = quiet.map { .checkIn(quiet: $0) } ?? note.map { .note($0) } ?? .typed
+        return AlenaExchange(reader: reader, model: model, origin: "VikAssistant", session: session).stream(
+            AlenaQuestion(request, input: input, work: workSession.map { .init(task: $0.task, started: $0.startedAt) },
+                          depth: ModelSelection.isClaudeModel(model) ? thinking.claudeEffort.rawValue : thinking.config?.rawValue),
+            mayGoOn: { [weak self] in await self?.mayGoOn(token) ?? false }, perform: perform)
+    }
+
+    private func mayGoOn(_ token: UUID) -> Bool { serial == token && ownsCapture && !isPrivate() }
 
     /// Speaks a fixed phrase while the model is still silent. No model call.
     private func acknowledge(_ token: UUID, stage: String, phrase: String) -> Bool {
@@ -1085,179 +1102,168 @@ final class VikAssistant {
         return true
     }
 
-    /// The user's spoken decision on the secretary; no model call.
-    private func secretaryReply(_ command: VikSecretaryCommand) -> AsyncThrowingStream<String, Error> {
-        let message = decideSecretary(command)
-        return AsyncThrowingStream { $0.yield(message); $0.finish() }
-    }
-
-    private func decideSecretary(_ command: VikSecretaryCommand) -> String {
-        clearSecretaryOffer(reason: command == .run ? "run" : "declined")
-        switch command {
-        case .decline:
-            return "Хорошо, не запускаю."
-        case .run:
-            let refusal = runSecretary()
-            log("[Vik] secretary_run started=\(refusal == nil)")
-            return refusal ?? "Запускаю секретаря."
+    /// What a fixed phrase did or why it did nothing, in her words; no model call. Nil: the model is asked.
+    private func fixedReply(note: String?, file: URL?) throws -> String? {
+        guard let command = try words.command(request, offered: secretaryOffer?.isFresh() == true,
+                                              taskWaiting: tasks.draft != nil, typed: note == nil) else { return nil }
+        let task: VikTaskCommand
+        switch command.kind {
+        case .secretaryRun, .secretaryDecline:
+            return decideSecretary(run: command.kind == .secretaryRun, say: command.say ?? "")
+        case .code:
+            return try command.say ?? openDraft(arguments: Self.json(["task": command.text ?? ""]), note: note, file: file)
+        case .taskStart: task = .start
+        case .taskResume: task = .resume
+        case .taskStatus: task = .status
+        case .taskCancel: task = .cancel
+        case .taskDraft: task = .draft(command.text ?? "", continuing: false)
+        case .taskContinue: task = .draft(command.text ?? "", continuing: true)
         }
+        isTaskReply = true
+        // An answer without her name starts nothing.
+        if let refusal = command.say_unnamed, let note, answerFile == file, try words.extract(note) == nil { return refusal }
+        return tasks.handle(task, folder: codeTaskFolder)
     }
 
-    /// Opens a Claude Code draft; the user's Enter there is the only start.
-    private func codeTaskReply(_ task: String, note: String, source: URL) -> AsyncThrowingStream<String, Error> {
-        let message = task.isEmpty ? "После слов «задача для кода» нет самой задачи."
-            : isTextExchange && task == VikCodeTask.ideaInNote ? "После слова «идея» нет самой идеи."
-            : openDraft(task: task, note: note, source: source)
-        return AsyncThrowingStream { $0.yield(message); $0.finish() }
+    private func decideSecretary(run: Bool, say: String) -> String {
+        clearSecretaryOffer(reason: run ? "run" : "declined")
+        guard run else { return say }
+        let refusal = runSecretary()
+        log("[Vik] secretary_run started=\(refusal == nil)")
+        return refusal ?? say
     }
 
-    /// The one place a draft link is opened. Wimm never submits it.
-    private func openDraft(task: String, note: String, source: URL) -> String {
-        // A typed request has no note file behind it: no preface, no source.
-        let prompt = isTextExchange ? VikCodeTask.typedPrompt(task: task)
-            : VikCodeTask.prompt(task: task, note: note, source: StoragePaths.relativePath(for: source))
-        let trimmedFolder = codeTaskFolder.trimmingCharacters(in: .whitespacesAndNewlines)
-        let folder = trimmedFolder.isEmpty ? nil : trimmedFolder
-        guard let link = VikCodeTask.link(prompt: prompt, folder: folder) else {
-            return "Задача слишком длинная для черновика. Она осталась в заметке."
-        }
-        let opened = openCodeTask(link)
-        if opened { draftOpened = true }
-        log("[Vik] code_task opened=\(opened) prompt_chars=\(prompt.count) folder=\(folder == nil ? "unset" : "set")")
-        return opened ? "Открыла черновик в Claude Code. Проверь текст и нажми Enter."
-                      : "Не удалось открыть Claude Code. Задача осталась в заметке."
+    /// The core's word on an action: what to do, or `result`, which ends it.
+    private struct Step: Decodable {
+        let result, link, prompt, task: String?
+        let `continue`: Bool?
     }
 
-    /// The web queries the model made: kept in the saved exchange, so what left the
-    /// Mac can be read afterwards. The queries themselves are not written to the log.
-    private func searched(_ queries: [String], token: UUID) {
-        guard serial == token else { return }
-        log("[Vik] web_search queries=\(queries.count)")
-        // One line per query: a line break inside one would hide its rest from the audit.
-        actionLog.append("### web_search\n\n" + queries.map { "- " + $0.split(whereSeparator: \.isNewline).joined(separator: " ") }
-            .joined(separator: "\n"))
+    private static func json(_ fields: [String: String]) throws -> String {
+        String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
     }
 
-    /// The model's action tools (`VikAction`) for one exchange, spoken or typed.
-    private func actionTools(note: String, source: URL, token: UUID) -> [GeminiChatStream.Tool] {
-        VikAction.allCases.map { action in
-            GeminiChatStream.Tool(name: action.rawValue, description: action.summary,
-                                  parametersJSON: action.parametersJSON) { [weak self] arguments in
-                await self?.perform(action, arguments: arguments, note: note, source: source, token: token)
-                    ?? "error: the exchange ended; nothing was done"
-            }
-        }
+    private func step(_ action: String, _ arguments: String, _ more: [String: Any] = [:]) throws -> Step {
+        guard let core = RustCore.current else { throw NoteReadError(code: "no_core") }
+        return try core.call("alena_action", object: more.merging(
+            ["private": PrivateMode.isEnabled, "action": action, "arguments": arguments]) { $1 })
     }
 
-    /// Same limits as the fixed phrases: the exchange must still own its note, private
-    /// mode refuses, a pass needs the user's own yes, a draft is never submitted.
-    private func perform(_ action: VikAction, arguments: String, note: String, source: URL, token: UUID) async -> String {
-        guard serial == token, ownsCapture, isResponding, !isCheckIn, !isPrivate() else {
-            return "error: the exchange ended; nothing was done"
-        }
-        let result: String
-        switch action {
-        case .offerSecretaryPass:
-            showSecretaryOffer(VikSecretaryOffer(pending: 0, bytes: 0, at: Date()), spoken: true)
-            result = "shown: the pass has NOT started. Buttons «Запустить» / «Не сейчас» are on screen after your reply; " +
-                "it starts when the user presses «Запустить» or says «Алёна, да». Tell the user exactly that."
-        case .openCodeDraft:
-            if draftOpened { result = "error: a draft is already open for this request; do not open another" }
-            else if let task = VikAction.draftTask(arguments: arguments) {
-                result = openDraft(task: task, note: note, source: source)
-            } else { result = "error: task required (the user's request in their words)" }
-        case .finishRecording:
-            if keepMicOpen || isTextExchange {
-                // Open microphone: the note with the request is sent; close the one being recorded now.
-                // Typed: the request is no note, so the recording under way is the one meant.
-                if capture.isRecording, let file = capture.recordingURL {
-                    let stopped = await capture.stop(ifUnchangedSince: capture.actionRevision, recordingURL: file,
-                                                     silenceRevision: nil)
-                    result = stopped ? "done: the recording is closed and saved; the microphone is off"
-                                     : "error: the recording could not be closed right now; the user can press Stop"
-                } else { result = "done: nothing is being recorded; the microphone is off" }
-            } else {
-                resumeAfterReply = false
-                result = "done: the recording is closed and saved; the microphone stays off after your reply"
-            }
-        case .startWorkSession:
-            if let task = VikAction.workTask(arguments: arguments) {
-                startWorkSession(task: task, since: isTextExchange ? nil : FileStore.recordingDateFromFileName(source))
-                result = "started: you are working together on this task. The notes the user dictates from now on are its log; " +
-                    "you read it when they call you by name, and after five quiet minutes you may say one line. Tell them you are with them; " +
-                    "if the task does not show when it is done and they have not said, ask that one short question instead."
-            } else { result = "error: task required (what the user is going to do, in their words)" }
-        case .delegateTask:
-            if let command = VikAction.delegatedTask(arguments: arguments) {
-                let message = tasks.handle(command, folder: codeTaskFolder)
-                result = tasks.draft == nil ? "error: nothing was prepared. \(message)" :
-                    "prepared: NOT started. \(message) It starts only when the user presses «Запустить» or says «Алёна, да» " +
-                    "within five minutes; «Алёна, нет» drops it. Tell the user exactly that, with the folder name, and do not end with a question."
-            } else { result = "error: task required (a complete instruction for the agent)" }
-        case .finishWorkSession:
-            if workSession == nil { result = "error: no work together is running; nothing to end" }
-            else {
-                endWorkSession(reason: "user_said")
-                result = "done: working together is over; there will be no more check-ins. " +
-                    "Say in one phrase, from the log, what is done and what is left, if anything"
-            }
-        }
-        // A stop can suspend while the user dismisses this exchange and
-        // starts another one. Never append its result to the next reply.
-        guard serial == token else { return "error: the exchange ended" }
-        log("[Vik] action=\(action.rawValue) result=\(result.prefix(40))")
-        actionLog.append("### \(action.rawValue) \(arguments)\n\n\(result)")
+    /// What the model is told of an action that went so.
+    private func result(_ action: String, _ arguments: String, _ outcome: Any) throws -> String {
+        guard let result = try step(action, arguments, ["outcome": outcome]).result else { throw NoteReadError(code: "bad_reply") }
         return result
     }
 
-    private func contextTools(document: String, source: URL,
-                              isAllowed: @escaping @Sendable () async -> Bool) -> VikContextTools {
-        let queue = reviewQueue()
-        return VikContextTools(document: document, source: source, isAllowed: isAllowed,
-                               reader: library?.reader(excluding: source) ?? .unavailable,
-                               reviewQueue: { queue.flatMap { try? String(contentsOf: $0, encoding: .utf8) } })
+    /// The one place a draft link is opened. Wimm never submits it: the user's Enter there is the only start.
+    private func openDraft(arguments: String, note: String?, file: URL?) throws -> String {
+        let action = "open_code_draft"
+        var more: [String: Any] = [:]
+        let folder = codeTaskFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !folder.isEmpty { more["folder"] = folder }
+        // A typed request has no note file behind it: no preface, no source.
+        if let note, let file { more["note"] = ["text": note, "path": StoragePaths.relativePath(for: file)] }
+        let draft = try step(action, arguments, more)
+        if let refusal = draft.result { return refusal }
+        guard let link = draft.link.flatMap(URL.init(string:)) else { throw NoteReadError(code: "bad_reply") }
+        let opened = openCodeTask(link)
+        if opened { draftOpened = true }
+        log("[Vik] code_task opened=\(opened) prompt_chars=\(draft.prompt?.count ?? 0) folder=\(folder.isEmpty ? "unset" : "set")")
+        return try result(action, arguments, opened ? "opened" : "not_opened")
     }
 
-    private func allowsContext(_ token: UUID) -> Bool {
-        serial == token && ownsCapture && !isPrivate()
+    /// An action the model asks for on the user's request in free wording, spoken or typed. Same limits
+    /// as the fixed phrases: the exchange must still own its note, private mode refuses, a pass and a
+    /// task need the user's own yes, a draft is never submitted.
+    private func perform(_ action: AlenaExchange.Action, note: String?, file: URL?, token: UUID) async throws -> String {
+        latency("tool_\(action.name)")
+        let began = Date()
+        defer { log("[Vik] tool_\(action.name)_took_ms=\(Int(Date().timeIntervalSince(began) * 1000))") }
+        guard mayGoOn(token), isResponding, !isCheckIn else { return try result(action.name, action.arguments, "ended") }
+        let told = try await act(action.name, action.arguments, note: note, file: file)
+        // A stop can suspend while the user dismisses this exchange and
+        // starts another one. Never report into the next reply.
+        guard serial == token else { return try result(action.name, action.arguments, "ended") }
+        log("[Vik] action=\(action.name) result=\(told.prefix(40))")
+        return told
     }
 
-    /// The document outline, open items and today's notes, read while the user is still speaking:
-    /// after the final text preloading took 3–5 s of the 7–10 s to the first sound (2026-11-17).
-    /// Local reads only, no model call; dropped when the draft or the exchange ends.
-    private struct Prefetch {
-        let id: UUID
-        let file: URL
+    private func act(_ action: String, _ arguments: String, note: String?, file: URL?) async throws -> String {
+        let outcome: Any
+        switch action {
+        case "offer_secretary_pass":
+            showSecretaryOffer(try VikSecretaryOffer(pending: 0, bytes: 0, at: Date()), spoken: true)
+            outcome = "shown"
+        case "open_code_draft":
+            if !draftOpened { return try openDraft(arguments: arguments, note: note, file: file) }
+            outcome = "already_open"
+        case "finish_recording":
+            if !keepMicOpen, !isTextExchange {
+                resumeAfterReply = false
+                outcome = "closed_after_reply"
+            } else if capture.isRecording, let file = capture.recordingURL {
+                // Open microphone: the note with the request is sent; close the one being recorded now.
+                // Typed: the request is no note, so the recording under way is the one meant.
+                let stopped = await capture.stop(ifUnchangedSince: capture.actionRevision, recordingURL: file, silenceRevision: nil)
+                outcome = stopped ? "closed" : "not_closed"
+            } else { outcome = "not_recording" }
+        case "start_work_session":
+            let asked = try step(action, arguments)
+            guard let task = asked.task else { return asked.result ?? "" }
+            startWorkSession(task: task, since: isTextExchange ? nil : file.flatMap(FileStore.recordingDateFromFileName))
+            outcome = "started"
+        case "finish_work_session":
+            outcome = workSession == nil ? "not_running" : "finished"
+            endWorkSession(reason: "user_said")
+        case "delegate_task":
+            let asked = try step(action, arguments)
+            guard let task = asked.task else { return asked.result ?? "" }
+            let message = tasks.handle(.draft(task, continuing: asked.continue == true), folder: codeTaskFolder)
+            outcome = [tasks.draft == nil ? "not_prepared" : "prepared": message]
+        default: throw NoteReadError(code: "bad_reply")
+        }
+        return try result(action, arguments, outcome)
+    }
+
+    private static let actions = ["offer_secretary_pass", "open_code_draft", "finish_recording",
+                                  "start_work_session", "finish_work_session", "delegate_task"]
+
+    /// Her reads for one question, closed on every end of it. Opened while the user is still speaking or
+    /// typing, with the outline, open items and today's notes read ahead: after the final text preloading
+    /// took 3–5 s of the 7–10 s to the first sound (2026-11-17). Local reads only, no model call.
+    private struct Reading {
+        /// The note with the question, or the one recorded beside a typed one.
+        let file: URL?
         let document: String
-        let reader: VikContextTools
-        let context: Task<String, Error>
+        let reader: AlenaReader
         /// Started by typing in the panel, not by a spoken address.
-        var typed = false
-        var made = Date()
+        let typed: Bool
+        let opened = Date()
     }
 
-    private func startPrefetch(file: URL, typed: Bool = false) {
-        guard stream == nil, prefetch?.file != file || prefetch?.typed != typed || typed, !isPrivate() else { return }
-        dropPrefetch()
-        let id = UUID(), doc = document()
-        let reader = contextTools(document: doc, source: file, isAllowed: { [weak self] in
-            await self?.allowsPrefetch(id) ?? false
-        })
-        prefetch = Prefetch(id: id, file: file, document: doc, reader: reader,
-                            context: Task { try await reader.preloaded(requiringNotes: true) }, typed: typed)
+    private func openReading(file: URL?, typed: Bool) throws -> Reading {
+        dropReading()
+        let opened = Reading(file: file, document: document(), reader: try AlenaReader(
+            core: RustCore.current, surface: .studio, document: documentFile().map { .path($0) } ?? .text(""),
+            queue: reviewQueue().map { .path($0) }, note: file, actions: Self.actions, search: true), typed: typed)
+        reading = opened
+        notes?.used()
+        return opened
     }
 
-    /// Same limits as a turn's reads: the draft that asked, or the exchange that owns it.
-    private func allowsPrefetch(_ id: UUID) -> Bool {
-        guard let prefetch, prefetch.id == id, !isPrivate() else { return false }
-        if prefetch.typed { return isTextExchange ? isResponding : phase == .idle || phase == .failed }
-        if phase == .listening { return draftFile == prefetch.file }
-        return isResponding && sourceFile == prefetch.file && ownsCapture
+    private func readAhead(file: URL?, typed: Bool = false) {
+        guard stream == nil, typed || reading?.file != file || reading?.typed != typed, !isPrivate(),
+              let reader = try? openReading(file: file, typed: typed).reader else { return }
+        // A failure is the core's to log; the question reads again and says so.
+        Task.detached(priority: .userInitiated) { _ = try? reader.preload(requireNotes: true) }
     }
 
-    private func dropPrefetch() {
-        prefetch?.context.cancel()
-        prefetch = nil
+    /// Off the main actor: the notes of a whole library may be freed with the reader.
+    private func dropReading() {
+        guard let reader = reading?.reader else { return }
+        reading = nil
+        notes?.used()
+        Task.detached(priority: .userInitiated) { reader.close() }
     }
 
     func taskButton(_ command: VikTaskCommand) {
@@ -1305,8 +1311,8 @@ final class VikAssistant {
     func phoneDraftsArrived(_ files: [URL]) async {
         guard !files.isEmpty else { return }
         await afterEarlierDraftReads { [weak self] in
-            let items = await Task.detached(priority: .utility) { files.compactMap { PhoneTaskDraft.item(at: $0) } }.value
-            guard let self, !items.isEmpty else { return }
+            let items = await Task.detached(priority: .utility) { try? PhoneTaskDraft.waiting(among: files) }.value
+            guard let self, let items, !items.isEmpty else { return }
             let shown = Set(self.tasks.shownPhoneDrafts.map(\.id))
             self.tasks.mergePhoneDrafts(items)
             guard self.enabled, !self.isPrivate(),
@@ -1315,11 +1321,11 @@ final class VikAssistant {
         }
     }
 
-    /// The scan replaces the list with what the library holds now.
+    /// The scan replaces the list with what the library holds now; a failed one leaves it.
     func rescanPhoneDrafts() async {
         await afterEarlierDraftReads { [weak self] in
-            let items = await Task.detached(priority: .utility) { PhoneTaskDraft.waiting() }.value
-            self?.tasks.setPhoneDrafts(items)
+            let items = await Task.detached(priority: .utility) { try? PhoneTaskDraft.waiting() }.value
+            if let items { self?.tasks.setPhoneDrafts(items) }
         }
     }
 
@@ -1350,21 +1356,19 @@ final class VikAssistant {
             self.finishIfReady()
         }
         voice.onFailure = voice.onIdle
-        speak(message)
+        speak(withoutCitations(message))
         finishIfReady()
     }
 
     private func speak(_ sentence: String) {
-        guard errorMessage == nil else { return }
-        let spoken = Self.withoutCitations(sentence)
-        guard !spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard errorMessage == nil, !sentence.isEmpty else { return }
         if isTextExchange {
             // Typed: she speaks only while the user is quiet, never over speech or into a note.
             guard !textMuted else { return }
             guard userIsQuiet else { muteTextReply(reason: "not_quiet"); return }
         }
         voiceBusy = true
-        queuedLines.append(sentence.trimmingCharacters(in: .whitespacesAndNewlines))
+        queuedLines.append(sentence)
         voice.enqueue(sentence)
     }
 
@@ -1375,9 +1379,9 @@ final class VikAssistant {
         logEnd("complete")
         phase = .idle
         spokenWords = nil
-        dropPrefetch()
+        dropReading()
         // A check-in is nobody's exchange: its question stays a nudge, the next note is not sent.
-        if !isCheckIn, !isTaskReply, Self.asksTheUser(answer) { waitForAnswer() }
+        if !isCheckIn, !isTaskReply, asksUser { waitForAnswer() }
         // Her own line is not his speech: the next check-in counts from it, the silence count stays.
         if workSession != nil { if isCheckIn { workPace.lastCheckIn = workClock() } else { workPace.heard(workClock()) } }
         let resume = resumeAfterReply
@@ -1392,22 +1396,6 @@ final class VikAssistant {
         }
     }
 
-    /// Same tools; each read is logged with the exchange's elapsed time, so a
-    /// slow reply shows whether it waited on reads or on the model.
-    private func timed(_ tools: [GeminiChatStream.Tool]) -> [GeminiChatStream.Tool] {
-        tools.map { tool in
-            GeminiChatStream.Tool(name: tool.name, description: tool.description,
-                                  parametersJSON: tool.parametersJSON) { [weak self] args in
-                await self?.latency("tool_\(tool.name)")
-                // `tool_x_ms` is when the model asked, counted from the exchange's start;
-                // `took_ms` is the read itself (the first was once read as the second).
-                let began = Date()
-                defer { log("[Vik] tool_\(tool.name)_took_ms=\(Int(Date().timeIntervalSince(began) * 1000))") }
-                return try await tool.call(args)
-            }
-        }
-    }
-
     private func logEnd(_ reason: String) {
         let elapsed = isResponding ? " after_ms=\(Int(Date().timeIntervalSince(started) * 1000))" : ""
         log("[Vik] reply_end reason=\(reason) phase=\(phase)\(elapsed) answer_chars=\(answer.count) voice_busy=\(voiceBusy)")
@@ -1417,21 +1405,38 @@ final class VikAssistant {
         log("[Vik] \(stage)_ms=\(Int(Date().timeIntervalSince(started) * 1000))")
     }
 
-    private func persist(note: String?, context: String) {
-        let url = VikReplyLog.directory.appendingPathComponent("\(UUID().uuidString).md")
-        let source = note == nil ? (isCheckIn ? VikWorkSession.checkInSource : VikReplyLog.typedSource)
-            : sourceFile.map { StoragePaths.relativePath(for: $0) } ?? ""
-        let text = VikReplyLog.text(date: Date(), source: source, request: request, answer: answer,
-                                    note: note ?? (isCheckIn ? VikWorkSession.noCheckInNote : VikReplyLog.noTypedNote),
-                                    context: context)
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: url, options: .atomic)
-            savedReply = url
-        } catch { errorMessage = "Ответ не сохранён: \(error.localizedDescription)" }
-        // Counts only: the queries and words stay in the saved exchange (`wimm-cli eval search-leaks`).
-        if let audit = VikSearchAudit.audit(text) {
-            log("[Vik] web_search_audit queries=\(audit.queries.count) suspect=\(audit.suspects.count) strong=\(audit.strongCount)")
+    private struct Save: RustCoreRequest {
+        let op = "alena_save"
+        let `private` = PrivateMode.isEnabled
+        let reader: UInt64
+        let exchange: UInt64?
+        let request, answer: String
+        let source, note: String?
+    }
+
+    private struct Saved: Decodable {
+        /// Counts only: the queries and words stay in the saved exchange (`wimm-cli eval search-leaks`).
+        struct Audit: Decodable { let queries, suspect, strong: Int }
+        let file, refused: String?
+        let audit: Audit?
+    }
+
+    /// `exchange` is nil for a fixed phrase: then the core has not seen the note.
+    private func save(exchange: UInt64?, note: String?, token: UUID) async {
+        guard let reader = reading?.reader else { return }
+        let request = Save(reader: reader.number, exchange: exchange, request: request, answer: answer,
+                           source: note == nil ? nil : sourceFile.map { StoragePaths.relativePath(for: $0) } ?? "",
+                           note: exchange == nil ? note : nil)
+        let written = await Task.detached(priority: .userInitiated) { Result { try reader.core.call(request) as Saved } }.value
+        guard serial == token else { return }
+        switch written {
+        case .success(let saved):
+            savedReply = saved.file.map { URL(fileURLWithPath: $0) }
+            if let refused = saved.refused { errorMessage = refused }
+            if let audit = saved.audit {
+                log("[Vik] web_search_audit queries=\(audit.queries) suspect=\(audit.suspect) strong=\(audit.strong)")
+            }
+        case .failure(let error): errorMessage = "Ответ не сохранён: \(error.localizedDescription)"
         }
     }
 }

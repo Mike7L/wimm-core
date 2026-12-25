@@ -56,7 +56,6 @@ final class OwnerVoiceCaptureTests: XCTestCase {
             ownerAvailabilityProvider: { .ready },
             ownerGatePolicy: fastPolicy()
         )
-        capture.allowsNoteCardAnalysis = false
         var savedNotes: [URL] = []
         capture.onNoteSaved = { savedNotes.append($0) }
         defer { capture.finishForTermination() }
@@ -103,7 +102,6 @@ final class OwnerVoiceCaptureTests: XCTestCase {
             ownerAvailabilityProvider: { .ready },
             ownerGatePolicy: fastPolicy()
         )
-        capture.allowsNoteCardAnalysis = false
         var savedNotes: [URL] = []
         capture.onNoteSaved = { savedNotes.append($0) }
         defer { capture.finishForTermination() }
@@ -160,7 +158,6 @@ final class OwnerVoiceCaptureTests: XCTestCase {
             ownerAvailabilityProvider: { .ready },
             ownerGatePolicy: fastPolicy()
         )
-        capture.allowsNoteCardAnalysis = false
         capture.ownerPrepareWait = .milliseconds(50)
         defer { capture.finishForTermination() }
 
@@ -214,7 +211,6 @@ final class OwnerVoiceCaptureTests: XCTestCase {
             ownerAvailabilityProvider: { .ready },
             ownerGatePolicy: fastPolicy()
         )
-        capture.allowsNoteCardAnalysis = false
         defer { capture.finishForTermination() }
 
         // Start in normal mode -> note A is already open.
@@ -263,7 +259,6 @@ final class OwnerVoiceCaptureTests: XCTestCase {
             systemDefaultUIDProvider: { nil },
             preferences: defaults
         )
-        capture.allowsNoteCardAnalysis = false
 
         XCTAssertFalse(capture.setOwnerVoiceOnly(true))
         XCTAssertFalse(capture.ownerVoiceOnly)
@@ -434,7 +429,6 @@ final class WakeStandbyCaptureTests: XCTestCase {
             wakeGatePolicy: fastPolicy(), wakeReader: { _ in await heard.next() },
             availableInputsProvider: { inputs },
             systemDefaultUIDProvider: { "airpods" })
-        capture.allowsNoteCardAnalysis = false
         return capture
     }
 

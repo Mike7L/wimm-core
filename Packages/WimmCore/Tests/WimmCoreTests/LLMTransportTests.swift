@@ -7,7 +7,7 @@ final class LLMTransportTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        transport = LLMTransport(geminiRotator: APIKeyRotator(), openRouterRotator: OpenRouterKeyRotator())
+        transport = LLMTransport(geminiRotator: APIKeyRotator())
     }
 
     override func tearDown() async throws {
@@ -55,58 +55,5 @@ final class LLMTransportTests: XCTestCase {
         let transport = try XCTUnwrap(transport)
         do { _ = try await transport.makeGeminiRequest(model: "m", timeout: 1, apiKey: "REPLACE_WITH_YOUR_KEY"); XCTFail("must refuse") }
         catch { XCTAssertEqual((error as NSError).code, 401) }
-        do { _ = try await transport.makeOpenRouterRequest(path: "responses", timeout: 1, apiKey: "REPLACE_WITH_OPENROUTER_KEY"); XCTFail("must refuse") }
-        catch { XCTAssertEqual((error as NSError).code, 401) }
-    }
-
-    func testMakeOpenRouterRequestStripsQuotesAndSetsHeaders() async throws {
-        let transport = try XCTUnwrap(transport)
-        let request = try await transport.makeOpenRouterRequest(
-            path: "chat/completions",
-            timeout: 30,
-            contentType: "application/json",
-            apiKey: "  \"abc123\"  "
-        )
-
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer abc123")
-        XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertEqual(request.timeoutInterval, 30)
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
-    }
-
-    func testMakeOpenRouterRequestInvokesTracer() async throws {
-        let transport = try XCTUnwrap(transport)
-        let exp = expectation(description: "tracer")
-
-        let tracer: @Sendable (String) -> Void = { message in
-            if message.contains("current_prefix=abc123") {
-                exp.fulfill()
-            }
-        }
-
-        _ = try await transport.makeOpenRouterRequest(
-            path: "responses",
-            timeout: 5,
-            tracer: tracer,
-            apiKey: "abc123"
-        )
-
-        await fulfillment(of: [exp], timeout: 1.0)
-    }
-
-    func testOpenRouterAttributionHeadersReadEnvironment() async throws {
-        let transport = try XCTUnwrap(transport)
-        let referer = "https://example.com"
-        let title = "Wimm Tests"
-        setenv("OPENROUTER_HTTP_REFERER", referer, 1)
-        setenv("OPENROUTER_X_TITLE", title, 1)
-        defer {
-            unsetenv("OPENROUTER_HTTP_REFERER")
-            unsetenv("OPENROUTER_X_TITLE")
-        }
-
-        let headers = transport.openRouterAttributionHeaders()
-        XCTAssertEqual(headers["HTTP-Referer"], referer)
-        XCTAssertEqual(headers["X-Title"], title)
     }
 }

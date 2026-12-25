@@ -25,11 +25,11 @@ enum StudioModelOptions {
             .sorted()
     }
 
-    /// An id a cloud re-run may use: not empty and not an on-device model
-    /// (`TranscriptKind.ofModel` files an empty id under cloud).
+    /// An id a cloud re-run may use: not empty, not an on-device model
+    /// (`TranscriptKind.ofModel` files an empty id under cloud) and not another provider's.
     static func isCloudTranscriber(_ id: String) -> Bool {
         let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && TranscriptKind.ofModel(trimmed) == .cloud
+        return !trimmed.isEmpty && TranscriptKind.ofModel(trimmed) == .cloud && !ModelSelection.namesAnotherProvider(trimmed)
     }
 
     /// The current choice and the built-in defaults are always offered, so the
@@ -56,7 +56,7 @@ final class StudioSettingsState {
 }
 
 /// Studio's Settings window (`⌘,`): Alyona (brain, voice, behavior), Models
-/// by task (secretary, «Ангел и Демон», note analysis, cloud transcription)
+/// by task (secretary, «Ангел и Демон», cloud transcription)
 /// System Permissions, and Maintenance (manual disk cleanup).
 /// Live text and on-device Parakeet are tied to their protocol and device and
 /// are not offered here on purpose.
@@ -106,7 +106,6 @@ struct ModelsWindowView: View {
     @AppStorage("WimmStudio.readerVoiceID") private var readerVoice = TTSVoiceChoice.autoID
     @State private var conversation = ModelSelection.conversationModel
     @State private var shouldersThinking = ChatThinking.current(for: .shoulders)
-    @State private var analysis = ModelSelection.model(for: .think)
     @State private var cloud = ModelsWindowView.cloudModel()
 
     /// What a cloud re-run uses: the stored model when it is a cloud one, else the default.
@@ -296,22 +295,12 @@ struct ModelsWindowView: View {
                     TTSVoicePicker("Голос", selection: $readerVoice, includeAuto: true)
                 }
 
-                role("Анализ заметки", note: "Запускается после каждой записи. Gemini или id модели OpenRouter (с «/»).") {
-                    ModelField(current: analysis,
-                               options: StudioModelOptions.list(catalog: catalog, current: analysis,
-                                                                defaults: [ModelSelection.defaultGeminiModel]),
-                               accepts: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { id in
-                        ModelSelection.setModel(id, for: .think)
-                        analysis = ModelSelection.model(for: .think)
-                    }
-                }
-
                 role("Облачная расшифровка", note: "Только по запросу. Расшифровка после записи остаётся на устройстве (Parakeet).") {
                     ModelField(current: cloud,
                                options: StudioModelOptions.list(catalog: catalog, current: cloud,
                                                                 defaults: [ModelSelection.defaultGeminiModel]),
                                accepts: StudioModelOptions.isCloudTranscriber) { id in
-                        ModelSelection.setModel(id, for: .hear)
+                        ModelSelection.setTranscribeModel(id)
                         cloud = Self.cloudModel()
                     }
                 }
@@ -549,7 +538,11 @@ private struct MaintenanceTab: View {
     private func reload() async {
         loading = true
         defer { loading = false }
-        let found = PersonalDocumentLocation.current().flatMap(SecretaryWorkspace.init(document:))
+        let found: SecretaryWorkspace?
+        do { found = try PersonalDocumentLocation.current().flatMap(SecretaryWorkspace.init(document:)) } catch {
+            found = nil
+            message = "Не удалось: \(error.localizedDescription)"
+        }
         workspace = found
         guard let found else { plan = nil; return }
         plan = await Task.detached { SecretaryRunCleanup.plan(in: found) }.value

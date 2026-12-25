@@ -1,4 +1,4 @@
-//! Frozen Swift answers of `get_note` and their receipts, fingerprints and change kinds. scripts/check-recall.sh also compares the live Swift server.
+//! Frozen Swift answers of `get_note` and their receipts, fingerprints and change kinds.
 //! `evidence_differences.json` lists every note where Rust answers otherwise, with its exact answer and why.
 #![cfg(unix)]
 use chrono::{DateTime, Utc};

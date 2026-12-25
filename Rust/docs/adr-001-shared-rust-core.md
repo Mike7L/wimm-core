@@ -54,14 +54,17 @@ generator (decided 2026-12-22): new operations need no new C functions.
 
 ## Compatibility and rollout
 
+The Swift reader named below was deleted on 2026-12-25. Its recorded answers stay
+the reference.
+
 Use Swift NoteRecall as the initial ranking oracle. Count non-overlapping
 substring matches per query term, weighting title ×5, summary ×3 and body
 ×1 (at most ten body matches per term). Every term must match. An ID prefix
 also qualifies without adding points. Break ties by descending capture date,
 then ascending ID, including across page boundaries. Use [since, until).
 
-Keep the existing Rust ё/е equivalence in both directions. Swift currently
-distinguishes them. Record the two exact expected outputs in regression
+Keep the existing Rust ё/е equivalence in both directions. Swift then
+distinguished them. Record the two exact expected outputs in regression
 tests. Any further deliberate difference needs a rationale and a test.
 Two more existing Rust behaviors are retained. Empty queries return no
 hits so blank input cannot list the library. Secondary OCR and live text
@@ -171,7 +174,6 @@ their form, and differ from the removed Swift reader (`VoiceNoteSearch`) as foll
   counts them (`stale`).
 - The excerpt is cut around the longest word of the query that the text has, as
   in Swift. Alyona's starts at the first match.
-- The simulator has no Rust library and answers `search_unavailable`.
 
 The document tools (`phone_document.rs`) answer as the removed
 `VoiceDocumentSearch` did, with these differences:
@@ -185,19 +187,18 @@ The document tools (`phone_document.rs`) answer as the removed
 - The document is parsed for every call, one call at a time, and nothing of it
   is kept between calls.
 
-### Running the first comparison
+### Running the comparison
 
 Run `scripts/check-recall.sh` from `Rust/` on macOS with the
-Swift packages in the parent directory (or set `WIMM_SWIFT_ROOT`). The Swift test
-builds disposable notes and exports the inputs and results.
-The script checks them against `crates/wimm-core/tests/swift.json`, and the
-answers of the document tools, `get_note` and the tools for marks and changes
-against the files beside it.
+Swift packages in the parent directory (or set `WIMM_SWIFT_ROOT`). The frozen
+answers of the deleted Swift reader are in `crates/wimm-core/tests/swift.json`,
+those of the document tools, `get_note` and the tools for marks and changes in
+the files beside it. Nothing can record them again.
 Rust reconstructs the same fixtures in full and mirror layouts and checks
 both against that snapshot, including the reviewed exceptions above. Marks
 exist only in the full layout.
-CI uses `scripts/check-recall.sh --rust-only` with the frozen Swift reference.
-Review snapshot changes against a live Swift run before accepting them.
+The script also lets Swift and Rust change one marks file at the same time.
+CI leaves that out with `scripts/check-recall.sh --rust-only`.
 
 The audio files are placeholders for sidecar reads. For the migrated
 iPhone file, creation time matches the UTC filename. Swift can fall back

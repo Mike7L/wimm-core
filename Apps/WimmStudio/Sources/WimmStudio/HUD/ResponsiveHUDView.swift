@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import WimmDocumentUI
 import WimmDomain
+import WimmInfrastructure
 
 /// Pure responsive layout rules for the single-form HUD, testable at any (W, H).
 struct ResponsiveHUDLayout: Equatable {
@@ -285,12 +286,12 @@ struct ResponsiveHUDView: View {
         island?.isEnabled == true && layout.showsList && !placesControlBarAtTop
     }
 
-    private var vikSourceNote: Note? {
-        guard let path = vik?.replySource?.standardizedFileURL.path else { return nil }
-        return recentNotes.notes.last { $0.fileURL.standardizedFileURL.path == path }
+    private var vikSourceNote: LibraryNote? {
+        guard let name = vik?.replySource?.lastPathComponent else { return nil }
+        return recentNotes.notes.last { $0.file == name }
     }
 
-    private func replyPlacement(for source: Note?) -> HUDReplyPlacement {
+    private func replyPlacement(for source: LibraryNote?) -> HUDReplyPlacement {
         guard let vik else { return .hidden }
         return HUDReplyPlacement(listening: vik.phase == .listening, source: vik.replySource,
                                  recording: capture.isRecording ? capture.recordingURL : nil, savedID: source?.id)
@@ -317,7 +318,7 @@ struct ResponsiveHUDView: View {
                     let visible = showsVikReply
                     let source = visible && vik?.phase != .listening ? vikSourceNote : nil
                     let placement = visible ? replyPlacement(for: source) : .hidden
-                    if recentNotes.notes.isEmpty && !capture.isRecording && capture.anchors.isEmpty && !visible {
+                    if recentNotes.notes.isEmpty && recentNotes.errorMessage == nil && !capture.isRecording && capture.anchors.isEmpty && !visible {
                         Text(recentNotes.isLoading ? "Loading library…" : "No recent notes")
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(.secondary)
@@ -325,7 +326,7 @@ struct ResponsiveHUDView: View {
                             .padding(.vertical, 16)
                     }
 
-                    // Today's notes, at least the last 30 (`HUDNoteWindow`);
+                    // Today's notes, at least the last 30 (`RecentNotes.page`);
                     // the whole library is the timeline (list button in the bar).
                     let active = activeNote?.id
                     ForEach(recentNotes.notes) { note in
@@ -359,7 +360,7 @@ struct ResponsiveHUDView: View {
                         vikReply(vik, source: source)
                     }
 
-                    if let error = capture.errorMessage, !capture.isRecording {
+                    if let error = capture.errorMessage ?? recentNotes.errorMessage, !capture.isRecording {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(.orange)
@@ -440,11 +441,11 @@ struct ResponsiveHUDView: View {
 
     /// The note the HUD is about: the live recording, else the newest note,
     /// which alone is shown in full.
-    private var activeNote: Note? {
+    private var activeNote: LibraryNote? {
         capture.isRecording ? nil : recentNotes.notes.last
     }
 
-    private func noteRow(_ note: Note, isActive: Bool) -> some View {
+    private func noteRow(_ note: LibraryNote, isActive: Bool) -> some View {
         HUDNoteRow(
             note: note,
             isActive: isActive,
@@ -454,7 +455,7 @@ struct ResponsiveHUDView: View {
         )
     }
 
-    private func vikReply(_ vik: VikAssistant, source: Note?, previous: HUDDialogue.Turn? = nil) -> some View {
+    private func vikReply(_ vik: VikAssistant, source: LibraryNote?, previous: HUDDialogue.Turn? = nil) -> some View {
         let elapsed = vik.phase == .listening ? capture.startedAt.map { elapsedString(since: $0, now: clockNow) } : nil
         return HUDReplyRow(vik: vik, source: source, recentNotes: recentNotes, expandedRequest: $expandedVikRequest,
                     onOpenNote: onOpenNote, onOpenDocument: onOpenDocument, copyText: copyText,
@@ -738,7 +739,7 @@ struct ResponsiveHUDView: View {
         if !capture.liveText.isEmpty {
             // After a stop the live text stays until the note's file run lands.
             if capture.phase == .idle, let url = capture.recordingURL,
-               let note = recentNotes.notes.last(where: { $0.fileURL == url }), note.hasFileTranscript {
+               let note = recentNotes.notes.last(where: { $0.file == url.lastPathComponent }), note.hasFileRun {
                 return note.studioTitle
             }
             return capture.liveText
@@ -748,7 +749,7 @@ struct ResponsiveHUDView: View {
         }
         if capture.isRecording { return livePlaceholder }
         if let last = recentNotes.notes.last { return last.studioTitle }
-        return "Ready"
+        return recentNotes.errorMessage ?? "Ready"
     }
 
     private func borderOverlay(shape: UnevenRoundedRectangle, collapsed: Bool) -> some View {
@@ -807,7 +808,7 @@ struct ResponsiveHUDView: View {
 /// Isolated row view so row-hover and 1 Hz recording clock updates never invalidate
 /// sibling rows or the outer HUD hierarchy.
 private struct HUDNoteRow: View {
-    let note: Note
+    let note: LibraryNote
     /// The newest note is read in full; older ones show a two-line preview.
     var isActive = false
     let showsTooltip: Bool
@@ -821,7 +822,7 @@ private struct HUDNoteRow: View {
         HStack(alignment: .top, spacing: 7) {
             Button(action: onOpen) {
                 HStack(alignment: .top, spacing: 7) {
-                    Image(systemName: note.studioKindIcon)
+                    Image(systemName: StudioNoteLabel.icon(note.kind))
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 10)
@@ -838,13 +839,13 @@ private struct HUDNoteRow: View {
                             .fixedSize(horizontal: false, vertical: true)
 
                         HStack(spacing: 5) {
-                            Text(note.absoluteDate.formatted(Self.dateStyle))
+                            Text(note.date.formatted(Self.dateStyle))
                                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                                 .foregroundStyle(.secondary)
                             if let label = note.studioTranscriptLabel {
                                 Text(label)
                                     .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                                    .foregroundStyle(note.hasFileTranscript ? Color.green.opacity(0.9) : Color.orange.opacity(0.9))
+                                    .foregroundStyle(note.hasFileRun ? Color.green.opacity(0.9) : Color.orange.opacity(0.9))
                             }
                         }
                         // Reserved line height for the actions, so hover never reflows the row.
@@ -883,17 +884,19 @@ private struct HUDNoteRow: View {
 
     private var hoverActions: some View {
         HStack(spacing: 4) {
-            Button {
-                onCopy(note.refinedText ?? note.text)
-            } label: {
-                Image(systemName: "doc.on.doc")
-                    .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 20, height: 18)
-                    .contentShape(Rectangle())
+            if let text = note.shownText {
+                Button {
+                    onCopy(text)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 20, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help("Copy note text")
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .help("Copy note text")
 
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([note.fileURL])

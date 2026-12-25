@@ -3,67 +3,59 @@ import Observation
 import WimmDomain
 import WimmInfrastructure
 
-/// A bounded full-text HUD slice (`HUDNoteWindow`) and a compact, incremental
-/// timeline projection. A `hudOnly` store (light Studio) builds the HUD slice
-/// alone: `allNotes` and both indexes stay empty there.
+/// The library as Studio's windows show it: a row of every note, and the newest ones in full for the HUD. The core reads
+/// and orders them (`LibraryView`); this asks it, one request at a time, and hands the answers to the screen.
 @MainActor @Observable
 final class RecentNotes {
-    private(set) var notes: [Note] = []
+    /// How many older notes the HUD shows more of at a time.
+    static let page = 30
+    /// SwiftUI compares the whole list with every change, so the rest of the library comes in lots.
+    private static let lot = 2048
+
+    /// The newest notes in full, oldest first: today's, at least `hudLimit`.
+    private(set) var notes: [LibraryNote] = []
+    /// Oldest first. Empty, like both indexes, when only the newest are kept.
+    private(set) var allNotes: [StudioLibraryNote] = []
     private(set) var notesByMetadataName: [String: StudioLibraryNote] = [:]
     private(set) var notesByURLPath: [String: StudioLibraryNote] = [:]
-    private(set) var allNotes: [StudioLibraryNote] = []
     private(set) var isLoading = false
+    /// Why the notes on the screen may be old or missing; nil once a request has gone through again.
+    private(set) var errorMessage: String?
     private(set) var revision: UInt64 = 0
-    private(set) var lastDecodedCount = 0
-    @ObservationIgnored private let store: StudioLibraryStore
-    @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var pendingReconcile = false
-    /// A reconcile wanted only if the library folder moved (`reloadIfLibraryMoved`).
-    @ObservationIgnored private var pendingCheck = false
-    @ObservationIgnored private var pendingFiles: Set<URL> = []
-    @ObservationIgnored private var pendingLimit = false
-    /// The last reconcile left notes to `StudioLibraryStore.buildMore`.
-    @ObservationIgnored private var unbuilt = false
-    /// An asked-for update is being run (not a `buildMore` step).
-    @ObservationIgnored private var runsRequest = false
-    @ObservationIgnored private var currentWaiters: [CheckedContinuation<Void, Never>] = []
-    @ObservationIgnored private let isHUDOnly: Bool
-    /// `hudOnly`: the store's word that a note older than `notes` exists.
-    private var hasOlderInStore = false
-    /// The HUD slice's minimum size: `baseHUDLimit`, grown by scrolling back.
+    /// The library holds notes older than `notes`.
+    private(set) var hasOlderHUDNotes = false
+    /// The least number of `notes`: `baseHUDLimit`, grown by scrolling back.
     private(set) var hudLimit: Int
     let baseHUDLimit: Int
 
-    /// `limit`: how many newest notes the HUD keeps in full besides today's
-    /// (`HUDNoteWindow`). `projection` applies when no `store` is given: the
-    /// library's own store, whose full projection is kept between launches
-    /// (`StudioLibraryCache`) and built in the background behind the HUD slice,
-    /// in steps that every save and HUD page gets in between.
-    /// A test gives a store with a cache of its own instead of sharing one file.
-    init(limit: Int = HUDNoteWindow.page, projection: StudioLibraryStore.Projection = .full,
-         store: StudioLibraryStore? = nil) {
+    @ObservationIgnored private let list: StudioLibraryList
+    @ObservationIgnored private var task: Task<Void, Never>?
+    /// At first, and after a failure, which may have lost the names of changed files.
+    @ObservationIgnored private var mustList = true
+    @ObservationIgnored private var pendingReload = false
+    @ObservationIgnored private var pendingCheck = false
+    @ObservationIgnored private var pendingFiles: Set<String> = []
+    @ObservationIgnored private var pendingLimit = false
+    /// Notes that the core has not read yet.
+    @ObservationIgnored private var unread = 0
+    /// What was asked for is being read, not the rest of the library.
+    @ObservationIgnored private var runsRequest = false
+    @ObservationIgnored private var currentWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// `keep: .newest` for a light Studio, which has no list.
+    init(limit: Int = RecentNotes.page, keep: LibraryView.Keep = .all) {
         hudLimit = limit; baseHUDLimit = limit
-        let store = store ?? StudioLibraryStore(
-            limit: limit, projection: projection,
-            cache: projection == .full && !StoragePaths.isTestProcess ? StudioLibraryCache.standard : nil,
-            bulkPriority: .utility)
-        self.store = store
-        isHUDOnly = store.projection == .hudOnly
+        list = StudioLibraryList(keep: keep)
     }
 
-    /// The library holds notes older than the HUD slice.
-    var hasOlderHUDNotes: Bool { isHUDOnly ? hasOlderInStore : notes.count < allNotes.count }
-
-    /// Scrolling back in the HUD: one more page of older notes in full. A call
-    /// before the last page has arrived adds nothing.
+    /// Scrolling back in the HUD: one more page of older notes. A call before the last page has arrived adds nothing.
     func showOlderInHUD() {
         guard hasOlderHUDNotes, notes.count >= hudLimit else { return }
-        hudLimit = max(hudLimit, notes.count) + HUDNoteWindow.page
+        hudLimit = max(hudLimit, notes.count) + Self.page
         pendingLimit = true
         drain()
     }
 
-    /// Back to today's notes or the last `baseHUDLimit`.
     func resetHUDWindow() {
         guard hudLimit != baseHUDLimit else { return }
         hudLimit = baseHUDLimit
@@ -71,65 +63,42 @@ final class RecentNotes {
         drain()
     }
 
-    /// Repeated requests join one drain. Detached, uncancellable full builds are absent.
+    /// Requests made while one is running are joined.
     func reload(changedFiles: [URL]? = nil) {
-        if let changedFiles { pendingFiles.formUnion(changedFiles) }
-        else { pendingReconcile = true }
+        if let changedFiles { pendingFiles.formUnion(changedFiles.map(\.lastPathComponent)) }
+        else { pendingReload = true }
         drain()
     }
 
-    /// The app came to the front: notes other processes wrote (the web panel,
-    /// an agent, the CLI) must appear, but a reconcile is run only if the library
-    /// folder moved since the last one (`StudioLibraryStore.libraryMoved`).
+    /// The app came to the front: other programs (the web panel, an agent, the CLI) may have written notes.
     func reloadIfLibraryMoved() {
         pendingCheck = true
         drain(showsLoading: false)
     }
 
+    private var hasRequest: Bool { pendingReload || pendingCheck || !pendingFiles.isEmpty || pendingLimit }
+
     private func drain(showsLoading: Bool = true) {
         if showsLoading, !isLoading { isLoading = true }
         guard task == nil else { return }
         task = Task {
-            while hasRequest || unbuilt {
-                var reconcile = pendingReconcile
-                let check = pendingCheck
-                let files = pendingFiles
-                let limit = pendingLimit ? hudLimit : nil
-                pendingReconcile = false; pendingCheck = false; pendingFiles.removeAll(); pendingLimit = false
-                runsRequest = true
-                if !reconcile, check { reconcile = await store.libraryMoved() }
-                let snapshot: StudioLibraryStore.Snapshot
-                var step = false
-                if reconcile || !files.isEmpty || limit != nil {
-                    if !isLoading { isLoading = true }
-                    snapshot = await store.update(changedFiles: reconcile ? nil : files, limit: limit,
-                                                  preview: { [weak self] snapshot in
-                        await self?.publishPreview(snapshot)
-                    })
-                } else if hasRequest {
-                    continue
-                } else if unbuilt {
-                    // Every request so far is done; the rest of the library is not.
-                    runsRequest = false
-                    resumeCurrentWaiters()
-                    snapshot = await store.buildMore()
-                    step = true
-                } else {
-                    continue
+            var failure: String?
+            while hasRequest || unread > 0 {
+                // Whoever waits for a saved note does not wait for the rest of the library.
+                if !hasRequest { runsRequest = false; resumeCurrentWaiters() }
+                do {
+                    try await turn()
+                    failure = nil
+                } catch {
+                    log("[Notes] library failed: \((error as? NoteReadError)?.code ?? "unreadable answer")")
+                    failure = error.localizedDescription
+                    // A note saved during the call has not been asked for yet: one listing more, then no other try.
+                    let wasListing = mustList
+                    mustList = true
+                    if wasListing || !hasRequest { break }
                 }
-                unbuilt = snapshot.unbuilt > 0
-                if snapshot.entriesChanged {
-                    allNotes = snapshot.entries
-                    notesByURLPath = snapshot.notesByURLPath
-                    notesByMetadataName = snapshot.notesByMetadataName
-                }
-                // A step seldom moves the HUD: the slice was built first.
-                if !step || notes != snapshot.recent { notes = snapshot.recent }
-                if isHUDOnly, hasOlderInStore != snapshot.hasOlder { hasOlderInStore = snapshot.hasOlder }
-                // A step adds to what its reconcile built.
-                lastDecodedCount = step ? lastDecodedCount + snapshot.decoded : snapshot.decoded
-                revision = snapshot.revision
             }
+            if errorMessage != failure { errorMessage = failure }
             runsRequest = false
             if isLoading { isLoading = false }
             task = nil
@@ -137,7 +106,42 @@ final class RecentNotes {
         }
     }
 
-    private var hasRequest: Bool { pendingReconcile || pendingCheck || !pendingFiles.isEmpty || pendingLimit }
+    /// One call of the core. A request gets in before the next step through the rest of the library.
+    private func turn() async throws {
+        let ask = nextAsk()
+        if ask != .step { runsRequest = true }
+        if ask != .moved, !isLoading { isLoading = true }
+        let answer = try await list.look(ask, newest: .init(least: hudLimit, since: Calendar.current.startOfDay(for: Date())))
+        if ask == .all { mustList = false }
+        unread = answer.left
+        let news = await list.news
+        let shown = news > 0 && (ask != .step || news >= Self.lot || unread == 0) ? await list.notes() : nil
+        if let shown {
+            allNotes = shown.all
+            notesByURLPath = shown.byURLPath
+            notesByMetadataName = shown.byMetadataName
+        }
+        if let newest = answer.newest { notes = newest.reversed() }
+        if let hasOlder = answer.hasOlder, hasOlder != hasOlderHUDNotes { hasOlderHUDNotes = hasOlder }
+        if shown != nil || answer.newest != nil { revision &+= 1 }
+    }
+
+    private func nextAsk() -> LibraryView.Ask {
+        // Every call asks for as many of the newest as are wanted now.
+        let isLimitAsked = pendingLimit
+        pendingLimit = false
+        if pendingReload || mustList {
+            // A listing leaves older notes for later, but whoever named a file waits for it: that is the next call.
+            pendingReload = false; pendingCheck = false
+            return .all
+        }
+        if !pendingFiles.isEmpty {
+            defer { pendingFiles.removeAll() }
+            return .files(pendingFiles.sorted())
+        }
+        if pendingCheck { pendingCheck = false; return .moved }
+        return isLimitAsked ? .files([]) : .step
+    }
 
     private func resumeCurrentWaiters() {
         let waiters = currentWaiters
@@ -145,47 +149,35 @@ final class RecentNotes {
         for waiter in waiters { waiter.resume() }
     }
 
-    private func publishPreview(_ snapshot: StudioLibraryStore.Snapshot) {
-        guard allNotes.isEmpty else { return }
-        notes = snapshot.recent
-        allNotes = snapshot.entries
-        notesByURLPath = snapshot.notesByURLPath
-        notesByMetadataName = snapshot.notesByMetadataName
-    }
-
-    /// Until the whole library is built, including what a reconcile left for later.
+    /// Until the whole library is read.
     func waitUntilLoaded() async { await task?.value }
 
-    /// Until every reload asked so far is done (a saved note is in the indexes),
-    /// without waiting for the rest of a library build.
+    /// Until every request made so far is done (a saved note is in the indexes), without waiting for the rest of the library.
     func waitUntilCurrent() async {
         guard task != nil, hasRequest || runsRequest else { return }
         await withCheckedContinuation { currentWaiters.append($0) }
     }
 }
 
-extension Note {
-    /// The note's label wherever Studio lists it (`StudioNoteLabel`).
-    var studioTitle: String { StudioNoteLabel.title(of: self) }
+extension LibraryNote {
+    var fileURL: URL { StudioNotePath.url(StudioNotePath.folder(.recordings), file) }
 
-    var contentKind: NoteContent.Kind { NoteContent.kind(of: fileURL) }
+    /// The note's label wherever Studio lists it.
+    var studioTitle: String { preview ?? StudioNoteLabel.fallback(kind: kind, date: date) }
 
-    /// Which transcript an audio note's text is right now, in the user's words:
-    /// the live text until a file run replaces it, then that run's kind.
+    /// What ⌥V pastes; nil when there is nothing to paste.
+    var insertableText: String? { isInsertable ? shownText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+
+    /// Which transcript a recording's text is right now, in the user's words: the live text until a file run replaces it.
     var studioTranscriptLabel: String? {
-        guard FileStore.isAudioFile(fileURL), insertableText != nil else { return nil }
-        guard let provider = transcriptionProvider, !provider.isEmpty else { return "живой текст" }
-        switch TranscriptKind.ofProvider(provider) {
+        guard kind == .audio, isInsertable else { return nil }
+        switch transcript {
+        case .live: return "живой текст"
         case .local: return "локальная"
         case .cloud: return "облачная"
-        case .realtime, nil: return nil
+        case .other, nil: return nil
         }
     }
-
-    var hasFileTranscript: Bool { TranscriptKind.ofProvider(transcriptionProvider) != nil }
-
-    /// Quiet type glyph for a saved note; red stays reserved for "recording now".
-    var studioKindIcon: String { StudioNoteLabel.icon(contentKind) }
 }
 
 /// How Studio names a note wherever it lists one (HUD rows, the note list):
@@ -214,31 +206,6 @@ enum StudioNoteLabel {
     /// «Аудиозапись · 14:05»: a note without text to show.
     static func fallback(kind: NoteContent.Kind, date: Date) -> String {
         "\(typeName(kind)) · \(date.formatted(date: .omitted, time: .shortened))"
-    }
-
-    static func title(of note: Note) -> String {
-        note.displayTitle(fallback: fallback(kind: note.contentKind, date: note.absoluteDate))
-    }
-
-    /// How many characters at the start of `title` (a flattened preview of `text`,
-    /// `title(of:)`) are the text's first line when that line is a Markdown heading;
-    /// 0 when it is not one or the title is not that preview (a fallback label).
-    static func headingLength(text: String, title: String) -> Int {
-        let body = text.drop(while: \.isWhitespace)
-        // A heading as the Markdown reader takes it: 1–6 `#`, then a space.
-        let marks = body.prefix { $0 == "#" }
-        guard (1...6).contains(marks.count), let after = body.dropFirst(marks.count).first,
-              after.isWhitespace, !after.isNewline else { return 0 }
-        let line = body.prefix { !$0.isNewline }
-        let flat = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        var shared = 0
-        for (a, b) in zip(flat, title) {
-            guard a == b else { break }
-            shared += 1
-        }
-        // The whole heading, or a heading the title's length cut (`…` follows).
-        guard shared == flat.count || (shared > 0 && shared == title.count - 1 && title.last == "…") else { return 0 }
-        return shared
     }
 
     /// The list's preview of a title: the heading part (`headLength`) bold without

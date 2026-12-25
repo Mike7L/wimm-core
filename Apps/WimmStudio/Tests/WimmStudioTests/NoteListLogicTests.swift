@@ -3,8 +3,9 @@ import WimmDocumentUI
 import WimmInfrastructure
 
 final class NoteListLogicTests: XCTestCase {
-    func testDocumentSearchFindsBodyBlocksWithTheirHeadingPath() {
-        let document = PersonalDocument(text: """
+    func testDocumentSearchFindsBodyBlocksWithTheirHeadingPath() async throws {
+        try useBuiltCore()
+        let document = try await PersonalDocument(text: """
         # Квартира
 
         ## Ремонт кухни
