@@ -96,6 +96,14 @@ impl Registry {
         Ok(registry)
     }
 
+    /// Each pass adds one.
+    pub(crate) fn check_batches(&self) -> Result<(), String> {
+        match self.root.get("batches") {
+            None | Some(Value::Array(_)) => Ok(()),
+            Some(_) => Err("Registry batches must be an array.".into()),
+        }
+    }
+
     /// `source_count` and `counts` must agree with the rows.
     pub(crate) fn check_counts(&self) -> Result<(), String> {
         let total = self.root.get("source_count").and_then(whole);

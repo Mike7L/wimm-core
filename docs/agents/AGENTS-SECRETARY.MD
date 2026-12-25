@@ -36,6 +36,10 @@
 - Only Rust chooses what a pass is offered and counts what waits (`src/prepare.rs`,
   `src/waiting.rs`, `Mark::needs_pass`, `Holds`). Both use one rule: a note that one
   counts and the other does not is skipped or holds the boundary for good.
+- What no answer could be written to is refused before a model is paid
+  (`src/prepare.rs`): a document, queue or change log that is not UTF-8, `batches`
+  that is no list. A note whose mark and registry row disagree goes to
+  `blocked_sources`, named on every pass.
 - `SecretaryPacket.prepare` only passes the question and the answer on. A pass
   needs a `RustCore` on the library its marks belong to. There is no fallback.
 - Only Rust sets, releases and undoes holds (`src/holds.rs`). The run lock is one

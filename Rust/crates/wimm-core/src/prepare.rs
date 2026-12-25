@@ -121,12 +121,15 @@ pub fn prepare(store: &Store, asked: &Request) -> Result<Packet, Refusal> {
     let registry_bytes = bytes(&registry::path(&asked.document))?;
     let registry = Registry::parse(&registry_bytes)?;
     registry.check_counts()?;
+    // An answer is written to all of these, so whether it can be is known before a model is paid.
+    registry.check_batches()?;
     let document_bytes = bytes(&asked.document)?;
-    let text = String::from_utf8_lossy(&document_bytes);
-    let document = Snapshot::new(&text);
-    let queue = bytes_if_any(&workspace.root.join("secretary/review_queue.md"))?;
-    // An answer is added to it, so whether it can be read is known before a model is paid.
-    bytes_if_any(&workspace.root.join("secretary/change_log.md"))?;
+    let document = Snapshot::new(words(&asked.document, &document_bytes)?);
+    let queue_path = workspace.root.join("secretary/review_queue.md");
+    let queue = bytes_if_any(&queue_path)?;
+    let queue_text = words(&queue_path, &queue)?;
+    let log = workspace.root.join("secretary/change_log.md");
+    words(&log, &bytes_if_any(&log)?)?;
 
     let marks = Marks::read(store)?;
     let since = marks.pass.as_ref().map_or(DateTime::<Utc>::MIN_UTC, |pass| pass.as_of.to_utc());
@@ -166,6 +169,7 @@ pub fn prepare(store: &Store, asked: &Request) -> Result<Packet, Refusal> {
     let desk = Desk {
         store,
         asked,
+        marked: marks.files_of_sources(),
         marks: Ok(marks),
         requests: Queue::read(store),
         rows: Rows::of(&registry, folder),
@@ -198,7 +202,7 @@ pub fn prepare(store: &Store, asked: &Request) -> Result<Packet, Refusal> {
     let pooled = texts.iter().flat_map(|text| packet::words(text)).collect();
     let mut blocks = packet::choose(&document, &ids, &own, &pooled, asked.document_bytes);
     packet::add_named_matters(&document, &texts, &mut blocks);
-    let questions = packet::questions(&String::from_utf8_lossy(&queue), &document, &blocks, &texts, QUESTION_BYTES);
+    let questions = packet::questions(queue_text, &document, &blocks, &texts, QUESTION_BYTES);
     let voices = packet::voice_cards(&texts, &asked.document);
 
     let files: HashSet<&str> = chosen.sources.iter().map(|source| source.file.as_str()).collect();
@@ -414,6 +418,8 @@ struct Desk<'a> {
     store: &'a Store,
     asked: &'a Request,
     marks: Result<Marks, String>,
+    /// The notes whose marks name a row, by its id.
+    marked: HashMap<String, Vec<String>>,
     requests: Result<Queue, String>,
     rows: Rows<'a>,
     holds: Holds,
@@ -502,6 +508,19 @@ impl Desk<'_> {
                 chosen.skipped.push(entry(format!("Not used or reviewed in {passes} passes; skipped until its text changes. Not acknowledged.")));
                 continue;
             }
+            // Told before the packet is full, as the next one is: a large note would come back alone for ever.
+            let row = row_of(rows, &candidate.name);
+            if row.is_some() || rows.is_empty() {
+                let source = row.map_or_else(|| self.next_id(chosen), |row| Ok(id(row).to_string()))?;
+                if let Some(conflict) = self.mark_conflict(&candidate.name, &source, row.is_some()) {
+                    let mut entry = entry(format!("{conflict} Correct the mark or the registry. Not admitted or acknowledged."));
+                    if row.is_some() {
+                        entry["source"] = json!(source);
+                    }
+                    chosen.blocked.push(entry);
+                    continue;
+                }
+            }
             // Too large even alone. Told before the packet is full, so that every pass names it.
             if text.len() > limit.saturating_mul(2) {
                 let mut entry = entry(format!("Complete source is {} bytes, above the solo packet limit; not truncated, admitted or acknowledged. Needs the regular agent workflow or a user hold.", text.len()));
@@ -531,17 +550,9 @@ impl Desk<'_> {
             if !self.is_own_library {
                 return Err(Refusal::Because("Packet library does not match the workspace recordings directory.".into()));
             }
-            let row = match rows {
-                [] => None,
-                [row] => Some(*row),
-                rows => {
-                    let mut same = rows.iter().filter(|row| self::text(row, "note_file").is_some_and(|file| nfc(file) == nfc(&candidate.name)));
-                    let (Some(row), None) = (same.next(), same.next()) else {
-                        return Err(Refusal::Because("Several registry sources name one packet note without a unique media-file match.".into()));
-                    };
-                    Some(*row)
-                }
-            };
+            if row.is_none() && !rows.is_empty() {
+                return Err(Refusal::Because("Several registry sources name one packet note without a unique media-file match.".into()));
+            }
             let id = match row {
                 Some(row) if is_removed(row) => {
                     return Err(Refusal::Because(format!("{}: source marked removed/unindexed needs manual reconciliation.", id(row))));
@@ -560,10 +571,27 @@ impl Desk<'_> {
         Ok(None)
     }
 
+    /// The id of the next new row.
+    fn next_id(&self, chosen: &Chosen) -> Result<String, Refusal> {
+        let number = self.last_number.checked_add(chosen.new_sources.len() as i64 + 1).filter(|number| *number < i64::MAX);
+        Ok(format!("S{}", number.ok_or_else(|| "Registry source numbers are exhausted.".to_string())?))
+    }
+
+    /// Why a note could not be marked with `source`: a mark ties one note to one row, and none is overwritten.
+    /// Found only after an answer, it would leave the text in the document and the note to be offered again.
+    fn mark_conflict(&self, name: &str, source: &str, is_listed: bool) -> Option<String> {
+        let named = self.marks.as_ref().ok()?.of_file(name).and_then(|mark| mark.source.as_deref());
+        if let Some(named) = named.filter(|named| *named != source) {
+            let registry = if is_listed { format!("the registry lists the note as {source}") } else { "the registry has no row for the note".into() };
+            return Some(format!("The note's Wimm mark names {named}, but {registry}."));
+        }
+        let other = self.marked.get(source)?.iter().find(|file| **file != *nfc(name))?;
+        Some(format!("The Wimm mark of {other} names {source}, which {} this note.", if is_listed { "the registry gives to" } else { "would be the new row of" }))
+    }
+
     /// A row for a note the registry does not have. It is written only with an answer.
     fn add_source(&self, chosen: &mut Chosen, candidate: &Candidate, note: &Note, reason: &str) -> Result<String, Refusal> {
-        let number = self.last_number.checked_add(chosen.new_sources.len() as i64 + 1).filter(|number| *number < i64::MAX);
-        let id = format!("S{}", number.ok_or_else(|| "Registry source numbers are exhausted.".to_string())?);
+        let id = self.next_id(chosen)?;
         let sidecar = candidate.sidecar.file_name().unwrap_or_default().to_string_lossy();
         chosen.new_sources.push(json!({
             "source_id":id, "path":format!("../recordings/{sidecar}"), "note_file":candidate.name, "status":"pending", "reason":reason,
@@ -631,6 +659,15 @@ pub(crate) fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
     row.get(key).and_then(Value::as_str)
 }
 
+/// The row of a note among those with its sidecar. Several are told apart by the media file.
+fn row_of<'a>(rows: &[&'a Row], name: &str) -> Option<&'a Row> {
+    if let [row] = rows {
+        return Some(*row);
+    }
+    let mut same = rows.iter().filter(|row| text(row, "note_file").is_some_and(|file| nfc(file) == nfc(name)));
+    same.next().filter(|_| same.next().is_none()).copied()
+}
+
 /// Every row of a parsed registry has one.
 fn id(row: &Row) -> &str {
     text(row, "source_id").unwrap_or_default()
@@ -661,6 +698,12 @@ pub(crate) fn bytes_if_any(path: &Path) -> Result<Vec<u8>, String> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(unreadable(path, &error)),
         read => Ok(read.unwrap_or_default()),
     }
+}
+
+/// Other bytes than UTF-8 would be lost when the file is written again.
+fn words<'a>(path: &Path, bytes: &'a [u8]) -> Result<&'a str, String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    std::str::from_utf8(bytes).map_err(|_| format!("{name} is not UTF-8 text; repair it first. Nothing read or acknowledged."))
 }
 
 fn unreadable(path: &Path, error: &io::Error) -> String {

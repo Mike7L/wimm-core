@@ -50,6 +50,11 @@ next notes; it is checked before the packet fills, so it is named on every pass.
 format 2 it also comes as a partial preview (below). New IDs are reserved in memory and
 persisted only after validation.
 
+Since 2026-12-25 a note whose Wimm mark and registry row disagree (its mark names another
+row, or another note's mark names its row) is also listed in `blocked_sources`. Before, this
+was found only after the paid answer was in the document: the note got no mark, was offered
+again, and its text could double.
+
 **Decision 2026-11-03: Wimm never truncates an oversize source to fit.** A read
 receipt means the whole text was supplied; a truncated "read" would let a long real
 note (a two-hour conversation, a large PDF) be acknowledged with its tail unseen.

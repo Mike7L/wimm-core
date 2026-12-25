@@ -175,6 +175,18 @@ impl Marks {
     pub(crate) fn of_file(&self, name: &str) -> Option<&Mark> {
         self.by_file.get(nfc(name).as_ref())
     }
+
+    /// The composed names of the files marked with each source.
+    pub(crate) fn files_of_sources(&self) -> HashMap<String, Vec<String>> {
+        let mut files: HashMap<String, Vec<String>> = HashMap::new();
+        for (file, mark) in &self.by_file {
+            if let Some(source) = &mark.source {
+                files.entry(source.clone()).or_default().push(file.clone());
+            }
+        }
+        files.values_mut().for_each(|files| files.sort_unstable());
+        files
+    }
 }
 
 pub(crate) fn directory(store: &Store) -> PathBuf {
