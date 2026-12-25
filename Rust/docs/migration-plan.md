@@ -299,6 +299,10 @@ frameworks. There is no Swift fallback: without the core each of these says so.
   digest that is too short, until the next successful reading.
 - Not in the recordings: `transcript_health`, `transcripts_audit`, `history_keep`,
   `history_record` and `evening_photos`. They have tests of their own.
+- Run on the real workspace on 2026-12-25: a pass through Codex (seven notes) and one
+  through Claude Code (three notes, $0.14). Document, marks, registry and log were
+  written and `secretary check` found both runs consistent. On a copy of the library the
+  first scan of the sync queued nothing.
 - Not run yet: the switched apps in daily use. Missing are Алёна by voice in Studio
   and on the iPhone, a paid cloud transcription, the evening note on two Macs, the import of real agent logs and
   the inbox hook within its three seconds.

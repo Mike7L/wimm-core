@@ -329,7 +329,10 @@ test('/api/block end-to-end with real WimmCLI refuses external edits and allows 
 
   const prevCliBin = process.env.WIMM_CLI_BIN;
   const prevPrivateMode = process.env.WIMM_PRIVATE_MODE;
+  const prevLibrary = process.env.WIMM_CORE_LIBRARY;
   process.env.WIMM_CLI_BIN = realCli;
+  // The CLI writes a block through the Rust core, which a build does not put beside it.
+  process.env.WIMM_CORE_LIBRARY ??= path.join(realCli.slice(0, realCli.lastIndexOf('/.build/')), 'Rust', 'target', 'release', 'libwimm_core.dylib');
 
   try {
     // 1. Read document, then modify on disk before POST /api/block -> 409, disk kept.
@@ -410,6 +413,8 @@ test('/api/block end-to-end with real WimmCLI refuses external edits and allows 
     else process.env.WIMM_CLI_BIN = prevCliBin;
     if (prevPrivateMode === undefined) delete process.env.WIMM_PRIVATE_MODE;
     else process.env.WIMM_PRIVATE_MODE = prevPrivateMode;
+    if (prevLibrary === undefined) delete process.env.WIMM_CORE_LIBRARY;
+    else process.env.WIMM_CORE_LIBRARY = prevLibrary;
     fs.writeFileSync(docPath, INITIAL_DOC, 'utf8');
   }
 });

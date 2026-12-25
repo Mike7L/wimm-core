@@ -18,4 +18,7 @@ unset WIMM_BASE_DIR
 export WIMM_SIMULATE="$PWD/Services/WimmExecution/simulate.mjs"
 export WIMM_TEST_WORKER="$RUST_ROOT/target/debug/wimm-worker"
 export WIMM_FAKE_HC="$RUST_ROOT/crates/wimm-worker/tests/fake_hc.sh"
+# With the library, the tests of its binding run instead of being skipped.
+WIMM_TEST_SEARCH_DYLIB=$(scripts/build_core_library.sh "$RUST_ROOT")
+export WIMM_TEST_SEARCH_DYLIB
 wimm_swift test --filter 'ExecutionTests|HerdrDeliveryTests|VikTasksTests|VikAssistantTests.test(Antigravity|PhoneDraft|ArrivedPhoneDraft)'
