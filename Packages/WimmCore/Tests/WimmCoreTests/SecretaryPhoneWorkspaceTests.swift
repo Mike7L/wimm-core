@@ -55,7 +55,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         try "# Документ\n\nСводка [S1].\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1].\n\n[S1]: ../recordings/n0.meta.json\n"
             .write(to: document, atomically: true, encoding: .utf8)
         try "Пиши только сказанное.".write(to: mac.appendingPathComponent("secretary/protocol/packet.md"), atomically: true, encoding: .utf8)
-        try "Пиши только сказанное.".write(to: mac.appendingPathComponent(SecretaryPacket.editsPolicyPath), atomically: true, encoding: .utf8)
+        try "Пиши только сказанное.".write(to: mac.appendingPathComponent(SecretaryWorkspaceFiles.editsPolicyPath), atomically: true, encoding: .utf8)
         try "## Открытые вопросы\n\nНет.\n".write(to: mac.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
         try JSONEncoder().encode(prices).write(to: mac.appendingPathComponent("config/model_prices.json"))
         var rows: [[String: Any]] = []
@@ -98,10 +98,11 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     }
 
     private func pass() async throws -> SecretaryPhoneWorkspace.PassReport {
-        let prices = prices
-        return try await copy.runPass(sourceKB: 64,
-            executor: ClaudeAPIExecutor(session: session, apiKey: "fixture-not-a-real-key", priceTable: { prices }),
-            core: XCTUnwrap(RustCore(builtCoreFunctions(), base: phone)))
+        let session = try XCTUnwrap(session)
+        let model = SecretaryModel(.claudeAPI, model: SecretaryModel.defaultAPIModel, budgetUSD: 1, prices: copy.priceTable)
+        return try await copy.runPass(model: model, sourceKB: 64, core: RustCore(builtCoreFunctions(), base: phone)) {
+            await SecretaryAttempt.carryOut($0, $1, session: session, apiKey: "fixture-not-a-real-key", tell: $2, line: $3)
+        }
     }
 
     // MARK: - Archive
@@ -133,7 +134,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: phone))
         let waiting = try copy.pending(core: core)
         XCTAssertEqual(waiting?.pending, 2)
-        XCTAssertNotNil(copy.estimate(pendingBytes: 1_000, model: "claude-haiku-5-5"), "the price table came with the workspace")
+        XCTAssertNotNil(copy.estimate(pendingBytes: 1_000, model: "claude-haiku-5-5", core: core), "the price table came with the workspace")
 
         answerWithAnEdit()
         let report = try await pass()

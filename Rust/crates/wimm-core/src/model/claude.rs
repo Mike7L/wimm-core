@@ -130,7 +130,7 @@ pub(super) fn refused(asked: Asked, model: &str, error: &HttpError, refused: &mu
 /// its signature, search results with their encrypted content), because the next
 /// request must send the turn back unchanged.
 #[derive(Default)]
-pub(super) struct Reader {
+pub(crate) struct Reader {
     pub(super) asked: Asked,
     blocks: BTreeMap<i64, Map<String, Value>>,
     /// Tool input arrives in pieces of JSON text.
@@ -157,7 +157,7 @@ impl Reader {
     }
 
     /// Text to pass on, "" for none.
-    pub(super) fn event(&mut self, mut event: Value) -> Result<String, Failed> {
+    pub(crate) fn event(&mut self, mut event: Value) -> Result<String, Failed> {
         let index = whole(event.get("index"));
         match event["type"].as_str().unwrap_or_default() {
             "message_start" => self.meter(&event["message"]["usage"]),
@@ -240,9 +240,14 @@ impl Reader {
         }
     }
 
+    /// Empty until the answer is over.
+    pub(crate) fn stop_reason(&self) -> &str {
+        &self.stop_reason
+    }
+
     /// Anthropic counts cached input beside `input_tokens`; the log keeps it inside the
     /// prompt count, as for the other providers. Thinking is part of `output_tokens`.
-    fn usage(&self) -> Usage {
+    pub(crate) fn usage(&self) -> Usage {
         if self.input.is_none() && self.output.is_none() {
             return Usage::default();
         }

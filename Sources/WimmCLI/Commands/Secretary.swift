@@ -115,29 +115,10 @@ struct Secretary: AsyncParsableCommand {
                 throw ValidationError("--model and --effort require non-empty values.")
             }
             guard send || !apply else { throw ValidationError("--apply requires --send.") }
-            let executor: CodexExecutor?
-            if !send {
-                executor = nil
-            } else if let binary {
-                let url = URL(fileURLWithPath: (binary as NSString).expandingTildeInPath)
-                guard FileManager.default.isExecutableFile(atPath: url.path) else {
-                    throw ValidationError("Codex binary is not executable: \(url.path)")
-                }
-                executor = CodexExecutor(binary: url)
-            } else {
-                guard let url = CodexExecutor.locate() else {
-                    throw ValidationError("Codex CLI not found. Set --binary or WIMM_CODEX_PATH.")
-                }
-                executor = CodexExecutor(binary: url)
-            }
-            let data = try await SecretaryPacketFiles.codex(runID: runID, executor: executor, commit: apply,
-                                                           model: model, effort: effort, core: RustCoreLibrary.open())
-            print(String(decoding: data, as: UTF8.self))
-            let report = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            if let validation = report?["validation"] as? [String: Any],
-               validation["accepted"] as? Bool != true || !(validation["findings"] as? [String] ?? []).isEmpty {
-                throw ExitCode(1)
-            }
+            var environment = ProcessInfo.processInfo.environment
+            if let binary { environment["WIMM_CODEX_PATH"] = (binary as NSString).expandingTildeInPath }
+            let asked = SecretaryModel(.codex, program: CodexExecutor.locate(environment: environment), model: model, effort: effort, budgetUSD: 0)
+            try Secretary.report(await SecretaryAsk(core: RustCoreLibrary.open(), model: asked).session(runID, send: send, commit: apply))
         }
     }
 
@@ -361,6 +342,27 @@ struct Secretary: AsyncParsableCommand {
         }
     }
 
+    /// Who runs and what it may cost.
+    struct AgentOptions: ParsableArguments {
+        @Option(name: .long, help: "Which agent: codex (ChatGPT, default) or claude")
+        var agent: String = SecretaryAgent.codex.rawValue
+        @Option(name: .long, help: "Model (alias or full id); default: saved Settings choice, otherwise Sonnet for Claude or the Codex default")
+        var model: String?
+        @Option(name: .long, help: "Spending cap for the run in USD (claude only; Codex runs on the ChatGPT plan)")
+        var budget: Double = 2
+        @Option(name: .long, help: "Path to the agent's binary")
+        var binary: String?
+        @Option(name: .long, help: "Reasoning effort: low, medium, high, xhigh, max (default: the agent's own)")
+        var effort: String?
+
+        func chosen() throws -> (agent: SecretaryAgent, environment: [String: String]) {
+            guard let agent = SecretaryAgent(rawValue: agent) else { throw ValidationError("Unknown agent \(agent); use codex or claude.") }
+            var environment = ProcessInfo.processInfo.environment
+            if let binary { environment[agent == .claude ? "WIMM_CLAUDE_PATH" : "WIMM_CODEX_PATH"] = binary }
+            return (agent, environment)
+        }
+    }
+
     struct CommentsRun: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "comments",
@@ -370,117 +372,86 @@ struct Secretary: AsyncParsableCommand {
         var document: String
         @Flag(name: .long, help: "Start the agent; without it only the task is printed")
         var apply = false
-        @Option(name: .long, help: "Which agent: codex (ChatGPT, default) or claude")
-        var agent: String = SecretaryAgent.codex.rawValue
-        @Option(name: .long, help: "Model (alias or full id); default: saved Settings choice, otherwise Sonnet for Claude or the Codex default")
-        var model: String?
-        @Option(name: .long, help: "Spending cap for the run in USD (claude only; Codex runs on the ChatGPT plan)")
-        var budget: Double = 2
-        @Option(name: .long, help: "Path to the agent's binary")
-        var binary: String?
-        @Option(name: .long, help: "Most Claude turns before the run stops (default: 100 for comments, 300 for a pass)")
+        @OptionGroup var options: AgentOptions
+        @Option(name: .long, help: "Most Claude turns before the run stops (default: 100)")
         var maxTurns: Int?
-        @Option(name: .long, help: "Reasoning effort: low, medium, high, xhigh, max (default: the agent's own)")
-        var effort: String?
 
         func run() async throws {
-            try await Secretary.execute(.comments, document: document, apply: apply, agent: agent, model: model,
-                                        budget: budget, binary: binary, maxTurns: maxTurns, effort: effort)
+            let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
+            guard let wimmCLI = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
+            let (agent, environment) = try options.chosen()
+            let executor = try agent.executor(environment: environment)
+            var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: wimmCLI, budgetUSD: options.budget,
+                                                 model: agent.cliModel(override: options.model), maxTurns: maxTurns, effort: options.effort)
+            dispatcher.core = try RustCoreLibrary.open()
+            let task: SecretaryTask
+            do { task = try await dispatcher.prepareComments(document: url) }
+            catch SecretaryError.nothingToDo { print(SecretaryError.nothingToDo.errorDescription ?? ""); return }
+            guard apply else {
+                print(task.markdown())
+                print("---")
+                print("Would run in \(task.workspace.root.path) with \(agent.displayName):")
+                let preview = executor.previewCommand(for: .init(
+                    workspaceRoot: task.workspace.root, runDirectory: task.workspace.runDirectory(task.id), prompt: task.prompt,
+                    wimmCLI: wimmCLI.path, budgetUSD: options.budget, model: dispatcher.model, timeout: dispatcher.timeout,
+                    maxTurns: maxTurns, effort: options.effort))
+                let missing = await dispatcher.cliCheck(wimmCLI)
+                print("  Wimm CLI: \(wimmCLI.path)" + (missing.isEmpty ? "" : " — too old, missing: \(missing.joined(separator: ", "))"))
+                print("  " + preview.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "))
+                print("  stdin: \(task.prompt)")
+                print("Dry run — pass --apply to start the agent.")
+                return
+            }
+            let record = try await dispatcher.run(task) { Secretary.show($0) }
+            try Secretary.finish(record, folder: task.workspace.runDirectory(task.id))
         }
     }
 
     struct PassRun: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "pass",
-            abstract: "Run a full secretary pass by hand: open threads, then new and changed Wimm notes (dry run unless --apply)")
+            abstract: "Run a secretary pass by hand: one packet of new and changed Wimm notes, asked of a model without tools (dry run unless --apply)")
 
         @Argument(help: "The Markdown document, inside a workspace with a secretary/ folder")
         var document: String
-        @Flag(name: .long, help: "Start the agent; without it only the task is printed")
+        @Flag(name: .long, help: "Ask the model; without it only the packet's size is printed")
         var apply = false
-        @Option(name: .long, help: "Which agent: codex (ChatGPT, default) or claude")
-        var agent: String = SecretaryAgent.codex.rawValue
-        @Option(name: .long, help: "Model (alias or full id); default: saved Settings choice, otherwise Sonnet for Claude or the Codex default")
-        var model: String?
-        @Option(name: .long, help: "Spending cap for the run in USD (claude only; Codex runs on the ChatGPT plan)")
-        var budget: Double = 2
-        @Option(name: .long, help: "Path to the agent's binary")
-        var binary: String?
-        @Option(name: .long, help: "Most Claude turns before the run stops (default: 100 for comments, 300 for a pass)")
-        var maxTurns: Int?
-        @Option(name: .long, help: "Reasoning effort: low, medium, high, xhigh, max (default: the agent's own)")
-        var effort: String?
-
-        @Flag(name: .long, help: "Run even when no thread is open and no note is new or changed")
-        var force = false
+        @OptionGroup var options: AgentOptions
         @Option(name: .long, help: "Source packet size in KB: 64–1024, step 64 (default: saved choice or 512)")
         var packetKB: Int?
-        @Option(name: .long, help: "Workflow: auto (workspace choice), packet (tool-free Claude or ChatGPT), agent (secretary with tools)")
-        var workflow = "auto"
 
         func run() async throws {
-            try await Secretary.execute(.pass, document: document, apply: apply, agent: agent, model: model,
-                                        budget: budget, binary: binary, maxTurns: maxTurns, effort: effort, force: force, workflow: workflow, packetKB: packetKB)
-        }
-    }
-
-    /// One run of `kind`: print the task (dry run) or start the agent and report what Wimm verified.
-    static func execute(_ kind: SecretaryRunKind, document: String, apply: Bool, agent: String, model: String?,
-                        budget: Double, binary: String?, maxTurns: Int? = nil, effort: String? = nil,
-                        force: Bool = false, workflow: String = "auto", packetKB: Int? = nil) async throws {
-        let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-        guard let wimmCLI = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
-        guard let agent = SecretaryAgent(rawValue: agent) else {
-            throw ValidationError("Unknown agent \(agent); use codex or claude.")
-        }
-        var environment = ProcessInfo.processInfo.environment
-        if let binary { environment[agent == .claude ? "WIMM_CLAUDE_PATH" : "WIMM_CODEX_PATH"] = binary }
-        let executor = try agent.executor(environment: environment)
-        guard ["auto", "packet", "agent"].contains(workflow) else { throw ValidationError("Unknown workflow; use auto, packet or agent.") }
-        var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: wimmCLI, budgetUSD: budget, model: agent.cliModel(override: model),
-                                             maxTurns: maxTurns, effort: effort)
-        dispatcher.packetMode = workflow == "auto" ? nil : workflow == "packet"
-        if let packetKB {
-            guard (SecretaryPacketSettings.minimumKB...SecretaryPacketSettings.maximumKB).contains(packetKB),
-                  packetKB % SecretaryPacketSettings.stepKB == 0 else {
+            let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
+            if let packetKB, SecretaryPacketSettings.normalize(packetKB) != packetKB {
                 throw ValidationError("Packet size must be 64–1024 KB in steps of 64.")
             }
-            dispatcher.packetSourceKB = packetKB
-        }
-        dispatcher.core = try RustCoreLibrary.open()
-        let task: SecretaryTask
-        do { task = kind == .pass ? try await dispatcher.preparePass(document: url, force: force) : try await dispatcher.prepareComments(document: url) }
-        catch SecretaryError.nothingToDo { print(SecretaryError.nothingToDo.errorDescription ?? ""); return }
-
-        guard apply else {
-            if task.packetMode {
-                print(try await dispatcher.packetPreview(task))
-                print("Packet workflow: Claude or ChatGPT without tools, at most two requests. Pass --apply to run, or --workflow agent for the secretary with tools.")
-                return
-            }
-            if kind == .pass, let core = dispatcher.core, let scan = try SecretaryPassPlanner.scan(document: task.workspace.document, core: core) {
-                print("Pending notes since \(scan.boundary): \(scan.pending) (\(scan.unmarked) unmarked, \(scan.pending - scan.unmarked) text changed since mark)"
-                      + (scan.oldestPending.map { ", oldest change \($0)" } ?? ""))
-            }
-            print(task.markdown())
-            print("---")
-            print("Would run in \(task.workspace.root.path) with \(agent.displayName):")
-            let preview = executor.previewCommand(for: .init(
-                workspaceRoot: task.workspace.root, runDirectory: task.workspace.runDirectory(task.id), prompt: task.prompt,
-                kind: task.kind, wimmCLI: wimmCLI.path, budgetUSD: budget, model: model, timeout: dispatcher.timeout(for: task.kind),
-                maxTurns: maxTurns, effort: effort))
-            let missing = await dispatcher.cliCheck(wimmCLI, task.kind)
-            print("  Wimm CLI: \(wimmCLI.path)" + (missing.isEmpty ? "" : " — too old, missing: \(missing.joined(separator: ", "))"))
-            print("  " + preview.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "))
-            print("  stdin: \(task.prompt)")
-            print("Dry run — pass --apply to start the agent.")
-            return
+            let sourceKB = packetKB ?? SecretaryPacketSettings.preferredKB()
+            let (agent, environment) = try options.chosen()
+            let ask = SecretaryAsk(core: try RustCoreLibrary.open(), model: try agent.model(
+                agent.cliModel(override: options.model), effort: options.effort, budgetUSD: options.budget, environment: environment))
+            do {
+                guard apply else {
+                    print(try await ask.passPreview(document: url, sourceKB: sourceKB))
+                    print("At most two requests to \(agent.displayName) and a short one for the status lines. Pass --apply to run.")
+                    return
+                }
+                let folder = Folder()
+                let record = try await ask.pass(document: url, sourceKB: sourceKB, onStart: { folder.url = $1 }, onEvent: { Secretary.show($0) })
+                try Secretary.finish(record, folder: folder.url)
+            } catch SecretaryError.nothingToDo { print(SecretaryError.nothingToDo.errorDescription ?? "") }
         }
 
-        let record = try await dispatcher.run(task) { event in
-            let mark = switch event.kind { case .info: "·"; case .text: "›"; case .tool: "⚙"; case .error: "!" }
-            print("\(mark) \(event.message)")
-        }
+        /// Set before the pass goes on, read after it.
+        private final class Folder: @unchecked Sendable { var url: URL? }
+    }
+
+    static func show(_ event: SecretaryEvent) {
+        let mark = switch event.kind { case .info: "·"; case .text: "›"; case .tool: "⚙"; case .error: "!" }
+        print("\(mark) \(event.message)")
+    }
+
+    /// What Wimm verified. Ends with 1 unless all went well.
+    static func finish(_ record: SecretaryRunRecord, folder: URL?) throws {
         print("")
         print("Run \(record.id): \(record.outcome?.rawValue ?? "?")"
               + (record.costUSD.map { String(format: " · $%.2f", $0) } ?? "")
@@ -492,7 +463,7 @@ struct Secretary: AsyncParsableCommand {
             print("Findings:")
             for finding in record.findings { print("  - \(finding)") }
         }
-        print("Record: \(task.workspace.runDirectory(task.id).appendingPathComponent("run.json").path)")
+        if let folder { print("Record: \(folder.appendingPathComponent("run.json").path)") }
         if let backup = record.backup { print("Backup: \(backup)") }
         if record.outcome != .succeeded || !record.findings.isEmpty { throw ExitCode(1) }
     }

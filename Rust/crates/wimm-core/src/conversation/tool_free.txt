@@ -1,0 +1,3 @@
+Tool-free transport: Wimm has supplied the source text. If a needed section is missing, return just
+{"read_sections":["<outline id>"]} with one to three outline IDs. After the sections are supplied, return the final answer.
+Workspace semantic policy:

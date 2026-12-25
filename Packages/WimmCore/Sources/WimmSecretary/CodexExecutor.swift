@@ -41,26 +41,6 @@ public struct CodexExecutor: SecretaryExecutor {
     }
 
     public func arguments(for request: SecretaryExecutionRequest, lastMessage: URL) -> [String] {
-        if request.systemPrompt != nil {
-            var args = ["exec", "--json", "--ignore-user-config", "--skip-git-repo-check",
-                        "-s", "read-only", "-C", request.workspaceRoot.path, "-o", lastMessage.path]
-            if request.outputJSONSchema != nil { args += ["--output-schema", request.runDirectory.appendingPathComponent("output-schema.json").path] }
-            if !request.packetSession { args += ["--ephemeral"] }
-            if let model = request.model, !model.isEmpty { args += ["-m", model] }
-            if let effort = request.effort, !effort.isEmpty { args += ["-c", "model_reasoning_effort=\(Self.toml(effort))"] }
-            args += ["-c", "model_instructions_file=\(Self.toml(request.runDirectory.appendingPathComponent("system.md").path))",
-                     "-c", "forced_login_method=\"chatgpt\"",
-                     "-c", "project_doc_max_bytes=0", "-c", "approval_policy=\"never\"",
-                     "-c", "features.shell_tool=false", "-c", "features.apps=false", "-c", "features.plugins=false",
-                     "-c", "features.multi_agent=false", "-c", "agents.enabled=false", "-c", "features.skill_search=false",
-                     "-c", "features.skip_host_skill_discovery=true", "-c", "features.view_image=false",
-                     "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false",
-                     "-c", "features.sleep_tool=false",
-                     "-c", "memories.use_memories=false", "-c", "web_search=\"disabled\""]
-            if let id = request.resumeSessionID { args += ["resume", id] }
-            args += ["-"]
-            return args
-        }
         var arguments = [
             "exec", "--json", "--ephemeral",
             // The user's own config carries plugins and a turn-ended hook that
@@ -71,7 +51,7 @@ public struct CodexExecutor: SecretaryExecutor {
         ]
         if let model = request.model, !model.isEmpty { arguments += ["-m", model] }
         if let effort = request.effort, !effort.isEmpty { arguments += ["-c", "model_reasoning_effort=\(Self.toml(effort))"] }
-        let tools = "[" + request.kind.wimmTools.map(Self.toml).joined(separator: ",") + "]"
+        let tools = "[" + SecretaryTask.wimmTools.map(Self.toml).joined(separator: ",") + "]"
         arguments += [
             "-c", "mcp_servers.wimm.command=\(Self.toml(request.wimmCLI))",
             "-c", "mcp_servers.wimm.args=[\"mcp\"]",
@@ -92,22 +72,10 @@ public struct CodexExecutor: SecretaryExecutor {
 
     public func run(_ request: SecretaryExecutionRequest,
                     onEvent: @escaping @Sendable (SecretaryEvent) -> Void) async throws -> SecretaryExecution {
-        try request.validatePacketResume()
-        if let system = request.systemPrompt {
-            try system.write(to: request.runDirectory.appendingPathComponent("system.md"), atomically: true, encoding: .utf8)
-        }
-        if let schema = request.outputJSONSchema {
-            try schema.write(to: request.runDirectory.appendingPathComponent("output-schema.json"), options: .atomic)
-        }
         let lastMessage = request.runDirectory.appendingPathComponent("last-message.txt")
         var execution = SecretaryExecution(exitStatus: -1, model: request.model)
-        let outcome = try await SecretaryProcessRunner.run(
-            binary: binary, arguments: arguments(for: request, lastMessage: lastMessage),
-            environment: SecretaryProcessRunner.managedEnvironment(SecretaryProcessRunner.cleanEnvironment(ProcessInfo.processInfo.environment), request: request),
-            request: request, stdin: request.prompt, onEvent: onEvent) { line in
-            Self.parse(line: line, into: &execution, onEvent: onEvent)
-        }
-        outcome.apply(to: &execution, name: name)
+        try await request.run(binary, name: name, arguments: arguments(for: request, lastMessage: lastMessage), environment: SecretaryProgram.environment(),
+                              into: &execution, onEvent: onEvent) { Self.parse(line: $0, into: &$1, onEvent: onEvent) }
         if execution.finalText == nil,
            let text = try? String(contentsOf: lastMessage, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
            !text.isEmpty {

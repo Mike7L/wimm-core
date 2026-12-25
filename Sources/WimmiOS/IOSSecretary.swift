@@ -13,14 +13,14 @@ enum IOSSecretarySettings {
     static let modelKey = "Secretary.phone.model"
     static let budgetKey = "Secretary.phone.budgetUSD"
     /// Haiku first: packet passes stay on it unless the owner picks another.
-    static let models = [ClaudeAPIExecutor.defaultModel, "claude-sonnet-5-5", "claude-opus-5-5"]
+    static let models = [SecretaryModel.defaultAPIModel, "claude-sonnet-5-5", "claude-opus-5-5"]
     static let budgets: [Double] = [0.25, 0.5, 1, 2, 5]
     static let defaultBudget = 1.0
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
     static var model: String {
         let stored = UserDefaults.standard.string(forKey: modelKey) ?? ""
-        return models.contains(stored) ? stored : ClaudeAPIExecutor.defaultModel
+        return models.contains(stored) ? stored : SecretaryModel.defaultAPIModel
     }
     static var budgetUSD: Double {
         let stored = UserDefaults.standard.double(forKey: budgetKey)
@@ -110,7 +110,7 @@ final class IOSSecretaryModel: ObservableObject {
                     problem = L10n.iOS.Secretary.marksUnreadable
                 } catch { problem = L10n.iOS.Secretary.waitingUnknown }
             }
-            let estimate = pending.flatMap { $0.pending > 0 ? workspace.estimate(pendingBytes: $0.pendingBytes, model: model) : nil }
+            let estimate = pending.flatMap { $0.pending > 0 ? workspace.estimate(pendingBytes: $0.pendingBytes, model: model, core: RustCore.shared) : nil }
             return (status, pending, problem, estimate, AnthropicKey.current() != nil)
         }.value
         (status, pending, pendingProblem, estimateUSD, hasKey) = read
@@ -313,7 +313,7 @@ struct SecretaryCard: View {
 /// Settings: the switch, the model, the ceiling of one pass and the Anthropic key.
 struct SecretarySettingsSection: View {
     @AppStorage(IOSSecretarySettings.enabledKey) private var enabled = false
-    @AppStorage(IOSSecretarySettings.modelKey) private var model = ClaudeAPIExecutor.defaultModel
+    @AppStorage(IOSSecretarySettings.modelKey) private var model = SecretaryModel.defaultAPIModel
     @AppStorage(IOSSecretarySettings.budgetKey) private var budget = IOSSecretarySettings.defaultBudget
     @State private var key = ""
     @State private var hasKey = false

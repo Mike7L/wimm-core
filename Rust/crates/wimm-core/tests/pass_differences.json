@@ -1,0 +1,2247 @@
+[
+ {
+  "why": "The first answer was paid for: when the sections it aims at bring no usable second answer, what it could place is applied, and the notes of its other edits wait on.",
+  "rust": {
+   "sections needed, the second answer fails #0 / changed / AgentState/SecretaryReads/{run}.jsonl": "{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n8.txt\",\"noteID\":\"CAB4001C-BD4F-D25D-5B17-3C03873123A2\",\"sha256\":\"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\"sidecar\":\"{root}/Recordings/n8.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"f6a56669c95cf4e75cf145a9\"}\n{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n2.txt\",\"noteID\":\"1621D2FF-6B50-2A36-83DE-E81B0260CB05\",\"sha256\":\"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\"sidecar\":\"{root}/Recordings/n2.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"4002c7882e18cbe786d84f80\"}\n{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n1.txt\",\"noteID\":\"9EBDD3CA-CD57-28C1-E7D2-DC08AAB50B3D\",\"sha256\":\"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\"sidecar\":\"{root}/Recordings/n1.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"4d83b8c79b83e50bf1afee1f\"}\n",
+   "sections needed, the second answer fails #0 / changed / AgentState/marks.json": {
+    "marks": {
+     "n1.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "9EBDD3CA-CD57-28C1-E7D2-DC08AAB50B3D",
+      "sidecarSHA256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+      "source": "S1",
+      "status": "applied",
+      "text": "4d83b8c79b83e50bf1afee1f",
+      "wording": "d3d8c6a8d655ec73f560f97a"
+     },
+     "n2.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "1621D2FF-6B50-2A36-83DE-E81B0260CB05",
+      "sidecarSHA256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+      "source": "S2",
+      "status": "applied",
+      "text": "4002c7882e18cbe786d84f80",
+      "wording": "f1e88b6484500d352d923937"
+     },
+     "n8.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "CAB4001C-BD4F-D25D-5B17-3C03873123A2",
+      "sidecarSHA256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+      "source": "S3",
+      "status": "noise",
+      "text": "f6a56669c95cf4e75cf145a9",
+      "wording": "40cc8e9cfa394f471718795a"
+     }
+    },
+    "pass": {
+     "asOf": "2026-12-23T04:26:47Z",
+     "comment": "advanced by Wimm after a verified secretary batch",
+     "setAt": "now"
+    },
+    "schema": "AgentState@v1"
+   },
+   "sections needed, the second answer fails #0 / changed / docs/.backups/me.{time}-before-secretary.md": "# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\n## Семья\n\nСемейный маяк [S2]. **[D10]**\n\n### Дом\n\nДом у моря.\n\n## Архив\n\nСтарая запись номер 1: ничего общего, просто строка архива.\n\nСтарая запись номер 2: ничего общего, просто строка архива.\n\nСтарая запись номер 3: ничего общего, просто строка архива.\n\nСтарая запись номер 4: ничего общего, просто строка архива.\n\nСтарая запись номер 5: ничего общего, просто строка архива.\n\nСтарая запись номер 6: ничего общего, просто строка архива.\n\nСтарая запись номер 7: ничего общего, просто строка архива.\n\nСтарая запись номер 8: ничего общего, просто строка архива.\n\nСтарая запись номер 9: ничего общего, просто строка архива.\n\nСтарая запись номер 10: ничего общего, просто строка архива.\n\nСтарая запись номер 11: ничего общего, просто строка архива.\n\nСтарая запись номер 12: ничего общего, просто строка архива.\n\nСтарая запись номер 13: ничего общего, просто строка архива.\n\nСтарая запись номер 14: ничего общего, просто строка архива.\n\nСтарая запись номер 15: ничего общего, просто строка архива.\n\nСтарая запись номер 16: ничего общего, просто строка архива.\n\nСтарая запись номер 17: ничего общего, просто строка архива.\n\nСтарая запись номер 18: ничего общего, просто строка архива.\n\nСтарая запись номер 19: ничего общего, просто строка архива.\n\nСтарая запись номер 20: ничего общего, просто строка архива.\n\nСтарая запись номер 21: ничего общего, просто строка архива.\n\nСтарая запись номер 22: ничего общего, просто строка архива.\n\nСтарая запись номер 23: ничего общего, просто строка архива.\n\nСтарая запись номер 24: ничего общего, просто строка архива.\n\nСтарая запись номер 25: ничего общего, просто строка архива.\n\nСтарая запись номер 26: ничего общего, просто строка архива.\n\nСтарая запись номер 27: ничего общего, просто строка архива.\n\nСтарая запись номер 28: ничего общего, просто строка архива.\n\nСтарая запись номер 29: ничего общего, просто строка архива.\n\nСтарая запись номер 30: ничего общего, просто строка архива.\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+   "sections needed, the second answer fails #0 / changed / docs/me.md": "# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\nЗапуск 20 октября [S1].\n\n## Семья\n\nСемейный маяк [S2]. **[D10]**\n\n### Дом\n\nДом у моря.\n\n## Архив\n\nСтарая запись номер 1: ничего общего, просто строка архива.\n\nСтарая запись номер 2: ничего общего, просто строка архива.\n\nСтарая запись номер 3: ничего общего, просто строка архива.\n\nСтарая запись номер 4: ничего общего, просто строка архива.\n\nСтарая запись номер 5: ничего общего, просто строка архива.\n\nСтарая запись номер 6: ничего общего, просто строка архива.\n\nСтарая запись номер 7: ничего общего, просто строка архива.\n\nСтарая запись номер 8: ничего общего, просто строка архива.\n\nСтарая запись номер 9: ничего общего, просто строка архива.\n\nСтарая запись номер 10: ничего общего, просто строка архива.\n\nСтарая запись номер 11: ничего общего, просто строка архива.\n\nСтарая запись номер 12: ничего общего, просто строка архива.\n\nСтарая запись номер 13: ничего общего, просто строка архива.\n\nСтарая запись номер 14: ничего общего, просто строка архива.\n\nСтарая запись номер 15: ничего общего, просто строка архива.\n\nСтарая запись номер 16: ничего общего, просто строка архива.\n\nСтарая запись номер 17: ничего общего, просто строка архива.\n\nСтарая запись номер 18: ничего общего, просто строка архива.\n\nСтарая запись номер 19: ничего общего, просто строка архива.\n\nСтарая запись номер 20: ничего общего, просто строка архива.\n\nСтарая запись номер 21: ничего общего, просто строка архива.\n\nСтарая запись номер 22: ничего общего, просто строка архива.\n\nСтарая запись номер 23: ничего общего, просто строка архива.\n\nСтарая запись номер 24: ничего общего, просто строка архива.\n\nСтарая запись номер 25: ничего общего, просто строка архива.\n\nСтарая запись номер 26: ничего общего, просто строка архива.\n\nСтарая запись номер 27: ничего общего, просто строка архива.\n\nСтарая запись номер 28: ничего общего, просто строка архива.\n\nСтарая запись номер 29: ничего общего, просто строка архива.\n\nСтарая запись номер 30: ничего общего, просто строка архива.\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+   "sections needed, the second answer fails #0 / changed / docs/me.sources.json": "{\"batches\":[\n    {\n      \"count\" : 3,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Внесён правкой; секретарь заявил полную обработку.\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n          \"source_id\" : \"S1\",\n          \"status\" : \"applied\"\n        },\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Нечего добавить: уже есть\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n          \"source_id\" : \"S2\",\n          \"status\" : \"applied\"\n        },\n        {\n          \"previous_reason\" : \"Awaiting version-checked packet decision\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Нечего добавить: уже есть\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n          \"source_id\" : \"S3\",\n          \"status\" : \"noise\"\n        }\n      ],\n      \"run_id\" : \"{run}\"\n    }\n  ],\"counts\":{\n    \"applied\" : 2,\n    \"noise\" : 1\n  },\"source_count\":3,\"sources\":[{\n    \"host_review\" : {\n      \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n      \"read_sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n      \"run_id\" : \"{run}\",\n      \"supplied_text\" : [\n        {\n          \"block\" : 0,\n          \"label\" : \"document\",\n          \"state\" : \"full\"\n        }\n      ],\n      \"text_fingerprint\" : \"4d83b8c79b83e50bf1afee1f\",\n      \"text_scope\" : \"all_available_text_recheck\"\n    },\n    \"local_variant_read\" : false,\n    \"note_file\" : \"n1.txt\",\n    \"path\" : \"../recordings/n1.meta.json\",\n    \"primary_text_read\" : true,\n    \"read_scope\" : \"all_available_text_recheck\",\n    \"read_sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n    \"reason\" : \"Внесён правкой; секретарь заявил полную обработку.\",\n    \"recorded_at_local\" : \"2026-12-02T10:00:00+01:00\",\n    \"reviewed_on\" : \"2026-12-25\",\n    \"sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n    \"source_id\" : \"S1\",\n    \"status\" : \"applied\"\n  },{\n    \"host_review\" : {\n      \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n      \"read_sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n      \"run_id\" : \"{run}\",\n      \"supplied_text\" : [\n        {\n          \"block\" : 0,\n          \"label\" : \"document\",\n          \"state\" : \"full\"\n        }\n      ],\n      \"text_fingerprint\" : \"4002c7882e18cbe786d84f80\",\n      \"text_scope\" : \"all_available_text_recheck\"\n    },\n    \"local_variant_read\" : false,\n    \"note_file\" : \"n2.txt\",\n    \"path\" : \"../recordings/n2.meta.json\",\n    \"primary_text_read\" : true,\n    \"read_scope\" : \"all_available_text_recheck\",\n    \"read_sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n    \"reason\" : \"Нечего добавить: уже есть\",\n    \"recorded_at_local\" : \"2026-12-03T10:00:00+01:00\",\n    \"reviewed_on\" : \"2026-12-25\",\n    \"sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n    \"source_id\" : \"S2\",\n    \"status\" : \"applied\"\n  },\n    {\n      \"audio_listened\" : false,\n      \"host_review\" : {\n        \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n        \"read_sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n        \"run_id\" : \"{run}\",\n        \"supplied_text\" : [\n          {\n            \"block\" : 0,\n            \"label\" : \"document\",\n            \"state\" : \"full\"\n          }\n        ],\n        \"text_fingerprint\" : \"f6a56669c95cf4e75cf145a9\",\n        \"text_scope\" : \"all_available_text_recheck\"\n      },\n      \"local_variant_read\" : false,\n      \"note_file\" : \"n8.txt\",\n      \"original_image_viewed\" : false,\n      \"path\" : \"../recordings/n8.meta.json\",\n      \"primary_text_read\" : true,\n      \"read_scope\" : \"all_available_text_recheck\",\n      \"read_sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n      \"reason\" : \"Нечего добавить: уже есть\",\n      \"recorded_at_local\" : \"2026-12-23T05:26:48+01:00\",\n      \"reviewed_on\" : \"2026-12-25\",\n      \"sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n      \"source_id\" : \"S3\",\n      \"status\" : \"noise\",\n      \"timestamp_basis\" : \"Wimm captured date; not event date\"\n    }\n  ],\n  \"updated_on\": \"2026-12-25\"\n}",
+   "sections needed, the second answer fails #0 / changed / secretary/change_log.md": "# Журнал\n\n{time} · {run} · packet · S3, S2, S1 · Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.\n",
+   "sections needed, the second answer fails #0 / changed / secretary/review_queue.md": "# Очередь\n\n## Открытые вопросы\n\n- Q1. Порт открыт?\n\n## Закрытые дела\n\n- D1 · 2026-12-25 · без источника · —\n- D2 · 2026-12-25 · без источника · —\n- D4 · 2026-12-25 · без источника · —\n- D5 · 2026-12-25 · без источника · —\n- D6 · 2026-12-25 · без источника · —\n- D7 · 2026-12-25 · без источника · —\n- D8 · 2026-12-25 · без источника · —\n- D9 · 2026-12-25 · без источника · —\n",
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/packet-edit-report.json": [
+    {
+     "accepted": true,
+     "edits": [
+      {
+       "index": 0.0,
+       "operation": "insert_under_heading",
+       "sources": [
+        "S1"
+       ],
+       "target": "b3"
+      }
+     ],
+     "format": 2.0,
+     "ignoredSources": [],
+     "itemsVanished": [
+      1.0,
+      2.0,
+      4.0,
+      5.0,
+      6.0,
+      7.0,
+      8.0,
+      9.0
+     ],
+     "lazyReply": false,
+     "rejectedEdits": [
+      {
+       "index": 1.0,
+       "operation": "insert_after",
+       "reason": "Edit 1: [b40] Block b40 was not supplied.",
+       "sources": [
+        "S4"
+       ],
+       "target": "b40"
+      }
+     ],
+     "sources": [
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n8.txt",
+       "id": "S3",
+       "outcome": "reviewed",
+       "reason": "уже есть",
+       "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+       "text": "f6a56669c95cf4e75cf145a9"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n7.txt",
+       "id": "S4",
+       "outcome": "rejected",
+       "reason": "Edit 1: [b40] Block b40 was not supplied.",
+       "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+       "text": "25ef30e1fc4a48df609c745a"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n2.txt",
+       "id": "S2",
+       "outcome": "reviewed",
+       "reason": "уже есть",
+       "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+       "text": "4002c7882e18cbe786d84f80"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n1.txt",
+       "id": "S1",
+       "outcome": "used",
+       "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+       "text": "4d83b8c79b83e50bf1afee1f"
+      }
+     ],
+     "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+    }
+   ],
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/packet-execution.json": [
+    {
+     "exitStatus": 0.0,
+     "finalText": [
+      {
+       "done_no_additions": [
+        {
+         "reason": "уже есть",
+         "source": "S2"
+        },
+        {
+         "reason": "уже есть",
+         "source": "S4"
+        },
+        {
+         "reason": "уже есть",
+         "source": "S3"
+        }
+       ],
+       "edits": [
+        {
+         "operation": "insert_under_heading",
+         "section": "b3",
+         "sources": [
+          "S1"
+         ],
+         "text": "Запуск 20 октября [S1]."
+        },
+        {
+         "block": "b40",
+         "operation": "insert_after",
+         "sources": [
+          "S4"
+         ],
+         "text": "В архив [S4]."
+        }
+       ],
+       "summary": "Маяк перенесён."
+      }
+     ],
+     "isError": false,
+     "model": "claude-fixture",
+     "sessionID": "11111111-2222-4333-8444-555555555555",
+     "turns": 2.0
+    }
+   ],
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/packet-queue-before.md": "# Очередь\n\n## Открытые вопросы\n\n- Q1. Порт открыт?\n",
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "implicit: b10",
+     "stage": "sections_read"
+    },
+    {
+     "at": "now",
+     "detail": "round=2; format=text; input_bytes=4386; continued_bytes=3884",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "HTTP 529 overloaded",
+     "stage": "second_round_failed"
+    },
+    {
+     "at": "now",
+     "detail": [
+      {
+       "accepted": true,
+       "edits": [
+        {
+         "index": 0.0,
+         "operation": "insert_under_heading",
+         "sources": [
+          "S1"
+         ],
+         "target": "b3"
+        }
+       ],
+       "format": 2.0,
+       "ignoredSources": [],
+       "itemsVanished": [
+        1.0,
+        2.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0
+       ],
+       "lazyReply": false,
+       "rejectedEdits": [
+        {
+         "index": 1.0,
+         "operation": "insert_after",
+         "reason": "Edit 1: [b40] Block b40 was not supplied.",
+         "sources": [
+          "S4"
+         ],
+         "target": "b40"
+        }
+       ],
+       "sources": [
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n8.txt",
+         "id": "S3",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+         "text": "f6a56669c95cf4e75cf145a9"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n7.txt",
+         "id": "S4",
+         "outcome": "rejected",
+         "reason": "Edit 1: [b40] Block b40 was not supplied.",
+         "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+         "text": "25ef30e1fc4a48df609c745a"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n2.txt",
+         "id": "S2",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+         "text": "4002c7882e18cbe786d84f80"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n1.txt",
+         "id": "S1",
+         "outcome": "used",
+         "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+         "text": "4d83b8c79b83e50bf1afee1f"
+        }
+       ],
+       "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+      }
+     ],
+     "stage": "edits_validated"
+    },
+    {
+     "at": "now",
+     "detail": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.",
+     "stage": "applied"
+    }
+   ],
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/registry-before-host.json": "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 3\n  },\n  \"document_bytes\" : 3667,\n  \"document_sha256\" : \"437e2f1091f28302b7d4012ab5ff6d0af1e8c4093fbe76ffd0caa09b6bc60e87\",\n  \"registry_sha256\" : \"a716d99dc437c215a158da7759ecf74f06f709b674102f6cad1f1708ba213f25\",\n  \"run_id\" : \"{run}\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.txt\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recorded_at_local\" : \"2026-12-02T10:00:00+01:00\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n2.txt\",\n      \"path\" : \"../recordings/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recorded_at_local\" : \"2026-12-03T10:00:00+01:00\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"audio_listened\" : false,\n      \"note_file\" : \"n8.txt\",\n      \"original_image_viewed\" : false,\n      \"path\" : \"../recordings/n8.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"Awaiting version-checked packet decision\",\n      \"recorded_at_local\" : \"2026-12-23T05:26:48+01:00\",\n      \"source_id\" : \"S3\",\n      \"status\" : \"pending\",\n      \"timestamp_basis\" : \"Wimm captured date; not event date\"\n    }\n  ],\n  \"updated_on\" : null\n}",
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/result.json": "{\"changed_files\":[\"docs/me.md\",\"secretary/change_log.md\",\"secretary/review_queue.md\"],\"questions\":[],\"reviewed_sources\":[],\"source_decisions\":[{\"reason\":\"Нечего добавить: уже есть\",\"source\":\"S3\",\"status\":\"noise\"},{\"reason\":\"Нечего добавить: уже есть\",\"source\":\"S2\",\"status\":\"applied\"},{\"reason\":\"Внесён правкой; секретарь заявил полную обработку.\",\"source\":\"S1\",\"status\":\"applied\"}],\"summary\":\"Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.\"}",
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/run.json / backup": "docs/.backups/me.{time}-before-secretary.md",
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/run.json / bookkeeping": {
+    "findings": [],
+    "referencesAdded": 0.0,
+    "registryBackup": "secretary/runs/{run}/registry-before-host.json",
+    "registryUpdated": 3.0,
+    "removedSources": [],
+    "requested": 3.0,
+    "stored": 3.0,
+    "storedSources": [
+     "S1",
+     "S2",
+     "S3"
+    ]
+   },
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/run.json / error": null,
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/run.json / exit_status": 0.0,
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/run.json / final_text": [
+    {
+     "done_no_additions": [
+      {
+       "reason": "уже есть",
+       "source": "S2"
+      },
+      {
+       "reason": "уже есть",
+       "source": "S4"
+      },
+      {
+       "reason": "уже есть",
+       "source": "S3"
+      }
+     ],
+     "edits": [
+      {
+       "operation": "insert_under_heading",
+       "section": "b3",
+       "sources": [
+        "S1"
+       ],
+       "text": "Запуск 20 октября [S1]."
+      },
+      {
+       "block": "b40",
+       "operation": "insert_after",
+       "sources": [
+        "S4"
+       ],
+       "text": "В архив [S4]."
+      }
+     ],
+     "summary": "Маяк перенесён."
+    }
+   ],
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/run.json / outcome": "incomplete",
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/run.json / remaining_notes": 1.0,
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/run.json / result": {
+    "changed_files": [
+     "docs/me.md",
+     "secretary/change_log.md",
+     "secretary/review_queue.md"
+    ],
+    "questions": [],
+    "reviewed_sources": [],
+    "source_decisions": [
+     {
+      "reason": "Нечего добавить: уже есть",
+      "source": "S3",
+      "status": "noise"
+     },
+     {
+      "reason": "Нечего добавить: уже есть",
+      "source": "S2",
+      "status": "applied"
+     },
+     {
+      "reason": "Внесён правкой; секретарь заявил полную обработку.",
+      "source": "S1",
+      "status": "applied"
+     }
+    ],
+    "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+   },
+   "sections needed, the second answer fails #0 / changed / secretary/runs/{run}/run.json / session_id": "11111111-2222-4333-8444-555555555555",
+   "sections needed, the second answer fails #0 / events": [
+    [
+     "info",
+     "kept out of the packet: 0 waiting for text, 0 waiting for viewing, 0 skipped"
+    ],
+    [
+     "info",
+     "packet 1: 4 sources, 845 input bytes (text)"
+    ],
+    [
+     "info",
+     "edits targeted unsupplied sections b10; reading them once"
+    ],
+    [
+     "info",
+     "packet 2: 4 sources, 4386 input bytes (text)"
+    ],
+    [
+     "info",
+     "no second answer (HTTP 529 overloaded); the first one is applied where it can be"
+    ],
+    [
+     "info",
+     "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+    ],
+    [
+     "info",
+     "edit dropped with its sources: Edit 1: [b40] Block b40 was not supplied."
+    ]
+   ],
+   "sections needed, the second answer is no JSON #0 / changed / AgentState/SecretaryReads/{run}.jsonl": "{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n8.txt\",\"noteID\":\"CAB4001C-BD4F-D25D-5B17-3C03873123A2\",\"sha256\":\"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\"sidecar\":\"{root}/Recordings/n8.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"f6a56669c95cf4e75cf145a9\"}\n{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n2.txt\",\"noteID\":\"1621D2FF-6B50-2A36-83DE-E81B0260CB05\",\"sha256\":\"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\"sidecar\":\"{root}/Recordings/n2.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"4002c7882e18cbe786d84f80\"}\n{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n1.txt\",\"noteID\":\"9EBDD3CA-CD57-28C1-E7D2-DC08AAB50B3D\",\"sha256\":\"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\"sidecar\":\"{root}/Recordings/n1.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"4d83b8c79b83e50bf1afee1f\"}\n",
+   "sections needed, the second answer is no JSON #0 / changed / AgentState/marks.json": {
+    "marks": {
+     "n1.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "9EBDD3CA-CD57-28C1-E7D2-DC08AAB50B3D",
+      "sidecarSHA256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+      "source": "S1",
+      "status": "applied",
+      "text": "4d83b8c79b83e50bf1afee1f",
+      "wording": "d3d8c6a8d655ec73f560f97a"
+     },
+     "n2.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "1621D2FF-6B50-2A36-83DE-E81B0260CB05",
+      "sidecarSHA256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+      "source": "S2",
+      "status": "applied",
+      "text": "4002c7882e18cbe786d84f80",
+      "wording": "f1e88b6484500d352d923937"
+     },
+     "n8.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "CAB4001C-BD4F-D25D-5B17-3C03873123A2",
+      "sidecarSHA256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+      "source": "S3",
+      "status": "noise",
+      "text": "f6a56669c95cf4e75cf145a9",
+      "wording": "40cc8e9cfa394f471718795a"
+     }
+    },
+    "pass": {
+     "asOf": "2026-12-23T04:26:47Z",
+     "comment": "advanced by Wimm after a verified secretary batch",
+     "setAt": "now"
+    },
+    "schema": "AgentState@v1"
+   },
+   "sections needed, the second answer is no JSON #0 / changed / docs/.backups/me.{time}-before-secretary.md": "# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\n## Семья\n\nСемейный маяк [S2]. **[D10]**\n\n### Дом\n\nДом у моря.\n\n## Архив\n\nСтарая запись номер 1: ничего общего, просто строка архива.\n\nСтарая запись номер 2: ничего общего, просто строка архива.\n\nСтарая запись номер 3: ничего общего, просто строка архива.\n\nСтарая запись номер 4: ничего общего, просто строка архива.\n\nСтарая запись номер 5: ничего общего, просто строка архива.\n\nСтарая запись номер 6: ничего общего, просто строка архива.\n\nСтарая запись номер 7: ничего общего, просто строка архива.\n\nСтарая запись номер 8: ничего общего, просто строка архива.\n\nСтарая запись номер 9: ничего общего, просто строка архива.\n\nСтарая запись номер 10: ничего общего, просто строка архива.\n\nСтарая запись номер 11: ничего общего, просто строка архива.\n\nСтарая запись номер 12: ничего общего, просто строка архива.\n\nСтарая запись номер 13: ничего общего, просто строка архива.\n\nСтарая запись номер 14: ничего общего, просто строка архива.\n\nСтарая запись номер 15: ничего общего, просто строка архива.\n\nСтарая запись номер 16: ничего общего, просто строка архива.\n\nСтарая запись номер 17: ничего общего, просто строка архива.\n\nСтарая запись номер 18: ничего общего, просто строка архива.\n\nСтарая запись номер 19: ничего общего, просто строка архива.\n\nСтарая запись номер 20: ничего общего, просто строка архива.\n\nСтарая запись номер 21: ничего общего, просто строка архива.\n\nСтарая запись номер 22: ничего общего, просто строка архива.\n\nСтарая запись номер 23: ничего общего, просто строка архива.\n\nСтарая запись номер 24: ничего общего, просто строка архива.\n\nСтарая запись номер 25: ничего общего, просто строка архива.\n\nСтарая запись номер 26: ничего общего, просто строка архива.\n\nСтарая запись номер 27: ничего общего, просто строка архива.\n\nСтарая запись номер 28: ничего общего, просто строка архива.\n\nСтарая запись номер 29: ничего общего, просто строка архива.\n\nСтарая запись номер 30: ничего общего, просто строка архива.\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+   "sections needed, the second answer is no JSON #0 / changed / docs/me.md": "# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\nЗапуск 20 октября [S1].\n\n## Семья\n\nСемейный маяк [S2]. **[D10]**\n\n### Дом\n\nДом у моря.\n\n## Архив\n\nСтарая запись номер 1: ничего общего, просто строка архива.\n\nСтарая запись номер 2: ничего общего, просто строка архива.\n\nСтарая запись номер 3: ничего общего, просто строка архива.\n\nСтарая запись номер 4: ничего общего, просто строка архива.\n\nСтарая запись номер 5: ничего общего, просто строка архива.\n\nСтарая запись номер 6: ничего общего, просто строка архива.\n\nСтарая запись номер 7: ничего общего, просто строка архива.\n\nСтарая запись номер 8: ничего общего, просто строка архива.\n\nСтарая запись номер 9: ничего общего, просто строка архива.\n\nСтарая запись номер 10: ничего общего, просто строка архива.\n\nСтарая запись номер 11: ничего общего, просто строка архива.\n\nСтарая запись номер 12: ничего общего, просто строка архива.\n\nСтарая запись номер 13: ничего общего, просто строка архива.\n\nСтарая запись номер 14: ничего общего, просто строка архива.\n\nСтарая запись номер 15: ничего общего, просто строка архива.\n\nСтарая запись номер 16: ничего общего, просто строка архива.\n\nСтарая запись номер 17: ничего общего, просто строка архива.\n\nСтарая запись номер 18: ничего общего, просто строка архива.\n\nСтарая запись номер 19: ничего общего, просто строка архива.\n\nСтарая запись номер 20: ничего общего, просто строка архива.\n\nСтарая запись номер 21: ничего общего, просто строка архива.\n\nСтарая запись номер 22: ничего общего, просто строка архива.\n\nСтарая запись номер 23: ничего общего, просто строка архива.\n\nСтарая запись номер 24: ничего общего, просто строка архива.\n\nСтарая запись номер 25: ничего общего, просто строка архива.\n\nСтарая запись номер 26: ничего общего, просто строка архива.\n\nСтарая запись номер 27: ничего общего, просто строка архива.\n\nСтарая запись номер 28: ничего общего, просто строка архива.\n\nСтарая запись номер 29: ничего общего, просто строка архива.\n\nСтарая запись номер 30: ничего общего, просто строка архива.\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+   "sections needed, the second answer is no JSON #0 / changed / docs/me.sources.json": "{\"batches\":[\n    {\n      \"count\" : 3,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Внесён правкой; секретарь заявил полную обработку.\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n          \"source_id\" : \"S1\",\n          \"status\" : \"applied\"\n        },\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Нечего добавить: уже есть\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n          \"source_id\" : \"S2\",\n          \"status\" : \"applied\"\n        },\n        {\n          \"previous_reason\" : \"Awaiting version-checked packet decision\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Нечего добавить: уже есть\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n          \"source_id\" : \"S3\",\n          \"status\" : \"noise\"\n        }\n      ],\n      \"run_id\" : \"{run}\"\n    }\n  ],\"counts\":{\n    \"applied\" : 2,\n    \"noise\" : 1\n  },\"source_count\":3,\"sources\":[{\n    \"host_review\" : {\n      \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n      \"read_sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n      \"run_id\" : \"{run}\",\n      \"supplied_text\" : [\n        {\n          \"block\" : 0,\n          \"label\" : \"document\",\n          \"state\" : \"full\"\n        }\n      ],\n      \"text_fingerprint\" : \"4d83b8c79b83e50bf1afee1f\",\n      \"text_scope\" : \"all_available_text_recheck\"\n    },\n    \"local_variant_read\" : false,\n    \"note_file\" : \"n1.txt\",\n    \"path\" : \"../recordings/n1.meta.json\",\n    \"primary_text_read\" : true,\n    \"read_scope\" : \"all_available_text_recheck\",\n    \"read_sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n    \"reason\" : \"Внесён правкой; секретарь заявил полную обработку.\",\n    \"recorded_at_local\" : \"2026-12-02T10:00:00+01:00\",\n    \"reviewed_on\" : \"2026-12-25\",\n    \"sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n    \"source_id\" : \"S1\",\n    \"status\" : \"applied\"\n  },{\n    \"host_review\" : {\n      \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n      \"read_sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n      \"run_id\" : \"{run}\",\n      \"supplied_text\" : [\n        {\n          \"block\" : 0,\n          \"label\" : \"document\",\n          \"state\" : \"full\"\n        }\n      ],\n      \"text_fingerprint\" : \"4002c7882e18cbe786d84f80\",\n      \"text_scope\" : \"all_available_text_recheck\"\n    },\n    \"local_variant_read\" : false,\n    \"note_file\" : \"n2.txt\",\n    \"path\" : \"../recordings/n2.meta.json\",\n    \"primary_text_read\" : true,\n    \"read_scope\" : \"all_available_text_recheck\",\n    \"read_sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n    \"reason\" : \"Нечего добавить: уже есть\",\n    \"recorded_at_local\" : \"2026-12-03T10:00:00+01:00\",\n    \"reviewed_on\" : \"2026-12-25\",\n    \"sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n    \"source_id\" : \"S2\",\n    \"status\" : \"applied\"\n  },\n    {\n      \"audio_listened\" : false,\n      \"host_review\" : {\n        \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n        \"read_sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n        \"run_id\" : \"{run}\",\n        \"supplied_text\" : [\n          {\n            \"block\" : 0,\n            \"label\" : \"document\",\n            \"state\" : \"full\"\n          }\n        ],\n        \"text_fingerprint\" : \"f6a56669c95cf4e75cf145a9\",\n        \"text_scope\" : \"all_available_text_recheck\"\n      },\n      \"local_variant_read\" : false,\n      \"note_file\" : \"n8.txt\",\n      \"original_image_viewed\" : false,\n      \"path\" : \"../recordings/n8.meta.json\",\n      \"primary_text_read\" : true,\n      \"read_scope\" : \"all_available_text_recheck\",\n      \"read_sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n      \"reason\" : \"Нечего добавить: уже есть\",\n      \"recorded_at_local\" : \"2026-12-23T05:26:48+01:00\",\n      \"reviewed_on\" : \"2026-12-25\",\n      \"sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n      \"source_id\" : \"S3\",\n      \"status\" : \"noise\",\n      \"timestamp_basis\" : \"Wimm captured date; not event date\"\n    }\n  ],\n  \"updated_on\": \"2026-12-25\"\n}",
+   "sections needed, the second answer is no JSON #0 / changed / secretary/change_log.md": "# Журнал\n\n{time} · {run} · packet · S3, S2, S1 · Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.\n",
+   "sections needed, the second answer is no JSON #0 / changed / secretary/review_queue.md": "# Очередь\n\n## Открытые вопросы\n\n- Q1. Порт открыт?\n\n## Закрытые дела\n\n- D1 · 2026-12-25 · без источника · —\n- D2 · 2026-12-25 · без источника · —\n- D4 · 2026-12-25 · без источника · —\n- D5 · 2026-12-25 · без источника · —\n- D6 · 2026-12-25 · без источника · —\n- D7 · 2026-12-25 · без источника · —\n- D8 · 2026-12-25 · без источника · —\n- D9 · 2026-12-25 · без источника · —\n",
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/packet-edit-report.json": [
+    {
+     "accepted": true,
+     "edits": [
+      {
+       "index": 0.0,
+       "operation": "insert_under_heading",
+       "sources": [
+        "S1"
+       ],
+       "target": "b3"
+      }
+     ],
+     "format": 2.0,
+     "ignoredSources": [],
+     "itemsVanished": [
+      1.0,
+      2.0,
+      4.0,
+      5.0,
+      6.0,
+      7.0,
+      8.0,
+      9.0
+     ],
+     "lazyReply": false,
+     "rejectedEdits": [
+      {
+       "index": 1.0,
+       "operation": "insert_after",
+       "reason": "Edit 1: [b40] Block b40 was not supplied.",
+       "sources": [
+        "S4"
+       ],
+       "target": "b40"
+      }
+     ],
+     "sources": [
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n8.txt",
+       "id": "S3",
+       "outcome": "reviewed",
+       "reason": "уже есть",
+       "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+       "text": "f6a56669c95cf4e75cf145a9"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n7.txt",
+       "id": "S4",
+       "outcome": "rejected",
+       "reason": "Edit 1: [b40] Block b40 was not supplied.",
+       "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+       "text": "25ef30e1fc4a48df609c745a"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n2.txt",
+       "id": "S2",
+       "outcome": "reviewed",
+       "reason": "уже есть",
+       "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+       "text": "4002c7882e18cbe786d84f80"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n1.txt",
+       "id": "S1",
+       "outcome": "used",
+       "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+       "text": "4d83b8c79b83e50bf1afee1f"
+      }
+     ],
+     "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+    }
+   ],
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/packet-execution.json": [
+    {
+     "costUSD": 0.13,
+     "exitStatus": 0.0,
+     "finalText": [
+      {
+       "done_no_additions": [
+        {
+         "reason": "уже есть",
+         "source": "S2"
+        },
+        {
+         "reason": "уже есть",
+         "source": "S4"
+        },
+        {
+         "reason": "уже есть",
+         "source": "S3"
+        }
+       ],
+       "edits": [
+        {
+         "operation": "insert_under_heading",
+         "section": "b3",
+         "sources": [
+          "S1"
+         ],
+         "text": "Запуск 20 октября [S1]."
+        },
+        {
+         "block": "b40",
+         "operation": "insert_after",
+         "sources": [
+          "S4"
+         ],
+         "text": "В архив [S4]."
+        }
+       ],
+       "summary": "Маяк перенесён."
+      }
+     ],
+     "isError": false,
+     "model": "claude-fixture",
+     "sessionID": "11111111-2222-4333-8444-555555555555",
+     "tokensIn": 200.0,
+     "tokensOut": 14.0,
+     "turns": 2.0
+    }
+   ],
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/packet-queue-before.md": "# Очередь\n\n## Открытые вопросы\n\n- Q1. Порт открыт?\n",
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "implicit: b10",
+     "stage": "sections_read"
+    },
+    {
+     "at": "now",
+     "detail": "round=2; format=text; input_bytes=4386; continued_bytes=3884",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "The reply is not valid JSON (line 1, column 1).",
+     "stage": "second_round_failed"
+    },
+    {
+     "at": "now",
+     "detail": [
+      {
+       "accepted": true,
+       "edits": [
+        {
+         "index": 0.0,
+         "operation": "insert_under_heading",
+         "sources": [
+          "S1"
+         ],
+         "target": "b3"
+        }
+       ],
+       "format": 2.0,
+       "ignoredSources": [],
+       "itemsVanished": [
+        1.0,
+        2.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0
+       ],
+       "lazyReply": false,
+       "rejectedEdits": [
+        {
+         "index": 1.0,
+         "operation": "insert_after",
+         "reason": "Edit 1: [b40] Block b40 was not supplied.",
+         "sources": [
+          "S4"
+         ],
+         "target": "b40"
+        }
+       ],
+       "sources": [
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n8.txt",
+         "id": "S3",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+         "text": "f6a56669c95cf4e75cf145a9"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n7.txt",
+         "id": "S4",
+         "outcome": "rejected",
+         "reason": "Edit 1: [b40] Block b40 was not supplied.",
+         "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+         "text": "25ef30e1fc4a48df609c745a"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n2.txt",
+         "id": "S2",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+         "text": "4002c7882e18cbe786d84f80"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n1.txt",
+         "id": "S1",
+         "outcome": "used",
+         "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+         "text": "4d83b8c79b83e50bf1afee1f"
+        }
+       ],
+       "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+      }
+     ],
+     "stage": "edits_validated"
+    },
+    {
+     "at": "now",
+     "detail": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.",
+     "stage": "applied"
+    }
+   ],
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/registry-before-host.json": "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 3\n  },\n  \"document_bytes\" : 3667,\n  \"document_sha256\" : \"437e2f1091f28302b7d4012ab5ff6d0af1e8c4093fbe76ffd0caa09b6bc60e87\",\n  \"registry_sha256\" : \"a716d99dc437c215a158da7759ecf74f06f709b674102f6cad1f1708ba213f25\",\n  \"run_id\" : \"{run}\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.txt\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recorded_at_local\" : \"2026-12-02T10:00:00+01:00\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n2.txt\",\n      \"path\" : \"../recordings/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recorded_at_local\" : \"2026-12-03T10:00:00+01:00\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"audio_listened\" : false,\n      \"note_file\" : \"n8.txt\",\n      \"original_image_viewed\" : false,\n      \"path\" : \"../recordings/n8.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"Awaiting version-checked packet decision\",\n      \"recorded_at_local\" : \"2026-12-23T05:26:48+01:00\",\n      \"source_id\" : \"S3\",\n      \"status\" : \"pending\",\n      \"timestamp_basis\" : \"Wimm captured date; not event date\"\n    }\n  ],\n  \"updated_on\" : null\n}",
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/result.json": "{\"changed_files\":[\"docs/me.md\",\"secretary/change_log.md\",\"secretary/review_queue.md\"],\"questions\":[],\"reviewed_sources\":[],\"source_decisions\":[{\"reason\":\"Нечего добавить: уже есть\",\"source\":\"S3\",\"status\":\"noise\"},{\"reason\":\"Нечего добавить: уже есть\",\"source\":\"S2\",\"status\":\"applied\"},{\"reason\":\"Внесён правкой; секретарь заявил полную обработку.\",\"source\":\"S1\",\"status\":\"applied\"}],\"summary\":\"Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.\"}",
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/run.json / backup": "docs/.backups/me.{time}-before-secretary.md",
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/run.json / bookkeeping": {
+    "findings": [],
+    "referencesAdded": 0.0,
+    "registryBackup": "secretary/runs/{run}/registry-before-host.json",
+    "registryUpdated": 3.0,
+    "removedSources": [],
+    "requested": 3.0,
+    "stored": 3.0,
+    "storedSources": [
+     "S1",
+     "S2",
+     "S3"
+    ]
+   },
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/run.json / error": null,
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/run.json / final_text": [
+    {
+     "done_no_additions": [
+      {
+       "reason": "уже есть",
+       "source": "S2"
+      },
+      {
+       "reason": "уже есть",
+       "source": "S4"
+      },
+      {
+       "reason": "уже есть",
+       "source": "S3"
+      }
+     ],
+     "edits": [
+      {
+       "operation": "insert_under_heading",
+       "section": "b3",
+       "sources": [
+        "S1"
+       ],
+       "text": "Запуск 20 октября [S1]."
+      },
+      {
+       "block": "b40",
+       "operation": "insert_after",
+       "sources": [
+        "S4"
+       ],
+       "text": "В архив [S4]."
+      }
+     ],
+     "summary": "Маяк перенесён."
+    }
+   ],
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/run.json / outcome": "incomplete",
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/run.json / remaining_notes": 1.0,
+   "sections needed, the second answer is no JSON #0 / changed / secretary/runs/{run}/run.json / result": {
+    "changed_files": [
+     "docs/me.md",
+     "secretary/change_log.md",
+     "secretary/review_queue.md"
+    ],
+    "questions": [],
+    "reviewed_sources": [],
+    "source_decisions": [
+     {
+      "reason": "Нечего добавить: уже есть",
+      "source": "S3",
+      "status": "noise"
+     },
+     {
+      "reason": "Нечего добавить: уже есть",
+      "source": "S2",
+      "status": "applied"
+     },
+     {
+      "reason": "Внесён правкой; секретарь заявил полную обработку.",
+      "source": "S1",
+      "status": "applied"
+     }
+    ],
+    "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+   },
+   "sections needed, the second answer is no JSON #0 / events": [
+    [
+     "info",
+     "kept out of the packet: 0 waiting for text, 0 waiting for viewing, 0 skipped"
+    ],
+    [
+     "info",
+     "packet 1: 4 sources, 845 input bytes (text)"
+    ],
+    [
+     "info",
+     "edits targeted unsupplied sections b10; reading them once"
+    ],
+    [
+     "info",
+     "packet 2: 4 sources, 4386 input bytes (text)"
+    ],
+    [
+     "info",
+     "no second answer (The reply is not valid JSON (line 1, column 1).); the first one is applied where it can be"
+    ],
+    [
+     "info",
+     "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+    ],
+    [
+     "info",
+     "edit dropped with its sources: Edit 1: [b40] Block b40 was not supplied."
+    ]
+   ],
+   "sections needed, the second answer asks again #0 / changed / AgentState/SecretaryReads/{run}.jsonl": "{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n8.txt\",\"noteID\":\"CAB4001C-BD4F-D25D-5B17-3C03873123A2\",\"sha256\":\"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\"sidecar\":\"{root}/Recordings/n8.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"f6a56669c95cf4e75cf145a9\"}\n{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n2.txt\",\"noteID\":\"1621D2FF-6B50-2A36-83DE-E81B0260CB05\",\"sha256\":\"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\"sidecar\":\"{root}/Recordings/n2.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"4002c7882e18cbe786d84f80\"}\n{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n1.txt\",\"noteID\":\"9EBDD3CA-CD57-28C1-E7D2-DC08AAB50B3D\",\"sha256\":\"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\"sidecar\":\"{root}/Recordings/n1.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"4d83b8c79b83e50bf1afee1f\"}\n",
+   "sections needed, the second answer asks again #0 / changed / AgentState/marks.json": {
+    "marks": {
+     "n1.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "9EBDD3CA-CD57-28C1-E7D2-DC08AAB50B3D",
+      "sidecarSHA256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+      "source": "S1",
+      "status": "applied",
+      "text": "4d83b8c79b83e50bf1afee1f",
+      "wording": "d3d8c6a8d655ec73f560f97a"
+     },
+     "n2.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "1621D2FF-6B50-2A36-83DE-E81B0260CB05",
+      "sidecarSHA256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+      "source": "S2",
+      "status": "applied",
+      "text": "4002c7882e18cbe786d84f80",
+      "wording": "f1e88b6484500d352d923937"
+     },
+     "n8.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "CAB4001C-BD4F-D25D-5B17-3C03873123A2",
+      "sidecarSHA256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+      "source": "S3",
+      "status": "noise",
+      "text": "f6a56669c95cf4e75cf145a9",
+      "wording": "40cc8e9cfa394f471718795a"
+     }
+    },
+    "pass": {
+     "asOf": "2026-12-23T04:26:47Z",
+     "comment": "advanced by Wimm after a verified secretary batch",
+     "setAt": "now"
+    },
+    "schema": "AgentState@v1"
+   },
+   "sections needed, the second answer asks again #0 / changed / docs/.backups/me.{time}-before-secretary.md": "# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\n## Семья\n\nСемейный маяк [S2]. **[D10]**\n\n### Дом\n\nДом у моря.\n\n## Архив\n\nСтарая запись номер 1: ничего общего, просто строка архива.\n\nСтарая запись номер 2: ничего общего, просто строка архива.\n\nСтарая запись номер 3: ничего общего, просто строка архива.\n\nСтарая запись номер 4: ничего общего, просто строка архива.\n\nСтарая запись номер 5: ничего общего, просто строка архива.\n\nСтарая запись номер 6: ничего общего, просто строка архива.\n\nСтарая запись номер 7: ничего общего, просто строка архива.\n\nСтарая запись номер 8: ничего общего, просто строка архива.\n\nСтарая запись номер 9: ничего общего, просто строка архива.\n\nСтарая запись номер 10: ничего общего, просто строка архива.\n\nСтарая запись номер 11: ничего общего, просто строка архива.\n\nСтарая запись номер 12: ничего общего, просто строка архива.\n\nСтарая запись номер 13: ничего общего, просто строка архива.\n\nСтарая запись номер 14: ничего общего, просто строка архива.\n\nСтарая запись номер 15: ничего общего, просто строка архива.\n\nСтарая запись номер 16: ничего общего, просто строка архива.\n\nСтарая запись номер 17: ничего общего, просто строка архива.\n\nСтарая запись номер 18: ничего общего, просто строка архива.\n\nСтарая запись номер 19: ничего общего, просто строка архива.\n\nСтарая запись номер 20: ничего общего, просто строка архива.\n\nСтарая запись номер 21: ничего общего, просто строка архива.\n\nСтарая запись номер 22: ничего общего, просто строка архива.\n\nСтарая запись номер 23: ничего общего, просто строка архива.\n\nСтарая запись номер 24: ничего общего, просто строка архива.\n\nСтарая запись номер 25: ничего общего, просто строка архива.\n\nСтарая запись номер 26: ничего общего, просто строка архива.\n\nСтарая запись номер 27: ничего общего, просто строка архива.\n\nСтарая запись номер 28: ничего общего, просто строка архива.\n\nСтарая запись номер 29: ничего общего, просто строка архива.\n\nСтарая запись номер 30: ничего общего, просто строка архива.\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+   "sections needed, the second answer asks again #0 / changed / docs/me.md": "# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\nЗапуск 20 октября [S1].\n\n## Семья\n\nСемейный маяк [S2]. **[D10]**\n\n### Дом\n\nДом у моря.\n\n## Архив\n\nСтарая запись номер 1: ничего общего, просто строка архива.\n\nСтарая запись номер 2: ничего общего, просто строка архива.\n\nСтарая запись номер 3: ничего общего, просто строка архива.\n\nСтарая запись номер 4: ничего общего, просто строка архива.\n\nСтарая запись номер 5: ничего общего, просто строка архива.\n\nСтарая запись номер 6: ничего общего, просто строка архива.\n\nСтарая запись номер 7: ничего общего, просто строка архива.\n\nСтарая запись номер 8: ничего общего, просто строка архива.\n\nСтарая запись номер 9: ничего общего, просто строка архива.\n\nСтарая запись номер 10: ничего общего, просто строка архива.\n\nСтарая запись номер 11: ничего общего, просто строка архива.\n\nСтарая запись номер 12: ничего общего, просто строка архива.\n\nСтарая запись номер 13: ничего общего, просто строка архива.\n\nСтарая запись номер 14: ничего общего, просто строка архива.\n\nСтарая запись номер 15: ничего общего, просто строка архива.\n\nСтарая запись номер 16: ничего общего, просто строка архива.\n\nСтарая запись номер 17: ничего общего, просто строка архива.\n\nСтарая запись номер 18: ничего общего, просто строка архива.\n\nСтарая запись номер 19: ничего общего, просто строка архива.\n\nСтарая запись номер 20: ничего общего, просто строка архива.\n\nСтарая запись номер 21: ничего общего, просто строка архива.\n\nСтарая запись номер 22: ничего общего, просто строка архива.\n\nСтарая запись номер 23: ничего общего, просто строка архива.\n\nСтарая запись номер 24: ничего общего, просто строка архива.\n\nСтарая запись номер 25: ничего общего, просто строка архива.\n\nСтарая запись номер 26: ничего общего, просто строка архива.\n\nСтарая запись номер 27: ничего общего, просто строка архива.\n\nСтарая запись номер 28: ничего общего, просто строка архива.\n\nСтарая запись номер 29: ничего общего, просто строка архива.\n\nСтарая запись номер 30: ничего общего, просто строка архива.\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+   "sections needed, the second answer asks again #0 / changed / docs/me.sources.json": "{\"batches\":[\n    {\n      \"count\" : 3,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Внесён правкой; секретарь заявил полную обработку.\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n          \"source_id\" : \"S1\",\n          \"status\" : \"applied\"\n        },\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Нечего добавить: уже есть\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n          \"source_id\" : \"S2\",\n          \"status\" : \"applied\"\n        },\n        {\n          \"previous_reason\" : \"Awaiting version-checked packet decision\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Нечего добавить: уже есть\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n          \"source_id\" : \"S3\",\n          \"status\" : \"noise\"\n        }\n      ],\n      \"run_id\" : \"{run}\"\n    }\n  ],\"counts\":{\n    \"applied\" : 2,\n    \"noise\" : 1\n  },\"source_count\":3,\"sources\":[{\n    \"host_review\" : {\n      \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n      \"read_sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n      \"run_id\" : \"{run}\",\n      \"supplied_text\" : [\n        {\n          \"block\" : 0,\n          \"label\" : \"document\",\n          \"state\" : \"full\"\n        }\n      ],\n      \"text_fingerprint\" : \"4d83b8c79b83e50bf1afee1f\",\n      \"text_scope\" : \"all_available_text_recheck\"\n    },\n    \"local_variant_read\" : false,\n    \"note_file\" : \"n1.txt\",\n    \"path\" : \"../recordings/n1.meta.json\",\n    \"primary_text_read\" : true,\n    \"read_scope\" : \"all_available_text_recheck\",\n    \"read_sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n    \"reason\" : \"Внесён правкой; секретарь заявил полную обработку.\",\n    \"recorded_at_local\" : \"2026-12-02T10:00:00+01:00\",\n    \"reviewed_on\" : \"2026-12-25\",\n    \"sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n    \"source_id\" : \"S1\",\n    \"status\" : \"applied\"\n  },{\n    \"host_review\" : {\n      \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n      \"read_sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n      \"run_id\" : \"{run}\",\n      \"supplied_text\" : [\n        {\n          \"block\" : 0,\n          \"label\" : \"document\",\n          \"state\" : \"full\"\n        }\n      ],\n      \"text_fingerprint\" : \"4002c7882e18cbe786d84f80\",\n      \"text_scope\" : \"all_available_text_recheck\"\n    },\n    \"local_variant_read\" : false,\n    \"note_file\" : \"n2.txt\",\n    \"path\" : \"../recordings/n2.meta.json\",\n    \"primary_text_read\" : true,\n    \"read_scope\" : \"all_available_text_recheck\",\n    \"read_sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n    \"reason\" : \"Нечего добавить: уже есть\",\n    \"recorded_at_local\" : \"2026-12-03T10:00:00+01:00\",\n    \"reviewed_on\" : \"2026-12-25\",\n    \"sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n    \"source_id\" : \"S2\",\n    \"status\" : \"applied\"\n  },\n    {\n      \"audio_listened\" : false,\n      \"host_review\" : {\n        \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n        \"read_sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n        \"run_id\" : \"{run}\",\n        \"supplied_text\" : [\n          {\n            \"block\" : 0,\n            \"label\" : \"document\",\n            \"state\" : \"full\"\n          }\n        ],\n        \"text_fingerprint\" : \"f6a56669c95cf4e75cf145a9\",\n        \"text_scope\" : \"all_available_text_recheck\"\n      },\n      \"local_variant_read\" : false,\n      \"note_file\" : \"n8.txt\",\n      \"original_image_viewed\" : false,\n      \"path\" : \"../recordings/n8.meta.json\",\n      \"primary_text_read\" : true,\n      \"read_scope\" : \"all_available_text_recheck\",\n      \"read_sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n      \"reason\" : \"Нечего добавить: уже есть\",\n      \"recorded_at_local\" : \"2026-12-23T05:26:48+01:00\",\n      \"reviewed_on\" : \"2026-12-25\",\n      \"sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n      \"source_id\" : \"S3\",\n      \"status\" : \"noise\",\n      \"timestamp_basis\" : \"Wimm captured date; not event date\"\n    }\n  ],\n  \"updated_on\": \"2026-12-25\"\n}",
+   "sections needed, the second answer asks again #0 / changed / secretary/change_log.md": "# Журнал\n\n{time} · {run} · packet · S3, S2, S1 · Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.\n",
+   "sections needed, the second answer asks again #0 / changed / secretary/review_queue.md": "# Очередь\n\n## Открытые вопросы\n\n- Q1. Порт открыт?\n\n## Закрытые дела\n\n- D1 · 2026-12-25 · без источника · —\n- D2 · 2026-12-25 · без источника · —\n- D4 · 2026-12-25 · без источника · —\n- D5 · 2026-12-25 · без источника · —\n- D6 · 2026-12-25 · без источника · —\n- D7 · 2026-12-25 · без источника · —\n- D8 · 2026-12-25 · без источника · —\n- D9 · 2026-12-25 · без источника · —\n",
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/packet-edit-report.json": [
+    {
+     "accepted": true,
+     "edits": [
+      {
+       "index": 0.0,
+       "operation": "insert_under_heading",
+       "sources": [
+        "S1"
+       ],
+       "target": "b3"
+      }
+     ],
+     "format": 2.0,
+     "ignoredSources": [],
+     "itemsVanished": [
+      1.0,
+      2.0,
+      4.0,
+      5.0,
+      6.0,
+      7.0,
+      8.0,
+      9.0
+     ],
+     "lazyReply": false,
+     "rejectedEdits": [
+      {
+       "index": 1.0,
+       "operation": "insert_after",
+       "reason": "Edit 1: [b40] Block b40 was not supplied.",
+       "sources": [
+        "S4"
+       ],
+       "target": "b40"
+      }
+     ],
+     "sources": [
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n8.txt",
+       "id": "S3",
+       "outcome": "reviewed",
+       "reason": "уже есть",
+       "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+       "text": "f6a56669c95cf4e75cf145a9"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n7.txt",
+       "id": "S4",
+       "outcome": "rejected",
+       "reason": "Edit 1: [b40] Block b40 was not supplied.",
+       "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+       "text": "25ef30e1fc4a48df609c745a"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n2.txt",
+       "id": "S2",
+       "outcome": "reviewed",
+       "reason": "уже есть",
+       "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+       "text": "4002c7882e18cbe786d84f80"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n1.txt",
+       "id": "S1",
+       "outcome": "used",
+       "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+       "text": "4d83b8c79b83e50bf1afee1f"
+      }
+     ],
+     "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+    }
+   ],
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/packet-execution.json": [
+    {
+     "costUSD": 0.13,
+     "exitStatus": 0.0,
+     "finalText": [
+      {
+       "done_no_additions": [
+        {
+         "reason": "уже есть",
+         "source": "S2"
+        },
+        {
+         "reason": "уже есть",
+         "source": "S4"
+        },
+        {
+         "reason": "уже есть",
+         "source": "S3"
+        }
+       ],
+       "edits": [
+        {
+         "operation": "insert_under_heading",
+         "section": "b3",
+         "sources": [
+          "S1"
+         ],
+         "text": "Запуск 20 октября [S1]."
+        },
+        {
+         "block": "b40",
+         "operation": "insert_after",
+         "sources": [
+          "S4"
+         ],
+         "text": "В архив [S4]."
+        }
+       ],
+       "summary": "Маяк перенесён."
+      }
+     ],
+     "isError": false,
+     "model": "claude-fixture",
+     "sessionID": "11111111-2222-4333-8444-555555555555",
+     "tokensIn": 200.0,
+     "tokensOut": 14.0,
+     "turns": 2.0
+    }
+   ],
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/packet-queue-before.md": "# Очередь\n\n## Открытые вопросы\n\n- Q1. Порт открыт?\n",
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "implicit: b10",
+     "stage": "sections_read"
+    },
+    {
+     "at": "now",
+     "detail": "round=2; format=text; input_bytes=4386; continued_bytes=3884",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "A second read request; sections can be read once per pass.",
+     "stage": "second_round_failed"
+    },
+    {
+     "at": "now",
+     "detail": [
+      {
+       "accepted": true,
+       "edits": [
+        {
+         "index": 0.0,
+         "operation": "insert_under_heading",
+         "sources": [
+          "S1"
+         ],
+         "target": "b3"
+        }
+       ],
+       "format": 2.0,
+       "ignoredSources": [],
+       "itemsVanished": [
+        1.0,
+        2.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0
+       ],
+       "lazyReply": false,
+       "rejectedEdits": [
+        {
+         "index": 1.0,
+         "operation": "insert_after",
+         "reason": "Edit 1: [b40] Block b40 was not supplied.",
+         "sources": [
+          "S4"
+         ],
+         "target": "b40"
+        }
+       ],
+       "sources": [
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n8.txt",
+         "id": "S3",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+         "text": "f6a56669c95cf4e75cf145a9"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n7.txt",
+         "id": "S4",
+         "outcome": "rejected",
+         "reason": "Edit 1: [b40] Block b40 was not supplied.",
+         "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+         "text": "25ef30e1fc4a48df609c745a"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n2.txt",
+         "id": "S2",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+         "text": "4002c7882e18cbe786d84f80"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n1.txt",
+         "id": "S1",
+         "outcome": "used",
+         "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+         "text": "4d83b8c79b83e50bf1afee1f"
+        }
+       ],
+       "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+      }
+     ],
+     "stage": "edits_validated"
+    },
+    {
+     "at": "now",
+     "detail": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.",
+     "stage": "applied"
+    }
+   ],
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/registry-before-host.json": "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 3\n  },\n  \"document_bytes\" : 3667,\n  \"document_sha256\" : \"437e2f1091f28302b7d4012ab5ff6d0af1e8c4093fbe76ffd0caa09b6bc60e87\",\n  \"registry_sha256\" : \"a716d99dc437c215a158da7759ecf74f06f709b674102f6cad1f1708ba213f25\",\n  \"run_id\" : \"{run}\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.txt\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recorded_at_local\" : \"2026-12-02T10:00:00+01:00\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n2.txt\",\n      \"path\" : \"../recordings/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recorded_at_local\" : \"2026-12-03T10:00:00+01:00\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"audio_listened\" : false,\n      \"note_file\" : \"n8.txt\",\n      \"original_image_viewed\" : false,\n      \"path\" : \"../recordings/n8.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"Awaiting version-checked packet decision\",\n      \"recorded_at_local\" : \"2026-12-23T05:26:48+01:00\",\n      \"source_id\" : \"S3\",\n      \"status\" : \"pending\",\n      \"timestamp_basis\" : \"Wimm captured date; not event date\"\n    }\n  ],\n  \"updated_on\" : null\n}",
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/result.json": "{\"changed_files\":[\"docs/me.md\",\"secretary/change_log.md\",\"secretary/review_queue.md\"],\"questions\":[],\"reviewed_sources\":[],\"source_decisions\":[{\"reason\":\"Нечего добавить: уже есть\",\"source\":\"S3\",\"status\":\"noise\"},{\"reason\":\"Нечего добавить: уже есть\",\"source\":\"S2\",\"status\":\"applied\"},{\"reason\":\"Внесён правкой; секретарь заявил полную обработку.\",\"source\":\"S1\",\"status\":\"applied\"}],\"summary\":\"Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.\"}",
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/run.json / backup": "docs/.backups/me.{time}-before-secretary.md",
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/run.json / bookkeeping": {
+    "findings": [],
+    "referencesAdded": 0.0,
+    "registryBackup": "secretary/runs/{run}/registry-before-host.json",
+    "registryUpdated": 3.0,
+    "removedSources": [],
+    "requested": 3.0,
+    "stored": 3.0,
+    "storedSources": [
+     "S1",
+     "S2",
+     "S3"
+    ]
+   },
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/run.json / error": null,
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/run.json / final_text": [
+    {
+     "done_no_additions": [
+      {
+       "reason": "уже есть",
+       "source": "S2"
+      },
+      {
+       "reason": "уже есть",
+       "source": "S4"
+      },
+      {
+       "reason": "уже есть",
+       "source": "S3"
+      }
+     ],
+     "edits": [
+      {
+       "operation": "insert_under_heading",
+       "section": "b3",
+       "sources": [
+        "S1"
+       ],
+       "text": "Запуск 20 октября [S1]."
+      },
+      {
+       "block": "b40",
+       "operation": "insert_after",
+       "sources": [
+        "S4"
+       ],
+       "text": "В архив [S4]."
+      }
+     ],
+     "summary": "Маяк перенесён."
+    }
+   ],
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/run.json / outcome": "incomplete",
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/run.json / remaining_notes": 1.0,
+   "sections needed, the second answer asks again #0 / changed / secretary/runs/{run}/run.json / result": {
+    "changed_files": [
+     "docs/me.md",
+     "secretary/change_log.md",
+     "secretary/review_queue.md"
+    ],
+    "questions": [],
+    "reviewed_sources": [],
+    "source_decisions": [
+     {
+      "reason": "Нечего добавить: уже есть",
+      "source": "S3",
+      "status": "noise"
+     },
+     {
+      "reason": "Нечего добавить: уже есть",
+      "source": "S2",
+      "status": "applied"
+     },
+     {
+      "reason": "Внесён правкой; секретарь заявил полную обработку.",
+      "source": "S1",
+      "status": "applied"
+     }
+    ],
+    "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+   },
+   "sections needed, the second answer asks again #0 / events": [
+    [
+     "info",
+     "kept out of the packet: 0 waiting for text, 0 waiting for viewing, 0 skipped"
+    ],
+    [
+     "info",
+     "packet 1: 4 sources, 845 input bytes (text)"
+    ],
+    [
+     "info",
+     "edits targeted unsupplied sections b10; reading them once"
+    ],
+    [
+     "info",
+     "packet 2: 4 sources, 4386 input bytes (text)"
+    ],
+    [
+     "info",
+     "no second answer (A second read request; sections can be read once per pass.); the first one is applied where it can be"
+    ],
+    [
+     "info",
+     "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+    ],
+    [
+     "info",
+     "edit dropped with its sources: Edit 1: [b40] Block b40 was not supplied."
+    ]
+   ],
+   "sections needed, no money left #0 / changed / AgentState/SecretaryReads/{run}.jsonl": "{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n8.txt\",\"noteID\":\"CAB4001C-BD4F-D25D-5B17-3C03873123A2\",\"sha256\":\"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\"sidecar\":\"{root}/Recordings/n8.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"f6a56669c95cf4e75cf145a9\"}\n{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n2.txt\",\"noteID\":\"1621D2FF-6B50-2A36-83DE-E81B0260CB05\",\"sha256\":\"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\"sidecar\":\"{root}/Recordings/n2.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"4002c7882e18cbe786d84f80\"}\n{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n1.txt\",\"noteID\":\"9EBDD3CA-CD57-28C1-E7D2-DC08AAB50B3D\",\"sha256\":\"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\"sidecar\":\"{root}/Recordings/n1.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"4d83b8c79b83e50bf1afee1f\"}\n",
+   "sections needed, no money left #0 / changed / AgentState/marks.json": {
+    "marks": {
+     "n1.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "9EBDD3CA-CD57-28C1-E7D2-DC08AAB50B3D",
+      "sidecarSHA256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+      "source": "S1",
+      "status": "applied",
+      "text": "4d83b8c79b83e50bf1afee1f",
+      "wording": "d3d8c6a8d655ec73f560f97a"
+     },
+     "n2.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "1621D2FF-6B50-2A36-83DE-E81B0260CB05",
+      "sidecarSHA256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+      "source": "S2",
+      "status": "applied",
+      "text": "4002c7882e18cbe786d84f80",
+      "wording": "f1e88b6484500d352d923937"
+     },
+     "n8.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "CAB4001C-BD4F-D25D-5B17-3C03873123A2",
+      "sidecarSHA256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+      "source": "S3",
+      "status": "noise",
+      "text": "f6a56669c95cf4e75cf145a9",
+      "wording": "40cc8e9cfa394f471718795a"
+     }
+    },
+    "pass": {
+     "asOf": "2026-12-23T04:26:47Z",
+     "comment": "advanced by Wimm after a verified secretary batch",
+     "setAt": "now"
+    },
+    "schema": "AgentState@v1"
+   },
+   "sections needed, no money left #0 / changed / docs/.backups/me.{time}-before-secretary.md": "# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\n## Семья\n\nСемейный маяк [S2]. **[D10]**\n\n### Дом\n\nДом у моря.\n\n## Архив\n\nСтарая запись номер 1: ничего общего, просто строка архива.\n\nСтарая запись номер 2: ничего общего, просто строка архива.\n\nСтарая запись номер 3: ничего общего, просто строка архива.\n\nСтарая запись номер 4: ничего общего, просто строка архива.\n\nСтарая запись номер 5: ничего общего, просто строка архива.\n\nСтарая запись номер 6: ничего общего, просто строка архива.\n\nСтарая запись номер 7: ничего общего, просто строка архива.\n\nСтарая запись номер 8: ничего общего, просто строка архива.\n\nСтарая запись номер 9: ничего общего, просто строка архива.\n\nСтарая запись номер 10: ничего общего, просто строка архива.\n\nСтарая запись номер 11: ничего общего, просто строка архива.\n\nСтарая запись номер 12: ничего общего, просто строка архива.\n\nСтарая запись номер 13: ничего общего, просто строка архива.\n\nСтарая запись номер 14: ничего общего, просто строка архива.\n\nСтарая запись номер 15: ничего общего, просто строка архива.\n\nСтарая запись номер 16: ничего общего, просто строка архива.\n\nСтарая запись номер 17: ничего общего, просто строка архива.\n\nСтарая запись номер 18: ничего общего, просто строка архива.\n\nСтарая запись номер 19: ничего общего, просто строка архива.\n\nСтарая запись номер 20: ничего общего, просто строка архива.\n\nСтарая запись номер 21: ничего общего, просто строка архива.\n\nСтарая запись номер 22: ничего общего, просто строка архива.\n\nСтарая запись номер 23: ничего общего, просто строка архива.\n\nСтарая запись номер 24: ничего общего, просто строка архива.\n\nСтарая запись номер 25: ничего общего, просто строка архива.\n\nСтарая запись номер 26: ничего общего, просто строка архива.\n\nСтарая запись номер 27: ничего общего, просто строка архива.\n\nСтарая запись номер 28: ничего общего, просто строка архива.\n\nСтарая запись номер 29: ничего общего, просто строка архива.\n\nСтарая запись номер 30: ничего общего, просто строка архива.\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+   "sections needed, no money left #0 / changed / docs/me.md": "# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\nЗапуск 20 октября [S1].\n\n## Семья\n\nСемейный маяк [S2]. **[D10]**\n\n### Дом\n\nДом у моря.\n\n## Архив\n\nСтарая запись номер 1: ничего общего, просто строка архива.\n\nСтарая запись номер 2: ничего общего, просто строка архива.\n\nСтарая запись номер 3: ничего общего, просто строка архива.\n\nСтарая запись номер 4: ничего общего, просто строка архива.\n\nСтарая запись номер 5: ничего общего, просто строка архива.\n\nСтарая запись номер 6: ничего общего, просто строка архива.\n\nСтарая запись номер 7: ничего общего, просто строка архива.\n\nСтарая запись номер 8: ничего общего, просто строка архива.\n\nСтарая запись номер 9: ничего общего, просто строка архива.\n\nСтарая запись номер 10: ничего общего, просто строка архива.\n\nСтарая запись номер 11: ничего общего, просто строка архива.\n\nСтарая запись номер 12: ничего общего, просто строка архива.\n\nСтарая запись номер 13: ничего общего, просто строка архива.\n\nСтарая запись номер 14: ничего общего, просто строка архива.\n\nСтарая запись номер 15: ничего общего, просто строка архива.\n\nСтарая запись номер 16: ничего общего, просто строка архива.\n\nСтарая запись номер 17: ничего общего, просто строка архива.\n\nСтарая запись номер 18: ничего общего, просто строка архива.\n\nСтарая запись номер 19: ничего общего, просто строка архива.\n\nСтарая запись номер 20: ничего общего, просто строка архива.\n\nСтарая запись номер 21: ничего общего, просто строка архива.\n\nСтарая запись номер 22: ничего общего, просто строка архива.\n\nСтарая запись номер 23: ничего общего, просто строка архива.\n\nСтарая запись номер 24: ничего общего, просто строка архива.\n\nСтарая запись номер 25: ничего общего, просто строка архива.\n\nСтарая запись номер 26: ничего общего, просто строка архива.\n\nСтарая запись номер 27: ничего общего, просто строка архива.\n\nСтарая запись номер 28: ничего общего, просто строка архива.\n\nСтарая запись номер 29: ничего общего, просто строка архива.\n\nСтарая запись номер 30: ничего общего, просто строка архива.\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+   "sections needed, no money left #0 / changed / docs/me.sources.json": "{\"batches\":[\n    {\n      \"count\" : 3,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Внесён правкой; секретарь заявил полную обработку.\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n          \"source_id\" : \"S1\",\n          \"status\" : \"applied\"\n        },\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Нечего добавить: уже есть\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n          \"source_id\" : \"S2\",\n          \"status\" : \"applied\"\n        },\n        {\n          \"previous_reason\" : \"Awaiting version-checked packet decision\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Нечего добавить: уже есть\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n          \"source_id\" : \"S3\",\n          \"status\" : \"noise\"\n        }\n      ],\n      \"run_id\" : \"{run}\"\n    }\n  ],\"counts\":{\n    \"applied\" : 2,\n    \"noise\" : 1\n  },\"source_count\":3,\"sources\":[{\n    \"host_review\" : {\n      \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n      \"read_sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n      \"run_id\" : \"{run}\",\n      \"supplied_text\" : [\n        {\n          \"block\" : 0,\n          \"label\" : \"document\",\n          \"state\" : \"full\"\n        }\n      ],\n      \"text_fingerprint\" : \"4d83b8c79b83e50bf1afee1f\",\n      \"text_scope\" : \"all_available_text_recheck\"\n    },\n    \"local_variant_read\" : false,\n    \"note_file\" : \"n1.txt\",\n    \"path\" : \"../recordings/n1.meta.json\",\n    \"primary_text_read\" : true,\n    \"read_scope\" : \"all_available_text_recheck\",\n    \"read_sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n    \"reason\" : \"Внесён правкой; секретарь заявил полную обработку.\",\n    \"recorded_at_local\" : \"2026-12-02T10:00:00+01:00\",\n    \"reviewed_on\" : \"2026-12-25\",\n    \"sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n    \"source_id\" : \"S1\",\n    \"status\" : \"applied\"\n  },{\n    \"host_review\" : {\n      \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n      \"read_sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n      \"run_id\" : \"{run}\",\n      \"supplied_text\" : [\n        {\n          \"block\" : 0,\n          \"label\" : \"document\",\n          \"state\" : \"full\"\n        }\n      ],\n      \"text_fingerprint\" : \"4002c7882e18cbe786d84f80\",\n      \"text_scope\" : \"all_available_text_recheck\"\n    },\n    \"local_variant_read\" : false,\n    \"note_file\" : \"n2.txt\",\n    \"path\" : \"../recordings/n2.meta.json\",\n    \"primary_text_read\" : true,\n    \"read_scope\" : \"all_available_text_recheck\",\n    \"read_sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n    \"reason\" : \"Нечего добавить: уже есть\",\n    \"recorded_at_local\" : \"2026-12-03T10:00:00+01:00\",\n    \"reviewed_on\" : \"2026-12-25\",\n    \"sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n    \"source_id\" : \"S2\",\n    \"status\" : \"applied\"\n  },\n    {\n      \"audio_listened\" : false,\n      \"host_review\" : {\n        \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n        \"read_sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n        \"run_id\" : \"{run}\",\n        \"supplied_text\" : [\n          {\n            \"block\" : 0,\n            \"label\" : \"document\",\n            \"state\" : \"full\"\n          }\n        ],\n        \"text_fingerprint\" : \"f6a56669c95cf4e75cf145a9\",\n        \"text_scope\" : \"all_available_text_recheck\"\n      },\n      \"local_variant_read\" : false,\n      \"note_file\" : \"n8.txt\",\n      \"original_image_viewed\" : false,\n      \"path\" : \"../recordings/n8.meta.json\",\n      \"primary_text_read\" : true,\n      \"read_scope\" : \"all_available_text_recheck\",\n      \"read_sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n      \"reason\" : \"Нечего добавить: уже есть\",\n      \"recorded_at_local\" : \"2026-12-23T05:26:48+01:00\",\n      \"reviewed_on\" : \"2026-12-25\",\n      \"sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n      \"source_id\" : \"S3\",\n      \"status\" : \"noise\",\n      \"timestamp_basis\" : \"Wimm captured date; not event date\"\n    }\n  ],\n  \"updated_on\": \"2026-12-25\"\n}",
+   "sections needed, no money left #0 / changed / secretary/change_log.md": "# Журнал\n\n{time} · {run} · packet · S3, S2, S1 · Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.\n",
+   "sections needed, no money left #0 / changed / secretary/review_queue.md": "# Очередь\n\n## Открытые вопросы\n\n- Q1. Порт открыт?\n\n## Закрытые дела\n\n- D1 · 2026-12-25 · без источника · —\n- D2 · 2026-12-25 · без источника · —\n- D4 · 2026-12-25 · без источника · —\n- D5 · 2026-12-25 · без источника · —\n- D6 · 2026-12-25 · без источника · —\n- D7 · 2026-12-25 · без источника · —\n- D8 · 2026-12-25 · без источника · —\n- D9 · 2026-12-25 · без источника · —\n",
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/packet-edit-report.json": [
+    {
+     "accepted": true,
+     "edits": [
+      {
+       "index": 0.0,
+       "operation": "insert_under_heading",
+       "sources": [
+        "S1"
+       ],
+       "target": "b3"
+      }
+     ],
+     "format": 2.0,
+     "ignoredSources": [],
+     "itemsVanished": [
+      1.0,
+      2.0,
+      4.0,
+      5.0,
+      6.0,
+      7.0,
+      8.0,
+      9.0
+     ],
+     "lazyReply": false,
+     "rejectedEdits": [
+      {
+       "index": 1.0,
+       "operation": "insert_after",
+       "reason": "Edit 1: [b40] Block b40 was not supplied.",
+       "sources": [
+        "S4"
+       ],
+       "target": "b40"
+      }
+     ],
+     "sources": [
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n8.txt",
+       "id": "S3",
+       "outcome": "reviewed",
+       "reason": "уже есть",
+       "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+       "text": "f6a56669c95cf4e75cf145a9"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n7.txt",
+       "id": "S4",
+       "outcome": "rejected",
+       "reason": "Edit 1: [b40] Block b40 was not supplied.",
+       "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+       "text": "25ef30e1fc4a48df609c745a"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n2.txt",
+       "id": "S2",
+       "outcome": "reviewed",
+       "reason": "уже есть",
+       "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+       "text": "4002c7882e18cbe786d84f80"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n1.txt",
+       "id": "S1",
+       "outcome": "used",
+       "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+       "text": "4d83b8c79b83e50bf1afee1f"
+      }
+     ],
+     "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+    }
+   ],
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/packet-queue-before.md": "# Очередь\n\n## Открытые вопросы\n\n- Q1. Порт открыт?\n",
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "implicit: b10",
+     "stage": "sections_read"
+    },
+    {
+     "at": "now",
+     "detail": "The budget is spent.",
+     "stage": "second_round_failed"
+    },
+    {
+     "at": "now",
+     "detail": [
+      {
+       "accepted": true,
+       "edits": [
+        {
+         "index": 0.0,
+         "operation": "insert_under_heading",
+         "sources": [
+          "S1"
+         ],
+         "target": "b3"
+        }
+       ],
+       "format": 2.0,
+       "ignoredSources": [],
+       "itemsVanished": [
+        1.0,
+        2.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0
+       ],
+       "lazyReply": false,
+       "rejectedEdits": [
+        {
+         "index": 1.0,
+         "operation": "insert_after",
+         "reason": "Edit 1: [b40] Block b40 was not supplied.",
+         "sources": [
+          "S4"
+         ],
+         "target": "b40"
+        }
+       ],
+       "sources": [
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n8.txt",
+         "id": "S3",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+         "text": "f6a56669c95cf4e75cf145a9"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n7.txt",
+         "id": "S4",
+         "outcome": "rejected",
+         "reason": "Edit 1: [b40] Block b40 was not supplied.",
+         "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+         "text": "25ef30e1fc4a48df609c745a"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n2.txt",
+         "id": "S2",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+         "text": "4002c7882e18cbe786d84f80"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n1.txt",
+         "id": "S1",
+         "outcome": "used",
+         "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+         "text": "4d83b8c79b83e50bf1afee1f"
+        }
+       ],
+       "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+      }
+     ],
+     "stage": "edits_validated"
+    },
+    {
+     "at": "now",
+     "detail": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.",
+     "stage": "applied"
+    }
+   ],
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/registry-before-host.json": "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 3\n  },\n  \"document_bytes\" : 3667,\n  \"document_sha256\" : \"437e2f1091f28302b7d4012ab5ff6d0af1e8c4093fbe76ffd0caa09b6bc60e87\",\n  \"registry_sha256\" : \"a716d99dc437c215a158da7759ecf74f06f709b674102f6cad1f1708ba213f25\",\n  \"run_id\" : \"{run}\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.txt\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recorded_at_local\" : \"2026-12-02T10:00:00+01:00\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n2.txt\",\n      \"path\" : \"../recordings/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recorded_at_local\" : \"2026-12-03T10:00:00+01:00\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"audio_listened\" : false,\n      \"note_file\" : \"n8.txt\",\n      \"original_image_viewed\" : false,\n      \"path\" : \"../recordings/n8.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"Awaiting version-checked packet decision\",\n      \"recorded_at_local\" : \"2026-12-23T05:26:48+01:00\",\n      \"source_id\" : \"S3\",\n      \"status\" : \"pending\",\n      \"timestamp_basis\" : \"Wimm captured date; not event date\"\n    }\n  ],\n  \"updated_on\" : null\n}",
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/result.json": "{\"changed_files\":[\"docs/me.md\",\"secretary/change_log.md\",\"secretary/review_queue.md\"],\"questions\":[],\"reviewed_sources\":[],\"source_decisions\":[{\"reason\":\"Нечего добавить: уже есть\",\"source\":\"S3\",\"status\":\"noise\"},{\"reason\":\"Нечего добавить: уже есть\",\"source\":\"S2\",\"status\":\"applied\"},{\"reason\":\"Внесён правкой; секретарь заявил полную обработку.\",\"source\":\"S1\",\"status\":\"applied\"}],\"summary\":\"Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.\"}",
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/run.json / backup": "docs/.backups/me.{time}-before-secretary.md",
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/run.json / bookkeeping": {
+    "findings": [],
+    "referencesAdded": 0.0,
+    "registryBackup": "secretary/runs/{run}/registry-before-host.json",
+    "registryUpdated": 3.0,
+    "removedSources": [],
+    "requested": 3.0,
+    "stored": 3.0,
+    "storedSources": [
+     "S1",
+     "S2",
+     "S3"
+    ]
+   },
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/run.json / error": null,
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/run.json / outcome": "incomplete",
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/run.json / remaining_notes": 1.0,
+   "sections needed, no money left #0 / changed / secretary/runs/{run}/run.json / result": {
+    "changed_files": [
+     "docs/me.md",
+     "secretary/change_log.md",
+     "secretary/review_queue.md"
+    ],
+    "questions": [],
+    "reviewed_sources": [],
+    "source_decisions": [
+     {
+      "reason": "Нечего добавить: уже есть",
+      "source": "S3",
+      "status": "noise"
+     },
+     {
+      "reason": "Нечего добавить: уже есть",
+      "source": "S2",
+      "status": "applied"
+     },
+     {
+      "reason": "Внесён правкой; секретарь заявил полную обработку.",
+      "source": "S1",
+      "status": "applied"
+     }
+    ],
+    "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+   },
+   "sections needed, no money left #0 / events": [
+    [
+     "info",
+     "kept out of the packet: 0 waiting for text, 0 waiting for viewing, 0 skipped"
+    ],
+    [
+     "info",
+     "packet 1: 4 sources, 845 input bytes (text)"
+    ],
+    [
+     "info",
+     "edits targeted unsupplied sections b10; reading them once"
+    ],
+    [
+     "info",
+     "no second answer (The budget is spent.); the first one is applied where it can be"
+    ],
+    [
+     "info",
+     "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+    ],
+    [
+     "info",
+     "edit dropped with its sources: Edit 1: [b40] Block b40 was not supplied."
+    ]
+   ],
+   "sections needed, an unknown cost #0 / changed / AgentState/SecretaryReads/{run}.jsonl": "{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n8.txt\",\"noteID\":\"CAB4001C-BD4F-D25D-5B17-3C03873123A2\",\"sha256\":\"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\"sidecar\":\"{root}/Recordings/n8.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"f6a56669c95cf4e75cf145a9\"}\n{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n2.txt\",\"noteID\":\"1621D2FF-6B50-2A36-83DE-E81B0260CB05\",\"sha256\":\"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\"sidecar\":\"{root}/Recordings/n2.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"4002c7882e18cbe786d84f80\"}\n{\"analysis\":\"c60b1f6ce4ac96cdb68fdab9\",\"file\":\"{root}/Recordings/n1.txt\",\"noteID\":\"9EBDD3CA-CD57-28C1-E7D2-DC08AAB50B3D\",\"sha256\":\"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\"sidecar\":\"{root}/Recordings/n1.meta.json\",\"suppliedText\":[{\"block\":0,\"label\":\"document\",\"state\":\"full\"}],\"text\":\"4d83b8c79b83e50bf1afee1f\"}\n",
+   "sections needed, an unknown cost #0 / changed / AgentState/marks.json": {
+    "marks": {
+     "n1.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "9EBDD3CA-CD57-28C1-E7D2-DC08AAB50B3D",
+      "sidecarSHA256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+      "source": "S1",
+      "status": "applied",
+      "text": "4d83b8c79b83e50bf1afee1f",
+      "wording": "d3d8c6a8d655ec73f560f97a"
+     },
+     "n2.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "1621D2FF-6B50-2A36-83DE-E81B0260CB05",
+      "sidecarSHA256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+      "source": "S2",
+      "status": "applied",
+      "text": "4002c7882e18cbe786d84f80",
+      "wording": "f1e88b6484500d352d923937"
+     },
+     "n8.txt": {
+      "analysis": "c60b1f6ce4ac96cdb68fdab9",
+      "markedAt": "now",
+      "noteId": "CAB4001C-BD4F-D25D-5B17-3C03873123A2",
+      "sidecarSHA256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+      "source": "S3",
+      "status": "noise",
+      "text": "f6a56669c95cf4e75cf145a9",
+      "wording": "40cc8e9cfa394f471718795a"
+     }
+    },
+    "pass": {
+     "asOf": "2026-12-23T04:26:47Z",
+     "comment": "advanced by Wimm after a verified secretary batch",
+     "setAt": "now"
+    },
+    "schema": "AgentState@v1"
+   },
+   "sections needed, an unknown cost #0 / changed / docs/.backups/me.{time}-before-secretary.md": "# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\n## Семья\n\nСемейный маяк [S2]. **[D10]**\n\n### Дом\n\nДом у моря.\n\n## Архив\n\nСтарая запись номер 1: ничего общего, просто строка архива.\n\nСтарая запись номер 2: ничего общего, просто строка архива.\n\nСтарая запись номер 3: ничего общего, просто строка архива.\n\nСтарая запись номер 4: ничего общего, просто строка архива.\n\nСтарая запись номер 5: ничего общего, просто строка архива.\n\nСтарая запись номер 6: ничего общего, просто строка архива.\n\nСтарая запись номер 7: ничего общего, просто строка архива.\n\nСтарая запись номер 8: ничего общего, просто строка архива.\n\nСтарая запись номер 9: ничего общего, просто строка архива.\n\nСтарая запись номер 10: ничего общего, просто строка архива.\n\nСтарая запись номер 11: ничего общего, просто строка архива.\n\nСтарая запись номер 12: ничего общего, просто строка архива.\n\nСтарая запись номер 13: ничего общего, просто строка архива.\n\nСтарая запись номер 14: ничего общего, просто строка архива.\n\nСтарая запись номер 15: ничего общего, просто строка архива.\n\nСтарая запись номер 16: ничего общего, просто строка архива.\n\nСтарая запись номер 17: ничего общего, просто строка архива.\n\nСтарая запись номер 18: ничего общего, просто строка архива.\n\nСтарая запись номер 19: ничего общего, просто строка архива.\n\nСтарая запись номер 20: ничего общего, просто строка архива.\n\nСтарая запись номер 21: ничего общего, просто строка архива.\n\nСтарая запись номер 22: ничего общего, просто строка архива.\n\nСтарая запись номер 23: ничего общего, просто строка архива.\n\nСтарая запись номер 24: ничего общего, просто строка архива.\n\nСтарая запись номер 25: ничего общего, просто строка архива.\n\nСтарая запись номер 26: ничего общего, просто строка архива.\n\nСтарая запись номер 27: ничего общего, просто строка архива.\n\nСтарая запись номер 28: ничего общего, просто строка архива.\n\nСтарая запись номер 29: ничего общего, просто строка архива.\n\nСтарая запись номер 30: ничего общего, просто строка архива.\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+   "sections needed, an unknown cost #0 / changed / docs/me.md": "# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\nЗапуск 20 октября [S1].\n\n## Семья\n\nСемейный маяк [S2]. **[D10]**\n\n### Дом\n\nДом у моря.\n\n## Архив\n\nСтарая запись номер 1: ничего общего, просто строка архива.\n\nСтарая запись номер 2: ничего общего, просто строка архива.\n\nСтарая запись номер 3: ничего общего, просто строка архива.\n\nСтарая запись номер 4: ничего общего, просто строка архива.\n\nСтарая запись номер 5: ничего общего, просто строка архива.\n\nСтарая запись номер 6: ничего общего, просто строка архива.\n\nСтарая запись номер 7: ничего общего, просто строка архива.\n\nСтарая запись номер 8: ничего общего, просто строка архива.\n\nСтарая запись номер 9: ничего общего, просто строка архива.\n\nСтарая запись номер 10: ничего общего, просто строка архива.\n\nСтарая запись номер 11: ничего общего, просто строка архива.\n\nСтарая запись номер 12: ничего общего, просто строка архива.\n\nСтарая запись номер 13: ничего общего, просто строка архива.\n\nСтарая запись номер 14: ничего общего, просто строка архива.\n\nСтарая запись номер 15: ничего общего, просто строка архива.\n\nСтарая запись номер 16: ничего общего, просто строка архива.\n\nСтарая запись номер 17: ничего общего, просто строка архива.\n\nСтарая запись номер 18: ничего общего, просто строка архива.\n\nСтарая запись номер 19: ничего общего, просто строка архива.\n\nСтарая запись номер 20: ничего общего, просто строка архива.\n\nСтарая запись номер 21: ничего общего, просто строка архива.\n\nСтарая запись номер 22: ничего общего, просто строка архива.\n\nСтарая запись номер 23: ничего общего, просто строка архива.\n\nСтарая запись номер 24: ничего общего, просто строка архива.\n\nСтарая запись номер 25: ничего общего, просто строка архива.\n\nСтарая запись номер 26: ничего общего, просто строка архива.\n\nСтарая запись номер 27: ничего общего, просто строка архива.\n\nСтарая запись номер 28: ничего общего, просто строка архива.\n\nСтарая запись номер 29: ничего общего, просто строка архива.\n\nСтарая запись номер 30: ничего общего, просто строка архива.\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+   "sections needed, an unknown cost #0 / changed / docs/me.sources.json": "{\"batches\":[\n    {\n      \"count\" : 3,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Внесён правкой; секретарь заявил полную обработку.\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n          \"source_id\" : \"S1\",\n          \"status\" : \"applied\"\n        },\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Нечего добавить: уже есть\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n          \"source_id\" : \"S2\",\n          \"status\" : \"applied\"\n        },\n        {\n          \"previous_reason\" : \"Awaiting version-checked packet decision\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"Нечего добавить: уже есть\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n          \"source_id\" : \"S3\",\n          \"status\" : \"noise\"\n        }\n      ],\n      \"run_id\" : \"{run}\"\n    }\n  ],\"counts\":{\n    \"applied\" : 2,\n    \"noise\" : 1\n  },\"source_count\":3,\"sources\":[{\n    \"host_review\" : {\n      \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n      \"read_sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n      \"run_id\" : \"{run}\",\n      \"supplied_text\" : [\n        {\n          \"block\" : 0,\n          \"label\" : \"document\",\n          \"state\" : \"full\"\n        }\n      ],\n      \"text_fingerprint\" : \"4d83b8c79b83e50bf1afee1f\",\n      \"text_scope\" : \"all_available_text_recheck\"\n    },\n    \"local_variant_read\" : false,\n    \"note_file\" : \"n1.txt\",\n    \"path\" : \"../recordings/n1.meta.json\",\n    \"primary_text_read\" : true,\n    \"read_scope\" : \"all_available_text_recheck\",\n    \"read_sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n    \"reason\" : \"Внесён правкой; секретарь заявил полную обработку.\",\n    \"recorded_at_local\" : \"2026-12-02T10:00:00+01:00\",\n    \"reviewed_on\" : \"2026-12-25\",\n    \"sha256\" : \"6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9\",\n    \"source_id\" : \"S1\",\n    \"status\" : \"applied\"\n  },{\n    \"host_review\" : {\n      \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n      \"read_sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n      \"run_id\" : \"{run}\",\n      \"supplied_text\" : [\n        {\n          \"block\" : 0,\n          \"label\" : \"document\",\n          \"state\" : \"full\"\n        }\n      ],\n      \"text_fingerprint\" : \"4002c7882e18cbe786d84f80\",\n      \"text_scope\" : \"all_available_text_recheck\"\n    },\n    \"local_variant_read\" : false,\n    \"note_file\" : \"n2.txt\",\n    \"path\" : \"../recordings/n2.meta.json\",\n    \"primary_text_read\" : true,\n    \"read_scope\" : \"all_available_text_recheck\",\n    \"read_sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n    \"reason\" : \"Нечего добавить: уже есть\",\n    \"recorded_at_local\" : \"2026-12-03T10:00:00+01:00\",\n    \"reviewed_on\" : \"2026-12-25\",\n    \"sha256\" : \"1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6\",\n    \"source_id\" : \"S2\",\n    \"status\" : \"applied\"\n  },\n    {\n      \"audio_listened\" : false,\n      \"host_review\" : {\n        \"analysis_fingerprint\" : \"c60b1f6ce4ac96cdb68fdab9\",\n        \"read_sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n        \"run_id\" : \"{run}\",\n        \"supplied_text\" : [\n          {\n            \"block\" : 0,\n            \"label\" : \"document\",\n            \"state\" : \"full\"\n          }\n        ],\n        \"text_fingerprint\" : \"f6a56669c95cf4e75cf145a9\",\n        \"text_scope\" : \"all_available_text_recheck\"\n      },\n      \"local_variant_read\" : false,\n      \"note_file\" : \"n8.txt\",\n      \"original_image_viewed\" : false,\n      \"path\" : \"../recordings/n8.meta.json\",\n      \"primary_text_read\" : true,\n      \"read_scope\" : \"all_available_text_recheck\",\n      \"read_sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n      \"reason\" : \"Нечего добавить: уже есть\",\n      \"recorded_at_local\" : \"2026-12-23T05:26:48+01:00\",\n      \"reviewed_on\" : \"2026-12-25\",\n      \"sha256\" : \"053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466\",\n      \"source_id\" : \"S3\",\n      \"status\" : \"noise\",\n      \"timestamp_basis\" : \"Wimm captured date; not event date\"\n    }\n  ],\n  \"updated_on\": \"2026-12-25\"\n}",
+   "sections needed, an unknown cost #0 / changed / secretary/change_log.md": "# Журнал\n\n{time} · {run} · packet · S3, S2, S1 · Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.\n",
+   "sections needed, an unknown cost #0 / changed / secretary/review_queue.md": "# Очередь\n\n## Открытые вопросы\n\n- Q1. Порт открыт?\n\n## Закрытые дела\n\n- D1 · 2026-12-25 · без источника · —\n- D2 · 2026-12-25 · без источника · —\n- D4 · 2026-12-25 · без источника · —\n- D5 · 2026-12-25 · без источника · —\n- D6 · 2026-12-25 · без источника · —\n- D7 · 2026-12-25 · без источника · —\n- D8 · 2026-12-25 · без источника · —\n- D9 · 2026-12-25 · без источника · —\n",
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/packet-edit-report.json": [
+    {
+     "accepted": true,
+     "edits": [
+      {
+       "index": 0.0,
+       "operation": "insert_under_heading",
+       "sources": [
+        "S1"
+       ],
+       "target": "b3"
+      }
+     ],
+     "format": 2.0,
+     "ignoredSources": [],
+     "itemsVanished": [
+      1.0,
+      2.0,
+      4.0,
+      5.0,
+      6.0,
+      7.0,
+      8.0,
+      9.0
+     ],
+     "lazyReply": false,
+     "rejectedEdits": [
+      {
+       "index": 1.0,
+       "operation": "insert_after",
+       "reason": "Edit 1: [b40] Block b40 was not supplied.",
+       "sources": [
+        "S4"
+       ],
+       "target": "b40"
+      }
+     ],
+     "sources": [
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n8.txt",
+       "id": "S3",
+       "outcome": "reviewed",
+       "reason": "уже есть",
+       "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+       "text": "f6a56669c95cf4e75cf145a9"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n7.txt",
+       "id": "S4",
+       "outcome": "rejected",
+       "reason": "Edit 1: [b40] Block b40 was not supplied.",
+       "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+       "text": "25ef30e1fc4a48df609c745a"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n2.txt",
+       "id": "S2",
+       "outcome": "reviewed",
+       "reason": "уже есть",
+       "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+       "text": "4002c7882e18cbe786d84f80"
+      },
+      {
+       "analysis": "c60b1f6ce4ac96cdb68fdab9",
+       "file": "{root}/Recordings/n1.txt",
+       "id": "S1",
+       "outcome": "used",
+       "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+       "text": "4d83b8c79b83e50bf1afee1f"
+      }
+     ],
+     "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+    }
+   ],
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/packet-queue-before.md": "# Очередь\n\n## Открытые вопросы\n\n- Q1. Порт открыт?\n",
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "implicit: b10",
+     "stage": "sections_read"
+    },
+    {
+     "at": "now",
+     "detail": "Packet cost is unknown; refusing an additional paid request.",
+     "stage": "second_round_failed"
+    },
+    {
+     "at": "now",
+     "detail": [
+      {
+       "accepted": true,
+       "edits": [
+        {
+         "index": 0.0,
+         "operation": "insert_under_heading",
+         "sources": [
+          "S1"
+         ],
+         "target": "b3"
+        }
+       ],
+       "format": 2.0,
+       "ignoredSources": [],
+       "itemsVanished": [
+        1.0,
+        2.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0
+       ],
+       "lazyReply": false,
+       "rejectedEdits": [
+        {
+         "index": 1.0,
+         "operation": "insert_after",
+         "reason": "Edit 1: [b40] Block b40 was not supplied.",
+         "sources": [
+          "S4"
+         ],
+         "target": "b40"
+        }
+       ],
+       "sources": [
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n8.txt",
+         "id": "S3",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+         "text": "f6a56669c95cf4e75cf145a9"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n7.txt",
+         "id": "S4",
+         "outcome": "rejected",
+         "reason": "Edit 1: [b40] Block b40 was not supplied.",
+         "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+         "text": "25ef30e1fc4a48df609c745a"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n2.txt",
+         "id": "S2",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+         "text": "4002c7882e18cbe786d84f80"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n1.txt",
+         "id": "S1",
+         "outcome": "used",
+         "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+         "text": "4d83b8c79b83e50bf1afee1f"
+        }
+       ],
+       "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+      }
+     ],
+     "stage": "edits_validated"
+    },
+    {
+     "at": "now",
+     "detail": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.",
+     "stage": "applied"
+    }
+   ],
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/registry-before-host.json": "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 3\n  },\n  \"document_bytes\" : 3667,\n  \"document_sha256\" : \"437e2f1091f28302b7d4012ab5ff6d0af1e8c4093fbe76ffd0caa09b6bc60e87\",\n  \"registry_sha256\" : \"a716d99dc437c215a158da7759ecf74f06f709b674102f6cad1f1708ba213f25\",\n  \"run_id\" : \"{run}\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.txt\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recorded_at_local\" : \"2026-12-02T10:00:00+01:00\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n2.txt\",\n      \"path\" : \"../recordings/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recorded_at_local\" : \"2026-12-03T10:00:00+01:00\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"audio_listened\" : false,\n      \"note_file\" : \"n8.txt\",\n      \"original_image_viewed\" : false,\n      \"path\" : \"../recordings/n8.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"Awaiting version-checked packet decision\",\n      \"recorded_at_local\" : \"2026-12-23T05:26:48+01:00\",\n      \"source_id\" : \"S3\",\n      \"status\" : \"pending\",\n      \"timestamp_basis\" : \"Wimm captured date; not event date\"\n    }\n  ],\n  \"updated_on\" : null\n}",
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/result.json": "{\"changed_files\":[\"docs/me.md\",\"secretary/change_log.md\",\"secretary/review_queue.md\"],\"questions\":[],\"reviewed_sources\":[],\"source_decisions\":[{\"reason\":\"Нечего добавить: уже есть\",\"source\":\"S3\",\"status\":\"noise\"},{\"reason\":\"Нечего добавить: уже есть\",\"source\":\"S2\",\"status\":\"applied\"},{\"reason\":\"Внесён правкой; секретарь заявил полную обработку.\",\"source\":\"S1\",\"status\":\"applied\"}],\"summary\":\"Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён.\"}",
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/run.json / backup": "docs/.backups/me.{time}-before-secretary.md",
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/run.json / bookkeeping": {
+    "findings": [],
+    "referencesAdded": 0.0,
+    "registryBackup": "secretary/runs/{run}/registry-before-host.json",
+    "registryUpdated": 3.0,
+    "removedSources": [],
+    "requested": 3.0,
+    "stored": 3.0,
+    "storedSources": [
+     "S1",
+     "S2",
+     "S3"
+    ]
+   },
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/run.json / error": null,
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/run.json / outcome": "incomplete",
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/run.json / remaining_notes": 1.0,
+   "sections needed, an unknown cost #0 / changed / secretary/runs/{run}/run.json / result": {
+    "changed_files": [
+     "docs/me.md",
+     "secretary/change_log.md",
+     "secretary/review_queue.md"
+    ],
+    "questions": [],
+    "reviewed_sources": [],
+    "source_decisions": [
+     {
+      "reason": "Нечего добавить: уже есть",
+      "source": "S3",
+      "status": "noise"
+     },
+     {
+      "reason": "Нечего добавить: уже есть",
+      "source": "S2",
+      "status": "applied"
+     },
+     {
+      "reason": "Внесён правкой; секретарь заявил полную обработку.",
+      "source": "S1",
+      "status": "applied"
+     }
+    ],
+    "summary": "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+   },
+   "sections needed, an unknown cost #0 / events": [
+    [
+     "info",
+     "kept out of the packet: 0 waiting for text, 0 waiting for viewing, 0 skipped"
+    ],
+    [
+     "info",
+     "packet 1: 4 sources, 845 input bytes (text)"
+    ],
+    [
+     "info",
+     "edits targeted unsupplied sections b10; reading them once"
+    ],
+    [
+     "info",
+     "no second answer (Packet cost is unknown; refusing an additional paid request.); the first one is applied where it can be"
+    ],
+    [
+     "info",
+     "Правок: 1; источников внесено 1, нечего добавить 2, не доделано 0, не упомянуто 0; отклонено правок 1, их источников 1 осталось в очереди. Маяк перенесён."
+    ],
+    [
+     "info",
+     "edit dropped with its sources: Edit 1: [b40] Block b40 was not supplied."
+    ]
+   ]
+  }
+ },
+ {
+  "why": "A request that never went out costs nothing and is no turn, so the cost of the others stays known.",
+  "rust": {
+   "undecided, and the second answer was not sent #0 / changed / secretary/runs/{run}/packet-completion/execution.json": [
+    {
+     "costUSD": 0.0,
+     "error": "No conversation found",
+     "executor": "claude-code",
+     "exitStatus": 1.0,
+     "isError": true,
+     "model": "claude-fixture",
+     "turns": 1.0
+    }
+   ],
+   "undecided, and the second answer was not sent #0 / changed / secretary/runs/{run}/packet-execution.json": [
+    {
+     "costUSD": 0.1,
+     "exitStatus": 0.0,
+     "finalText": [
+      {
+       "edits": [
+        {
+         "operation": "insert_under_heading",
+         "section": "b3",
+         "sources": [
+          "S1"
+         ],
+         "text": "Запуск 20 октября [S1]."
+        }
+       ],
+       "summary": "Маяк перенесён."
+      }
+     ],
+     "isError": false,
+     "model": "claude-fixture",
+     "sessionID": "11111111-2222-4333-8444-555555555555",
+     "tokensIn": 100.0,
+     "tokensOut": 7.0,
+     "turns": 1.0
+    }
+   ],
+   "undecided, and the second answer was not sent #0 / changed / secretary/runs/{run}/run.json / cost_usd": 0.1,
+   "undecided, and the second answer was not sent #0 / changed / secretary/runs/{run}/run.json / tokens_in": 100.0,
+   "undecided, and the second answer was not sent #0 / changed / secretary/runs/{run}/run.json / tokens_out": 7.0,
+   "undecided, and the second answer was not sent #0 / changed / secretary/runs/{run}/run.json / turns": 1.0,
+   "the first request is not sent #0 / changed / secretary/runs/{run}/packet-execution.json": [
+    {
+     "costUSD": 0.0,
+     "error": "No conversation found",
+     "exitStatus": 1.0,
+     "isError": true,
+     "model": "claude-fixture"
+    }
+   ],
+   "the first request is not sent #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "No conversation found",
+     "stage": "blocked"
+    }
+   ],
+   "the first request is not sent #0 / changed / secretary/runs/{run}/run.json / turns": null
+  }
+ },
+ {
+  "why": "The registry before the second run names the first run, whose id is its own.",
+  "rust": {
+   "undecided, no session #1 / changed / secretary/runs/{run}/registry-before-host.json": "2e20518fc5b363\",\n  \"registry_sha256\" : \"2612ff2a04a49bb687115a75e86310d19e1905a959ac2b6db84c5eb127198039\",\n  \"run_id\" : \"{run}\",\n  \"sources\" : [\n    {\n      \"no",
+   "answer: a marker and a closing #1 / changed / secretary/runs/{run}/registry-before-host.json": "2bcce4b31b3a25\",\n  \"registry_sha256\" : \"4852e54a911f056b41cb05c52677d9e21917616e54d4235b726cb15db011b878\",\n  \"run_id\" : \"{run}\",\n  \"sources\" : [\n    {\n      \"no"
+  }
+ },
+ {
+  "why": "The change log is written in the time of the caller, not of the process.",
+  "rust": {
+   "before: far to the west #0 / changed / secretary/change_log.md": "# Журнал\n\n2026-12-25T00:08:02-03:30 · {run} · packet · S3, S4, S2, S1 · Правок: 1; источников внесено 1, нечего добавить 3, не доделано 0, не упомянуто 0. Маяк перенесён.\n"
+  }
+ },
+ {
+  "why": "What makes a pass impossible is said before a run is begun.",
+  "rust": {
+   "before: nothing waits #0 / changed / secretary/runs/{run}/run.json": null,
+   "before: nothing waits #0 / refused": "Nothing is waiting for the secretary: no open comment threads and no new or changed notes.",
+   "before: no document #0 / changed / secretary/runs/{run}/run.json": null,
+   "before: no document #0 / refused": "me.md could not be read (No such file or directory (os error 2)).",
+   "before: no registry #0 / refused": "me.sources.json could not be read (No such file or directory (os error 2)).",
+   "before: no rules #0 / changed / secretary/runs/{run}/run.json": null,
+   "before: no rules #0 / refused": "packet.md could not be read (No such file or directory (os error 2))."
+  }
+ },
+ {
+  "why": "Why a paid answer was not followed by another is said in the journal and in the record, in the words of file sessions.",
+  "rust": {
+   "undecided, no money left #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "The budget is spent.",
+     "stage": "completion_skipped"
+    },
+    {
+     "at": "now",
+     "detail": [
+      {
+       "accepted": true,
+       "edits": [
+        {
+         "index": 0.0,
+         "operation": "insert_under_heading",
+         "sources": [
+          "S1"
+         ],
+         "target": "b3"
+        }
+       ],
+       "format": 2.0,
+       "ignoredSources": [],
+       "itemsVanished": [
+        1.0,
+        2.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0
+       ],
+       "lazyReply": false,
+       "rejectedEdits": [],
+       "sources": [
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n8.txt",
+         "id": "S3",
+         "outcome": "unmentioned",
+         "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+         "text": "f6a56669c95cf4e75cf145a9"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n7.txt",
+         "id": "S4",
+         "outcome": "unmentioned",
+         "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+         "text": "25ef30e1fc4a48df609c745a"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n2.txt",
+         "id": "S2",
+         "outcome": "unmentioned",
+         "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+         "text": "4002c7882e18cbe786d84f80"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n1.txt",
+         "id": "S1",
+         "outcome": "used",
+         "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+         "text": "4d83b8c79b83e50bf1afee1f"
+        }
+       ],
+       "summary": "Правок: 1; источников внесено 1, нечего добавить 0, не доделано 0, не упомянуто 3. Маяк перенесён."
+      }
+     ],
+     "stage": "edits_validated"
+    },
+    {
+     "at": "now",
+     "detail": "Правок: 1; источников внесено 1, нечего добавить 0, не доделано 0, не упомянуто 3. Маяк перенесён.",
+     "stage": "applied"
+    }
+   ],
+   "undecided, no money left #0 / events": [
+    [
+     "info",
+     "kept out of the packet: 0 waiting for text, 0 waiting for viewing, 0 skipped"
+    ],
+    [
+     "info",
+     "packet 1: 4 sources, 845 input bytes (text)"
+    ],
+    [
+     "info",
+     "undecided sources stay queued: The budget is spent."
+    ],
+    [
+     "info",
+     "Правок: 1; источников внесено 1, нечего добавить 0, не доделано 0, не упомянуто 3. Маяк перенесён."
+    ]
+   ],
+   "sections asked for, the second answer fails #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "b10",
+     "stage": "sections_read"
+    },
+    {
+     "at": "now",
+     "detail": "round=2; format=text; input_bytes=4386; continued_bytes=3884",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "HTTP 529 overloaded",
+     "stage": "blocked"
+    }
+   ],
+   "sections asked for, no money left #0 / changed / secretary/runs/{run}/packet-execution.json": [
+    {
+     "costUSD": 0.995,
+     "error": "The budget is spent.",
+     "exitStatus": 0.0,
+     "finalText": [
+      {
+       "read_sections": [
+        "b10"
+       ]
+      }
+     ],
+     "isError": true,
+     "model": "claude-fixture",
+     "sessionID": "11111111-2222-4333-8444-555555555555",
+     "tokensIn": 100.0,
+     "tokensOut": 7.0,
+     "turns": 1.0
+    }
+   ],
+   "sections asked for, no money left #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "b10",
+     "stage": "sections_read"
+    },
+    {
+     "at": "now",
+     "detail": "The budget is spent.",
+     "stage": "blocked"
+    }
+   ],
+   "sections asked for, no money left #0 / changed / secretary/runs/{run}/run.json / error": "The budget is spent.",
+   "sections asked for, an unknown cost #0 / changed / secretary/runs/{run}/packet-execution.json": [
+    {
+     "error": "Packet cost is unknown; refusing an additional paid request.",
+     "exitStatus": 0.0,
+     "finalText": [
+      {
+       "read_sections": [
+        "b10"
+       ]
+      }
+     ],
+     "isError": true,
+     "model": "claude-fixture",
+     "sessionID": "11111111-2222-4333-8444-555555555555",
+     "tokensIn": 100.0,
+     "tokensOut": 7.0,
+     "turns": 1.0
+    }
+   ],
+   "sections asked for, an unknown cost #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "b10",
+     "stage": "sections_read"
+    },
+    {
+     "at": "now",
+     "detail": "Packet cost is unknown; refusing an additional paid request.",
+     "stage": "blocked"
+    }
+   ],
+   "a status line, no money left #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=931",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "The budget is spent.",
+     "stage": "status_skipped"
+    },
+    {
+     "at": "now",
+     "detail": [
+      {
+       "accepted": true,
+       "edits": [
+        {
+         "index": 0.0,
+         "operation": "insert_under_heading",
+         "sources": [
+          "S1"
+         ],
+         "target": "b3"
+        }
+       ],
+       "format": 2.0,
+       "ignoredSources": [],
+       "itemsVanished": [
+        1.0,
+        2.0,
+        4.0,
+        5.0,
+        6.0,
+        7.0,
+        8.0,
+        9.0
+       ],
+       "lazyReply": false,
+       "rejectedEdits": [],
+       "sources": [
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n8.txt",
+         "id": "S3",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "053ce3dcd78bc25a89c077a23aa4ad3151d055c2f4d889310894b7efa718f466",
+         "text": "f6a56669c95cf4e75cf145a9"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n7.txt",
+         "id": "S4",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "beb79a34eabd965950f04f2cae5647560eb6d656e7e95506e9cfb0f3f354c70f",
+         "text": "25ef30e1fc4a48df609c745a"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n2.txt",
+         "id": "S2",
+         "outcome": "reviewed",
+         "reason": "уже есть",
+         "sha256": "1e7bdfab7808050d18e66450dabb628ca214f08cfd44fd820d866acd033659d6",
+         "text": "4002c7882e18cbe786d84f80"
+        },
+        {
+         "analysis": "c60b1f6ce4ac96cdb68fdab9",
+         "file": "{root}/Recordings/n1.txt",
+         "id": "S1",
+         "outcome": "used",
+         "sha256": "6532bbe722bbcf92364dad9c37c8c9b58b0358a780ff9a34edb4e54aa90645e9",
+         "text": "4d83b8c79b83e50bf1afee1f"
+        }
+       ],
+       "statusNeeded": [
+        "b4"
+       ],
+       "summary": "Правок: 1; источников внесено 1, нечего добавить 3, не доделано 0, не упомянуто 0. Маяк перенесён."
+      }
+     ],
+     "stage": "edits_validated"
+    },
+    {
+     "at": "now",
+     "detail": "Правок: 1; источников внесено 1, нечего добавить 3, не доделано 0, не упомянуто 0. Маяк перенесён.",
+     "stage": "applied"
+    }
+   ],
+   "a status line, no money left #0 / events": [
+    [
+     "info",
+     "kept out of the packet: 0 waiting for text, 0 waiting for viewing, 0 skipped"
+    ],
+    [
+     "info",
+     "packet 1: 4 sources, 931 input bytes (text)"
+    ],
+    [
+     "info",
+     "status lines not refreshed: The budget is spent."
+    ],
+    [
+     "info",
+     "Правок: 1; источников внесено 1, нечего добавить 3, не доделано 0, не упомянуто 0. Маяк перенесён."
+    ]
+   ],
+   "the first request fails #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "round=1; format=text; input_bytes=845",
+     "stage": "packet_request"
+    },
+    {
+     "at": "now",
+     "detail": "HTTP 529 overloaded",
+     "stage": "blocked"
+    }
+   ],
+   "a budget that is too small #0 / changed / secretary/runs/{run}/packet-execution.json": [
+    {
+     "costUSD": 0.0,
+     "error": "Packet request not sent: estimated up to $0.97 (2340 input tokens at the cache-write rate + 64000 output tokens) exceeds the remaining budget of $0.50.",
+     "exitStatus": 0.0,
+     "isError": true
+    }
+   ],
+   "a budget that is too small #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "Packet request not sent: estimated up to $0.97 (2340 input tokens at the cache-write rate + 64000 output tokens) exceeds the remaining budget of $0.50.",
+     "stage": "blocked"
+    }
+   ],
+   "a budget that is too small #0 / events": [
+    [
+     "info",
+     "kept out of the packet: 0 waiting for text, 0 waiting for viewing, 0 skipped"
+    ]
+   ],
+   "no budget #0 / changed / secretary/runs/{run}/packet-execution.json": [
+    {
+     "costUSD": 0.0,
+     "error": "The budget is spent.",
+     "exitStatus": 0.0,
+     "isError": true
+    }
+   ],
+   "no budget #0 / changed / secretary/runs/{run}/packet-validation.jsonl": [
+    {
+     "at": "now",
+     "detail": "The budget is spent.",
+     "stage": "blocked"
+    }
+   ],
+   "no budget #0 / changed / secretary/runs/{run}/run.json / error": "The budget is spent."
+  }
+ }
+]

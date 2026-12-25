@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::stages::Stages;
 use super::{list, name_in, text, New, Session};
 use crate::apply::{self, Applied};
+use crate::conversation::{Execution, Executor};
 use crate::letters::swift_trim;
 use crate::marks::Marks;
 use crate::receipts::digest;
@@ -21,25 +22,19 @@ use crate::Store;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Apply {
-    run: String,
-    response: String,
+    pub(crate) run: String,
+    pub(crate) response: String,
     /// Only what it would do. Sections that it needs join the packet.
-    dry_run: bool,
-    /// Of the packet that a model answered.
-    input_sha256: Option<String>,
-    /// How the model was asked. `None`: the secretary is an agent of its own.
-    execution: Option<Execution>,
+    pub(crate) dry_run: bool,
+    /// How a model was asked. `None`: the secretary is an agent of its own.
+    #[serde(skip)]
+    pub(crate) asked: Option<Asked>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Execution {
-    executor: String,
-    model: Option<String>,
-    cost_usd: Option<f64>,
-    tokens_in: Option<i64>,
-    tokens_out: Option<i64>,
-    turns: Option<i64>,
+pub(crate) struct Asked {
+    /// Of the packet that it answered.
+    pub(crate) input_sha256: String,
+    pub(crate) execution: Execution,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,8 +69,8 @@ fn answered(store: &Store, asked: &Apply, now: DateTime<FixedOffset>, stages: &m
     }
     session.check_workspace()?;
     stages.mark("workspace_validation");
-    if let Some(expected) = &asked.input_sha256 {
-        if *expected != digest(session.state.bytes("input")) {
+    if let Some(model) = &asked.asked {
+        if model.input_sha256 != digest(session.state.bytes("input")) {
             return Err("Packet changed while the model was working; review the saved response against a new packet.".into());
         }
         session.check_sources()?;
@@ -230,7 +225,7 @@ impl Session {
             *counts.entry(decision.status).or_default() += 1;
         }
         let read = sections.read.as_ref();
-        let model = asked.execution.as_ref();
+        let model = asked.asked.as_ref().map(|model| &model.execution);
         let usage = match model {
             None => "external secretary usage not measured",
             Some(Execution { cost_usd: Some(_), .. }) => "provider reported cost",
@@ -270,10 +265,10 @@ impl Session {
     fn record(&self, asked: &Apply, outcome: &str, began: DateTime<FixedOffset>, ended: DateTime<FixedOffset>) -> Value {
         let mut record = json!({
             "id":asked.run, "kind":"pass", "doc":name_in(&self.workspace, &self.state.document()), "workflow":"file-packet",
-            "executor":asked.execution.as_ref().map_or("external-file", |model| &model.executor), "thread_ids":[], "findings":[],
+            "executor":asked.asked.as_ref().and_then(|model| model.execution.executor).map_or("external-file", Executor::name), "thread_ids":[], "findings":[],
             "started_at":stamp(began), "finished_at":stamp(ended), "outcome":outcome, "host_queues":self.host_queues(),
         });
-        let Some(model) = &asked.execution else { return record };
+        let Some(Asked { execution: model, .. }) = &asked.asked else { return record };
         for (name, value) in [
             ("model", json!(model.model)), ("cost_usd", json!(model.cost_usd)), ("turns", json!(model.turns)),
             ("tokens_in", json!(model.tokens_in)), ("tokens_out", json!(model.tokens_out)),

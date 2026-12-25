@@ -97,7 +97,7 @@ Verification never edits anything; it produces findings shown with the result.
    (`search_notes`, `get_note`, `recent_notes`). MCP comes from a generated
    config with `--strict-mcp-config`, so user-level servers do not leak in.
    `--max-budget-usd` caps one run (default 2 USD), `--max-turns` (Claude only) stops a
-   loop (100 for comments, 300 for a pass; `--max-turns` / defaults key
+   loop (100; `--max-turns` / defaults key
    `Secretary.maxTurns` for a long rewrite). The server gets
    `WIMM_MCP_PAGE_LIMIT=20`, and a CLI that does not advertise everything the
    task uses (`SecretaryCLICheck`) refuses the run before the agent starts.
@@ -193,12 +193,10 @@ PATH and the usual install places, then the Claude desktop app's managed copy.
   `secretary` command; run it from the checkout (`swift run WimmCLI secretary …`).
 
 - **Empty passes are skipped (2026-10-26).** Four passes on 26.10 cost $1.12 and
-  decided nothing. `SecretaryDispatcher.preparePass` now asks
-  `SecretaryPassPlanner.scan` first (file times + `AgentState` marks + the pass
+  decided nothing. A pass now asks `src/waiting.rs` first (file times + `AgentState` marks + the pass
   boundary, no model; since 2026-12-24 the Rust core counts, `src/waiting.rs`,
   and leaves out notes on hold): no open thread and no pending note → `nothingToDo`;
-  `wimm-cli secretary pass <doc> --force` overrides, and the dry run prints
-  `Pending notes since …`. "Pending" is exactly what the pass prompt asks
+  the dry run prints the notes it would send. "Pending" is exactly what the pass prompt asks
   `changed_notes` for (unmarked, or content differs from the mark and a
   transcript/edit landed since the boundary). With no stored boundary the pass
   always runs. When the marks or the library cannot be read, or the core is
@@ -516,6 +514,10 @@ was run for this maintenance.
 
 ## 13. Tool-free packet workflow
 
+> Since 2026-12-25 every pass is a packet, led by the Rust core
+> (`src/conversation/pass.rs`). `SecretaryDispatcher` answers comments only;
+> `--workflow` and `--force` are gone. Current rules: `Secretary_Packet_Mode.md`.
+
 Claude full passes with no open threads can opt in through the workspace's
 `secretary/protocol/packet.md`. Wimm supplies full versioned sources, projected
 old decisions and selected document blocks; the editor returns decisions and
@@ -529,8 +531,6 @@ the cost from the request bytes (2.5 bytes per token, input at 1.25× for the
 5-minute cache write Wimm forces, plus 64k output tokens) and the price table, and refuses up front, with
 the estimate and the remainder, when it does not fit; an unknown price never
 refuses. After each request the spent total decides whether another may follow.
-Other agents and comment passes retain their existing workflow. CLI `--workflow agent` explicitly
-selects the regular editor; `--workflow packet` explicitly selects packets.
 
 Private mode and stale-version guards still apply. Packet reads bypass MCP's
 display truncation; audio transcript selection and its limits are described

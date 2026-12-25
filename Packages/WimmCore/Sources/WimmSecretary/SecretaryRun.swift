@@ -1,46 +1,13 @@
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 
-/// One secretary run handed to an outside agent (`docs/Secretary_Dispatcher.md`).
-///
-/// The contract is files, not stream parsing: Wimm writes `task.md` into
-/// `<workspace>/secretary/runs/<id>/`, the agent writes `result.json` there,
-/// and Wimm records `run.json` with what it verified itself.
+/// What the secretary was asked to do (`docs/Secretary_Dispatcher.md`).
 public enum SecretaryRunKind: String, Codable, Sendable {
-    /// Pending comment threads only (the `secretary-pass` skill, step 2a).
+    /// Pending comment threads only (`SecretaryDispatcher`).
     case comments
-    /// The whole `secretary-pass` skill, started by hand: pending threads,
-    /// then new and changed Wimm notes into the document, registry and marks.
+    /// New and changed Wimm notes into the document, registry and marks (`SecretaryAsk.pass`).
     case pass
-
-    /// Wimm note tools the agent may call. Bookkeeping writes belong to Wimm.
-    public var wimmTools: [String] {
-        let read = ["search_notes", "get_note", "recent_notes", "secretary_review_document"]
-        switch self {
-        case .comments: return read
-        case .pass: return read + ["changed_notes", "marked_notes"]
-        }
-    }
-
-    /// Page cap for the `wimm` listings: every page stays in the context of
-    /// every later turn, and a pass reads a handful of notes per page anyway.
-    public static let mcpPageLimit = 20
-
-    /// Environment of the `wimm` MCP server a run starts.
-    public var mcpEnvironment: [String: String] {
-        [MCPRecallServer.pageLimitEnvironmentKey: String(Self.mcpPageLimit),
-         MCPRecallServer.toolsEnvironmentKey: wimmTools.joined(separator: ",")]
-    }
-
-    /// Ceiling on agent turns (Claude counts one per tool call): a stuck loop,
-    /// not a budget. Runs on 26.10 took 18–21; the one whole-document rewrite
-    /// took 291 (`docs/Secretary_Dispatcher.md` §8) and needs `--max-turns`.
-    public var maxTurns: Int {
-        switch self {
-        case .comments: return 100
-        case .pass: return 300
-        }
-    }
 }
 
 /// The `_ME`-style workspace a document lives in: a root with a `secretary/` folder.
@@ -85,25 +52,37 @@ public struct SecretaryWorkspace: Sendable, Equatable {
     }
 }
 
-/// What the agent is asked to do, rendered as `task.md`.
+/// Open comments for an agent with tools to answer.
+///
+/// The contract is files, not stream parsing: Wimm writes `task.md` into
+/// `<workspace>/secretary/runs/<id>/`, the agent writes `result.json` there,
+/// and Wimm records `run.json` with what it verified itself.
 public struct SecretaryTask: Sendable {
+    /// Wimm note tools the agent may call. Bookkeeping writes belong to Wimm.
+    public static let wimmTools = ["search_notes", "get_note", "recent_notes", "secretary_review_document"]
+
+    /// Page cap for the `wimm` listings: every page stays in the context of every later turn.
+    public static let mcpPageLimit = 20
+
+    /// Environment of the `wimm` MCP server a run starts.
+    public static let mcpEnvironment = [MCPRecallServer.pageLimitEnvironmentKey: String(mcpPageLimit),
+                                        MCPRecallServer.toolsEnvironmentKey: wimmTools.joined(separator: ",")]
+
+    /// Ceiling on agent turns (Claude counts one per tool call): a stuck loop, not a budget.
+    public static let maxTurns = 100
+
     public let id: String
-    public let kind: SecretaryRunKind
     public let workspace: SecretaryWorkspace
     public let threads: [DocumentCommentThread]
     /// Absolute path of the Wimm CLI the agent calls for `comments`.
     public let wimmCLI: String
     public let createdAt: Date
     public let protocolPath: String?
-    public let packetMode: Bool
-    public var usesSourceDecisions: Bool { packetMode || protocolPath == "secretary/protocol/managed-review.md" }
 
-    public init(id: String, kind: SecretaryRunKind, workspace: SecretaryWorkspace,
-                threads: [DocumentCommentThread], wimmCLI: String, createdAt: Date, packetMode: Bool = false) {
-        self.id = id; self.kind = kind; self.workspace = workspace
+    public init(id: String, workspace: SecretaryWorkspace, threads: [DocumentCommentThread], wimmCLI: String, createdAt: Date) {
+        self.id = id; self.workspace = workspace
         self.threads = threads; self.wimmCLI = wimmCLI; self.createdAt = createdAt
         self.protocolPath = workspace.managedProtocolPath
-        self.packetMode = packetMode
     }
 
     public var runDirectory: String { "secretary/runs/\(id)" }
@@ -116,21 +95,9 @@ public struct SecretaryTask: Sendable {
     }
 
     public func markdown() -> String {
-        if packetMode {
-            return """
-            # Пакетный проход Wimm
-
-            Прогон: \(id). Документ: \(workspace.doc).
-            Wimm читает semantic policy secretary/protocol/packet.md, выбирает полные версии источников и собирает связанные блоки документа.
-            Модель получает packet-1/input.json на stdin без файловых инструментов и MCP, возвращает решения и замены блоков.
-            Допускается один запрос дополнительного контекста в packet-2/. До полного результата правки и отметки не применяются.
-            Wimm проверяет версии, сохраняет резервные копии и result.json, применяет правки и ведёт реестр/отметки/границу.
-            Для обычного прохода с инструментами: --workflow agent.
-            """
-        }
         let document = workspace.document.path
         var lines: [String] = [
-            kind == .pass ? "# Задача секретаря: секретарский проход" : "# Задача секретаря: комментарии в документе",
+            "# Задача секретаря: комментарии в документе",
             "",
             "- Прогон: `\(id)`, создан \(SecretaryClock.stamp(createdAt)). Запустил Wimm, Михаил сейчас не в разговоре — вопросы задавать только ответом в треде.",
             "- Документ: `\(workspace.doc)`",
@@ -142,55 +109,16 @@ public struct SecretaryTask: Sendable {
         lines.append("Каждый разбираемый источник читать через get_note с full: true: усечённый вывод и наличие вариантов на диске не доказывают прочтение. ASR quality — эвристические предупреждения; отсутствие флагов и высокий confidence не гарантируют правильности. Облачную перерасшифровку автоматически не запускать.")
         lines.append("Markdown OCR — непроверенная реконструкция, а не достоверная вёрстка. Сопоставляй его с raw OCR и геометрией; не принимай автоматически связи ячеек, денежные суммы в поле числа платежей или даты в поле суммы. Состояния флажков неизвестны, если явно не извлечены. Оригиналы изображений не запрашивать, не читать через файлы и не передавать модели: они могут быть приватными и дорогими. Если существенный ответ требует просмотра таблицы, рукописи или отметки, оставь источник pending с краткой причиной и продолжай с остальными. Просмотр оригинала требует отдельного явного указания пользователя вне этого прохода. Текстовая квитанция не доказывает просмотра картинки. Поданная картинка тоже не доказывает правильности её понимания.")
         lines.append("Изображения читать по всем блокам evidence и доступной истории, как варианты транскрипций: literal OCR, native scene/observations, barcodes, detected data, MLX description и диагностика относятся к указанному файлу и запуску. MLX description — черновая интерпретация модели, не слова пользователя и не буквальный текст изображения; native observations и detected data тоже могут ошибаться. Отсутствие подписи или проверки означает неизвестность. Не выводить из подписей личность, место, дату или намерение без отдельного источника. Подписи преимущественно английские: для поиска использовать также английские формулировки. get_note не запускает MLX автоматически.")
-        let skill = "`.claude/skills/secretary-pass/SKILL.md`"
         if let protocolPath {
             lines += ["Прочитать только `\(protocolPath)` и `\(runDirectory)/context.json`. Это оперативный протокол для запуска Wimm; "
                 + "полные README/скилл/части протокола читать только при конкретной неясности. В context.json — только сводка реестра и следующий S-номер. Оглавление с номерами строк лежит отдельно в document-outline.txt; искать в нём нужную тему, целиком не читать."]
-            if kind == .pass {
-                if usesSourceDecisions {
-                    lines += ["Сначала перечисленные треды, затем заметки: `changed_notes` с `since: \"last_pass\"`, `skip_unchanged_marked: true`, "
-                        + "`marked_changes: \"transcript,edited\"`, `order: \"newest_first\"`, `limit: 20`; order повторять с курсором. "
-                        + "Отмеченные источники со сменой текста пересмотреть, новые добавить. Каждую разобранную заметку читать через get_note. По старым источникам вернуть source_decisions: {source: S-номер, status, reason, при duplicate merged_with: [S-номера]}. Не переписывать хеши и историю.",
-                        "Реестр целиком не выводить. Найти нужные записи командой ниже по S-номеру или имени файла из get_note; новый источник проверять по точному имени .meta.json: matched=0. Поисковый --query не доказывает отсутствие источника. "
-                        + "Для новых записей entries.json хранить в `\(runDirectory)/`; `python3 secretary/tools/me_registry.py add \(runDirectory)/entries.json --method \"…\" --append-refs` "
-                        + "назначит S-номера, хеши и ссылки. Существующие записи реестра не редактировать, даже Python-скриптом: Wimm применит source_decisions и сохранит остальные поля/историю. Только S-номера новых записей после add включить в reviewed_sources.",
-                        "Записать короткий итог в change_log.md. Wimm обновит старые записи, хеши, историю, счётчики, определения использованных [S…], отметки и границу. Полную проверку не запускать: до применения решений она показывает ожидаемые расхождения. marks/check/mark_notes/set_pass_boundary не выполнять; ссылки [S…] в тексте оставлять, их отсутствующие определения добавит Wimm."]
-                } else {
-                    lines += ["Сначала перечисленные треды, затем заметки: `changed_notes` с `since: \"last_pass\"`, `skip_unchanged_marked: true`, "
-                        + "`marked_changes: \"transcript,edited\"`, `order: \"newest_first\"`, `limit: 20`; order повторять с курсором. "
-                        + "Отмеченные источники со сменой текста пересмотреть, новые добавить. Каждую разобранную заметку читать через get_note и включить её S-номер в reviewed_sources.",
-                        "Реестр целиком не выводить. Найти нужные записи командой ниже по S-номеру или имени файла из get_note; новый источник проверять по точному имени .meta.json: matched=0. Поисковый --query не доказывает отсутствие источника. "
-                        + "Для новых записей entries.json хранить в `\(runDirectory)/`; `python3 secretary/tools/me_registry.py add \(runDirectory)/entries.json --method \"…\" --append-refs` "
-                        + "назначит S-номера, хеши и ссылки. Старые записи править адресно, сохраняя невыведенные поля и историю; весь JSON можно обрабатывать программно, но не печатать в контекст.",
-                        "Записать короткий итог в change_log.md. Wimm сам проверит реестр и версии заметок, запишет отметки и границу; marks/check/mark_notes/set_pass_boundary не выполнять."]
-                }
-            } else {
-                lines += ["Разобрать только перечисленные треды; заметки читать лишь для ответа на них. Новые заметки, отметки и границу не трогать. Одна строка в change_log.md."]
-            }
+            lines += ["Разобрать только перечисленные треды; заметки читать лишь для ответа на них. Новые заметки, отметки и границу не трогать. Одна строка в change_log.md."]
         } else {
-            switch kind {
-            case .comments:
-                lines.append("Разобрать только перечисленные ниже треды по разделу «Комментарии Михаила в документе» протокола `secretary/README.md` "
-                    + "(скилл \(skill), шаг 2а, затем шаги 9–10: одна строка в `secretary/change_log.md`). Новые заметки не разбирать, границу прохода и отметки Wimm не трогать.")
-                if workspace.hasProtocolParts {
-                    lines += ["", "Прочитать только ядро `secretary/README.md`, `secretary/protocol/comments.md` и `secretary/protocol/document.md`; "
-                        + "остальные части протокола и скилл для этой задачи не нужны."]
-                }
-            case .pass:
-                lines.append("Полный секретарский проход по протоколу `secretary/README.md` и скиллу \(skill), шаги 1–10: "
-                    + (threads.isEmpty ? "открытых тредов нет; " : "сначала перечисленные ниже треды (шаг 2а), затем ")
-                    + "новые и изменившиеся заметки Wimm (`changed_notes` с `since: \"last_pass\"`, `skip_unchanged_marked: true`, `marked_changes: \"transcript,edited\"` (отмеченные заметки, у которых изменился лишь анализ, пропускать), `order: \"newest_first\"` — с самых свежих, `limit: \(SecretaryRunKind.mcpPageLimit)` (больше сервер не отдаёт), `order` повторять с каждым курсором; `marked_notes`), встраивание в документ, "
-                    + "реестр через `python3 secretary/tools/me_registry.py add`, строка в `secretary/change_log.md`. Рабочие файлы (`entries.json`) — в `\(runDirectory)/`, не в scratchpad.")
-                lines += ["", "Служебные шаги выполняет Wimm после твоего ответа: запись отметок, сверка реестра/ссылок/отметок и продвижение границы. "
-                    + "Не выполнять `me_registry.py marks` / `me_registry.py check`, `mark_notes` и `set_pass_boundary`. "
-                    + "Для каждой действительно разобранной карточки прочитать `get_note`, обновить её статус и причину в реестре и включить её S-номер в `reviewed_sources` результата "
-                    + "(в том числе при сохранении прежнего pending). Wimm сам хранит версии прочитанных заметок; хеши и отметки переписывать не нужно. "
-                    + "Не включать непрочитанные карточки со страницы списка. Если заметка изменилась после чтения, Wimm оставит её следующему проходу. "
-                    + "Эти правила заменяют служебные шаги 7–9 скилла; смысловые правила протокола сохраняются."]
-                if workspace.hasProtocolParts {
-                    lines += ["", "Читать ядро `secretary/README.md`, скилл и части протокола из его шага 1 (`secretary/protocol/comments.md`, `document.md`, `registry.md`); "
-                        + "`secretary/protocol/routine.md` (вики, review, расписание) для прохода не нужен."]
-                }
+            lines.append("Разобрать только перечисленные ниже треды по разделу «Комментарии Михаила в документе» протокола `secretary/README.md` "
+                + "(скилл `.claude/skills/secretary-pass/SKILL.md`, шаг 2а, затем шаги 9–10: одна строка в `secretary/change_log.md`). Новые заметки не разбирать, границу прохода и отметки Wimm не трогать.")
+            if workspace.hasProtocolParts {
+                lines += ["", "Прочитать только ядро `secretary/README.md`, `secretary/protocol/comments.md` и `secretary/protocol/document.md`; "
+                    + "остальные части протокола и скилл для этой задачи не нужны."]
             }
         }
         lines += [
@@ -230,8 +158,7 @@ public struct SecretaryTask: Sendable {
             "",
             "## Ограничения",
             "",
-            "- Менять можно только файлы в `docs/` и `secretary/`; `recordings/`, `wiki/` и файлы Wimm не трогать"
-                + (kind == .pass ? " (заметки Wimm не править; отметки и границу записывает Wimm после прогона)." : "."),
+            "- Менять можно только файлы в `docs/` и `secretary/`; `recordings/`, `wiki/` и файлы Wimm не трогать.",
             "- Строки `secretary/threads.jsonl` не править руками — только командами выше.",
             "- Не коммитить. Перед прогоном Wimm сохранил копию документа в `docs/.backups/`.",
             "",
@@ -249,9 +176,7 @@ public struct SecretaryTask: Sendable {
             "",
             "Каждый тред из списка — в `threads`; `skipped` — только с причиной в `note`.",
         ]
-        if !packetMode {
-            lines += ["", "## Проверка окончательных правок", "После последней правки документа вызови MCP secretary_review_document с page: 0 и прочитай все страницы (page — с нуля). Он показывает удалённый и новый текст с контекстом. Любая следующая правка требует повторного чтения всех страниц. Wimm проверяет покрытие окончательной версии; checks в result.json — только твой отчёт, не доказательство проверки."]
-        }
+        lines += ["", "## Проверка окончательных правок", "После последней правки документа вызови MCP secretary_review_document с page: 0 и прочитай все страницы (page — с нуля). Он показывает удалённый и новый текст с контекстом. Любая следующая правка требует повторного чтения всех страниц. Wimm проверяет покрытие окончательной версии; checks в result.json — только твой отчёт, не доказательство проверки."]
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -364,6 +289,29 @@ public struct SecretaryRunRecord: Codable, Sendable, Equatable {
         case exitStatus = "exit_status", costUSD = "cost_usd", tokensIn = "tokens_in", tokensOut = "tokens_out"
         case sessionID = "session_id", finalText = "final_text", remainingNotes = "remaining_notes", requeuedNotes = "requeued_notes"
         case hostQueues = "host_queues", timingsMS = "timings_ms"
+    }
+}
+
+extension SecretaryRunRecord {
+    /// The last lines for whoever watches a run.
+    func tellEnd(_ tell: (SecretaryEvent) -> Void) {
+        findings.forEach { tell(.init(.error, $0)) }
+        tell(.init(.info, "\(outcome?.rawValue ?? "?")\(costUSD.map { String(format: " · $%.2f", $0) } ?? "")"))
+        if let line = SecretaryRunLog.timingLine(timingsMS) { tell(.init(.info, line)) }
+    }
+
+    /// The token counters use the event log's `tokens_*` keys, which survive redaction.
+    static func log(_ record: SecretaryRunRecord) {
+        var attributes = ["run": record.id, "run_kind": record.kind.rawValue, "executor": record.executor,
+                          "outcome": record.outcome?.rawValue ?? "unknown", "threads": String(record.threadIDs.count),
+                          "findings": String(record.findings.count)]
+        if let model = record.model { attributes["model"] = model }
+        if let cost = record.costUSD { attributes["cost_usd"] = String(format: "%.4f", cost) }
+        if let tokens = record.tokensIn { attributes["tokens_in"] = String(tokens) }
+        if let tokens = record.tokensOut { attributes["tokens_out"] = String(tokens) }
+        UnifiedEventLogger.shared.logAppEvent(kind: "secretary", phase: record.outcome?.rawValue, origin: record.doc,
+                                              message: record.result?.summary ?? record.finalText,
+                                              attributes: attributes, error: record.error, source: "SecretaryDispatcher")
     }
 }
 

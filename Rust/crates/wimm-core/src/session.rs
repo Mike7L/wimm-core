@@ -1,6 +1,6 @@
 //! A pass that a secretary makes with files: the packet is prepared once, read in parts, answered with one JSON
-//! file and applied. The secretary is an agent that runs already, or a model that Swift asks between
-//! [`prompt`] and [`apply`].
+//! file and applied. The secretary is an agent that runs already, or a model that `conversation::session` asks
+//! between `prompt` and [`apply`].
 //!
 //! The session lies in `AgentState` (`session_store`), and only it is trusted: what is exported for the reader is
 //! never read again. Every command but [`snapshot`] holds the workspace's run lock.
@@ -13,12 +13,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, FixedOffset, Local, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::apply::SUPPLIED;
 use crate::comments;
+use crate::conversation::CONTRACT;
 use crate::document::{sorted, Snapshot};
 use crate::marks::Marks;
 use crate::masking::masked;
@@ -31,15 +32,16 @@ use crate::review_queue::QUEUE;
 use crate::section_round::{self, Want};
 use crate::sent_packet::{Digests, Given, Version};
 use crate::session_read::{self, DocumentRead, Known, Operation, SourceAnswer, SourceRead, CHANGED};
-use crate::session_store::{self, file_address, file_path, milliseconds, seconds, State};
+use crate::session_store::{self, file_address, milliseconds, seconds, State};
 use crate::sidecar::{foundation_path, write_atomically};
-use crate::workspace::{is_locked_for, run_id, RunLock, Workspace};
+use crate::workspace::{run_id, RunLock, Workspace};
 use crate::Store;
 
 mod apply;
 mod export;
-mod stages;
+pub(crate) mod stages;
 
+pub(crate) use apply::Asked;
 pub use apply::{apply, Answer, Apply};
 use export::New;
 use stages::Stages;
@@ -48,12 +50,12 @@ use stages::Stages;
 const FILE_CONTRACT: &str = include_str!("session/file_contract.txt");
 const RESPONSE_SCHEMA: &str = include_str!("session/response_schema.json");
 /// Notes that the packet does not have, and why. The model does not see these lists: it would decide about them.
-const LEFT_OUT: [&str; 5] = ["blocked_sources", "no_text_sources", "viewing_sources", "skipped_sources", "unfinished_sources"];
-const JOURNALS: &str = "session_journals_waiting";
+pub(crate) const LEFT_OUT: [&str; 5] = ["blocked_sources", "no_text_sources", "viewing_sources", "skipped_sources", "unfinished_sources"];
+pub(crate) const JOURNALS: &str = "session_journals_waiting";
 /// Of the document, that may be read besides the packet's own blocks.
 const CONTEXT_BYTES: usize = 96_000;
 /// Of the document in the packet itself.
-const DOCUMENT_BYTES: usize = 50_000;
+pub(crate) const DOCUMENT_BYTES: usize = 50_000;
 const SAMPLE_DOCUMENT_BYTES: usize = 30_000;
 const POLICY_BYTES: usize = 32_000;
 
@@ -92,17 +94,27 @@ fn text<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
 }
 
-/// The workspace's own rules for a secretary that answers in this format.
+/// The workspace's own rules for a secretary that answers in this format, as they are now.
+pub(crate) fn policy(workspace: &Workspace) -> Result<(Vec<u8>, String), String> {
+    let file = policy_file(workspace);
+    let bytes = bytes(&file)?;
+    let rules = words(&file, &bytes)?.to_string();
+    if rules.is_empty() || rules.len() > POLICY_BYTES {
+        return Err("Packet semantic policy is empty or exceeds 32 KB.".into());
+    }
+    Ok((bytes, rules))
+}
+
 fn policy_file(workspace: &Workspace) -> PathBuf {
     let own = workspace.root.join("secretary/protocol/packet-edits.md");
     if own.exists() { own } else { workspace.root.join("secretary/protocol/packet.md") }
 }
 
-fn comments_file(workspace: &Workspace) -> PathBuf {
+pub(crate) fn comments_file(workspace: &Workspace) -> PathBuf {
     workspace.root.join("secretary/threads.jsonl")
 }
 
-fn name_in(workspace: &Workspace, path: &Path) -> String {
+pub(crate) fn name_in(workspace: &Workspace, path: &Path) -> String {
     path.strip_prefix(&workspace.root).unwrap_or(path).to_string_lossy().into_owned()
 }
 
@@ -290,8 +302,6 @@ pub struct Prepare {
     document: PathBuf,
     /// The program that the secretary calls for more.
     cli: PathBuf,
-    /// How an answer must look, for every kind of pass.
-    contract: String,
     /// Of notes. 1 KB = 1000 bytes.
     source_kb: usize,
     /// Of the document, that may be read later.
@@ -349,12 +359,7 @@ fn prepared(
         return Err("Open comment threads require secretary comments before preparing a packet.".to_string().into());
     }
     stages.mark("workspace_validation");
-    let policy_file = policy_file(&workspace);
-    let policy_bytes = bytes(&policy_file)?;
-    let policy = words(&policy_file, &policy_bytes)?;
-    if policy.is_empty() || policy.len() > POLICY_BYTES {
-        return Err("Packet semantic policy is empty or exceeds 32 KB.".to_string().into());
-    }
+    let (policy_bytes, policy) = policy(&workspace)?;
     let offer = if asked.unread_pending {
         Offer::Unread(asked.excluded.clone())
     } else if asked.samples.is_empty() {
@@ -394,7 +399,7 @@ fn prepared(
         ("documentReadBytes", json!(0)), ("documentReadBudget", json!(asked.context_kb * 1000)), ("phase", json!("prepared")),
         ("receipts", json!(packet.receipts)), ("packetOnly", if asked.packet_only { json!(true) } else { Value::Null }),
         ("previewReceipts", if packet.previews.is_empty() { Value::Null } else { json!(packet.previews) }),
-        ("policy", json!(format!("{}\n{}\n\nWorkspace semantic policy:\n{policy}", asked.contract, FILE_CONTRACT.trim_end()))),
+        ("policy", json!(format!("{}\n{}\n\nWorkspace semantic policy:\n{policy}", CONTRACT.trim_end(), FILE_CONTRACT.trim_end()))),
     ] {
         state.set(name, &value);
     }
@@ -575,96 +580,70 @@ fn cut(whole: &str, offset: usize, limit: usize, name: &str) -> Result<Value, St
 
 // MARK: - For a model
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Prompt {
-    run: String,
-    contract: String,
-    /// A model will be asked. Otherwise only the size of the prompt is wanted.
-    send: bool,
-    /// Its answer will be applied.
-    commit: bool,
-}
-
 /// The whole packet as one text, with what its sender must know.
-#[derive(Debug, Serialize)]
-pub struct Prompted {
-    pub text: String,
+pub(crate) struct Prompted {
+    pub(crate) text: String,
     /// Of the packet in it. An answer is applied only to this one.
-    pub input_sha256: String,
-    pub document_read_bytes: usize,
-    pub source_count: usize,
-    pub cli: String,
+    pub(crate) input_sha256: String,
+    pub(crate) document_read_bytes: usize,
+    pub(crate) source_count: usize,
     /// Of the run.
-    pub folder: PathBuf,
-    /// The run lock, which now is the caller's: it deletes the file when the model has answered.
-    pub lock: Option<PathBuf>,
+    pub(crate) folder: PathBuf,
 }
 
-pub fn prompt(store: &Store, asked: &Prompt) -> Result<Prompted, String> {
-    let (session, lock) = Session::locked(store, &asked.run)?;
+/// `send`: a model will be asked, and the caller keeps the lock until it has answered. Otherwise only the size of
+/// the prompt is wanted. `commit`: its answer will be applied.
+pub(crate) fn prompt(store: &Store, run: &str, send: bool, commit: bool) -> Result<(Prompted, RunLock), String> {
+    let (session, lock) = Session::locked(store, run)?;
     if session.state.phase() != "prepared" || session.input["response_format"].as_i64().unwrap_or(2) != 2 {
         return Err("The secretary requires an open format-2 JSON packet from secretary prepare.".into());
     }
-    if asked.commit && (!asked.send || session.is_packet_only()) {
+    if commit && (!send || session.is_packet_only()) {
         return Err("Applying requires a secretary invocation and a packet prepared without --packet-only.".into());
     }
     session.check_workspace()?;
     session.check_sources()?;
-    let mut prompted = session.prompted(&asked.contract, &session.earlier_refusals());
-    if asked.send {
+    let prompted = session.prompted(&session.earlier_refusals());
+    if send {
         // An answer needs both, so whether they are there is known before a model is paid.
         Marks::read(store)?;
         if prompted.source_count == 0 && session.preview_receipts().is_empty() {
             return Err("The packet contains no source evidence.".into());
         }
-        prompted.lock = Some(lock.hand_over());
     }
-    Ok(prompted)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct More {
-    run: String,
-    contract: String,
-    /// Of the packet that the reply answers.
-    input_sha256: String,
-    reply: String,
-    /// `false`: only what the next prompt would be. The session stays as it is.
-    keep: bool,
+    Ok((prompted, lock))
 }
 
 /// The packet once more, with the sections that a model's first reply needs. `None`: it needs none, or they do not
-/// fit. The caller holds the run lock.
-pub fn more(store: &Store, asked: &More, now: DateTime<FixedOffset>) -> Result<Option<Prompted>, String> {
-    let (mut session, _) = Session::load(store, &asked.run)?;
-    if !is_locked_for(&session.workspace.runs(), &asked.run) || digest(session.state.bytes("input")) != asked.input_sha256 {
+/// fit. `answered`: the packet that the reply answers. Without `keep` the session stays as it is.
+pub(crate) fn more(
+    store: &Store, run: &str, _held: &RunLock, answered: &Prompted, reply: &str, keep: bool, now: DateTime<FixedOffset>,
+) -> Result<Option<Prompted>, String> {
+    let (mut session, _) = Session::load(store, run)?;
+    if digest(session.state.bytes("input")) != answered.input_sha256 {
         return Err("The packet is not the one that the model was asked about.".into());
     }
-    let round = section_round::Request { packet: session.given(), want: Want::Reply(asked.reply.clone()) };
+    let round = section_round::Request { packet: session.given(), want: Want::Reply(reply.into()) };
     let Some(more) = section_round::read(round)?.filter(|more| more.growth <= session.room()) else { return Ok(None) };
     let Some(note) = more.note else { return Ok(None) };
     session.add_blocks(serde_json::from_str(&more.input).map_err(|error| error.to_string())?, more.growth);
-    if asked.keep {
+    if keep {
         session.export(New::Blocks, &mut Stages::new("more"))?;
         session.save(now.to_utc())?;
     }
-    Ok(Some(session.prompted(&asked.contract, &format!("\n\n{note}"))))
+    Ok(Some(session.prompted(&format!("\n\n{note}"))))
 }
 
 impl Session {
-    fn prompted(&self, contract: &str, note: &str) -> Prompted {
+    fn prompted(&self, note: &str) -> Prompted {
         let rules = String::from_utf8_lossy(self.state.bytes("workspacePolicy"));
-        let page = self.page(&format!("{contract}\n\nWorkspace semantic policy:\n{rules}"), true);
+        let page = self.page(&format!("{}\n\nWorkspace semantic policy:\n{rules}", CONTRACT.trim_end()), true);
         Prompted {
             text: masked(&(page + note)),
             input_sha256: digest(self.state.bytes("input")),
             document_read_bytes: self.read_bytes(),
             source_count: list(&self.input, "sources").len(),
-            cli: file_path(&self.state.get::<String>("cli").unwrap_or_default()).to_string_lossy().into_owned(),
             folder: self.folder(),
-            lock: None,
         }
     }
 

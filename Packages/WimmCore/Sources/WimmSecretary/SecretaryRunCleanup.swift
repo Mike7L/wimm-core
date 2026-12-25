@@ -60,7 +60,7 @@ public enum SecretaryRunCleanup {
 
     static func removable(in directory: URL) -> [URL] {
         var result: [URL] = []
-        let snapshot = directory.appendingPathComponent(SecretaryRegistryRevision.snapshotName)
+        let snapshot = directory.appendingPathComponent(SecretaryRegistry.snapshotName)
         if FileManager.default.fileExists(atPath: snapshot.path) { result.append(snapshot) }
         let export = directory.appendingPathComponent("export", isDirectory: true)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: export.path)) ?? []
@@ -73,7 +73,7 @@ public enum SecretaryRunCleanup {
     private static func isRemovable(_ file: URL, runDirectory: URL) -> Bool {
         let run = runDirectory.standardizedFileURL.path
         let path = file.standardizedFileURL.path
-        if path == run + "/" + SecretaryRegistryRevision.snapshotName { return true }
+        if path == run + "/" + SecretaryRegistry.snapshotName { return true }
         let export = run + "/export/"
         return path.hasPrefix(export) && !path.dropFirst(export.count).contains("/")
             && file.lastPathComponent != "manifest.json"

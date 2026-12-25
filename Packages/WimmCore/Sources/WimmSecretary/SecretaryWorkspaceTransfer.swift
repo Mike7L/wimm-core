@@ -40,6 +40,8 @@ enum SecretaryWorkspaceFiles {
     static let people = "people.json"
     static let policy = "policy/packet.md"
     static let editsPolicy = "policy/packet-edits.md"
+    /// Where it lies in the workspace.
+    static let editsPolicyPath = "secretary/protocol/packet-edits.md"
     static let marks = "marks.json"
     static let prices = "prices.json"
     static let meta = "meta.json"
@@ -47,7 +49,7 @@ enum SecretaryWorkspaceFiles {
     static let marksDelta = "marks-delta.json"
     static let runsPrefix = "runs/"
     /// The small files of a run that say what it did; the packet and its export stay on the phone.
-    static let runFiles = ["run.json", "apply-report.json", SecretaryPacket.editsReportName, "response.json",
+    static let runFiles = ["run.json", "apply-report.json", SecretaryEditsReport.fileName, "response.json",
                            "result.json"]
 
     static func queueURL(_ workspace: SecretaryWorkspace) -> URL {
@@ -60,7 +62,7 @@ enum SecretaryWorkspaceFiles {
         workspace.root.appendingPathComponent("secretary/protocol/packet.md")
     }
     static func editsPolicyURL(_ workspace: SecretaryWorkspace) -> URL {
-        workspace.root.appendingPathComponent(SecretaryPacket.editsPolicyPath)
+        workspace.root.appendingPathComponent(SecretaryWorkspaceFiles.editsPolicyPath)
     }
 }
 
@@ -193,7 +195,7 @@ public enum SecretaryPhoneResult {
         let record = workspace.runsDirectory.appendingPathComponent("phone-install-\(SecretaryClock.runID(now))", isDirectory: true)
         try FileManager.default.createDirectory(at: record, withIntermediateDirectories: true)
         let registryURL = SecretaryRegistry.url(document: workspace.document), queueURL = SecretaryWorkspaceFiles.queueURL(workspace)
-        try SecretaryRegistryRevision.snapshot(try Data(contentsOf: registryURL), directory: record)
+        try SecretaryRegistry.snapshot(try Data(contentsOf: registryURL), directory: record)
         if let old = try? Data(contentsOf: queueURL) {
             try old.write(to: record.appendingPathComponent("review_queue-before.md"), options: .atomic)
         }

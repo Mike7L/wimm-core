@@ -11,7 +11,7 @@ use crate::registry_edit::pretty;
 use crate::sidecar::write_atomically;
 use crate::Store;
 
-pub(super) struct Stages {
+pub(crate) struct Stages {
     operation: String,
     started: Instant,
     last: Instant,
@@ -24,19 +24,19 @@ pub(super) struct Stages {
 }
 
 impl Stages {
-    pub(super) fn new(operation: impl Into<String>) -> Stages {
+    pub(crate) fn new(operation: impl Into<String>) -> Stages {
         let now = Instant::now();
         let (times, counts) = (BTreeMap::new(), BTreeMap::new());
         Stages { operation: operation.into(), started: now, last: now, times, counts, outcome: "failed", told: None }
     }
 
     /// The time since the last mark was the stage `name`.
-    pub(super) fn mark(&mut self, name: &'static str) {
+    pub(crate) fn mark(&mut self, name: &'static str) {
         *self.times.entry(name).or_default() += self.last.elapsed().as_secs_f64() * 1e3;
         self.last = Instant::now();
     }
 
-    pub(super) fn age(&self) -> Duration {
+    pub(crate) fn age(&self) -> Duration {
         self.started.elapsed()
     }
 
@@ -69,7 +69,7 @@ impl Stages {
         self.mark("replay");
     }
 
-    fn so_far(&self) -> Value {
+    pub(crate) fn so_far(&self) -> Value {
         let mut times = json!(self.times);
         times["total"] = json!(self.started.elapsed().as_secs_f64() * 1e3);
         times

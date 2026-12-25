@@ -77,7 +77,7 @@ public enum SecretaryPendingMarks {
         for (file, mark) in pending {
             let row = mark.source.flatMap { registry.byID[$0] } ?? (mark.source == nil ? byFile[file] : nil)
             let place = presence[file] ?? .missing
-            let removed = row.map { SecretaryBookkeeping.flag($0["removed_from_wimm"]) } ?? false
+            let removed = row.map { SecretaryRegistry.flag($0["removed_from_wimm"]) } ?? false
             let status = row?["status"] as? String
             let source = mark.source ?? row?["source_id"] as? String
             let isCited = source.map(cited.contains) ?? false

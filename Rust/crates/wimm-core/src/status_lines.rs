@@ -39,6 +39,14 @@ pub struct Outcome {
     deleted: Option<String>,
 }
 
+#[cfg(target_os = "macos")]
+impl Outcome {
+    /// The block and why it stays as it was.
+    pub(crate) fn kept(&self) -> Option<(&str, &str)> {
+        (!self.accepted).then(|| (self.block.as_str(), self.reason.as_deref().unwrap_or_default()))
+    }
+}
+
 /// An accepted edit: the place it names and its text.
 pub(crate) struct Accepted<'a> {
     pub(crate) target: usize,

@@ -13,12 +13,22 @@
   secretary reads `read_order` pages (`export/packet-NNN.md`), never parses
   `input.json`. Conversational preparation defaults to 64 KB.
 - Only Rust prepares, reads, applies and stores a file session (`src/session.rs`,
-  `src/session/`, `src/session_store.rs`). `SecretaryPacketFiles` asks it and calls
-  the models. Sessions of older builds must still open: a field that this version
+  `src/session/`, `src/session_store.rs`). `SecretaryPacketFiles` asks it. Sessions of older builds must still open: a field that this version
   does not know is kept.
 - Session JSON may be a manifest. Use `SecretaryPacketFiles.sessionSnapshot`. Keep `SecretaryFileSessions` with
   `SecretarySessionArchive/objects.sqlite3`. Use `wimm-cli secretary snapshot`
   for standalone audits.
+
+- Only Rust leads a conversation about a packet, in a pass or a session
+  (`src/conversation.rs`, `src/conversation/`): prompts, request bodies, arguments,
+  reading the answer, cost, budget, rounds, records. It names an attempt; Swift
+  carries it out (`SecretaryAsk`, `SecretaryAttempt`, `SecretaryProgram`): URL
+  session, API key, process, stop button. Never add a second reader or price in Swift.
+- A pass is always a packet, by Claude Code or Codex on the Mac and `claude-api` on the
+  iPhone. Only comments are answered by an agent with tools, which Swift still starts
+  (`SecretaryDispatcher`, `ClaudeCodeExecutor`, `CodexExecutor`).
+- What Swift did is recorded in `tests/swift_passes.json` and
+  `tests/swift_session.json`; `tests/pass_checks.rs` holds what no recording reaches.
 
 ## Evidence and receipts
 
@@ -27,9 +37,8 @@
   omission, summary, confidence or L0–L5 filtering. Report oversize sources
   in `blocked_sources` without truncation. A labeled head/tail preview may
   yield only `noise` with “partial view”.
-- The host validates and applies `packet-N/input.json`. `SecretaryPacketFormat`
-  sends JSON by default. Only the optional text representation (`input.txt`,
-  `SecretaryPacketText`) drops `[[Wimm_…]]` links and fallback copies with
+- The host validates and applies `packet-N/input.json`. The model gets the text
+  form (`input.txt`, `src/conversation/packet_text.rs`), which drops `[[Wimm_…]]` links and fallback copies with
   under 20% new words. Mask key-like strings in `export/`.
 - Only complete verified receipts and `reviewed_sources` authorize marks and
   pass boundaries. Never re-mark backlog from current files. Apply
@@ -43,17 +52,16 @@
   (`src/prepare.rs`): a document, queue or change log that is not UTF-8, `batches`
   that is no list. A note whose mark and registry row disagree goes to
   `blocked_sources`, named on every pass.
-- `SecretaryPacket.prepare` only passes the question and the answer on. A pass
-  needs a `RustCore` on the library its marks belong to. There is no fallback.
+- A pass needs a `RustCore` on the library its marks belong to. There is no fallback.
 - Only Rust writes a packet's reply (`src/apply.rs`) and repairs without a pass
   (`src/reconcile.rs`, `number_document`). The caller holds the run lock and names
   its run. Everything is made in memory first: a refusal has written nothing, and
   what a disk error stopped half way is in `stopped` and `written`. The boundary
   moves only without findings, to the start of the pass or the oldest note that
-  still waits. Passes with tools still use `SecretaryBookkeeping` in Swift.
+  still waits. A queue that could not be counted is a finding, never an empty queue.
 - Only Rust sets, releases and undoes holds (`src/holds.rs`). The run lock is one
-  file for both languages (`SecretaryRunLock`, `src/workspace.rs`), and both write
-  registry rows in one layout (`SecretaryJSONPatch`, `src/registry_edit.rs`).
+  file for both languages (`SecretaryRunLock`, `src/workspace.rs`). Only Rust writes
+  registry rows (`src/registry_edit.rs`).
 - Treat imported `SessionJournal` chats as notes. A journal rewritten within
   an hour waits but still counts as pending (`is_growing_journal`). Never import
   scripted runs under `secretary/runs/` or logs whose first user message is
@@ -85,7 +93,7 @@
 
 [Phone passes](../Secretary_On_iPhone.md) default off (`IOSSecretarySettings`).
 One tap in «Лента» authorizes one foreground packet. Refuse during recording,
-in private mode or with pending Mac comment threads. `ClaudeAPIExecutor` uses
+in private mode or with pending Mac comment threads. The request uses
 the owner's paid `AnthropicKey`, never a Claude Code subscription.
 
 Work on `SecretaryPhoneWorkspace` (`wimm-secretary-workspace`). Return

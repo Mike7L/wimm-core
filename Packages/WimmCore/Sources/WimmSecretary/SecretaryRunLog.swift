@@ -36,7 +36,7 @@ public struct SecretaryRunLog: Sendable, Equatable {
         }
         if record?.workflow == "file-packet" {
             if !has("export/manifest.json") { problems.append("file-packet manifest missing") }
-        } else if !has("task.md") { problems.append("task.md missing") }
+        } else if record?.workflow != "packet", !has("task.md") { problems.append("task.md missing") }
 
         if let record {
             if record.id != id { problems.append("run.json id \(record.id) differs from folder \(id)") }

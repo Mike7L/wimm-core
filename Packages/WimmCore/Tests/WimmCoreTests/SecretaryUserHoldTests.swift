@@ -87,10 +87,8 @@ final class SecretaryUserHoldTests: XCTestCase {
         try writeRegistry([["source_id": "S1", "path": "../recordings/lost.meta.json", "note_file": "lost.m4a",
                             "status": "pending", "reason": "old"]])
         _ = try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt"], reason: "user said hold", apply: true, core: core())
-        let task = SecretaryTask(id: "hold-prepare", kind: .pass, workspace: SecretaryWorkspace(document: document)!,
-                                 threads: [], wimmCLI: "/usr/bin/true", createdAt: Date(), packetMode: true)
         let store = AgentMarkStore(directory: root.appendingPathComponent("library/AgentState"))
-        XCTAssertThrowsError(try SecretaryPacket.prepare(task: task, core: core())) {
+        XCTAssertThrowsError(try SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"), core: core(), sourceKB: 64)) {
             XCTAssertTrue($0.localizedDescription.contains("explicitly held"), $0.localizedDescription)
         }
         XCTAssertTrue(try store.marks().isEmpty)
@@ -108,12 +106,12 @@ final class SecretaryUserHoldTests: XCTestCase {
         lock.release()
 
         let held = try SecretaryUserHold.perform(.hold, document: document, files: ["lost.txt"], reason: "r", apply: true, core: core)
-        let snapshot = try XCTUnwrap(SecretaryRegistryRevision.originalRegistry(directory: runs.appendingPathComponent(held.run)))
-        XCTAssertTrue(SecretaryRegistryRevision.equal(snapshot.sources["S1"]!, original))
+        let snapshot = try Data(contentsOf: runs.appendingPathComponent(held.run).appendingPathComponent(SecretaryRegistry.snapshotName)) as NSData
+        XCTAssertEqual(try snapshot.decompressed(using: .lzfse) as Data, before)
         XCTAssertEqual(try SecretaryUserHold.perform(.held, document: document, run: held.run, core: core).held, ["S1": "lost.txt"])
         let undone = try SecretaryUserHold.perform(.undo, document: document, files: ["lost.txt"], run: held.run, apply: true, core: core)
         XCTAssertEqual(undone.held, ["S1": "lost.txt"])
-        XCTAssertTrue(SecretaryRegistryRevision.equal(try rows()["S1"]!, original))
+        XCTAssertTrue((try rows()["S1"]! as NSDictionary).isEqual(to: original))
     }
 
     /// A held note is never offered, so it must not pin the pass boundary; releasing it

@@ -114,7 +114,10 @@ pub fn apply(store: &Store, asked: Request, now: DateTime<FixedOffset>) -> Resul
     };
     let Some(mut next) = next else {
         if applied.report.is_accepted() && applied.findings.is_empty() {
-            applied.remaining = run.waiting().ok().map(|waiting| waiting.pending);
+            match run.waiting() {
+                Ok(waiting) => applied.remaining = Some(waiting.pending),
+                Err(reason) => applied.findings.push(uncounted(&reason)),
+            }
         }
         return Ok(applied);
     };
@@ -145,7 +148,7 @@ pub fn apply(store: &Store, asked: Request, now: DateTime<FixedOffset>) -> Resul
     if applied.findings.is_empty() {
         match run.advance(&asked.comment) {
             Ok(remaining) => applied.remaining = Some(remaining),
-            Err(reason) => applied.findings.push(format!("Cannot determine remaining queue coverage: {reason}")),
+            Err(reason) => applied.findings.push(uncounted(&reason)),
         }
         applied.boundary_after = boundary(Marks::read(store));
     }
@@ -443,6 +446,11 @@ impl Run<'_> {
     }
 }
 
+/// Unknown is not empty.
+fn uncounted(reason: &str) -> String {
+    format!("Cannot determine remaining queue coverage: {reason}")
+}
+
 /// Whether a receipt is of the version that the packet names.
 fn is_of(receipt: &Map<String, Value>, version: &Version, is_preview: bool) -> bool {
     let is = |key: &str, value: &str| text(receipt, key) == Some(value);
@@ -461,4 +469,38 @@ fn file_name(version: &Version) -> String {
 
 fn json(value: &impl Serialize) -> String {
     crate::document::sorted(&json!(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::receipts::digest;
+    use serde_json::json;
+
+    /// Between the check of the reply and the first write the files are read once more.
+    #[test]
+    fn a_file_that_changes_while_the_result_is_made_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = [("docs/me.md", "# Я\n"), ("docs/me.sources.json", r#"{"sources":[],"source_count":0,"counts":{}}"#), (QUEUE, "# Очередь\n")];
+        for (path, text) in files {
+            fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
+            fs::write(dir.path().join(path), text).unwrap();
+        }
+        let sha256 = |at: usize| digest(files[at].1.as_bytes());
+        let given = json!({
+            "document":dir.path().join("docs/me.md"), "sha256":{"document":sha256(0), "registry":sha256(1), "queue":sha256(2)},
+            "input":"{}", "new_sources":"[]", "sources":[], "previews":[], "created":0, "utc_offset":0,
+        });
+        let packet = Packet::open(serde_json::from_value(given).unwrap()).unwrap();
+        let workspace = Workspace::of(&packet.path).unwrap();
+        let store = Store::at(dir.path());
+        let run = Run { store: &store, packet: &packet, workspace: &workspace, directory: dir.path().into(), name: "run", now: Default::default() };
+        assert!(run.is_unchanged());
+        for (path, text) in files {
+            fs::write(dir.path().join(path), format!("{text} ")).unwrap();
+            assert!(!run.is_unchanged(), "{path}");
+            fs::write(dir.path().join(path), text).unwrap();
+        }
+        assert!(run.is_unchanged());
+    }
 }

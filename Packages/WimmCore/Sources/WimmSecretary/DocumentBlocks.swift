@@ -1,9 +1,7 @@
 import Foundation
-import WimmDomain
-import WimmInfrastructure
 
-/// Ephemeral input/output for a tool-free secretary. No semantic index or note writes.
-struct SecretaryPacket {
+/// The paragraphs of a Markdown document and the literal search over them.
+enum DocumentBlocks {
     struct Block: Codable {
         let id: String
         let section: String
@@ -11,50 +9,6 @@ struct SecretaryPacket {
         let start: Int
         let length: Int
     }
-    struct Edit: Codable {
-        let block: String
-        let text: String
-        var operation: String? = nil
-        var match: String? = nil
-    }
-    struct Plan {
-        let summary: String
-        let sourceDecisions: [SecretaryResult.SourceDecision]
-        let edits: [Edit]
-        let questions: [String]
-        /// Open matters that the reply closes.
-        let closings: [Closing]
-        /// Nothing to write.
-        var isEmpty: Bool { sourceDecisions.isEmpty && edits.isEmpty && questions.isEmpty }
-    }
-    struct Closing: Decodable, Equatable { let number: Int, source: String }
-    struct Failure: LocalizedError {
-        let errorDescription: String?
-        init(_ message: String) { errorDescription = message }
-    }
-
-    let task: SecretaryTask
-    let documentData: Data
-    let registryData: Data
-    let queueData: Data
-    let blocks: [Block]
-    let selected: [String]
-    let receipts: [SecretaryReadReceipt]
-    let newSources: [[String: Any]]
-    let fullSourcesByID: [String: String]
-    let payload: [String: Any]
-    let system: String
-    /// Format-2 triage previews of sources above the solo limit, by source id. Never in `selected`:
-    /// their only outcome is "not a note" (noise), never an edit or a read.
-    var previewReceipts: [String: SecretaryReadReceipt] = [:]
-
-    var hostQueues: SecretaryHostQueues {
-        SecretaryHostQueues(waitingForText: (payload["no_text_sources"] as? [Any])?.count ?? 0,
-                            waitingForViewing: (payload["viewing_sources"] as? [Any])?.count ?? 0,
-                            skipped: (payload["skipped_sources"] as? [Any])?.count ?? 0,
-                            unfinished: (payload["unfinished_sources"] as? [Any])?.count ?? 0)
-    }
-
     // Compiled once: a 700 KB document has ~8k blocks, and each call compiled its pattern again.
     private static let blockRegex = try! NSRegularExpression(pattern: #"(?s).+?(?:\n[ \t]*\n|\z)"#)
     private static let headingRegex = try! NSRegularExpression(pattern: #"\A(?:[ \t]*<a\b[^\n]*</a>[ \t]*\n)*[ \t]*(#{1,6})[ \t]+([^\n]+)"#)
@@ -62,8 +16,7 @@ struct SecretaryPacket {
     private static let contextIDRegex = try! NSRegularExpression(pattern: #"\b[SUW][0-9]+\b"#)
     private static let stopTerms: Set<String> = ["только", "потом", "который", "которые", "потому", "сейчас", "запись", "заметка", "transcript", "source", "document", "refined", "current", "fallback"]
 
-    /// The last document parsed: one prepare splits the same document 3–4 times
-    /// (packet build, export pages, manifest). Pure function of `text`, never stored.
+    /// The last document parsed. Pure function of `text`, never stored.
     private final class LastBlocks: @unchecked Sendable {
         private let lock = NSLock()
         private var text: String?
@@ -153,9 +106,6 @@ struct SecretaryPacket {
         return out
     }
 
-    /// Default document context for a packet (user decision 2026-10-31: 50 KB). 24 KB left most
-    /// voice notes without their topic once the start (≈11 KB) and required sections were in.
-    static let documentBudget = 50_000
     static func heading(_ text: String) -> (line: String, title: String, depth: Int)? {
         // The pattern is anchored: after leading spaces/tabs a heading starts with `#` or an `<a` anchor.
         guard let first = text.utf8.first(where: { $0 != UInt8(ascii: " ") && $0 != UInt8(ascii: "\t") }),
@@ -220,16 +170,16 @@ struct SecretaryPacket {
 
         init(_ blocks: [Block], headings: [Heading?]? = nil, definitions: [Bool]? = nil) {
             self.blocks = blocks
-            let headings = headings ?? blocks.map { SecretaryPacket.heading($0.text) }
+            let headings = headings ?? blocks.map { DocumentBlocks.heading($0.text) }
             self.headings = headings
-            let definitions = definitions ?? blocks.map { SecretaryPacket.isDefinition($0.text) }
+            let definitions = definitions ?? blocks.map { DocumentBlocks.isDefinition($0.text) }
             self.definitions = definitions
-            citations = blocks.map { SecretaryPacket.contextIDs($0.text) }
+            citations = blocks.map { DocumentBlocks.contextIDs($0.text) }
             lowered = blocks.map { $0.text.lowercased() }
-            plain = blocks.map { SecretaryPacket.isPlain($0.text) }
+            plain = blocks.map { DocumentBlocks.isPlain($0.text) }
             var postings: [String: [Int]] = [:]
             for (i, block) in blocks.enumerated() where !definitions[i] {
-                for word in SecretaryPacket.terms(block.text) { postings[word, default: []].append(i) }
+                for word in DocumentBlocks.terms(block.text) { postings[word, default: []].append(i) }
             }
             self.postings = postings
             vocabulary = Array(postings.keys)
@@ -239,7 +189,7 @@ struct SecretaryPacket {
                 guard let heading else { return above }
                 while let last = chain.last, last.depth >= heading.depth { chain.removeLast() }
                 let path = chain.reduce(into: Set<String>()) { $0.formUnion($1.terms) }
-                chain.append((heading.depth, SecretaryPacket.terms(heading.title)))
+                chain.append((heading.depth, DocumentBlocks.terms(heading.title)))
                 above = chain.reduce(into: Set<String>()) { $0.formUnion($1.terms) }
                 return path
             }
@@ -407,12 +357,5 @@ struct SecretaryPacket {
                 unmatchedTerms: terms(request).filter { $0.contains(where: \.isLetter) && matching(queryStem($0)).isEmpty }.sorted())
         }
         return ContextSelection(blocks: chosen.sorted().map { blocks[$0] }, reports: reports)
-    }
-
-    func prompt() throws -> String {
-        var input = payload
-        // Unadmitted sources are host bookkeeping (manifest/report); listing them invited decisions.
-        for key in ["blocked_sources", "held_sources", "no_text_sources", "viewing_sources", "skipped_sources", "unfinished_sources", "session_journals_waiting"] { input.removeValue(forKey: key) }
-        return String(decoding: try JSONSerialization.data(withJSONObject: input, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
     }
 }

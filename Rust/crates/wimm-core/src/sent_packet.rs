@@ -18,7 +18,7 @@ use crate::registry::{self, Registry};
 use crate::review_queue::QUEUE;
 use crate::workspace::Workspace;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Given {
     pub(crate) document: PathBuf,
@@ -38,7 +38,7 @@ pub struct Given {
 }
 
 /// Of the files that the packet was made from.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Digests {
     pub(crate) document: String,
@@ -47,7 +47,7 @@ pub(crate) struct Digests {
 }
 
 /// A note as it was when the model got it.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Version {
     pub(crate) id: String,

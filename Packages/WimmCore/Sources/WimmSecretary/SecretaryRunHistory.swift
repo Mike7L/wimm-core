@@ -99,14 +99,14 @@ public enum SecretaryRunHistory {
 
     public static func load(_ directory: URL) -> SecretaryRunSummary {
         let record = SecretaryDispatcher.readRecord(directory)
-        let report = (try? Data(contentsOf: directory.appendingPathComponent(SecretaryPacket.editsReportName)))
-            .flatMap { try? JSONDecoder().decode(SecretaryPacket.EditsReport.self, from: $0) }
+        let report = (try? Data(contentsOf: directory.appendingPathComponent(SecretaryEditsReport.fileName)))
+            .flatMap { try? JSONDecoder().decode(SecretaryEditsReport.self, from: $0) }
         return SecretaryRunSummary(id: directory.lastPathComponent, directory: directory, record: record,
                                    edits: report.map(edits),
                                    digest: report.map { digest($0, record: record, directory: directory) })
     }
 
-    static func digest(_ report: SecretaryPacket.EditsReport, record: SecretaryRunRecord?, directory: URL) -> SecretaryPassDigest {
+    static func digest(_ report: SecretaryEditsReport, record: SecretaryRunRecord?, directory: URL) -> SecretaryPassDigest {
         func sources(_ outcomes: Set<String>) -> [SecretaryPassDigest.Source] {
             report.sources.filter { outcomes.contains($0.outcome) }.map { .init(id: $0.id, file: $0.file, reason: $0.reason) }
         }
@@ -118,7 +118,7 @@ public enum SecretaryRunHistory {
         // The queue gets the reply's questions only when the reply was applied.
         let asked = report.accepted ? record?.result?.questions?.count ?? 0 : 0
         var numbers: [Int] = []
-        if asked > 0, let before = try? String(contentsOf: directory.appendingPathComponent(SecretaryPacket.queueBeforeName), encoding: .utf8) {
+        if asked > 0, let before = try? String(contentsOf: directory.appendingPathComponent(SecretaryEditsReport.queueBeforeName), encoding: .utf8) {
             let last = SecretaryReviewQueue.lastNumber(in: before)
             numbers = Array(last + 1...last + asked)
         }
@@ -132,7 +132,7 @@ public enum SecretaryRunHistory {
             noteDates: dates.min().flatMap { first in dates.max().map { first...$0 } })
     }
 
-    static func edits(_ report: SecretaryPacket.EditsReport) -> SecretaryRunSummary.Edits {
+    static func edits(_ report: SecretaryEditsReport) -> SecretaryRunSummary.Edits {
         let outcomes = Dictionary(grouping: report.sources, by: \.outcome).mapValues(\.count)
         return .init(accepted: report.accepted, rejection: report.rejection, lazyReply: report.lazyReply,
                      editCount: report.edits.count, outcomes: outcomes,
@@ -145,7 +145,7 @@ public enum SecretaryRunHistory {
 }
 
 /// Reasoning effort for runs started from the app. Empty means automatic: the agent's own
-/// default, except format-2 packet passes on Haiku, which run at high (`packetEffort`).
+/// default, except passes on Haiku, which run at high (`src/conversation/pass.rs`).
 public enum SecretaryEffortSetting {
     public static let defaultsKey = "Secretary.effort"
     public static let options = ["", "low", "medium", "high"]

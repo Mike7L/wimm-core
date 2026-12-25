@@ -3,7 +3,7 @@
 //! holds what is otherwise on purpose: why, and Rust's value of each field that differs. `swift_sessions/` are the
 //! files of three sessions as Swift saved them.
 #![cfg(target_os = "macos")]
-use chrono::{DateTime, FixedOffset, Local, TimeDelta, TimeZone, Utc};
+use chrono::{DateTime, FixedOffset, Local, SubsecRound, TimeDelta, TimeZone, Utc};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -11,9 +11,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
+use wimm_core::conversation::{self, Asker, Attempt, Execution, Tone};
 use wimm_core::prepare::Refusal;
-use wimm_core::session::{self, Prompted};
+use wimm_core::session;
 use wimm_core::Store;
+
+mod support;
+use support::{check, file, files, replaced, side_by_side, text, texts};
 
 const TAG: &str = "abcd";
 /// When Swift ran.
@@ -26,26 +30,11 @@ fn what_a_session_answers_and_leaves_matches_swift() {
     let recorded = recorded();
     let cases = recorded["cases"].as_array().unwrap();
     assert!(cases.len() > 85);
-    let mut expected: BTreeMap<String, Value> = BTreeMap::new();
-    for row in file("session_differences.json").as_array().unwrap() {
-        for (place, value) in row["rust"].as_object().unwrap() {
-            assert!(expected.insert(place.clone(), value.clone()).is_none(), "{place} twice");
-        }
-    }
-    let mut found = Vec::new();
-    for (case, steps) in cases.iter().zip(side_by_side(cases, |case| made(recorded, case))) {
-        for (at, (ours, swift)) in steps.iter().enumerate() {
-            differences(&format!("{} #{at} {}", text(&case["name"]), text(&case["steps"][at]["step"])), ours, swift, &mut found);
-        }
-    }
-    let mut lines = Vec::new();
-    for (place, ours, swift) in found {
-        if expected.remove(&place).as_ref() != Some(&ours) {
-            lines.push(format!("{}\n    rust  {}\n    swift {}", place, short(&ours), short(&swift)));
-        }
-    }
-    assert!(lines.is_empty(), "{} differences\n{}", lines.len(), lines.join("\n"));
-    assert!(expected.is_empty(), "no such place, or the same as in Swift: {:?}", expected.keys());
+    let outcomes = cases.iter().zip(side_by_side(cases, |case| made(recorded, case))).flat_map(|(case, steps)| {
+        let name = |at: usize| format!("{} #{at} {}", text(&case["name"]), text(&case["steps"][at]["step"]));
+        steps.into_iter().enumerate().map(|(at, (ours, swift))| (name(at), ours, swift)).collect::<Vec<_>>()
+    });
+    check("session_differences.json", outcomes);
 }
 
 /// Prepared in summer, applied in winter: the day of a pass is the day on which it was prepared.
@@ -57,50 +46,16 @@ fn a_pass_keeps_the_time_of_day_of_its_preparation() {
     let library = Library::of(recorded, case);
     let created = Local.with_ymd_and_hms(2026, 7, 2, 0, 30, 0).unwrap().fixed_offset();
     let asked = json!({
-        "document":library.root.join("docs/me.md"), "cli":"/cli", "contract":library.contract, "source_kb":64, "context_kb":96, "packet_only":false,
+        "document":library.root.join("docs/me.md"), "cli":"/cli", "source_kb":64, "context_kb":96, "packet_only":false,
         "samples":[], "unread_pending":true, "excluded":[], "retry_unfinished":false, "max_sources":null, "admit_images":false,
     });
     let manifest: Value = serde_json::from_str(&session::prepare(&library.store, &serde_json::from_value(asked).unwrap(), created, TAG).unwrap()).unwrap();
     let done: Vec<Value> = manifest["source_ids"].as_array().unwrap().iter().map(|id| json!({"source":id, "reason":"Повтор."})).collect();
-    let asked = json!({"run":manifest["run_id"], "response":json!({"done_no_additions":done}).to_string(), "dry_run":false, "input_sha256":null, "execution":null});
+    let asked = json!({"run":manifest["run_id"], "response":json!({"done_no_additions":done}).to_string(), "dry_run":false});
     let answer = session::apply(&library.store, &serde_json::from_value(asked).unwrap(), Utc::now().with_timezone(&library.zone)).unwrap();
     assert!(serde_json::from_str::<Value>(&answer.report).unwrap()["committed"] == true, "{}", answer.report);
     let log = fs::read_to_string(library.root.join("secretary/change_log.md")).unwrap();
     assert!(log.contains("2026-07-02T00:30:00+02:00"), "{log}");
-}
-
-fn short(value: &Value) -> String {
-    let text = value.to_string();
-    if text.chars().count() > 700 { format!("{}…", text.chars().take(700).collect::<String>()) } else { text }
-}
-
-/// Where the two differ, down to the field; of two long texts the first place.
-fn differences(place: &str, ours: &Value, swift: &Value, found: &mut Vec<(String, Value, Value)>) {
-    if ours == swift {
-        return;
-    }
-    let none = Value::Null;
-    match (ours, swift) {
-        (Value::Object(a), Value::Object(b)) => {
-            let names: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
-            for name in names {
-                differences(&format!("{place} / {name}"), a.get(name).unwrap_or(&none), b.get(name).unwrap_or(&none), found);
-            }
-        }
-        (Value::String(a), Value::String(b)) if a.len() + b.len() > 600 => {
-            let same = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
-            let from = |text: &str| json!(text.chars().skip(same.saturating_sub(40)).take(160).collect::<String>());
-            found.push((place.into(), from(a), from(b)));
-        }
-        _ => found.push((place.into(), ours.clone(), swift.clone())),
-    }
-}
-
-fn side_by_side<'a, T: Sync, R: Send>(items: &'a [T], made: impl Fn(&'a T) -> R + Sync) -> Vec<R> {
-    std::thread::scope(|scope| {
-        let parts: Vec<_> = items.chunks(items.len().div_ceil(4)).map(|part| scope.spawn(|| part.iter().map(&made).collect::<Vec<_>>())).collect();
-        parts.into_iter().flat_map(|part| part.join().unwrap()).collect()
-    })
 }
 
 /// Each step's outcome: Rust's and Swift's.
@@ -117,9 +72,12 @@ fn made(recorded: &Value, case: &Value) -> Vec<(Value, Value)> {
         let answer = library.act(step);
         let mut ours = json!({"changed":library.changes(), "session":library.session()});
         let mut swift = json!({"changed":library.swift(recorded, &step["changed"], false), "session":library.swift(recorded, &step["session"], true)});
-        let changed = swift["changed"].as_object_mut().unwrap();
-        // What Swift itself writes when it asks a model.
-        changed.retain(|path, _| !path.contains("-{uuid}/"));
+        // Of what a model was asked Swift's stand-in wrote nothing, and a second round had another file.
+        for side in [&mut ours, &mut swift] {
+            let asked = ["request.json", "system.md", "mcp.json", "output-schema.json", "provider-response.sse", "transcript.jsonl", "execution-2.json"];
+            let is_kept = |path: &String| !path.contains("-{uuid}/") || !path.contains("/round-2/") && !asked.iter().any(|name| path.ends_with(name));
+            side["changed"].as_object_mut().unwrap().retain(|path, _| is_kept(path));
+        }
         match answer {
             Ok(answer) => ours["answer"] = clean(answer),
             Err(reason) => ours["refused"] = json!(reason),
@@ -133,7 +91,7 @@ fn made(recorded: &Value, case: &Value) -> Vec<(Value, Value)> {
         let mut refused = step.get("refused").cloned().unwrap_or_default();
         if name == "send" {
             let report = &answer["report"];
-            refused = answer["refused"].as_str().map_or(Value::Null, |reason| json!(reason.split("Processing failed: ").last()));
+            refused = answer["refused"].clone();
             answer = if refused.is_null() {
                 json!({"validation":report["validation"], "document_read_bytes":report["document_read_bytes"],
                        "source_count":report["source_count"], "requests":report["requests"]})
@@ -160,13 +118,51 @@ fn made(recorded: &Value, case: &Value) -> Vec<(Value, Value)> {
     outcomes
 }
 
+/// A model that gives the step's answers.
+struct Invented<'a> {
+    step: &'a Value,
+    prompts: Vec<String>,
+}
+
+impl Asker for Invented<'_> {
+    fn ask(&mut self, attempt: Attempt) -> Execution {
+        let saved = |name: &str| fs::read_to_string(attempt.folder.join(name)).unwrap();
+        assert!(saved("execution.json").contains("No answer was recorded"));
+        let wire = json!(attempt.wire);
+        let prompt = match wire["http"]["body"].as_str() {
+            Some(body) => serde_json::from_str::<Value>(body).unwrap()["messages"][0]["content"].clone(),
+            None => wire["process"]["stdin"].clone(),
+        };
+        self.prompts.push(text(&prompt).into());
+        let round = self.prompts.len();
+        let nth = |name: &str| { let all = self.step[name].as_array().unwrap(); &all[round.min(all.len()) - 1] };
+        serde_json::from_value(json!({
+            "exitStatus":0, "isError":false, "finalText":nth("bodies"), "costUSD":nth("costs"), "tokensIn":100 * round, "tokensOut":7,
+            "model":"claude-fixture", "executor":self.step["executor"],
+        })).unwrap()
+    }
+
+    fn is_private(&self) -> bool {
+        false
+    }
+
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+
+    fn tell(&mut self, _: Tone, _: String) {}
+
+    fn began(&mut self, _: &str, _: &Path) {}
+}
+
 struct Library {
     _dir: tempfile::TempDir,
     root: PathBuf,
     store: Store,
     run: String,
-    contract: String,
     zone: FixedOffset,
+    /// Of every step: two that come one after the other can fall into two seconds.
+    now: DateTime<FixedOffset>,
     known: BTreeMap<String, Vec<u8>>,
     prompts: Vec<String>,
 }
@@ -181,7 +177,7 @@ impl Library {
         }
         let zone = FixedOffset::east_opt(case["utc_offset"].as_i64().unwrap() as i32).unwrap();
         let mut library = Library {
-            _dir: dir, store: Store::at(&root), root, run: String::new(), contract: text(&recorded["contract"]).into(), zone, known: BTreeMap::new(),
+            _dir: dir, store: Store::at(&root), root, run: String::new(), zone, now: Utc::now().trunc_subsecs(0).with_timezone(&zone), known: BTreeMap::new(),
             prompts: Vec::new(),
         };
         for (path, index) in case["files"].as_object().unwrap() {
@@ -217,7 +213,7 @@ impl Library {
     }
 
     fn act(&mut self, step: &Value) -> Result<Value, String> {
-        let now = Utc::now().with_timezone(&self.zone);
+        let now = self.now;
         let run = step["run"].as_str().unwrap_or(&self.run).to_string();
         let words = |refusal: Refusal| match refusal {
             Refusal::Because(reason) => reason,
@@ -229,7 +225,7 @@ impl Library {
         match text(&step["step"]) {
             "prepare" => {
                 let asked = json!({
-                    "document":self.root.join("docs/me.md"), "cli":"/invented/cli", "contract":self.contract, "source_kb":step["source_kb"],
+                    "document":self.root.join("docs/me.md"), "cli":"/invented/cli", "source_kb":step["source_kb"],
                     "context_kb":step["context_kb"], "packet_only":step["packet_only"], "samples":step["samples"],
                     "unread_pending":step["unread_pending"], "excluded":step["excluded"], "retry_unfinished":step["retry_unfinished"],
                     "max_sources":step["max_sources"], "admit_images":false,
@@ -249,83 +245,43 @@ impl Library {
                 }
                 session::read(&self.store, &serde_json::from_value(asked).unwrap(), now.to_utc()).map(parsed).map_err(words)
             }
-            "apply" => self.apply(text(&step["response"]), step["dry_run"] == true, Value::Null, Value::Null).map(parsed),
+            "apply" => self.apply(text(&step["response"]), step["dry_run"] == true).map(parsed),
             _ => self.send(step),
         }
     }
 
-    fn apply(&self, response: &str, dry_run: bool, input: Value, execution: Value) -> Result<String, String> {
-        let asked = json!({"run":self.run, "response":response, "dry_run":dry_run, "input_sha256":input, "execution":execution});
-        let answer = session::apply(&self.store, &serde_json::from_value(asked).unwrap(), Utc::now().with_timezone(&self.zone))?;
+    fn apply(&self, response: &str, dry_run: bool) -> Result<String, String> {
+        let asked = json!({"run":self.run, "response":response, "dry_run":dry_run});
+        let answer = session::apply(&self.store, &serde_json::from_value(asked).unwrap(), self.now)?;
         // Only of a pass that was made now, not of one that was made before.
         let report: Value = serde_json::from_str(&answer.report).unwrap();
         assert_eq!(answer.record.is_some(), report["committed"] == true && report["timings_ms"].get("session_save").is_some());
         Ok(answer.report)
     }
 
-    /// As Swift asks a model: once, and once more with the sections that the first answer needs.
+    /// Asks an invented model.
     fn send(&mut self, step: &Value) -> Result<Value, String> {
-        let (is_sent, commit) = (step["preview"] != true, step["commit"] == true);
-        let asked = json!({"run":self.run, "contract":self.contract, "send":is_sent, "commit":commit});
-        let mut prompted: Prompted = session::prompt(&self.store, &serde_json::from_value(asked).unwrap())?;
-        if !is_sent {
-            assert_eq!(prompted.lock, None);
-            assert!(!self.root.join("secretary/runs/.lock").exists());
-            return Ok(json!({"validation":null, "document_read_bytes":prompted.document_read_bytes, "source_count":prompted.source_count, "requests":null}));
-        }
-        let lock = prompted.lock.take().unwrap();
-        assert_eq!((prompted.cli.as_str(), &prompted.folder), ("/invented/cli", &self.root.join("secretary/runs").join(&self.run)));
-        let executor = text(&step["executor"]);
-        let (budget, bodies) = (step["budget"].as_f64().unwrap_or(1.0), step["bodies"].as_array().unwrap());
-        let cost = |round: usize| step["costs"].as_array().unwrap()[round.min(step["costs"].as_array().unwrap().len() - 1)].as_f64();
-        self.prompts.push(prompted.text.clone());
-        let (mut answer, mut spent, mut rounds) = (text(&bodies[0]), cost(0), 1);
-        let may_ask_again = executor == "codex" || spent.is_some_and(|spent| budget - spent >= 0.01);
-        let more = |keep: bool| {
-            let asked = json!({"run":self.run, "contract":self.contract, "input_sha256":prompted.input_sha256, "reply":answer, "keep":keep});
-            session::more(&self.store, &serde_json::from_value(asked).unwrap(), Utc::now().with_timezone(&self.zone))
-        };
-        if may_ask_again && more(false).is_ok_and(|more| more.is_some()) {
-            let before = self.files();
-            let expected = more(false).unwrap().unwrap();
-            assert_eq!(self.files(), before);
-            let next = more(true).unwrap().unwrap();
-            assert_eq!((&next.text, &next.input_sha256), (&expected.text, &expected.input_sha256));
-            self.prompts.push(next.text.clone());
-            prompted = next;
-            answer = text(&bodies[bodies.len().min(2) - 1]);
-            spent = spent.and_then(|first| Some(first + cost(1)?));
-            rounds = 2;
-        }
-        fs::remove_file(lock).unwrap();
-        let execution = json!({
-            "executor":executor, "model":"claude-fixture", "cost_usd":spent, "tokens_in":if rounds == 1 { 100 } else { 300 }, "tokens_out":7 * rounds, "turns":null,
+        let asked = json!({
+            "run":self.run, "send":step["preview"] != true, "commit":step["commit"],
+            "model":{"executor":step["executor"], "program":"/invented/agent", "model":"claude-fixture", "effort":"low", "budget":step["budget"].as_f64().unwrap_or(1.0), "prices":null},
         });
-        let report = self.apply(answer, !commit, json!(prompted.input_sha256), execution)?;
-        let report: Value = serde_json::from_str(&report).unwrap();
-        Ok(json!({"validation":report, "document_read_bytes":prompted.document_read_bytes, "source_count":prompted.source_count, "requests":rounds}))
+        let lock = self.root.join("secretary/runs/.lock");
+        let is_locked = lock.exists();
+        let mut model = Invented { step, prompts: Vec::new() };
+        let answer = conversation::session(&self.store, &serde_json::from_value(asked).unwrap(), self.now, &mut model);
+        assert_eq!(lock.exists(), is_locked);
+        self.prompts = model.prompts;
+        let mut report: Value = serde_json::from_str(text(&answer?["report"])).unwrap();
+        for name in ["run_id", "response_format", "model", "effort", "order", "prompt_bytes", "sent", "response", "execution"] {
+            report.as_object_mut().unwrap().remove(name);
+        }
+        Ok(report)
     }
 
     // MARK: - What is compared
 
     fn files(&self) -> BTreeMap<String, Vec<u8>> {
-        fn walk(folder: &Path, root: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
-            for entry in fs::read_dir(folder).unwrap() {
-                let path = entry.unwrap().path();
-                let name = path.strip_prefix(root).unwrap().to_str().unwrap().to_string();
-                if name.contains("SecretarySessionArchive") || name.ends_with(".lock") || name.contains("RecallCache") {
-                    continue;
-                }
-                if path.is_dir() {
-                    walk(&path, root, files);
-                } else {
-                    files.insert(name, fs::read(&path).unwrap());
-                }
-            }
-        }
-        let mut files = BTreeMap::new();
-        walk(&self.root, &self.root, &mut files);
-        files
+        files(&self.root, |name| !name.contains("SecretarySessionArchive") && !name.ends_with(".lock") && !name.contains("RecallCache"))
     }
 
     fn masked(&self, text: &str) -> String {
@@ -362,7 +318,7 @@ impl Library {
     fn content(&self, path: &str, content: &str) -> Value {
         let content = self.masked(content);
         let name = path.rsplit('/').next().unwrap();
-        let is_report = ["run.json", "apply-report.json", "validation.json", "marks.json"].contains(&name) || path.contains(".timings/");
+        let is_report = ["run.json", "apply-report.json", "validation.json", "execution.json", "marks.json"].contains(&name) || path.contains(".timings/");
         if is_report { clean(serde_json::from_str(&content).unwrap()) } else { json!(content) }
     }
 
@@ -408,32 +364,6 @@ fn library_mask(root: &Path, run: &str, text: &str) -> String {
 
 fn text_of(value: &Value) -> &str {
     value.as_str().unwrap()
-}
-
-/// `d` a digit, `h` and `H` a hexadecimal one; every other letter stands for itself.
-fn replaced(text: &str, pattern: &str, mask: &str) -> String {
-    let fits = |at: usize| {
-        let Some(part) = text.as_bytes().get(at..at + pattern.len()) else { return false };
-        part.iter().zip(pattern.bytes()).all(|(byte, sign)| match sign {
-            b'd' => byte.is_ascii_digit(),
-            b'h' => byte.is_ascii_digit() || (b'a'..=b'f').contains(byte),
-            b'H' => byte.is_ascii_digit() || (b'A'..=b'F').contains(byte),
-            sign => *byte == sign,
-        })
-    };
-    let (mut out, mut done) = (String::new(), 0);
-    let mut at = 0;
-    while at < text.len() {
-        if fits(at) {
-            out += &text[done..at];
-            out += mask;
-            at += pattern.len();
-            done = at;
-        } else {
-            at += 1;
-        }
-    }
-    out + &text[done..]
 }
 
 /// A report without its times: only the names of the stages stay.
@@ -496,16 +426,4 @@ fn from_base64(text: &str) -> Vec<u8> {
 fn recorded() -> &'static Value {
     static RECORDED: OnceLock<Value> = OnceLock::new();
     RECORDED.get_or_init(|| file("swift_session.json"))
-}
-
-fn file(name: &str) -> Value {
-    serde_json::from_slice(&fs::read(format!("{}/tests/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap()
-}
-
-fn text(value: &Value) -> &str {
-    value.as_str().unwrap_or_else(|| panic!("no text: {value}"))
-}
-
-fn texts(recorded: &Value, index: &Value) -> Value {
-    recorded["texts"][index.as_u64().unwrap() as usize].clone()
 }

@@ -22,20 +22,19 @@ final class SecretaryCompletionTests: XCTestCase {
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
 
-    private func task(_ kind: SecretaryRunKind = .comments) throws -> SecretaryTask {
-        SecretaryTask(id: "test", kind: kind, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)), threads: [], wimmCLI: "/cli", createdAt: Date())
+    private func task() throws -> SecretaryTask {
+        SecretaryTask(id: "test", workspace: try XCTUnwrap(SecretaryWorkspace(document: document)), threads: [], wimmCLI: "/cli", createdAt: Date())
     }
     private var log: URL { SecretaryReadReceipt.logURL(runID: "test", store: marks) }
     private var context: SecretaryCompletion.ReviewContext {
         .init(document: document, backup: backup, log: log.appendingPathExtension("review"))
     }
-    private func findings(_ kind: SecretaryRunKind = .comments) throws -> [String] {
-        SecretaryCompletion.findings(task: try task(kind), backup: backup, store: marks)
+    private func findings() throws -> [String] {
+        SecretaryCompletion.findings(task: try task(), backup: backup, store: marks)
     }
 
-    func testUnchangedDocumentNeedsNoReviewButPassStillNeedsQueueCheck() throws {
+    func testUnchangedDocumentNeedsNoReview() throws {
         XCTAssertEqual(try findings(), [])
-        XCTAssertTrue(try findings(.pass).contains { $0.contains("queue coverage is unknown") })
     }
 
     func testEveryFinalPageRequiredAndLaterEditInvalidatesReceipts() throws {
@@ -85,15 +84,17 @@ final class SecretaryCompletionTests: XCTestCase {
     func testSuccessfulQueueCallRecordsPolicyEmptyQueueAndRejectsWrongPolicy() async throws {
         try marks.setPass(.init(asOf: Date(timeIntervalSince1970: 0), cursor: nil, comment: nil, setAt: Date()))
         let server = MCPRecallServer(isPrivate: { false }, marks: marks, readLog: log, library: { RecallLibrary([]) })
+        func receipts() throws -> [SecretaryCompletion.QueueReceipt] {
+            try SecretaryCompletion.read(SecretaryCompletion.QueueReceipt.self, at: log.appendingPathExtension("queue"))
+        }
         _ = await server.callTool(name: "changed_notes", arguments: [:])
-        XCTAssertFalse(try findings(.pass).isEmpty)
+        XCTAssertFalse(try receipts().contains(where: \.policy))
         let response = await server.callTool(name: "changed_notes", arguments: ["since": "last_pass", "skip_unchanged_marked": true,
             "marked_changes": "transcript,edited", "order": "newest_first", "limit": 20])
         XCTAssertNotEqual(response["isError"] as? Bool, true)
-        XCTAssertEqual(try findings(.pass), [])
-        let receipts = try SecretaryCompletion.read(SecretaryCompletion.QueueReceipt.self, at: log.appendingPathExtension("queue"))
-        XCTAssertEqual(receipts.last?.remaining, 0)
-        XCTAssertEqual(receipts.last?.returned, 0)
+        let last = try XCTUnwrap(receipts().last)
+        XCTAssertTrue(last.initial && last.policy)
+        XCTAssertEqual([last.remaining, last.returned], [0, 0])
     }
 
     func testCommentsCannotAcknowledgeTruncatedSourceButFullRereadRepairsCoverage() throws {
@@ -110,7 +111,6 @@ final class SecretaryCompletionTests: XCTestCase {
         let server = MCPRecallServer(isPrivate: { true }, marks: marks, readLog: log, library: { RecallLibrary([]) })
         _ = await server.callTool(name: "changed_notes", arguments: ["since": "last_pass", "skip_unchanged_marked": true,
             "marked_changes": "transcript,edited", "order": "newest_first"])
-        XCTAssertFalse(try findings(.pass).isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: log.appendingPathExtension("queue").path))
     }
 }

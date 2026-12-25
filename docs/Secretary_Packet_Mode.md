@@ -13,20 +13,18 @@ fact layer, semantic index or replacement for source material.
 
 ## Selection and activation
 
-`secretary/protocol/packet.md` is the workspace's semantic policy. Its presence
-opts Claude and ChatGPT full passes with no open threads into packets. Other agents and
-comment passes keep their existing workflow. CLI overrides:
+Since 2026-12-25 every pass is a packet and the Rust core leads the conversation with the
+model (`src/conversation/`). The pass by an agent with tools and `--workflow`, `--force`
+and `--max-turns` of `secretary pass` are gone. `secretary/protocol/packet-edits.md` (or
+`packet.md`) is the workspace's semantic policy; without it a pass is refused. Open
+comments are answered first, by `secretary run`: a pass with open comments is refused.
 
 ```
-wimm-cli secretary pass <doc> --agent claude --workflow packet
-wimm-cli secretary pass <doc> --agent claude --workflow agent
+wimm-cli secretary pass <doc> --agent claude
 ```
 
-Both are dry runs unless `--apply` is present. Packet dry run locally prepares
-the candidate input and prints counts/bytes, with no file writes or model call.
-The regular workflow remains available for very long sources and cases that
-need broader research. No fallback silently spends another full agent budget.
-
+It is a dry run unless `--apply` is present: it prepares the packet and prints counts
+and bytes, with no file writes or model call.
 
 Since 2026-12-24 the Rust core prepares the packet (`src/prepare.rs`): it lists the
 library, reads the notes that changed and computes their fingerprints from what it

@@ -26,7 +26,7 @@ final class SecretaryPacketPreviewTests: XCTestCase {
         (marks, core) = try makeLinkedLibrary(in: root)
         try originalDocument.write(to: document, atomically: true, encoding: .utf8)
         try "Старый протокол.".write(to: root.appendingPathComponent("secretary/protocol/packet.md"), atomically: true, encoding: .utf8)
-        try "Пиши только сказанное.".write(to: root.appendingPathComponent(SecretaryPacket.editsPolicyPath), atomically: true, encoding: .utf8)
+        try "Пиши только сказанное.".write(to: root.appendingPathComponent(SecretaryWorkspaceFiles.editsPolicyPath), atomically: true, encoding: .utf8)
         try "## Открытые вопросы\n\nНет.\n".write(to: root.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
         try JSONSerialization.data(withJSONObject: ["sources": [], "source_count": 0, "counts": [String: Int](), "batches": []]).write(to: registry)
         // About 216 KB of log lines: above the 128 KB solo limit of a 64 KB packet.
@@ -148,18 +148,6 @@ final class SecretaryPacketPreviewTests: XCTestCase {
             let report = try await apply(run, reply, dryRun: true)
             XCTAssertEqual(report["accepted"] as? Bool, false, "\(reply)")
             XCTAssertEqual((report["previews"] as? [[String: String]])?.first?["outcome"], "left_blocked")
-        }
-        // Registry revision and bookkeeping accept nothing but noise from a partial view.
-        struct Session: Decodable { let previewReceipts: [String: SecretaryReadReceipt] }
-        let session = try JSONDecoder().decode(Session.self, from: SecretaryPacketFiles.sessionSnapshot(runID: run, core: core))
-        let receipt = try XCTUnwrap(session.previewReceipts[id])
-        let task = SecretaryTask(id: run, kind: .pass, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)), threads: [],
-                                 wimmCLI: "/unused-cli", createdAt: Date(), packetMode: true)
-        XCTAssertNotNil(receipt.partialView); XCTAssertFalse(receipt.wholeTextSupplied)
-        for status in ["applied", "pending", "duplicate", "failed"] {
-            XCTAssertThrowsError(try SecretaryRegistryRevision.revised(["source_id": id, "status": "pending"],
-                decision: .init(source: id, status: status, reason: "x", mergedWith: status == "duplicate" ? [source] : nil),
-                receipt: receipt, task: task, known: [id, source]))
         }
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), originalDocument)
         XCTAssertTrue(try marks.marks().isEmpty)

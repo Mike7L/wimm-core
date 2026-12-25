@@ -60,5 +60,7 @@ cargo test -j 2 --locked -p wimm-core --test reply_parity
 cargo test -j 2 --locked -p wimm-core --test apply_parity
 # Recorded there: the dates of the notes are in the texts.
 TZ=Europe/Berlin cargo test -j 2 --locked -p wimm-core --test session_parity
+TZ=Europe/Berlin cargo test -j 2 --locked -p wimm-core --test pass_parity
+cargo test -j 2 --locked -p wimm-core --test pass_checks
 cargo test -j 2 --locked -p wimm-core --test reconcile_parity
 cargo test -j 2 --locked -p wimm-core --lib

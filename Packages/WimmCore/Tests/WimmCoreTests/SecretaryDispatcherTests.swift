@@ -76,7 +76,7 @@ final class SecretaryDispatcherTests: XCTestCase {
             try result.write(to: request.runDirectory.appendingPathComponent("result.json"), atomically: true, encoding: .utf8)
         }
         var dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
-                                             cliCheck: { _, _ in [] })
+                                             cliCheck: { _ in [] })
         dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         let task = try await dispatcher.prepareComments(document: document)
         XCTAssertEqual(task.threads.count, 1)
@@ -101,7 +101,7 @@ final class SecretaryDispatcherTests: XCTestCase {
     func testRunReportsWhatTheAgentLeftUndone() async throws {
         _ = try await addComment("Какие именно?")
         var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
-                                             cliCheck: { _, _ in [] })
+                                             cliCheck: { _ in [] })
         dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         let task = try await dispatcher.prepareComments(document: document)
         let record = try await dispatcher.run(task)
@@ -118,9 +118,9 @@ final class SecretaryDispatcherTests: XCTestCase {
             try #"{"summary":"Done","threads":[],"checks":[{"name":"перечитал изменённые абзацы","ok":true}]}"#
                 .write(to: request.runDirectory.appendingPathComponent("result.json"), atomically: true, encoding: .utf8)
         }
-        var dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), cliCheck: { _, _ in [] })
+        var dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), cliCheck: { _ in [] })
         dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
-        let task = SecretaryTask(id: UUID().uuidString, kind: .comments, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)),
+        let task = SecretaryTask(id: UUID().uuidString, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)),
                                  threads: [], wimmCLI: "/usr/bin/true", createdAt: Date())
         let record = try await dispatcher.run(task)
         XCTAssertEqual(record.outcome, .failed)
@@ -128,104 +128,13 @@ final class SecretaryDispatcherTests: XCTestCase {
         XCTAssertTrue(record.findings.contains { $0.contains("Final document edits lack complete") })
     }
 
-    func testFullPassWithoutQueueEvidenceDoesNotMarkOrAdvanceBoundary() async throws {
-        let before = try AgentMarkStore().pass()
-        let agent = FakeExecutor { request in
-            try #"{"summary":"Done","threads":[],"reviewed_sources":[],"source_decisions":[]}"#
-                .write(to: request.runDirectory.appendingPathComponent("result.json"), atomically: true, encoding: .utf8)
-        }
-        var dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), cliCheck: { _, _ in [] })
-        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
-        dispatcher.waiting = { _, _, _ in SecretaryPassScan(boundary: Date(), pending: 1, oldestPending: Date()) }
-        let task = SecretaryTask(id: UUID().uuidString, kind: .pass, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)),
-                                 threads: [], wimmCLI: "/usr/bin/true", createdAt: Date())
-        let record = try await dispatcher.run(task)
-        XCTAssertEqual(record.outcome, .failed)
-        XCTAssertNil(record.bookkeeping)
-        XCTAssertNil(record.remainingNotes, "missing scan is unknown, not an empty queue")
-        XCTAssertEqual(try AgentMarkStore().pass(), before)
-        XCTAssertTrue(record.findings.contains { $0.contains("queue coverage is unknown") })
-    }
-
-    func testPassSkipsTheAgentWhenNothingIsPending() async throws {
-        var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
-                                             cliCheck: { _, _ in [] })
-        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
-        dispatcher.waiting = { _, _, _ in SecretaryPassScan(boundary: Date(), pending: 0, oldestPending: nil) }
-        do { _ = try await dispatcher.preparePass(document: document); XCTFail("should skip") }
-        catch SecretaryError.nothingToDo {}
-        _ = try await dispatcher.preparePass(document: document, force: true)
-        dispatcher.waiting = { _, _, _ in SecretaryPassScan(boundary: Date(), pending: 3, oldestPending: Date()) }
-        _ = try await dispatcher.preparePass(document: document)
-        dispatcher.waiting = { _, _, _ in SecretaryPassScan(boundary: Date(), pending: 0, oldestPending: nil) }
-        _ = try await addComment("Какие именно?")
-        _ = try await dispatcher.preparePass(document: document)
-    }
-
-    /// Its marks and boundary could not be settled, and the agent would be paid for nothing.
-    func testAPassThatCannotCountWhatWaitsNeverStartsTheAgent() async throws {
-        let started = LockedFlag()
-        var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in started.set() }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
-                                             cliCheck: { _, _ in [] })
-        do { _ = try await dispatcher.preparePass(document: document); XCTFail("a pass needs the Rust core") }
-        catch { XCTAssertEqual(error as? SecretaryCore.Failure, .missing) }
-        dispatcher.waiting = { _, _, _ in throw SecretaryCore.Failure.refused("marks") }
-        let task = try await dispatcher.preparePass(document: document, force: true)
-        do { _ = try await dispatcher.run(task); XCTFail("a run needs the Rust core") }
-        catch { XCTAssertEqual(error as? SecretaryCore.Failure, .missing) }
-        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
-        do { _ = try await dispatcher.run(task); XCTFail("expected a refusal") }
-        catch { XCTAssertEqual(error as? SecretaryCore.Failure, .refused("marks")) }
-        XCTAssertFalse(started.value)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).path))
-    }
-
-    func testPassRunsWithoutThreadsAndListsThemWhenOpen() async throws {
-        var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
-                                             cliCheck: { _, _ in [] })
-        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
-        // No pass has ended yet.
-        dispatcher.waiting = { _, _, _ in nil }
-        let empty = try await dispatcher.preparePass(document: document)
-        XCTAssertEqual(empty.kind, .pass)
-        XCTAssertEqual(empty.threads, [])
-        XCTAssertTrue(empty.markdown().contains("секретарский проход"))
-        XCTAssertTrue(empty.markdown().contains("set_pass_boundary"))
-        XCTAssertTrue(empty.markdown().contains("me_registry.py check"))
-        XCTAssertTrue(empty.markdown().contains("\(empty.runDirectory)/"), "working files stay inside the run folder")
-
-        _ = try await addComment("Какие именно?")
-        let withThread = try await dispatcher.preparePass(document: document)
-        XCTAssertEqual(withThread.threads.count, 1)
-        XCTAssertTrue(withThread.markdown().contains(withThread.threads[0].id))
-        XCTAssertEqual(dispatcher.timeout(for: .pass), 60 * 60)
-        XCTAssertEqual(dispatcher.timeout(for: .comments), 20 * 60)
-
-        let record = try await dispatcher.run(empty)
-        XCTAssertEqual(record.kind, .pass)
-        XCTAssertEqual(record.findings.count, 2, "missing result and unverified queue are reported")
-        XCTAssertTrue(record.findings[0].contains("result.json"))
-    }
-
-    func testPassGetsReadToolsAndWimmOwnsBookkeeping() {
-        XCTAssertEqual(SecretaryRunKind.comments.wimmTools, ["search_notes", "get_note", "recent_notes", "secretary_review_document"])
-        XCTAssertFalse(SecretaryRunKind.pass.wimmTools.contains("mark_notes"))
-        XCTAssertFalse(SecretaryRunKind.pass.wimmTools.contains("set_pass_boundary"))
-        XCTAssertFalse(SecretaryRunKind.pass.wimmTools.contains("request_retranscription"))
-
-        let claude = ClaudeCodeExecutor(binary: URL(fileURLWithPath: "/bin/claude"))
-        let pass = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "P", kind: .pass,
-                                             wimmCLI: "/x/WimmCLI", budgetUSD: 1, model: nil, timeout: 60)
-        XCTAssertTrue(claude.arguments(for: pass, mcpConfig: URL(fileURLWithPath: "/m.json")).contains("mcp__wimm__changed_notes"))
-        let codex = CodexExecutor(binary: URL(fileURLWithPath: "/bin/codex"))
-        XCTAssertTrue(codex.arguments(for: pass, lastMessage: URL(fileURLWithPath: "/l.txt")).contains {
-            $0.hasPrefix("mcp_servers.wimm.enabled_tools=") && $0.contains("\"changed_notes\"") && !$0.contains("mark_notes")
-        })
+    func testTheAgentGetsOnlyReadTools() {
+        XCTAssertEqual(SecretaryTask.wimmTools, ["search_notes", "get_note", "recent_notes", "secretary_review_document"])
     }
 
     func testNothingToDoWithoutOpenThreads() async throws {
         var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
-                                             cliCheck: { _, _ in [] })
+                                             cliCheck: { _ in [] })
         dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         do {
             _ = try await dispatcher.prepareComments(document: document)
@@ -237,7 +146,7 @@ final class SecretaryDispatcherTests: XCTestCase {
         let workspace = try XCTUnwrap(SecretaryWorkspace(document: document))
         let root = DocumentCommentRecord(id: "c-1", kind: .comment, doc: "docs/me.md", author: "owner", at: "t", text: "?", quote: "горы")
         let thread = DocumentCommentThread(root: root, replies: [], status: .open)
-        let task = SecretaryTask(id: "r", kind: .comments, workspace: workspace, threads: [thread], wimmCLI: "/w", createdAt: Date())
+        let task = SecretaryTask(id: "r", workspace: workspace, threads: [thread], wimmCLI: "/w", createdAt: Date())
         let original = Data("{\"id\":\"c-1\"}\n".utf8)
 
         let rewritten = SecretaryVerification.findings(
@@ -288,7 +197,7 @@ final class SecretaryDispatcherTests: XCTestCase {
 
     func testClaudeArgumentsKeepThePromptOutAndTheAllowListLast() {
         let executor = ClaudeCodeExecutor(binary: URL(fileURLWithPath: "/bin/claude"))
-        let request = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "PROMPT", kind: .comments,
+        let request = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "PROMPT",
                                                 wimmCLI: "/x/WimmCLI", budgetUSD: 1.5, model: "opus", timeout: 60)
         let arguments = executor.arguments(for: request, mcpConfig: URL(fileURLWithPath: "/m.json"))
         XCTAssertFalse(arguments.contains("PROMPT"))
@@ -312,10 +221,10 @@ final class SecretaryDispatcherTests: XCTestCase {
         let config = String(decoding: ClaudeCodeExecutor.mcpConfig(wimmCLI: "/x/WimmCLI"), as: UTF8.self)
         XCTAssertTrue(config.contains("\"command\" : \"/x/WimmCLI\""))
         XCTAssertFalse(config.contains("env"))
-        let capped = String(decoding: ClaudeCodeExecutor.mcpConfig(wimmCLI: "/x/WimmCLI", environment: SecretaryRunKind.pass.mcpEnvironment), as: UTF8.self)
+        let capped = String(decoding: ClaudeCodeExecutor.mcpConfig(wimmCLI: "/x/WimmCLI", environment: SecretaryTask.mcpEnvironment), as: UTF8.self)
         XCTAssertTrue(capped.contains("\"WIMM_MCP_PAGE_LIMIT\" : \"20\""))
 
-        let tuned = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "P", kind: .pass, wimmCLI: "/x/WimmCLI",
+        let tuned = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "P", wimmCLI: "/x/WimmCLI",
                                               budgetUSD: 1, model: nil, timeout: 60, maxTurns: 30, effort: "medium")
         let tunedArguments = executor.arguments(for: tuned, mcpConfig: URL(fileURLWithPath: "/m.json"))
         XCTAssertEqual(tunedArguments[tunedArguments.firstIndex(of: "--max-turns")! + 1], "30")
@@ -333,15 +242,10 @@ final class SecretaryDispatcherTests: XCTestCase {
         }
         let read = [tool("search_notes", ["query", "limit"], limitMaximum: 20), tool("get_note", ["id"]),
                     tool("recent_notes", ["since", "limit"], limitMaximum: 20), tool("secretary_review_document", ["page"])]
-        XCTAssertEqual(SecretaryCLICheck.missing(tools: read, kind: .comments, pageLimit: 20), ["get_note.full", "get_note.read_receipts", "get_note.text_coverage", "get_note.image_evidence", "get_note.document_layout"])
-        // The copy of 25.10: changed_notes without marked_changes/order, no page cap, no marked_notes.
-        let old = read + [tool("changed_notes", ["since", "cursor", "skip_unchanged_marked", "limit"]),
-                          tool("mark_notes", ["marks"]), tool("set_pass_boundary", ["as_of"])]
-        XCTAssertEqual(SecretaryCLICheck.missing(tools: old, kind: .pass, pageLimit: 20),
-                       ["changed_notes.marked_changes", "changed_notes.order", "changed_notes.limit ≤ 20", "get_note.full", "marked_notes", "get_note.read_receipts", "get_note.text_coverage", "changed_notes.queue_receipts", "get_note.image_evidence", "get_note.document_layout"])
-        // The real server advertises everything a pass needs, under the run's cap.
-        XCTAssertEqual(SecretaryCLICheck.missing(tools: MCPRecallServer.tools(pageLimit: 20), kind: .pass, pageLimit: 20), [])
-        XCTAssertEqual(SecretaryCLICheck.missing(tools: MCPRecallServer.tools(pageLimit: nil), kind: .pass, pageLimit: 20).count, 4)
+        XCTAssertEqual(SecretaryCLICheck.missing(tools: read, pageLimit: 20), ["get_note.full", "get_note.read_receipts", "get_note.text_coverage", "get_note.image_evidence", "get_note.document_layout"])
+        // The real server advertises everything a run needs, under its cap.
+        XCTAssertEqual(SecretaryCLICheck.missing(tools: MCPRecallServer.tools(pageLimit: 20), pageLimit: 20), [])
+        XCTAssertEqual(SecretaryCLICheck.missing(tools: MCPRecallServer.tools(pageLimit: nil), pageLimit: 20), ["recent_notes.limit ≤ 20", "search_notes.limit ≤ 20"])
     }
 
     /// The real pair, with `WIMM_MCP_RUST` as the caller sets it: a run is refused when anything is missing.
@@ -352,11 +256,9 @@ final class SecretaryDispatcherTests: XCTestCase {
         for folder in ["Recordings", "AgentState"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
         }
-        for kind in [SecretaryRunKind.comments, .pass] {
-            let environment = kind.mcpEnvironment.merging(["WIMM_BASE_DIR": root.path, "WIMM_PRIVATE_MODE": "0"]) { $1 }
-            let missing = await SecretaryCLICheck.missing(cli: URL(fileURLWithPath: path), kind: kind, environment: environment)
-            XCTAssertEqual(missing, [])
-        }
+        let environment = SecretaryTask.mcpEnvironment.merging(["WIMM_BASE_DIR": root.path, "WIMM_PRIVATE_MODE": "0"]) { $1 }
+        let missing = await SecretaryCLICheck.missing(cli: URL(fileURLWithPath: path), environment: environment)
+        XCTAssertEqual(missing, [])
     }
 
     func testCLICheckBoundsUnresponsiveCommands() async throws {
@@ -365,7 +267,7 @@ final class SecretaryDispatcherTests: XCTestCase {
         try "#!/bin/sh\ntrap '' TERM\nwhile :; do :; done\n".write(to: cli, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
         let start = Date()
-        let missing = await SecretaryCLICheck.missing(cli: cli, kind: .comments, environment: [:], timeout: 0.1)
+        let missing = await SecretaryCLICheck.missing(cli: cli, environment: [:], timeout: 0.1)
         XCTAssertEqual(missing.count, 3)
         XCTAssertEqual(missing.first, "comments reply")
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
@@ -375,7 +277,7 @@ final class SecretaryDispatcherTests: XCTestCase {
         _ = try await addComment("Какие именно?")
         let started = LockedFlag()
         var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in started.set() }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
-                                             cliCheck: { _, _ in ["changed_notes.marked_changes"] })
+                                             cliCheck: { _ in ["changed_notes.marked_changes"] })
         dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         let task = try await dispatcher.prepareComments(document: document)
         do {
@@ -391,7 +293,7 @@ final class SecretaryDispatcherTests: XCTestCase {
     func testTaskNamesOnlyTheProtocolPartsItNeeds() async throws {
         _ = try await addComment("Какие именно?")
         var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
-                                             cliCheck: { _, _ in [] })
+                                             cliCheck: { _ in [] })
         dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         let whole = try await dispatcher.prepareComments(document: document).markdown()
         XCTAssertFalse(whole.contains("secretary/protocol/"), "a workspace with one protocol file gets no part list")
@@ -403,21 +305,6 @@ final class SecretaryDispatcherTests: XCTestCase {
         let comments = try await dispatcher.prepareComments(document: document).markdown()
         XCTAssertTrue(comments.contains("`secretary/protocol/comments.md` и `secretary/protocol/document.md`"))
         XCTAssertFalse(comments.contains("registry.md"))
-        let pass = try await dispatcher.preparePass(document: document, force: true).markdown()
-        XCTAssertTrue(pass.contains("`registry.md`"))
-        XCTAssertTrue(pass.contains("limit: 20"))
-    }
-
-    func testManagedEnvironmentIsScopedToTheManagedPass() throws {
-        let folder = root.appendingPathComponent("secretary/protocol")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try "# rules".write(to: folder.appendingPathComponent("managed.md"), atomically: true, encoding: .utf8)
-        let pass = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "P", kind: .pass,
-                                            wimmCLI: "/cli", budgetUSD: 1, model: nil, timeout: 60)
-        XCTAssertEqual(SecretaryProcessRunner.managedEnvironment([:], request: pass)[SecretaryProcessRunner.managedEnvironmentKey], "1")
-        let comments = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "P", kind: .comments,
-                                                wimmCLI: "/cli", budgetUSD: 1, model: nil, timeout: 60)
-        XCTAssertNil(SecretaryProcessRunner.managedEnvironment([:], request: comments)[SecretaryProcessRunner.managedEnvironmentKey])
     }
 
     func testChildDropsTheHostSessionOnlyWhenNested() throws {
@@ -492,7 +379,7 @@ final class SecretaryDispatcherTests: XCTestCase {
 
     func testCodexArgumentsSandboxTheWorkspaceAndLimitTheMCPServer() {
         let executor = CodexExecutor(binary: URL(fileURLWithPath: "/bin/codex"))
-        let request = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "PROMPT", kind: .comments,
+        let request = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "PROMPT",
                                                 wimmCLI: "/x y/WimmCLI", budgetUSD: 1, model: "gpt-x", timeout: 60)
         let arguments = executor.arguments(for: request, lastMessage: URL(fileURLWithPath: "/last.txt"))
         XCTAssertEqual(Array(arguments.prefix(1)), ["exec"])
@@ -523,34 +410,6 @@ final class SecretaryDispatcherTests: XCTestCase {
         XCTAssertEqual(SecretaryAgent.allCases.map(\.rawValue), ["codex", "claude"])
         XCTAssertEqual(SecretaryAgent.codex.displayName, "ChatGPT (Codex)")
         XCTAssertEqual(try SecretaryAgent.codex.executor(environment: ["WIMM_CODEX_PATH": binary.path]).name, "codex")
-    }
-
-    /// U+2028 is allowed inside a JSON string, so it does not end a line of the stream; the last line may lack its end.
-    func testAProcessLineEndsOnlyAtANewline() async throws {
-        let agent = root.appendingPathComponent("agent")
-        try "#!/bin/sh\ncat\nprintf 'last'\n".write(to: agent, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agent.path)
-        var lines: [String] = []
-        let outcome = try await SecretaryProcessRunner.run(binary: agent, arguments: [], environment: [:], request: processRequest(timeout: 20),
-                                                           stdin: "one\u{2028}still one\n\ntwo\n", onEvent: { _ in }, parse: { lines.append($0) })
-        XCTAssertEqual(outcome.status, 0)
-        XCTAssertEqual(lines, ["one\u{2028}still one", "", "two", "last"])
-        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("transcript.jsonl"), encoding: .utf8), "one\u{2028}still one\n\ntwo\nlast\n")
-    }
-
-    func testAnAgentThatIgnoresTheRequestToStopIsKilled() async throws {
-        let agent = root.appendingPathComponent("agent")
-        try "#!/bin/sh\ntrap '' TERM\necho started\nwhile :; do :; done\n".write(to: agent, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agent.path)
-        var lines: [String] = []
-        let outcome = try await SecretaryProcessRunner.run(binary: agent, arguments: [], environment: [:], request: processRequest(timeout: 1),
-                                                           stdin: "", onEvent: { _ in }, parse: { lines.append($0) })
-        XCTAssertTrue(outcome.signaled)
-        XCTAssertEqual(lines, ["started"])
-    }
-
-    private func processRequest(timeout: TimeInterval) -> SecretaryExecutionRequest {
-        SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "", kind: .pass, wimmCLI: "", budgetUSD: 0, model: nil, timeout: timeout)
     }
 
     func testWimmCLINeverResolvesToTheCopyInsideTheApp() throws {

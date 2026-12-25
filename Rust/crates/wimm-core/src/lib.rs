@@ -15,6 +15,8 @@ pub mod changes;
 mod citation_links;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod comments;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod conversation;
 pub mod document;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod earlier_passes;

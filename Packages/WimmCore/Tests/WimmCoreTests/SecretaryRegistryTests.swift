@@ -77,16 +77,6 @@ final class SecretaryRegistryTests: XCTestCase {
 
     func testDuplicateSourceIDIsNamed() throws {
         assertRejected(try data([row(), row("S2"), row()]), "sources[2]: duplicate source_id S1")
-        XCTAssertThrowsError(try SecretaryRegistry.parse(data([row()])).indexed(adding: [row()])) { error in
-            XCTAssertTrue(error.localizedDescription.contains("duplicate source_id S1"), error.localizedDescription)
-        }
-    }
-
-    // MARK: Entry points fail closed instead of crashing.
-
-    private var task: SecretaryTask {
-        SecretaryTask(id: "registry-test", kind: .pass, workspace: SecretaryWorkspace(document: document)!,
-                      threads: [], wimmCLI: "/usr/bin/true", createdAt: Date())
     }
 
     func testContextSummaryThrowsOnDuplicate() throws {
@@ -95,20 +85,5 @@ final class SecretaryRegistryTests: XCTestCase {
         XCTAssertThrowsError(try SecretaryContext.registry(document: document, core: core)) { error in
             XCTAssertTrue(error.localizedDescription.contains("duplicate source_id S1"), error.localizedDescription)
         }
-    }
-
-    func testBookkeepingReportsMalformedRegistryAsFinding() async throws {
-        for bad in [try data([row(), row()]), try data([row(status: "maybe")]), try data([row(status: 3)])] {
-            try bad.write(to: registryURL)
-            let report = await SecretaryBookkeeping.finish(task: task, result: SecretaryResult(reviewedSources: ["S1"]),
-                store: AgentMarkStore(directory: root.appendingPathComponent("state")), recordings: { [] })
-            XCTAssertEqual(report.stored, 0)
-            XCTAssertTrue(report.findings.contains { $0.hasPrefix("registry:") }, "\(report.findings)")
-            XCTAssertEqual(try Data(contentsOf: registryURL), bad, "a rejected registry is never rewritten")
-        }
-    }
-
-    func testCitationRepairThrowsOnDuplicate() throws {
-        XCTAssertThrowsError(try SecretaryCitationDefinitions.repair(document: Data("x [S1]\n".utf8), sources: [row(), row()]))
     }
 }

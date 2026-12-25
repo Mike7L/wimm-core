@@ -17,7 +17,7 @@ final class SecretaryRunHistoryTests: XCTestCase {
     }
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
 
-    private func run(_ id: String, cost: Double, report: SecretaryPacket.EditsReport? = nil) throws {
+    private func run(_ id: String, cost: Double, report: [String: Any]? = nil) throws {
         let directory = workspace.runDirectory(id)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var record = SecretaryRunRecord(id: id, kind: .pass, doc: "me", executor: "claude", threadIDs: [], startedAt: "2026-10-31T20:00:00Z")
@@ -25,12 +25,27 @@ final class SecretaryRunHistoryTests: XCTestCase {
         record.hostQueues = SecretaryHostQueues(waitingForText: 3, waitingForViewing: 1, skipped: 2, unfinished: 4)
         try SecretaryDispatcher.write(record, to: directory)
         if let report {
-            try JSONEncoder().encode(report).write(to: directory.appendingPathComponent(SecretaryPacket.editsReportName))
+            try JSONSerialization.data(withJSONObject: report).write(to: directory.appendingPathComponent(SecretaryEditsReport.fileName))
         }
     }
 
-    private func source(_ id: String, _ outcome: String, _ reason: String? = nil) -> SecretaryPacket.SourceOutcome {
-        SecretaryPacket.SourceOutcome(id: id, file: "\(id).txt", sha256: "x", text: "t", analysis: "a", outcome: outcome, reason: reason)
+    private func source(_ id: String, _ outcome: String, _ reason: String? = nil, file: String? = nil) -> [String: Any] {
+        var fields = ["id": id, "file": file.map { "/library/\($0)" } ?? "\(id).txt", "sha256": "x", "text": "t", "analysis": "a", "outcome": outcome]
+        fields["reason"] = reason
+        return fields
+    }
+
+    private func edit(_ operation: String, _ block: String, _ source: String, deleted: String? = nil) -> [String: Any] {
+        var fields: [String: Any] = ["index": 0, "operation": operation, "target": block, "sources": [source]]
+        fields["deleted"] = deleted
+        return fields
+    }
+
+    private func report(accepted: Bool = true, edits: [[String: Any]], sources: [[String: Any]]) -> [String: Any] {
+        var fields: [String: Any] = ["format": 2, "accepted": accepted, "edits": edits, "sources": sources,
+                                     "ignoredSources": [String](), "lazyReply": false, "summary": "Итог"]
+        if !accepted { fields["rejection"] = "нет источников" }
+        return fields
     }
 
     func testRecentListsRunsNewestFirstAndSkipsNonRuns() throws {
@@ -48,13 +63,10 @@ final class SecretaryRunHistoryTests: XCTestCase {
     }
 
     func testFormatTwoReportIsSummarized() throws {
-        let report = SecretaryPacket.EditsReport(
-            format: 2, accepted: true, rejection: nil,
-            edits: [.init(index: 0, operation: "replace_text", target: "b3", sources: ["S1"], deleted: "старый текст"),
-                    .init(index: 1, operation: "insert_under_heading", target: "b5", sources: ["S2"], deleted: nil)],
+        let report = report(
+            edits: [edit("replace_text", "b3", "S1", deleted: "старый текст"), edit("insert_under_heading", "b5", "S2")],
             sources: [source("S1", "used"), source("S2", "used"), source("S3", "reviewed"),
-                      source("S4", "unfinished", "нужен раздел"), source("S5", "unmentioned")],
-            ignoredSources: [], lazyReply: false, summary: "Итог")
+                      source("S4", "unfinished", "нужен раздел"), source("S5", "unmentioned")])
         try run("20261031-200000-bbbb", cost: 0.3, report: report)
 
         let edits = try XCTUnwrap(SecretaryRunHistory.recent(workspace).first?.edits)
@@ -69,25 +81,18 @@ final class SecretaryRunHistoryTests: XCTestCase {
     }
 
     func testDigestCountsChangesAndNamesTheSourcesAndQuestions() throws {
-        func source(_ id: String, _ file: String, _ outcome: String, _ reason: String? = nil) -> SecretaryPacket.SourceOutcome {
-            SecretaryPacket.SourceOutcome(id: id, file: "/library/\(file)", sha256: "x", text: "t", analysis: "a", outcome: outcome, reason: reason)
-        }
-        var report = SecretaryPacket.EditsReport(
-            format: 2, accepted: true, rejection: nil,
-            edits: [.init(index: 0, operation: "replace_text", target: "b3", sources: ["S1"], deleted: "старый текст"),
-                    .init(index: 1, operation: "insert_after", target: "b5", sources: ["S2"], deleted: nil),
-                    .init(index: 2, operation: "insert_after", target: "b6", sources: ["S2"], deleted: "")],
-            sources: [source("S1", "Wimm_2026-11-20_09-15-00.m4a", "used"),
-                      source("S2", "Wimm_2026-11-21_18-42-10.txt", "used"),
-                      source("S3", "Wimm_2026-11-19_08-00-00.m4a", "reviewed", "повтор записи от 18 ноября"),
-                      source("S4", "Wimm_2026-11-21_10-00-00.m4a", "unfinished", "расшифровка оборвана"),
-                      source("S5", "Wimm_2026-11-21_11-00-00.m4a", "unmentioned"),
-                      source("S6", "Wimm_2026-11-21_12-00-00.m4a", "rejected")],
-            ignoredSources: [], lazyReply: false, summary: "Итог")
-        report.previews = [.init(id: "S7", file: "/library/import.pdf", outcome: "not_a_note", reason: "прайс-лист"),
-                           .init(id: "S8", file: "/library/big.pdf", outcome: "left_blocked")]
-        report.statusUpdates = [.init(block: "b9", heading: "Работа", accepted: true),
-                                .init(block: "b10", heading: "Деньги", accepted: false, reason: "без даты")]
+        var report = report(
+            edits: [edit("replace_text", "b3", "S1", deleted: "старый текст"), edit("insert_after", "b5", "S2"), edit("insert_after", "b6", "S2", deleted: "")],
+            sources: [source("S1", "used", file: "Wimm_2026-11-20_09-15-00.m4a"),
+                      source("S2", "used", file: "Wimm_2026-11-21_18-42-10.txt"),
+                      source("S3", "reviewed", "повтор записи от 18 ноября", file: "Wimm_2026-11-19_08-00-00.m4a"),
+                      source("S4", "unfinished", "расшифровка оборвана", file: "Wimm_2026-11-21_10-00-00.m4a"),
+                      source("S5", "unmentioned", file: "Wimm_2026-11-21_11-00-00.m4a"),
+                      source("S6", "rejected", file: "Wimm_2026-11-21_12-00-00.m4a")])
+        report["previews"] = [["id": "S7", "file": "/library/import.pdf", "outcome": "not_a_note", "reason": "прайс-лист"],
+                              ["id": "S8", "file": "/library/big.pdf", "outcome": "left_blocked"]]
+        report["statusUpdates"] = [["block": "b9", "heading": "Работа", "accepted": true],
+                                   ["block": "b10", "heading": "Деньги", "accepted": false, "reason": "без даты"]] as [[String: Any]]
         let id = "20261121-231206-aaaa"
         try run(id, cost: 0.1, report: report)
         var record = try XCTUnwrap(SecretaryDispatcher.readRecord(workspace.runDirectory(id)))
@@ -95,7 +100,7 @@ final class SecretaryRunHistoryTests: XCTestCase {
                                         questions: ["Договор подписан?", "Залог или оплата?"])
         try SecretaryDispatcher.write(record, to: workspace.runDirectory(id))
         try "## Открытые вопросы\n\n- **Q41.** Старый вопрос?\n\n## Разрешено\n\n- Q57. Закрытый.\n"
-            .write(to: workspace.runDirectory(id).appendingPathComponent(SecretaryPacket.queueBeforeName), atomically: true, encoding: .utf8)
+            .write(to: workspace.runDirectory(id).appendingPathComponent(SecretaryEditsReport.queueBeforeName), atomically: true, encoding: .utf8)
 
         let digest = try XCTUnwrap(SecretaryRunHistory.recent(workspace).first?.digest)
         XCTAssertTrue(digest.accepted)
@@ -114,10 +119,7 @@ final class SecretaryRunHistoryTests: XCTestCase {
     }
 
     func testDigestOfARefusedReplyWritesNothing() throws {
-        let report = SecretaryPacket.EditsReport(
-            format: 2, accepted: false, rejection: "нет источников",
-            edits: [.init(index: 0, operation: "insert_after", target: "b5", sources: ["S1"], deleted: nil)],
-            sources: [source("S1", "rejected")], ignoredSources: [], lazyReply: false, summary: "")
+        let report = report(accepted: false, edits: [edit("insert_after", "b5", "S1")], sources: [source("S1", "rejected")])
         try run("20261121-231206-bbbb", cost: 0.1, report: report)
 
         let digest = try XCTUnwrap(SecretaryRunHistory.recent(workspace).first?.digest)

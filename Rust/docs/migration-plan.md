@@ -193,8 +193,8 @@ dispatcher's packet in memory (Studio, `secretary run`) and the file session
 | 7 | Checking a reply | Done: `src/reply.rs` (reading it), `src/section_round.rs` (sections it still needs), `src/reply_check.rs`, `src/status_lines.rs`, `src/open_items.rs`, Swift's answers in `tests/swift_reply.json`; `tests/reply_differences.json` holds the 24 of 960 cases that differ on purpose, with Rust's answer. Two operations, `secretary_sections` and `secretary_check`, get the packet with every call and write nothing. Swift sends the requests and keeps the contracts with the model. A dry run still adds sections to the session and saves it |
 | 8 | Applying a reply | Done: `src/apply.rs`, `src/reconcile.rs`, `src/citation_links.rs`, `src/review_queue.rs`, Swift's answers in `tests/swift_apply.json` and `tests/swift_reconcile.json`; `tests/apply_differences.json` says what is written otherwise on purpose and why. `secretary_apply` checks the reply once more, makes every file in memory, refuses before the first write, and then writes under the run's lock: backup, registry, document, review queue, change log, marks, boundary. Swift keeps `run.json`, the check that the agent changed nothing else, and the phases of the session. An interrupted apply is refused, not resumed. `reconcile` and `items --settle` go through Rust too. Passes with tools (`--workflow agent`) still use Swift's `SecretaryBookkeeping`, and go or move with slice 11 |
 | 9 | The file session and its store | Done: `src/session.rs`, `src/session/`, `src/session_store.rs`, `src/archive.rs`, `src/packet_page.rs`, `src/masking.rs`, Swift's answers in `tests/swift_session.json` and three sessions that Swift saved in `tests/swift_sessions/`; `tests/session_differences.json` holds what differs on purpose. Rust prepares, reads, applies, stores and exports; Swift asks the models and writes the event line. A session of an older build opens, and a field that Rust does not know is kept. Unlike Swift, an apply that failed before its first write leaves the session prepared, so a paid answer can be applied later; `run.json` is written before the session is saved for the last time; an apply that was killed half way stays refused. Every `wimm-cli secretary` command now needs the library. `SECRETARY_INTERFACE` is 8 |
-| 10 | Conversations with a model | One executor at a time |
-| 11 | The run around a pass | |
+| 10 | Conversations with a model | Done: `src/conversation.rs`, `src/conversation/`, what Swift asked, told and wrote in `tests/swift_passes.json` (over 90 passes) and `tests/swift_conversation_parts.json`; `tests/pass_differences.json` holds what differs on purpose, `tests/pass_checks.rs` what no recording reaches. Rust makes the prompt, the request body or the program's arguments, reads the stream, adds up the cost, keeps to the budget, asks again and writes the records; Swift carries out one attempt after another (`ask_start`, `ask_feed`, `ask_close`) and keeps the connection, the key, the process and the stop button. Unlike Swift, an attempt without an answer is on disk before it goes out, and when a second answer fails, what the first one could place is applied. `SECRETARY_INTERFACE` is 9 |
+| 11 | The run around a pass | Done for a pass with slice 10: lock, records, bookkeeping, host queues, boundary. Every pass is a packet now; the pass by an agent with tools was deleted (user decision, 2026-12-25). The answer to comments is still run by Swift (`SecretaryDispatcher`) and follows |
 | 12 | The iPhone's copy of the workspace | |
 
 ## Constraints found while planning
@@ -220,10 +220,6 @@ dispatcher's packet in memory (Studio, `secretary run`) and the file session
   real switch there.
 
 ## Decisions left to the user
-
-- Before the slice of stage 10 that sends packets: does the OpenRouter route
-  stay? If not, it is deleted, not ported.
-- Before slice 8: is the secretary with tools still used, or are packets enough?
 
 - At any time: the date of a note whose file was replaced or copied and got a
   new creation time.

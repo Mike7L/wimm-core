@@ -3,7 +3,7 @@ import WimmInfrastructure
 
 /// A line of progress from the agent, for the live log.
 public struct SecretaryEvent: Sendable, Equatable {
-    public enum Kind: String, Sendable { case info, text, tool, error }
+    public enum Kind: String, Sendable, Decodable { case info, text, tool, error }
     public let kind: Kind
     public let message: String
     public init(_ kind: Kind, _ message: String) { self.kind = kind; self.message = message }
@@ -13,23 +13,19 @@ public struct SecretaryExecutionRequest: Sendable {
     public let workspaceRoot: URL
     public let runDirectory: URL
     public let prompt: String
-    public let kind: SecretaryRunKind
     public let wimmCLI: String
     public let budgetUSD: Double
     public let model: String?
     public let timeout: TimeInterval
-    /// Agent turns at most; nil: the run kind's ceiling.
     /// Receipts live in Wimm's AgentState, outside the agent's writable workspace.
     public var mcpEnvironment: [String: String] {
-        var environment = kind.mcpEnvironment
+        var environment = SecretaryTask.mcpEnvironment
         // Preserve an explicitly selected library/profile in the MCP child.
         // Otherwise an isolated CLI run may unexpectedly read the default library.
         for key in ["WIMM_BASE_DIR","WIMM_DEFAULTS_SUITE","WIMM_APP_DEFAULTS_DOMAIN","WIMM_PRIVATE_MODE","WIMM_MCP_RUST"] {
             if let value = ProcessInfo.processInfo.environment[key] { environment[key] = value }
         }
-        if systemPrompt == nil {
-            environment[MCPRecallServer.readLogEnvironmentKey] = SecretaryReadReceipt.logURL(runID: runDirectory.lastPathComponent).path
-        }
+        environment[MCPRecallServer.readLogEnvironmentKey] = SecretaryReadReceipt.logURL(runID: runDirectory.lastPathComponent).path
         if let reviewBackup {
             let context = SecretaryCompletion.ReviewContext(document: workspaceRoot.appendingPathComponent(reviewDocument), backup: reviewBackup,
                 log: SecretaryReadReceipt.logURL(runID: runDirectory.lastPathComponent).appendingPathExtension("review"))
@@ -41,20 +37,14 @@ public struct SecretaryExecutionRequest: Sendable {
     }
     public var reviewBackup: URL? = nil
     public var reviewDocument: String = ""
+    /// Agent turns at most; nil: `SecretaryTask.maxTurns`.
     public let maxTurns: Int?
     /// Reasoning effort (`low` … `max`) for agents that take one; nil: the agent's default.
     public let effort: String?
-    /// A tool-free packet invocation. The host supplies all data and applies the JSON result.
-    public var systemPrompt: String? = nil
-    /// Optional syntax constraints; semantic validation and receipts remain host-owned.
-    public var outputJSONSchema: Data? = nil
-    /// Only sessions created by this dispatcher invocation may be continued.
-    public var packetSession = false
-    public var resumeSessionID: String? = nil
 
-    public init(workspaceRoot: URL, runDirectory: URL, prompt: String, kind: SecretaryRunKind, wimmCLI: String,
+    public init(workspaceRoot: URL, runDirectory: URL, prompt: String, wimmCLI: String,
                 budgetUSD: Double, model: String?, timeout: TimeInterval, maxTurns: Int? = nil, effort: String? = nil) {
-        self.workspaceRoot = workspaceRoot; self.runDirectory = runDirectory; self.prompt = prompt; self.kind = kind
+        self.workspaceRoot = workspaceRoot; self.runDirectory = runDirectory; self.prompt = prompt
         self.wimmCLI = wimmCLI; self.budgetUSD = budgetUSD; self.model = model; self.timeout = timeout
         self.maxTurns = maxTurns; self.effort = effort
     }
@@ -142,8 +132,8 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
     }
 
     /// What a run may do. Path rules are relative to the workspace (the
-    /// process's working directory); the `wimm` tools depend on the run kind.
-    public static func allowedTools(wimmCLI: String, kind: SecretaryRunKind = .comments, root: String? = nil) -> [String] {
+    /// process's working directory).
+    public static func allowedTools(root: String? = nil) -> [String] {
         // `Edit(docs/**)` is relative to the shell's current directory, which a `cd` in Bash moves: after
         // `cd docs` every Write was denied. The `//`-absolute twins do not drift.
         let absolute = root.map { ["Edit(/\($0)/docs/**)", "Edit(/\($0)/secretary/**)"] } ?? []
@@ -157,7 +147,7 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
             // check that nothing changed outside docs/ and secretary/ (`allowedPrefixes` in SecretaryRun.swift)
             // and `disallowedTools` are what keep this safe.
             "Bash",
-        ] + kind.wimmTools.map { "mcp__wimm__\($0)" }
+        ] + SecretaryTask.wimmTools.map { "mcp__wimm__\($0)" }
     }
 
     /// The built-in tools a run gets at all (`--tools`); `allowedTools` decides what they may touch.
@@ -180,20 +170,6 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
     }
 
     public func arguments(for request: SecretaryExecutionRequest, mcpConfig: URL) -> [String] {
-        if request.systemPrompt != nil {
-            var args = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
-                        "--safe-mode", "--setting-sources", "", "--disable-slash-commands",
-                        "--tools", "", "--strict-mcp-config", "--mcp-config", mcpConfig.path,
-                        "--system-prompt-file", request.runDirectory.appendingPathComponent("system.md").path,
-                        "--max-turns", "1"]
-            // No `--max-budget-usd`: Claude Code checks it after a turn, so in a one-turn run it
-            // stops nothing and only marks the paid reply `error_max_budget_usd`. The dispatcher
-            // keeps the budget: an estimate before each request, the spent total after it.
-            if let id = request.resumeSessionID { args += ["--resume", id] }
-            if let model = request.model { args += ["--model", model] }
-            if let effort = request.effort { args += ["--effort", effort] }
-            return args
-        }
         var arguments = [
             "-p",
             "--output-format", "stream-json", "--verbose",
@@ -202,7 +178,7 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
             "--max-budget-usd", String(format: "%.2f", request.budgetUSD),
         ]
         if let model = request.model, !model.isEmpty { arguments += ["--model", model] }
-        arguments += ["--max-turns", String(request.maxTurns ?? request.kind.maxTurns)]
+        arguments += ["--max-turns", String(request.maxTurns ?? SecretaryTask.maxTurns)]
         if let effort = request.effort, !effort.isEmpty { arguments += ["--effort", effort] }
         // Only the built-ins a run uses: every other tool's schema rides in the
         // prompt of every turn (39 tools by default).
@@ -210,7 +186,7 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
         arguments += ["--disallowedTools"] + Self.disallowedTools
         // Variadic: keep it last so it cannot swallow another argument.
         arguments.append("--allowedTools")
-        arguments += Self.allowedTools(wimmCLI: request.wimmCLI, kind: request.kind, root: request.workspaceRoot.path)
+        arguments += Self.allowedTools(root: request.workspaceRoot.path)
         return arguments
     }
 
@@ -220,27 +196,21 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
 
     public func run(_ request: SecretaryExecutionRequest,
                     onEvent: @escaping @Sendable (SecretaryEvent) -> Void) async throws -> SecretaryExecution {
-        try request.validatePacketResume()
         let mcpConfig = request.runDirectory.appendingPathComponent("mcp.json")
-        if let system = request.systemPrompt {
-            try Data(system.utf8).write(to: request.runDirectory.appendingPathComponent("system.md"), options: .atomic)
-            try Data("{\"mcpServers\":{}}".utf8).write(to: mcpConfig, options: .atomic)
-        } else {
-            try Self.mcpConfig(wimmCLI: request.wimmCLI, environment: request.mcpEnvironment).write(to: mcpConfig, options: .atomic)
-        }
+        try Self.mcpConfig(wimmCLI: request.wimmCLI, environment: request.mcpEnvironment).write(to: mcpConfig, options: .atomic)
         var execution = SecretaryExecution(exitStatus: -1)
-        let auth = ClaudeAuth.current()
-        let environment = try Self.environment(auth: auth)
-        onEvent(.init(.info, "auth \(auth == .apiKey ? "api key" : "subscription")"))
         // The prompt goes through stdin: `-p` would otherwise take the next
         // argument, and the variadic allow list would take a trailing prompt.
-        let outcome = try await SecretaryProcessRunner.run(
-            binary: binary, arguments: arguments(for: request, mcpConfig: mcpConfig), environment: SecretaryProcessRunner.managedEnvironment(environment, request: request),
-            request: request, stdin: request.prompt, onEvent: onEvent) { line in
-            Self.parse(line: line, into: &execution, onEvent: onEvent)
-        }
-        outcome.apply(to: &execution, name: name)
+        try await request.run(binary, name: name, arguments: arguments(for: request, mcpConfig: mcpConfig), environment: Self.environment(tell: onEvent),
+                              into: &execution, onEvent: onEvent) { Self.parse(line: $0, into: &$1, onEvent: onEvent) }
         return execution
+    }
+
+    /// The child's environment, with whoever pays.
+    static func environment(tell: (SecretaryEvent) -> Void) throws -> [String: String] {
+        let auth = ClaudeAuth.current(), environment = try environment(auth: auth)
+        tell(.init(.info, "auth \(auth == .apiKey ? "api key" : "subscription")"))
+        return environment
     }
 
     /// `auth` and `key` default to Studio's choice and the saved key (`ClaudeAuth`).
@@ -266,7 +236,7 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
         // The owner's auto-memory index is not the secretary's business.
         environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
         try ClaudeAuth.apply(auth, key: key, to: &environment)
-        return SecretaryProcessRunner.cleanEnvironment(environment)
+        return SecretaryProgram.environment(environment)
     }
 
     /// One `stream-json` line. Unknown shapes are ignored, never fatal.
@@ -334,129 +304,30 @@ public struct ClaudeCodeExecutor: SecretaryExecutor {
     }
 }
 
-/// Starts an agent process in the workspace, feeds the prompt on stdin, keeps
-/// the raw stream as `transcript.jsonl` and hands each stdout line to `parse`.
-/// Shared by every adapter; what a line means is the adapter's business.
-enum SecretaryProcessRunner {
-    struct Outcome {
-        let status: Int32
-        let signaled: Bool
-        let stderr: String
-
-        /// A non-zero exit or a fatal signal is an error, whatever the stream said.
-        func apply(to execution: inout SecretaryExecution, name: String) {
-            execution.exitStatus = status
-            guard signaled || status != 0 else { return }
-            execution.isError = true
-            if execution.error == nil {
-                execution.error = stderr.isEmpty ? "\(name) exited with \(status)" : String(stderr.suffix(2000))
-            }
-        }
-    }
-
-    static func run(binary: URL, arguments: [String], environment: [String: String],
-                    request: SecretaryExecutionRequest, stdin: String,
-                    onEvent: @Sendable (SecretaryEvent) -> Void,
-                    parse: (String) -> Void) async throws -> Outcome {
-        #if os(macOS)
-        let transcriptURL = request.runDirectory.appendingPathComponent("transcript.jsonl")
+extension SecretaryExecutionRequest {
+    /// Starts the agent in the workspace, keeps what it says as `transcript.jsonl` and hands each line to `parse`.
+    func run(_ program: URL, name: String, arguments: [String], environment: [String: String], into execution: inout SecretaryExecution,
+             onEvent: (SecretaryEvent) -> Void, parse: (String, inout SecretaryExecution) -> Void) async throws {
+        let transcriptURL = runDirectory.appendingPathComponent("transcript.jsonl")
         FileManager.default.createFile(atPath: transcriptURL.path, contents: nil)
         let transcript = try FileHandle(forWritingTo: transcriptURL)
         defer { try? transcript.close() }
-
-        let process = Process()
-        process.executableURL = binary
-        process.arguments = arguments
-        process.currentDirectoryURL = request.workspaceRoot
-        process.environment = environment
-        // A large packet can fill a pipe before the child starts reading. An
-        // unlinked file also lets a child exit early without a broken pipe.
-        let inputURL = request.runDirectory.appendingPathComponent("stdin-\(UUID().uuidString)")
-        guard FileManager.default.createFile(atPath: inputURL.path, contents: nil,
-                                             attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
+        onEvent(.init(.info, "\(program.lastPathComponent) · \(workspaceRoot.path)"))
+        let agent = SecretaryProgram(program: program, arguments: arguments, directory: workspaceRoot, scratch: runDirectory, stdin: prompt, seconds: timeout)
+        var said = execution
+        let outcome = try await agent.run(environment: environment) { line in
+            transcript.write(Data((line + "\n").utf8))
+            parse(line, &said)
         }
-        defer { try? FileManager.default.removeItem(at: inputURL) }
-        let input = try FileHandle(forUpdating: inputURL)
-        defer { try? input.close() }
-        try FileManager.default.removeItem(at: inputURL)
-        try input.write(contentsOf: Data(stdin.utf8))
-        try input.seek(toOffset: 0)
-        let output = Pipe(), errors = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = errors
-
-        onEvent(.init(.info, "\(binary.lastPathComponent) · \(request.workspaceRoot.path)"))
-        // The mode may have changed while the request was made.
-        try PrivateMode.checkCloudEgress(provider: binary.lastPathComponent)
-        try process.run()
-
-        let stderrTask = Task.detached { () -> String in
-            String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        }
-        let deadline = Task.detached {
-            try await Task.sleep(for: .seconds(request.timeout))
-            stop(process)
-        }
-        defer { deadline.cancel() }
-
-        try await withTaskCancellationHandler {
-            // `bytes.lines` would also end a line at U+2028, which JSON may hold as it is.
-            var line = Data()
-            func finish() {
-                transcript.write(line + Data([0x0A]))
-                parse(String(decoding: line, as: UTF8.self))
-                line.removeAll(keepingCapacity: true)
-            }
-            for try await byte in output.fileHandleForReading.bytes {
-                if byte == 0x0A { finish() } else { line.append(byte) }
-            }
-            if !line.isEmpty { finish() }
-        } onCancel: {
-            stop(process)
-        }
-        process.waitUntilExit()
-        let stderr = await stderrTask.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        execution = said
         try Task.checkCancellation()
-        return Outcome(status: process.terminationStatus, signaled: process.terminationReason == .uncaughtSignal, stderr: stderr)
-        #else
-        throw SecretaryError.unsupportedPlatform
-        #endif
-    }
-
-    #if os(macOS)
-    /// Asks first: an agent that has the time still reports what it spent.
-    private static func stop(_ process: Process) {
-        guard process.isRunning else { return }
-        process.terminate()
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) {
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        // A non-zero exit or a fatal signal is an error, whatever the stream said.
+        execution.exitStatus = outcome.status
+        guard outcome.isSignaled || outcome.status != 0 || outcome.broken != nil else { return }
+        execution.isError = true
+        if execution.error == nil {
+            execution.error = outcome.broken ?? (outcome.stderr.isEmpty ? "\(name) exited with \(outcome.status)" : String(outcome.stderr.suffix(2000)))
         }
-    }
-    #endif
-
-    static let managedEnvironmentKey = "WIMM_SECRETARY_HOST_BOOKKEEPING"
-
-    static func managedEnvironment(_ inherited: [String: String], request: SecretaryExecutionRequest) -> [String: String] {
-        var environment = inherited
-        if request.kind == .pass,
-           ["managed.md", "managed-review.md"].contains(where: {
-               FileManager.default.fileExists(atPath: request.workspaceRoot.appendingPathComponent("secretary/protocol/" + $0).path)
-           }) {
-            environment[managedEnvironmentKey] = "1"
-        }
-        return environment
-    }
-
-    /// An agent started from inside a Claude Code session must not look nested.
-    static func cleanEnvironment(_ inherited: [String: String]) -> [String: String] {
-        var environment = inherited
-        let home = NSHomeDirectory()
-        let extra = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-        let current = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        environment["PATH"] = (current + extra.filter { !current.contains($0) }).joined(separator: ":")
-        return environment
     }
 }
 
@@ -547,28 +418,27 @@ public enum SecretaryAgent: String, CaseIterable, Sendable, Identifiable {
         UserDefaults.standard.string(forKey: defaultsKey).flatMap(SecretaryAgent.init(rawValue:)) ?? .codex
     }
 
+    /// The agent's file.
+    public func program(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> URL {
+        let found = switch self {
+        case .claude: ClaudeCodeExecutor.locate(environment: environment)
+        case .codex: CodexExecutor.locate(environment: environment)
+        }
+        guard let found else { throw SecretaryError.executorMissing(displayName) }
+        return found
+    }
+
     public func executor(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> SecretaryExecutor {
-        switch self {
-        case .claude:
-            guard let binary = ClaudeCodeExecutor.locate(environment: environment) else {
-                throw SecretaryError.executorMissing(displayName)
-            }
-            return ClaudeCodeExecutor(binary: binary)
-        case .codex:
-            guard let binary = CodexExecutor.locate(environment: environment) else {
-                throw SecretaryError.executorMissing(displayName)
-            }
-            return CodexExecutor(binary: binary)
+        let program = try program(environment: environment)
+        return switch self {
+        case .claude: ClaudeCodeExecutor(binary: program)
+        case .codex: CodexExecutor(binary: program)
         }
     }
-}
 
-extension SecretaryExecutionRequest {
-    func validatePacketResume() throws {
-        if let id = resumeSessionID {
-            guard packetSession, systemPrompt != nil, UUID(uuidString: id) != nil else {
-                throw SecretaryPacket.Failure("Invalid secretary packet session continuation.")
-            }
-        }
+    /// For requests without tools (`SecretaryAsk`).
+    public func model(_ model: String?, effort: String? = nil, budgetUSD: Double,
+                      environment: [String: String] = ProcessInfo.processInfo.environment) throws -> SecretaryModel {
+        SecretaryModel(self == .claude ? .claudeCode : .codex, program: try program(environment: environment), model: model, effort: effort, budgetUSD: budgetUSD)
     }
 }

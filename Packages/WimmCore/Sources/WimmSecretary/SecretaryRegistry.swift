@@ -21,6 +21,17 @@ struct SecretaryRegistry {
         document.deletingPathExtension().appendingPathExtension("sources.json")
     }
 
+    /// The registry before a run, in the run's folder.
+    static let snapshotName = "registry-before-agent.json.lzfse"
+
+    static func snapshot(_ data: Data, directory: URL) throws {
+        let compressed = try (data as NSData).compressed(using: .lzfse)
+        try (compressed as Data).write(to: directory.appendingPathComponent(snapshotName), options: .atomic)
+    }
+
+    /// Whether a row's field says yes; anything but `false` and nothing does.
+    static func flag(_ value: Any?) -> Bool { value is NSNull || value == nil ? false : (value as? Bool ?? true) }
+
     static func parse(_ data: Data) throws -> SecretaryRegistry {
         let object: Any
         do { object = try JSONSerialization.jsonObject(with: data) }
@@ -56,22 +67,6 @@ struct SecretaryRegistry {
         guard root["source_count"] as? Int == rows.count, root["counts"] as? [String: Int] == counts else {
             throw Failure("Registry source_count/counts disagree with sources.")
         }
-    }
-
-    /// Registry rows plus rows this pass is adding, by id; a clash is an error, not a crash.
-    func indexed(adding added: [[String: Any]]) throws -> [String: [String: Any]] {
-        try Self.index(rows + added)
-    }
-
-    /// Rows by `source_id`. Throws on a row without a string id or on a duplicate id.
-    static func index(_ rows: [[String: Any]]) throws -> [String: [String: Any]] {
-        var result: [String: [String: Any]] = [:]
-        result.reserveCapacity(rows.count)
-        for (index, row) in rows.enumerated() {
-            guard let id = row["source_id"] as? String else { throw Failure("registry: sources[\(index)]: missing source_id") }
-            guard result.updateValue(row, forKey: id) == nil else { throw Failure("registry: sources[\(index)]: duplicate source_id \(id)") }
-        }
-        return result
     }
 
     /// `S<n>` → n, within `Int` and below `Int.max` so the next id still fits.

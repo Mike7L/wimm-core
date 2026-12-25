@@ -94,19 +94,19 @@ public enum SecretaryDocumentReader {
     /// per call; a long-lived one (the MCP server) keeps it until the file changes,
     /// so a read costs no parsing. Immutable; the search index is built on first `find`.
     public final class Snapshot: @unchecked Sendable {
-        private let all: [SecretaryPacket.Block]
-        private let parsed: [SecretaryPacket.BlockIndex.Heading?]
+        private let all: [DocumentBlocks.Block]
+        private let parsed: [DocumentBlocks.BlockIndex.Heading?]
         private let definitions: [Bool]
         /// `Block.path` for every block; a heading's path ends with its parent.
         private let paths: [String]
         private let positions: [String: Int]
         private let lock = NSLock()
-        private var index: SecretaryPacket.BlockIndex?
+        private var index: DocumentBlocks.BlockIndex?
 
         public init(document: String) {
-            all = SecretaryPacket.blocks(document)
-            parsed = all.map { SecretaryPacket.heading($0.text) }
-            definitions = all.map { SecretaryPacket.isDefinition($0.text) }
+            all = DocumentBlocks.blocks(document)
+            parsed = all.map { DocumentBlocks.heading($0.text) }
+            definitions = all.map { DocumentBlocks.isDefinition($0.text) }
             var chain: [(depth: Int, line: String)] = [], above = ""
             paths = parsed.map { heading in
                 guard let heading else { return above }
@@ -120,7 +120,7 @@ public enum SecretaryDocumentReader {
         }
 
         /// A block as search and block reads return it: with the path of headings above.
-        private func located(_ b: SecretaryPacket.Block) -> Block {
+        private func located(_ b: DocumentBlocks.Block) -> Block {
             var block = SecretaryDocumentReader.block(b)
             if let i = positions[b.id], !paths[i].isEmpty { block.path = paths[i] }
             return block
@@ -173,14 +173,14 @@ public enum SecretaryDocumentReader {
         }
 
         public func find(query: String, byteLimit: Int = 24_000) -> FindRead {
-            let selection = SecretaryPacket.contextSelection(index: searchIndex(), requests: [query], limit: byteLimit)
+            let selection = DocumentBlocks.contextSelection(index: searchIndex(), requests: [query], limit: byteLimit)
             let report = selection.reports.first
             return FindRead(status: report?.status ?? "not_found", blocks: selection.blocks.map(located),
                             omittedForBudget: report?.omittedForBudget ?? [], unmatchedTerms: report?.unmatchedTerms ?? [])
         }
 
         public func find(queries: [String], byteLimit: Int = 24_000) -> MultiFindRead {
-            let selection = SecretaryPacket.contextSelection(index: searchIndex(), requests: queries, limit: byteLimit)
+            let selection = DocumentBlocks.contextSelection(index: searchIndex(), requests: queries, limit: byteLimit)
             return MultiFindRead(blocks: selection.blocks.map(located), reports: selection.reports.map {
                 .init(query: $0.request, status: $0.status, omittedForBudget: $0.omittedForBudget, unmatchedTerms: $0.unmatchedTerms)
             })
@@ -197,10 +197,10 @@ public enum SecretaryDocumentReader {
             all.indices.filter { !definitions[$0] && all[$0].text.contains("**[D") }.map { located(all[$0]) }
         }
 
-        private func searchIndex() -> SecretaryPacket.BlockIndex {
+        private func searchIndex() -> DocumentBlocks.BlockIndex {
             lock.lock(); defer { lock.unlock() }
             if let index { return index }
-            let built = SecretaryPacket.BlockIndex(all, headings: parsed, definitions: definitions)
+            let built = DocumentBlocks.BlockIndex(all, headings: parsed, definitions: definitions)
             index = built
             return built
         }
@@ -224,7 +224,7 @@ public enum SecretaryDocumentReader {
         }
     }
 
-    fileprivate static func block(_ b: SecretaryPacket.Block) -> Block {
+    fileprivate static func block(_ b: DocumentBlocks.Block) -> Block {
         Block(id: b.id, section: b.section, text: b.text)
     }
 }

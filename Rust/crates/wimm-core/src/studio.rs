@@ -6,10 +6,10 @@
 //! Every call answers `{"ok":{…}}` or `{"error":{"code":…,"message":…}}`. An
 //! error's text is fixed by its code, so it never carries note text, a path, an
 //! ID or the request.
-use crate::apply;
 #[cfg(target_os = "macos")]
 use crate::holds;
 use crate::library::{SnapshotError, StudioLibrary};
+use crate::conversation::{self, Conversations};
 use crate::model::{self, ModelError, Models};
 use crate::note_edit;
 use crate::open_items;
@@ -20,8 +20,6 @@ use crate::prepare;
 use crate::recall::{self, SearchSnapshot};
 use crate::reconcile;
 use crate::registry;
-use crate::reply_check;
-use crate::section_round;
 use crate::session;
 use crate::share_import;
 use crate::sidecar::Refusal;
@@ -39,7 +37,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Grows with every change that a caller of the secretary's operations must have:
 /// `SecretaryCore.interface` in Swift says what that program needs.
-const SECRETARY_INTERFACE: u32 = 8;
+const SECRETARY_INTERFACE: u32 = 9;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -51,6 +49,7 @@ struct Core {
     /// parsed one, and the extension has little memory.
     document: Mutex<()>,
     models: Models,
+    conversations: Conversations,
 }
 
 /// Snapshots stay valid across refreshes until they are released. Numbers are
@@ -88,6 +87,18 @@ impl From<ModelError> for Failure {
         match error {
             ModelError::Invalid => Failure::InvalidRequest,
             ModelError::UnknownExchange => Failure::UnknownExchange,
+        }
+    }
+}
+
+impl From<conversation::Fault> for Failure {
+    fn from(fault: conversation::Fault) -> Failure {
+        match fault {
+            conversation::Fault::Invalid => Failure::InvalidRequest,
+            conversation::Fault::Unknown => Failure::UnknownExchange,
+            conversation::Fault::Broken => Failure::Internal,
+            conversation::Fault::LibraryMissing => Failure::LibraryMissing,
+            conversation::Fault::LibraryUnreadable => Failure::LibraryUnreadable,
         }
     }
 }
@@ -206,13 +217,6 @@ struct Session {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SecretaryApply {
-    apply: apply::Request,
-    utc_offset: i32,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct SessionPrepare {
     prepare: session::Prepare,
     utc_offset: i32,
@@ -220,9 +224,15 @@ struct SessionPrepare {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SessionMore {
-    more: session::More,
+struct AskStart {
+    about: conversation::About,
     utc_offset: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskClose {
+    ask: u64,
 }
 
 #[derive(Deserialize)]
@@ -382,7 +392,7 @@ fn listing(n: &crate::Note, text: &str) -> Value {
 impl Core {
     fn new(store: Store) -> Core {
         Core { store: store.clone(), library: Mutex::new(StudioLibrary::new(store)), snapshots: Mutex::default(), document: Mutex::default(),
-               models: Models::default() }
+               models: Models::default(), conversations: Conversations::default() }
     }
 
     fn answer(&self, request: &[u8]) -> Result<Value, Failure> {
@@ -443,6 +453,19 @@ impl Core {
             self.models.close(q.exchange);
             return Ok(json!({}));
         }
+        // The same for a secretary's conversation.
+        if op == "ask_feed" {
+            return Ok(self.conversations.feed(fields(request)?)?);
+        }
+        if op == "ask_close" {
+            let q: AskClose = fields(request)?;
+            self.conversations.close(q.ask);
+            return Ok(json!({}));
+        }
+        // Bytes and prices, no note.
+        if op == "secretary_estimate" {
+            return Ok(json!({"usd":conversation::estimate(&self.store, &fields(request)?)}));
+        }
         // Before the library is touched: only a stated `false` lets a read through.
         if request.remove("private") != Some(Value::Bool(false)) {
             return Err(Failure::PrivateMode);
@@ -458,32 +481,6 @@ impl Core {
                     Err(reason) => json!({"refused":reason}),
                 })
             }
-            "secretary_packet" => match prepare::prepare(&self.store, &fields(request)?) {
-                Ok(packet) => Ok(json!({"packet":packet})),
-                Err(prepare::Refusal::Nothing) => Ok(json!({"nothing":true})),
-                Err(prepare::Refusal::Because(reason)) => Ok(json!({"refused":reason})),
-                Err(prepare::Refusal::LibraryMissing) => Err(Failure::LibraryMissing),
-                Err(prepare::Refusal::LibraryUnreadable) => Err(Failure::LibraryUnreadable),
-            },
-            // The workspace is named by the caller; the library itself is not read.
-            "secretary_sections" => Ok(match section_round::read(fields(request)?) {
-                Ok(Some(read)) => json!({"read":read}),
-                Ok(None) => json!({"nothing":true}),
-                Err(reason) => json!({"refused":reason}),
-            }),
-            "secretary_check" => Ok(match reply_check::check(fields(request)?) {
-                Ok(check) => json!({"check":check}),
-                Err(reason) => json!({"refused":reason}),
-            }),
-            // Only the request itself may be wrong or refused as a whole; what stopped half way is in the answer.
-            "secretary_apply" => {
-                let q: SecretaryApply = fields(request)?;
-                let Moment { now, zone } = moment(q.utc_offset)?;
-                Ok(match apply::apply(&self.store, q.apply, now.with_timezone(&zone)) {
-                    Ok(applied) => json!({"applied":applied}),
-                    Err(reason) => json!({"refused":reason}),
-                })
-            }
             // The file session. A prepared packet is given as JSON text: it goes to the reader as it is.
             "session_prepare" => {
                 let q: SessionPrepare = fields(request)?;
@@ -491,18 +488,11 @@ impl Core {
                 told(session::prepare(&self.store, &q.prepare, now.with_timezone(&zone), &tag()))
             }
             "session_read" => told(session::read(&self.store, &fields(request)?, Utc::now())),
-            "session_prompt" => Ok(match session::prompt(&self.store, &fields(request)?) {
-                Ok(prompt) => json!({"prompt":prompt}),
-                Err(reason) => json!({"refused":reason}),
-            }),
-            "session_more" => {
-                let q: SessionMore = fields(request)?;
+            // The other side of a conversation with a model: what comes back is to be sent.
+            "ask_start" => {
+                let q: AskStart = fields(request)?;
                 let Moment { now, zone } = moment(q.utc_offset)?;
-                Ok(match session::more(&self.store, &q.more, now.with_timezone(&zone)) {
-                    Ok(Some(prompt)) => json!({"prompt":prompt}),
-                    Ok(None) => json!({}),
-                    Err(reason) => json!({"refused":reason}),
-                })
+                Ok(self.conversations.start(&self.store, q.about, now.with_timezone(&zone), tag())?)
             }
             "session_apply" => {
                 let q: SessionApply = fields(request)?;
@@ -1066,40 +1056,30 @@ mod tests {
         assert!(client.ok(ask)["refused"].as_str().unwrap().starts_with("AgentState/marks.json cannot be read ("));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn a_packet_is_refused_in_private_mode_and_its_refusal_is_an_answer() {
+    fn a_pass_is_refused_in_private_mode_and_its_refusal_is_an_answer() {
         let (dir, folder) = library(&[("a.md", "Маяк покрасили.")]);
         let client = Client::open(dir.path());
-        let workspace = tempfile::tempdir().unwrap();
-        for folder in ["secretary", "docs"] {
-            fs::create_dir(workspace.path().join(folder)).unwrap();
+        for folder in ["secretary/protocol", "docs"] {
+            fs::create_dir_all(dir.path().join(folder)).unwrap();
         }
-        std::os::unix::fs::symlink(&folder, workspace.path().join("recordings")).unwrap();
-        let document = workspace.path().join("docs/me.md");
-        let ask = json!({"op":"secretary_packet", "private":false, "document":document, "name":"docs/me.md", "run":"r1",
-            "now":Utc::now().timestamp_millis(), "source_bytes":64_000, "document_bytes":50_000, "offer":"changed",
-            "retry":false, "max_sources":null, "admit_images":false});
+        fs::write(dir.path().join("secretary/protocol/packet.md"), "Правила.").unwrap();
+        let document = dir.path().join("docs/me.md");
+        let model = json!({"executor":"claude-code", "program":"/claude", "model":null, "effort":null, "budget":1.0, "prices":null});
+        let ask = json!({"op":"ask_start", "private":false, "utc_offset":0, "about":{"pass":{
+            "document":document, "source_kb":64, "seconds":60, "send":false, "model":model}}});
         let mut private = ask.clone();
         private["private"] = json!(true);
         assert_eq!(client.code(private), "private_mode");
         assert!(client.ok(ask.clone())["refused"].as_str().unwrap().contains("me.sources.json"));
-        fs::write(workspace.path().join("docs/me.sources.json"), r#"{"sources":[],"source_count":0,"counts":{}}"#).unwrap();
+        fs::write(dir.path().join("docs/me.sources.json"), r#"{"sources":[],"source_count":0,"counts":{}}"#).unwrap();
         fs::write(&document, "# Документ\n\nСводка.\n").unwrap();
-        assert_eq!(client.ok(ask.clone()), json!({"nothing":true}), "a note without a sidecar has no version to answer for");
+        assert_eq!(client.ok(ask.clone())["nothing"], true, "a note without a sidecar has no version to answer for");
         fs::write(folder.join("a.meta.json"), r#"{"recordingId":"a"}"#).unwrap();
-        let answer = client.ok(ask.clone());
-        let packet = answer["packet"].clone();
-        assert!(packet.is_object(), "{answer}");
-        let payload: Value = serde_json::from_str(packet["payload"].as_str().unwrap()).unwrap();
-        assert_eq!((&payload["sources"][0]["source"], &payload["remaining"]), (&json!("S1"), &json!(0)));
-        assert!(payload["sources"][0]["full_text"].as_str().unwrap().contains("Маяк покрасили."));
-        assert_eq!((packet.get("waiting"), packet["receipts"].as_array().unwrap().len()), (None, 1));
-        let mut picked = ask.clone();
-        picked["offer"] = json!({"unread":[]});
-        assert_eq!(client.ok(picked), json!({"nothing":true}));
-        let mut unknown = ask;
-        unknown["offer"] = json!("all");
-        assert_eq!(client.code(unknown), "invalid_request");
+        let answer = client.ok(ask);
+        assert_eq!((&answer["done"]["preview"]["sources"], &answer["done"]["preview"]["remaining"], answer.get("ask")), (&json!(["S1"]), &json!(0), None));
+        assert!(!dir.path().join("secretary/runs").exists());
     }
 
     #[test]
@@ -1140,16 +1120,15 @@ mod tests {
         fs::write(dir.path().join("secretary/protocol/packet.md"), "Правила.").unwrap();
         fs::write(dir.path().join("secretary/protocol/packet-edits.md"), "Правила.").unwrap();
         let prepare = json!({"op":"session_prepare", "private":false, "utc_offset":3600, "prepare":{
-            "document":document, "cli":"/cli", "contract":"{}", "source_kb":64, "context_kb":96, "packet_only":false, "samples":[],
+            "document":document, "cli":"/cli", "source_kb":64, "context_kb":96, "packet_only":false, "samples":[],
             "unread_pending":false, "excluded":[], "retry_unfinished":false, "max_sources":null, "admit_images":false}});
         let run = "20261225-000000-abcd";
+        let model = json!({"executor":"claude-api", "program":null, "model":"claude-x", "effort":null, "budget":1.0, "prices":null});
         let asks = [
             prepare.clone(),
             json!({"op":"session_read", "private":false, "run":run, "operation":"outline", "query":"", "offset":0, "limit":9, "refresh":false, "tail":false}),
-            json!({"op":"session_prompt", "private":false, "run":run, "contract":"{}", "send":true, "commit":true}),
-            json!({"op":"session_more", "private":false, "utc_offset":0, "more":{"run":run, "contract":"{}", "input_sha256":"", "reply":"", "keep":true}}),
-            json!({"op":"session_apply", "private":false, "utc_offset":0,
-                "apply":{"run":run, "response":"{}", "dry_run":false, "input_sha256":null, "execution":null}}),
+            json!({"op":"ask_start", "private":false, "utc_offset":0, "about":{"session":{"run":run, "send":true, "commit":true, "model":model}}}),
+            json!({"op":"session_apply", "private":false, "utc_offset":0, "apply":{"run":run, "response":"{}", "dry_run":false}}),
             json!({"op":"session_snapshot", "private":false, "run":run, "checkpoint":null}),
         ];
         for ask in &asks {

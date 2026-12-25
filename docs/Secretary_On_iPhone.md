@@ -38,10 +38,11 @@ packet code runs on the phone over a copy of those files.
    (`SecretaryPhoneWorkspace.adopt`), with `recordings` linked to the phone's
    own notes folder, and replaces its marks with the Mac's.
 3. **The pass.** `SecretaryPhoneWorkspace.runPass` prepares a packet from the
-   phone's library (128 KB of sources by default), sends it once through
-   `ClaudeAPIExecutor` (a second time only when the reply asks for document
-   sections), and the host code validates and applies the reply exactly as on
-   the Mac: backup, edits, registry, marks.
+   phone's library (128 KB of sources by default), sends it once to the Messages
+   API (a second time only when the reply asks for document sections), and the
+   Rust core, which leads the conversation (`src/conversation/session.rs`),
+   validates and applies the reply exactly as on the Mac: backup, edits,
+   registry, marks.
 4. **Phone → Mac.** The phone publishes `wimm-secretary-result`: the final
    document, registry and queue, the marks it set, and the small report files
    of each run. Studio installs it (`SecretaryPhoneResult.install`) under the
@@ -111,10 +112,9 @@ executor. Without `--send` it only previews.
 
 ## Code
 
-- `WimmInfrastructure/LLM/ClaudeCompletion.swift`: one streamed, tool-free
-  Messages API request.
-- `WimmSecretary/ClaudeAPIExecutor.swift`: the packet executor (`claude-api`).
+- `src/conversation/session.rs`, `reader.rs`: the request body, the stream, the cost.
+- `WimmSecretary/SecretaryAsk.swift`: the connection, the key and the stop button.
 - `WimmSecretary/SecretaryArchive.swift`, `SecretaryWorkspaceTransfer.swift`,
   `SecretaryPhoneWorkspace.swift`, `SecretaryWorkspaceSync.swift`.
 - `Sources/WimmiOS/IOSSecretary.swift`: settings, the card, the model.
-- Tests: `ClaudeAPIExecutorTests`, `SecretaryPhoneWorkspaceTests`.
+- Tests: `SecretaryAskTests`, `SecretaryPhoneWorkspaceTests`.

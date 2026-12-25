@@ -34,7 +34,7 @@ const SETTLED: usize = 5;
 const NOT_SUPPLIED: &str = "was not supplied";
 const NO_REASON: &str = "причина не указана";
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub(crate) packet: Given,
@@ -47,14 +47,14 @@ pub struct Request {
     pub(crate) lazy_check: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Completion {
-    reply: String,
+    pub(crate) reply: String,
     /// The sources it was asked about.
-    undecided: HashSet<String>,
+    pub(crate) undecided: HashSet<String>,
     /// The outcomes of the first reply, by source. Without them this completion was checked before.
-    before: Option<HashMap<String, String>>,
+    pub(crate) before: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -105,12 +105,12 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     previews: Option<Vec<PreviewOutcome>>,
     ignored_sources: BTreeSet<String>,
-    lazy_reply: bool,
-    summary: String,
+    pub(crate) lazy_reply: bool,
+    pub(crate) summary: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     status_updates: Vec<status_lines::Outcome>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    status_needed: Vec<String>,
+    pub(crate) status_needed: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     items_opened: Vec<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -129,6 +129,24 @@ impl Report {
     /// The sources that the accepted edits name.
     pub(crate) fn used(&self) -> impl Iterator<Item = &str> {
         self.edits.iter().flat_map(|edit| edit.sources.iter().map(String::as_str))
+    }
+
+    /// Each source with what became of it.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn outcomes(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        self.sources.iter().map(|source| (source.id.clone(), source.outcome.name().to_string()))
+    }
+
+    /// Why edits were dropped.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn refused(&self) -> impl Iterator<Item = &str> {
+        self.rejected_edits.iter().flatten().map(|edit| edit.reason.as_str())
+    }
+
+    /// Status lines that were answered but not taken, and why.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn kept_lines(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.status_updates.iter().filter_map(status_lines::Outcome::kept)
     }
 }
 

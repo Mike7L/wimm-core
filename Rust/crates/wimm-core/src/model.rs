@@ -8,7 +8,7 @@
 //! error) or every `line` of the reply and `end`. `end` answers with the round's
 //! `log` and what comes next: `calls` to run (their `results` are fed back),
 //! another `send`, `done`, or `failed`.
-mod claude;
+pub(crate) mod claude;
 mod gemini;
 
 use crate::letters::swift_trim;
@@ -209,11 +209,11 @@ enum Next {
 }
 
 /// The end of an exchange that the user is told about.
-struct Failed {
+pub(crate) struct Failed {
     /// The provider's answer, not a decision made here.
     is_status: bool,
     code: i64,
-    message: String,
+    pub(crate) message: String,
 }
 
 impl Failed {
@@ -558,18 +558,18 @@ fn whole(value: Option<&Value>) -> Option<i64> {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Usage {
-    input: Option<i64>,
-    output: Option<i64>,
+pub(crate) struct Usage {
+    pub(crate) input: Option<i64>,
+    pub(crate) output: Option<i64>,
     total: Option<i64>,
-    cached: Option<i64>,
+    pub(crate) cached: Option<i64>,
     audio: Option<i64>,
     thoughts: Option<i64>,
 }
 
 impl Usage {
     /// The log's own names: the cost report reads them.
-    fn log(self, attributes: &mut Map<String, Value>) {
+    pub(crate) fn log(self, attributes: &mut Map<String, Value>) {
         for (name, count) in [
             ("tokens_in", self.input), ("tokens_out", self.output), ("tokens_total", self.total),
             ("tokens_cached_in", self.cached), ("tokens_audio", self.audio), ("tokens_thoughts", self.thoughts),

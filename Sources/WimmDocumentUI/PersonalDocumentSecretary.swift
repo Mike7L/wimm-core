@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import WimmInfrastructure
 import WimmSecretary
@@ -78,14 +79,14 @@ public final class PersonalDocumentSecretary {
 
     deinit { if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) } }
 
-    /// The agent and the CLI it calls; tests replace them.
+    /// The agent that answers comments and the CLI it calls; tests replace them.
     @ObservationIgnored public var makeDispatcher: (_ agent: SecretaryAgent, _ budget: Double, _ model: String?) throws -> SecretaryDispatcher = { agent, budget, model in
         guard let wimmCLI = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
-        // `Secretary.maxTurns` lifts the turn ceiling for a long rewrite; unset, the run kind's applies.
+        // `Secretary.maxTurns` lifts the turn ceiling for a long rewrite; unset, `SecretaryTask.maxTurns` applies.
         return SecretaryDispatcher(executor: try agent.executor(), wimmCLI: wimmCLI, budgetUSD: budget, model: model,
                                    maxTurns: UserDefaults.standard.object(forKey: "Secretary.maxTurns") as? Int)
     }
-    /// The app's Rust core (`SecretaryDispatcher.core`).
+    /// The app's Rust core. No run starts without it.
     @ObservationIgnored public var core: RustCore?
     private static let logLimit = 500
 
@@ -109,15 +110,22 @@ public final class PersonalDocumentSecretary {
         runTask = Task {
             defer { continuation.finish() }
             do {
-                var dispatcher = try makeDispatcher(agent, budget, model)
-                dispatcher.packetSourceKB = packetSourceKB
-                dispatcher.core = core
-                if !effort.isEmpty { dispatcher.effort = effort }
-                let task = kind == .pass
-                    ? try await dispatcher.preparePass(document: document)
-                    : try await dispatcher.prepareComments(document: document)
-                runDirectory = task.workspace.runDirectory(task.id)
-                let record = try await dispatcher.run(task) { continuation.yield($0) }
+                guard let core else { throw SecretaryCore.Failure.missing }
+                let record: SecretaryRunRecord
+                switch kind {
+                case .pass:
+                    let ask = SecretaryAsk(core: core, model: try agent.model(model, effort: effort.isEmpty ? nil : effort, budgetUSD: budget))
+                    record = try await ask.pass(document: document, sourceKB: packetSourceKB) { _, folder in
+                        Task { @MainActor in self.runDirectory = folder }
+                    } onEvent: { continuation.yield($0) }
+                case .comments:
+                    var dispatcher = try makeDispatcher(agent, budget, model)
+                    dispatcher.core = core
+                    if !effort.isEmpty { dispatcher.effort = effort }
+                    let task = try await dispatcher.prepareComments(document: document)
+                    runDirectory = task.workspace.runDirectory(task.id)
+                    record = try await dispatcher.run(task) { continuation.yield($0) }
+                }
                 continuation.finish()
                 await consumer.value
                 self.record = record
@@ -140,3 +148,4 @@ public final class PersonalDocumentSecretary {
         if log.count > Self.logLimit { log.removeFirst(log.count - Self.logLimit) }
     }
 }
+#endif

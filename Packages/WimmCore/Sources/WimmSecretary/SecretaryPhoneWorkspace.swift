@@ -235,7 +235,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
         try place(SecretaryWorkspaceFiles.people, at: target.deletingPathExtension().appendingPathExtension("people.json"))
         try place(SecretaryWorkspaceFiles.queue, at: root.appendingPathComponent("secretary/review_queue.md"))
         try place(SecretaryWorkspaceFiles.policy, at: protocolDirectory.appendingPathComponent("packet.md"))
-        try place(SecretaryWorkspaceFiles.editsPolicy, at: root.appendingPathComponent(SecretaryPacket.editsPolicyPath))
+        try place(SecretaryWorkspaceFiles.editsPolicy, at: root.appendingPathComponent(SecretaryWorkspaceFiles.editsPolicyPath))
         if let prices = files[SecretaryWorkspaceFiles.prices] {
             try fm.createDirectory(at: priceTable.deletingLastPathComponent(), withIntermediateDirectories: true)
             try prices.write(to: priceTable, options: .atomic)
@@ -270,9 +270,18 @@ public struct SecretaryPhoneWorkspace: Sendable {
 
     /// One packet: prepared from this library, sent once (twice when the reply asks for
     /// sections), validated and applied by the host code. Started only by the user.
-    public func runPass(model: String = ClaudeAPIExecutor.defaultModel, effort: String? = nil, budgetUSD: Double = 1,
+    public func runPass(model: String = SecretaryModel.defaultAPIModel, effort: String? = nil, budgetUSD: Double = 1,
                         sourceKB: Int = SecretaryPhoneWorkspace.defaultSourceKB,
-                        executor: ClaudeAPIExecutor = ClaudeAPIExecutor(), core: RustCore?) async throws -> PassReport {
+                        core: RustCore?) async throws -> PassReport {
+        try await runPass(model: apiModel(model, effort: effort, budgetUSD: budgetUSD), sourceKB: sourceKB, core: core)
+    }
+
+    private func apiModel(_ model: String, effort: String? = nil, budgetUSD: Double) -> SecretaryModel {
+        SecretaryModel(.claudeAPI, model: model, effort: effort, budgetUSD: budgetUSD, prices: priceTable)
+    }
+
+    func runPass(model: SecretaryModel, sourceKB: Int, core: RustCore?,
+                 send: @escaping SecretaryAsk.Send = { await SecretaryAttempt.carryOut($0, $1, tell: $2, line: $3) }) async throws -> PassReport {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
         guard var state = loadState(), let workspace = workspace(state) else { throw Failure.noWorkspace }
         guard state.openThreads == 0 else { throw Failure.openThreads(state.openThreads) }
@@ -283,13 +292,14 @@ public struct SecretaryPhoneWorkspace: Sendable {
         let prepared = try SecretaryPacketFiles.prepare(document: workspace.document, cli: URL(fileURLWithPath: "/dev/null"),
             core: core, sourceKB: sourceKB)
         guard let manifest = try JSONSerialization.jsonObject(with: prepared) as? [String: Any],
-              let id = manifest["run_id"] as? String else { throw SecretaryPacket.Failure("The packet was prepared without a run id.") }
+              let id = manifest["run_id"] as? String else { throw NoteReadError(code: "bad_reply") }
         defer { cleanUp(workspace: workspace, core: core) }
         guard (manifest["source_count"] as? Int ?? 0) > 0 || !((manifest["oversize_previews"] as? [Any]) ?? []).isEmpty else {
             throw SecretaryError.nothingToDo
         }
-        let data = try await SecretaryPacketFiles.claudeAPI(runID: id, executor: executor, commit: true, model: model,
-            effort: effort, budgetUSD: budgetUSD, core: core, priceTable: ModelPricing.loadTable(at: priceTable))
+        var ask = SecretaryAsk(core: core, model: model)
+        ask.send = send
+        let data = try await ask.session(id, send: true, commit: true)
         let validation = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["validation"] as? [String: Any] ?? [:]
         let usage = validation["usage"] as? [String: Any] ?? [:]
         let report = PassReport(
@@ -317,11 +327,9 @@ public struct SecretaryPhoneWorkspace: Sendable {
     public static let defaultSourceKB = 128
 
     /// An upper estimate of one packet's cost for the button, from the price table the Mac sent.
-    public func estimate(pendingBytes: Int, model: String, sourceKB: Int = SecretaryPhoneWorkspace.defaultSourceKB) -> Double? {
-        // Sources up to the budget, plus the document context and the policy around them.
-        let input = min(pendingBytes, sourceKB * 1000) + SecretaryPacket.documentBudget + 32_000
-        return SecretaryPacketCostEstimate.estimate(inputBytes: input, model: model, executor: ClaudeAPIExecutor.executorName,
-                                                    table: ModelPricing.loadTable(at: priceTable))?.usd
+    public func estimate(pendingBytes: Int, model: String, sourceKB: Int = SecretaryPhoneWorkspace.defaultSourceKB, core: RustCore?) -> Double? {
+        guard let core else { return nil }
+        return try? SecretaryAsk(core: core, model: apiModel(model, budgetUSD: 0)).estimate(pendingBytes: pendingBytes, sourceKB: sourceKB)
     }
 
     /// The packet pages and old sessions are heavy and of no use after their pass; the
@@ -332,7 +340,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
         for id in runs.dropLast(2) {
             let directory = workspace.runDirectory(id)
             try? fm.removeItem(at: directory.appendingPathComponent("export"))
-            try? fm.removeItem(at: directory.appendingPathComponent(SecretaryRegistryRevision.snapshotName))
+            try? fm.removeItem(at: directory.appendingPathComponent(SecretaryRegistry.snapshotName))
         }
         // Every pass backs the document up first; the phone keeps the newest few.
         let backups = ((try? fm.contentsOfDirectory(at: workspace.document.deletingLastPathComponent()

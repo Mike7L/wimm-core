@@ -26,7 +26,7 @@ final class SecretaryRunCleanupTests: XCTestCase {
             try JSONEncoder().encode(record).write(to: dir.appendingPathComponent("run.json"))
         }
         let blob = Data(repeating: 7, count: 1000)
-        for name in [SecretaryRegistryRevision.snapshotName, "response.json", "result.json", "registry-before-host.json",
+        for name in [SecretaryRegistry.snapshotName, "response.json", "result.json", "registry-before-host.json",
                      "packet-queue-before.md", "export/manifest.json", "export/input.json", "export/packet-001.md",
                      "export/sources/S1.txt"] {
             try blob.write(to: dir.appendingPathComponent(name))
@@ -50,7 +50,7 @@ final class SecretaryRunCleanupTests: XCTestCase {
         let freed = try SecretaryRunCleanup.apply(plan, in: workspace)
         XCTAssertEqual(freed, 4000)
         let old = "20261101-100000-aaaa"
-        XCTAssertFalse(exists(old, SecretaryRegistryRevision.snapshotName))
+        XCTAssertFalse(exists(old, SecretaryRegistry.snapshotName))
         XCTAssertFalse(exists(old, "export/input.json"))
         XCTAssertFalse(exists(old, "export/packet-001.md"))
         XCTAssertFalse(exists(old, "export/sources"))
@@ -59,7 +59,7 @@ final class SecretaryRunCleanupTests: XCTestCase {
             XCTAssertTrue(exists(old, kept), kept)
         }
         for id in ["20261102-100000-bbbb", "20261103-100000-cccc", "20261104-100000-dddd"] {
-            XCTAssertTrue(exists(id, SecretaryRegistryRevision.snapshotName), id)
+            XCTAssertTrue(exists(id, SecretaryRegistry.snapshotName), id)
             XCTAssertTrue(exists(id, "export/input.json"), id)
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: workspace.runsDirectory.appendingPathComponent(".lock").path))
@@ -73,6 +73,6 @@ final class SecretaryRunCleanupTests: XCTestCase {
         let lock = try SecretaryRunLock.acquire(in: workspace.runsDirectory, runID: "20261104-100000-dddd")
         defer { lock.release() }
         XCTAssertThrowsError(try SecretaryRunCleanup.apply(plan, in: workspace))
-        XCTAssertTrue(exists("20261101-100000-aaaa", SecretaryRegistryRevision.snapshotName))
+        XCTAssertTrue(exists("20261101-100000-aaaa", SecretaryRegistry.snapshotName))
     }
 }

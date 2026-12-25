@@ -1,8 +1,8 @@
 import Foundation
 import WimmInfrastructure
 
-/// What a run of the secretary with tools reads first: a bounded view of the source registry
-/// and the document's headings. Rebuilt for each run; nothing here is a second index.
+/// A bounded view of the source registry, and the document's headings that a run of the secretary with
+/// tools reads first. Rebuilt for each run; nothing here is a second index.
 public enum SecretaryContext {
     private struct View: RustCoreRequest {
         let op = "secretary_registry"
@@ -29,20 +29,8 @@ public enum SecretaryContext {
     }
 
     /// Generated once per managed run. Headings carry line numbers, never hidden body excerpts.
-    /// A packet has no agent that would read them: its run only keeps the registry as it was.
-    static func write(task: SecretaryTask, directory: URL, core: RustCore?) throws {
+    static func write(task: SecretaryTask, directory: URL) throws {
         var context: [String: Any] = ["document": task.workspace.doc]
-        if task.kind == .pass {
-            let registry = try Data(contentsOf: SecretaryRegistry.url(document: task.workspace.document))
-            if task.packetMode {
-                try SecretaryRegistry.parse(registry).checkCounts()
-            } else {
-                guard let core else { throw SecretaryCore.Failure.missing }
-                context["registry"] = try JSONSerialization.jsonObject(with: Self.registry(document: task.workspace.document, core: core))
-            }
-            try SecretaryRegistryRevision.snapshot(registry, directory: directory)
-        }
-        if task.packetMode { return }
         let text = try String(contentsOf: task.workspace.document, encoding: .utf8)
         var headings: [String] = [], total = 0
         var fence: String?

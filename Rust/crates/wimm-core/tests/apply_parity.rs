@@ -167,6 +167,35 @@ fn a_disk_that_refuses_a_later_write_is_told_with_what_was_written() {
     }
 }
 
+/// The reply's own check refuses most of it earlier; a mark without a whole reading would lose the note.
+#[test]
+fn a_note_without_a_whole_reading_is_not_settled() {
+    let (whole, recorded, case) = library(WHOLE);
+    whole.apply_case(&recorded, &case).unwrap();
+    let decided = json!(whole.read("secretary/runs/run/result.json")).as_str().map(|text| serde_json::from_str::<Value>(text).unwrap()).unwrap();
+    let source = decided["source_decisions"][0]["source"].as_str().unwrap().to_string();
+    let texts = |state: &str| json!([{"block":0, "label":"document", "state":state}]);
+    let unknown = format!("{source}: no receipt of what the model was given.");
+    let incomplete = "Packet has incomplete text coverage; nothing applied.".to_string();
+    for (field, value, reason) in [
+        ("suppliedText", texts("truncated"), &incomplete), ("suppliedText", texts("omitted"), &incomplete), ("suppliedText", Value::Null, &incomplete),
+        ("partialView", json!({"totalBytes":9, "headBytes":1, "tailBytes":1}), &unknown), ("noteID", Value::Null, &unknown), ("", Value::Null, &unknown),
+    ] {
+        let library = Library::of(&recorded, &case);
+        let before = library.everything();
+        let mut sources = given(&case, "sources");
+        // What the packet names stays; only the receipt is another one.
+        let versions = sources.clone();
+        if field.is_empty() {
+            sources.retain(|(id, _)| *id != source);
+        } else {
+            sources.iter_mut().find(|(id, _)| *id == source).unwrap().1[field] = value;
+        }
+        let refused = library.apply_with(packet(&recorded, &case), versions, sources, given(&case, "previews"), &case["reply"], true, &[]).unwrap_err();
+        assert_eq!((&refused, library.everything()), (reason, before), "{field}");
+    }
+}
+
 #[test]
 fn a_document_that_cannot_be_written_after_the_registry_is_not_listed_as_changed() {
     let recorded = file("swift_apply.json");
@@ -297,7 +326,16 @@ impl Library {
     }
 
     fn apply(
-        &self, mut packet: Value, sources: Vec<(String, Value)>, previews: Vec<(String, Value)>, reply: &Value, lazy: bool, findings: &[&str],
+        &self, packet: Value, sources: Vec<(String, Value)>, previews: Vec<(String, Value)>, reply: &Value, lazy: bool, findings: &[&str],
+    ) -> Result<Applied, String> {
+        self.apply_with(packet, sources.clone(), sources, previews, reply, lazy, findings)
+    }
+
+    /// `receipts`: of the sources, which the packet names as `sources`.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_with(
+        &self, mut packet: Value, sources: Vec<(String, Value)>, receipts: Vec<(String, Value)>, previews: Vec<(String, Value)>, reply: &Value,
+        lazy: bool, findings: &[&str],
     ) -> Result<Applied, String> {
         let version = |(id, receipt): &(String, Value)| {
             json!({"id":id, "file":receipt["file"], "sha256":receipt["sha256"], "text":receipt["text"], "analysis":receipt["analysis"]})
@@ -305,7 +343,7 @@ impl Library {
         packet["sources"] = sources.iter().map(version).collect();
         packet["previews"] = previews.iter().map(version).collect();
         packet["document"] = json!(self.root.join("docs/me.md"));
-        let receipts: Map<String, Value> = sources.into_iter().chain(previews).collect();
+        let receipts: Map<String, Value> = receipts.into_iter().chain(previews).collect();
         let asked = json!({
             "reply":{"packet":packet, "reply":reply, "completion":null, "status":null, "lazy_check":lazy},
             "run":"run", "receipts":receipts, "findings":findings, "comment":"test",

@@ -36,7 +36,7 @@ final class SecretaryPassPlannerTests: XCTestCase {
             try FileManager.default.createDirectory(at: directory.appendingPathComponent(name), withIntermediateDirectories: true)
         }
         try "# Документ\n\nСводка [S1].\n\n[S1]: ../Recordings/new.meta.json\n".write(to: document, atomically: true, encoding: .utf8)
-        for path in ["secretary/protocol/packet.md", SecretaryPacket.editsPolicyPath] {
+        for path in ["secretary/protocol/packet.md", SecretaryWorkspaceFiles.editsPolicyPath] {
             try "Пиши только сказанное.".write(to: directory.appendingPathComponent(path), atomically: true, encoding: .utf8)
         }
         try "## Открытые вопросы\n\nНет.\n".write(to: directory.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
@@ -83,11 +83,12 @@ final class SecretaryPassPlannerTests: XCTestCase {
         let expected = ["new", "edited", "waits"]
         XCTAssertEqual(scan, .init(boundary: boundary, pending: 3, unmarked: 1, oldestPending: boundary.addingTimeInterval(400),
                                    pendingBytes: notes.filter { expected.contains($0.name) }.reduce(0) { $0 + $1.text.utf8.count }))
-        let task = SecretaryTask(id: UUID().uuidString, kind: .pass, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)),
-                                 threads: [], wimmCLI: "", createdAt: Date())
-        let packet = try SecretaryPacket.prepare(task: task, core: core)
-        XCTAssertEqual(Set(packet.receipts.map { URL(fileURLWithPath: $0.file).lastPathComponent }), Set(expected.map { $0 + ".md" }))
-        XCTAssertEqual(packet.payload["remaining"] as? Int, 0)
+        let prepared = try XCTUnwrap(JSONSerialization.jsonObject(with: SecretaryPacketFiles.prepare(
+            document: document, cli: URL(fileURLWithPath: "/unused-cli"), core: core, sourceKB: 64)) as? [String: Any])
+        let session = try XCTUnwrap(JSONSerialization.jsonObject(with: SecretaryPacketFiles.sessionSnapshot(
+            runID: XCTUnwrap(prepared["run_id"] as? String), core: core)) as? [String: Any])
+        let receipts = try XCTUnwrap(session["receipts"] as? [[String: Any]])
+        XCTAssertEqual(Set(receipts.compactMap { ($0["file"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent } }), Set(expected.map { $0 + ".md" }))
     }
 
     func testBoundaryAdvancesToStartButNeverPastAPendingNote() {
