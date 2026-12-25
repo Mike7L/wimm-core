@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import WimmDomain
 
 public struct ImageBatchRecord: Codable, Sendable {
     public static let currentPipeline = "vision-layout-2026-10-29-v3"
@@ -48,6 +49,12 @@ public struct ImageBatchRecord: Codable, Sendable {
             temperature:0.1,repetitionPenalty:brief ? 1.15 : 1.1,runtimeVersions:caption.runtimeVersions)
     }
     public var provider: String { caption == nil ? "vision" : "on-device" }
+    /// The whole reading as a sidecar keeps it, with a path that holds on every device.
+    func sidecarValue() throws -> [String: Any] {
+        var value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as! [String: Any]
+        value["source"] = FileStore.relativePath(for: URL(fileURLWithPath: source))
+        return value
+    }
     public static func id(for source: String) -> String {
         SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
     }

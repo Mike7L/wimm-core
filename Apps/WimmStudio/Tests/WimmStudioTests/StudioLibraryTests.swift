@@ -14,7 +14,7 @@ final class StudioLibraryTests: XCTestCase {
             let file = root.appendingPathComponent("\(prefix)_\(i).txt")
             files.append(file)
             try String(repeating: "large text ", count: 10000).write(to: file, atomically: true, encoding: .utf8)
-            FileStore.upsertMetadata(for: file, updates: ["manualTitle": "Old manual title", "noteCard": ["schema": Schemas.noteCard, "note_file": file.lastPathComponent, "title": "Title \(i)", "summary": "Summary \(i)"]])
+            try putSidecar(["manualTitle": "Old manual title", "noteCard": ["schema": Schemas.noteCard, "note_file": file.lastPathComponent, "title": "Title \(i)", "summary": "Summary \(i)"]], for: file)
         }
         let metadata = MetadataRepository()
         // Fixture notes are dated now: no "today" rule, or all five would stay.
@@ -207,7 +207,7 @@ final class StudioLibraryTests: XCTestCase {
             stamps += ["2026-06-15_09-00-00", "2026-06-15_10-00-00", "2026-06-15_11-00-00", "2026-06-15_11-30-00"]
             for stamp in stamps { try Self.write("Wimm_\(stamp).txt", in: directory) }
             canceled = directory.appendingPathComponent("Wimm_2026-06-15_11-30-00.txt")
-            FileStore.upsertMetadata(for: canceled, updates: ["isCanceled": true])
+            try putSidecar(["isCanceled": true], for: canceled)
             plain = try Self.write("plain-note.txt", in: directory)
         }
 
@@ -340,7 +340,7 @@ final class StudioLibraryTests: XCTestCase {
         let directory = StoragePaths.listingForm(of: created)
         defer { try? FileManager.default.removeItem(at: directory) }
         let canceled = try HUDFixture.write("Wimm_2026-06-02_10-00-00.txt", in: directory)
-        FileStore.upsertMetadata(for: canceled, updates: ["isCanceled": true])
+        try putSidecar(["isCanceled": true], for: canceled)
         try HUDFixture.write("Wimm_2026-06-03_10-00-00.txt", in: directory)
         try HUDFixture.write("Wimm_2026-06-04_10-00-00.txt", in: directory)
         let store = StudioLibraryStore(limit: 2, projection: .hudOnly,

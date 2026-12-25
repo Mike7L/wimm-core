@@ -89,32 +89,9 @@ public struct NoteCard: Codable, Sendable {
     /// Whether this NoteCard was fully processed by LLM (not a naive fallback stub).
     public var isProcessed: Bool { processed_at != nil }
 
-    /// Reset processing state so the note will be re-processed on next pass.
-    public mutating func markForReprocessing() {
-        processed_at = nil
-    }
-
     /// Mark as successfully processed (called by NoteProcessor after LLM success).
     public mutating func markProcessed() {
         processed_at = Date()
-    }
-
-    /// Carry over everything the user owns from a previous card.
-    ///
-    /// A regenerated card comes back from the LLM with flags at their defaults
-    /// and no knowledge of manual edits, so reprocessing would otherwise wipe
-    /// likes, insight/draft marks and hand-edited text. Title, summary and the
-    /// agent fields are intentionally left to the fresh card.
-    public mutating func preserveUserState(from previous: NoteCard) {
-        if previous.refined_edited_at != nil {
-            refined_text = previous.refined_text
-            refined_edited_at = previous.refined_edited_at
-        }
-        is_liked = previous.is_liked
-        is_insight = previous.is_insight
-        is_draft = previous.is_draft
-        is_artifact = previous.is_artifact
-        connected_note_ids = previous.connected_note_ids ?? connected_note_ids
     }
 
     private enum CodingKeys: String, CodingKey {

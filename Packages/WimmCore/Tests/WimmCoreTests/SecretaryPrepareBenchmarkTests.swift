@@ -58,7 +58,7 @@ final class SecretaryPrepareBenchmarkTests: XCTestCase {
             for j in 0..<((200 + (i % 7) * 60) * scale) { text += words[(i * 31 + j * 7) % words.count] + (j % 12 == 11 ? ". " : " ") }
             try text.write(to: file, atomically: true, encoding: .utf8)
             let sidecar = FileStore.metadataURL(forRecordingURL: file)
-            try FileStore.mutateSidecar(at: sidecar) { $0["recordingId"] = "note-\(i)"; return true }
+            try putSidecar(["recordingId": "note-\(i)"], for: file)
             files.append(file)
             guard i < count - fresh else { continue }
             for url in [file, sidecar] { try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path) }

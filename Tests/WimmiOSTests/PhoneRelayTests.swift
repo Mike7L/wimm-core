@@ -19,7 +19,7 @@ final class PhoneRelayTests: XCTestCase {
             try? FileManager.default.removeItem(at: file)
             try? FileManager.default.removeItem(at: sidecar)
         }
-        try FileStore.mutateSidecar(at: sidecar) { $0["recordingId"] = UUID().uuidString; return true }
+        try putSidecar(["recordingId": UUID().uuidString], for: file)
         let published = try await notes.publish()
         let attrs = try FileManager.default.attributesOfItem(atPath: published.path)
         XCTAssertEqual(attrs[.protectionKey] as? FileProtectionType, .completeUntilFirstUserAuthentication)

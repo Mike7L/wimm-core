@@ -382,30 +382,14 @@ public struct TranscriptionService: Sendable {
     /// Saves a finished run and answers with its text. A save that fails is an
     /// answer too, never an error for the caller's `catch`: that would send the
     /// audio, and pay for it, again.
-    private func saved(_ text: String, _ save: () throws -> Void) -> TranscriptionResult {
+    private func saved(_ text: String, _ save: () throws -> RunOutcome) -> TranscriptionResult {
         do {
-            try save()
+            // An empty answer that no one called silence says nothing about the recording.
+            if case .empty = try save() { return .failure(.empty, underlying: nil) }
             return .success(text)
         } catch {
             log("transcript not saved: \(error)")
             return .failure(.unknown, underlying: error)
-        }
-    }
-
-    private func toCore(_ r: TranscriptionFailureReason) -> CoreTranscriptionFailureReason {
-        switch r {
-        case .network: return .network
-        case .decoding: return .decoding
-        case .empty: return .empty
-        case .cancelled: return .cancelled
-        case .tooLarge: return .tooLarge
-        case .rateLimited: return .rateLimited
-        case .badStatus: return .badStatus
-        case .permissionDenied: return .permissionDenied
-        case .notSupported: return .notSupported
-        case .temporaryUnavailable: return .temporaryUnavailable
-        case .privateMode: return .privateMode
-        case .unknown: return .unknown
         }
     }
 
@@ -628,6 +612,8 @@ public struct TranscriptionService: Sendable {
             let error = NSError(domain: ErrorDomain.badStatus, code: 401, userInfo: [NSLocalizedDescriptionKey: message])
             return .failure(.permissionDenied, underlying: error)
         }
+        // Before the audio is sent and paid for.
+        do { try NoteChange.writer(of: file) } catch { return .failure(.unknown, underlying: error) }
         var lastError: Error? = nil
         var triedGemFallback = false
         for attempt in 0..<maxKeys {

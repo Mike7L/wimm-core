@@ -6,11 +6,6 @@ import Foundation
 public enum NoteAddedDate {
     public static let metadataKey = "addedAt"
 
-    /// Merges via upsert; safe to call repeatedly.
-    public static func stamp(_ recordingURL: URL, at date: Date = Date()) {
-        FileStore.upsertMetadata(for: recordingURL, updates: [metadataKey: ISO8601.string(from: date)])
-    }
-
     /// The import moment of a sidecar: `addedAt`, else what older writers
     /// stored (`origin.addedAt` of evening photos, `shareSource.sharedAt`).
     public static func read(metadata: [String: Any]) -> Date? {

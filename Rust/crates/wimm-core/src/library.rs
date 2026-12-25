@@ -259,6 +259,26 @@ pub(crate) fn files_with_media(store: &Store) -> Result<Vec<(PathBuf, NoteFile)>
     Ok(files.into_iter().filter_map(|file| Some((file.path.clone()?, file))).collect())
 }
 
+/// The notes in `Trash/`, by name. A sound made from a note, or a sidecar without its file, is none.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn trashed_notes(store: &Store) -> std::io::Result<Vec<String>> {
+    let files = match list_note_files(&store.trash_dir()) {
+        Ok(files) => files,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let is_derived = |path: &Path| {
+        let base = file_base(path);
+        NoteKind::of(path) == NoteKind::Audio && strip_derived_audio_suffix(&base) != base
+    };
+    let mut names: Vec<String> = files.iter().filter_map(|file| file.path.as_deref())
+        .filter(|path| !is_derived(path))
+        .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
 struct Refreshed<T> {
     entries: Vec<Arc<T>>,
     /// Files that could not be read, or whose reading panicked. The former are

@@ -38,7 +38,7 @@ public actor SecretaryWorkspaceSync {
     init(workspaceTransport: any PersonalDocumentSnapshotTransport,
          resultTransport: any PersonalDocumentSnapshotTransport,
          role: Role, core: RustCore,
-         deviceID: String = RecordingSyncDeviceIdentity.currentDeviceID(),
+         deviceID: String,
          remoteCheckInterval: TimeInterval = 60,
          now: @escaping @Sendable () -> Date = Date.init) {
         self.remoteCheckInterval = remoteCheckInterval
@@ -53,8 +53,10 @@ public actor SecretaryWorkspaceSync {
     /// The app's own sync over iCloud; nil where there is no live sync or no core.
     public static func live(role: Role, core: RustCore?) -> SecretaryWorkspaceSync? {
         guard let core, let workspace = PersonalDocumentSync.liveTransport(channel: .secretaryWorkspace),
-              let result = PersonalDocumentSync.liveTransport(channel: .secretaryResult) else { return nil }
-        return SecretaryWorkspaceSync(workspaceTransport: workspace, resultTransport: result, role: role, core: core)
+              let result = PersonalDocumentSync.liveTransport(channel: .secretaryResult),
+              let device = try? SyncDevice.id(core) else { return nil }
+        return SecretaryWorkspaceSync(workspaceTransport: workspace, resultTransport: result, role: role, core: core,
+                                      deviceID: device)
     }
 
     /// A failure only waits for the next sync.
@@ -96,7 +98,7 @@ public actor SecretaryWorkspaceSync {
         if let reason = offer.rejected { return log("[SecretarySync] the phone's passes were not installed: \(reason)") }
         guard offer.wanted == true else { return }
         guard let (fetched, data) = try await resultTransport.fetchSnapshot(), fetched.sha256 == info.sha256 else {
-            throw RecordingSyncError.invalidCloudPayload("secretary result hash mismatch")
+            throw SyncError.invalidRecord("secretary result hash mismatch")
         }
         let file = Self.scratch()
         defer { try? FileManager.default.removeItem(at: file) }
@@ -138,7 +140,7 @@ public actor SecretaryWorkspaceSync {
         let verdict = try core.told(CopyOffered(sha256: info.sha256, version: info.detail?["version"])).decision
         guard verdict == .adopt || verdict == .conflict else { return verdict }
         guard let (fetched, data) = try await workspaceTransport.fetchSnapshot() else {
-            throw RecordingSyncError.invalidCloudPayload("the secretary workspace is gone")
+            throw SyncError.invalidRecord("the secretary workspace is gone")
         }
         let file = Self.scratch()
         defer { try? FileManager.default.removeItem(at: file) }

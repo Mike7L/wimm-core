@@ -58,23 +58,4 @@ public struct DocumentPageEvidence: Codable, Sendable {
     public init(page: Int, text: String, provider: String, analysis: ImageBatchRecord? = nil, error: String? = nil) {
         self.page = page; self.text = text; self.provider = provider; self.analysis = analysis; self.error = error
     }
-
-    public static func store(_ pages: [DocumentPageEvidence], sourceSHA256: String?, in document: inout [String:Any]) throws {
-        let value = try JSONSerialization.jsonObject(with:JSONEncoder().encode(pages)) as! [[String:Any]]
-        if let old = document["pages"] as? [[String:Any]], !NSArray(array:old).isEqual(to:value) {
-            var history = try storedHistory("previousPageRuns", in: document)
-            history.append(["pages":old,"sourceSHA256":document["sourceSHA256"] ?? NSNull(),"replacedAt":ISO8601.string(from:Date())])
-            document["previousPageRuns"] = history
-        }
-        document["pages"] = value;document["pagesSchema"] = 1;document["sourceSHA256"] = sourceSHA256
-        document["pagesExtractedAt"] = ISO8601.string(from:Date())
-    }
-    public static func save(_ pages: [DocumentPageEvidence], sourceSHA256: String?, to note: URL) throws {
-        guard FileManager.default.fileExists(atPath:note.path) else { throw CocoaError(.fileNoSuchFile) }
-        try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:note)) { meta in
-            var document = meta["document"] as? [String:Any] ?? [:]
-            try store(pages,sourceSHA256:sourceSHA256,in:&document);meta["document"] = document
-            return true
-        }
-    }
 }

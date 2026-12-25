@@ -31,10 +31,6 @@ public struct NoteBody: Sendable, Equatable {
 
     public static func load(_ file: URL) -> NoteBody {
         let sidecarURL = FileStore.metadataURL(forRecordingURL: file)
-        if !FileManager.default.fileExists(atPath: sidecarURL.path) {
-            // Makes the sidecar of an old note that has only `.metadata.json`.
-            _ = try? RecordingMetadata.load(for: file)
-        }
         let sidecar = (try? Data(contentsOf: sidecarURL)).flatMap {
             try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
         } ?? [:]

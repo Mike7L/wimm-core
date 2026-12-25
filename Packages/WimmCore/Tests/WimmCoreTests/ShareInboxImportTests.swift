@@ -3,8 +3,7 @@ import XCTest
 import WimmDomain
 @testable import WimmInfrastructure
 
-/// A file shared on the iPhone becomes a note in the share extension and goes
-/// to iCloud from there; the app takes the note over without sending it again.
+/// A file shared on the iPhone becomes a note in the share extension, which also sends it (`CloudSyncTests`).
 /// How the note is dated, named and described is tested in `share_import.rs`.
 final class ShareInboxImportTests: XCTestCase {
     private var base: URL!
@@ -26,8 +25,6 @@ final class ShareInboxImportTests: XCTestCase {
     private func core() throws -> RustCore {
         try XCTUnwrap(RustCore(builtCoreFunctions(), base: StoragePaths.baseDirectory()))
     }
-
-    private var stateURL: URL { base.appendingPathComponent("sync/state.json") }
 
     /// What the extension's sheet leaves in the inbox: the file and its `.share.json`.
     private func dropInInbox(_ name: String, text: String, sharedAt: String) throws -> URL {
@@ -171,6 +168,8 @@ final class ShareInboxImportTests: XCTestCase {
 
     /// Only what nothing else holds waits for the next start. The rest is gone, and the user adds it again.
     func testAFailedAdditionLeavesOnlyAnOnlyCopy() async throws {
+        RustCore.current = try core()
+        defer { RustCore.current = nil }
         var addition = ShareInboxImport.Addition(fileExtension: "txt", title: "Scan")
         for isOnlyCopy in [false, true] {
             addition.isOnlyCopy = isOnlyCopy
@@ -211,70 +210,4 @@ final class ShareInboxImportTests: XCTestCase {
         XCTAssertEqual(try files(in: ShareInboxImport.inboxDirectory()), [])
         XCTAssertEqual(try files(in: base.appendingPathComponent("ShareInboxTmp")), [])
     }
-
-    func testUploadedShareIsAdoptedWithoutSecondUpload() async throws {
-        let file = try dropInInbox("b.txt", text: "two", sharedAt: "2026-12-09T14:46:36Z")
-        guard case .imported(let note) = try await ShareInboxImport.importFile(at: file, into: core()) else { return XCTFail() }
-        let transport = ShareFakeTransport()
-
-        // The extension.
-        let sent = await ShareUploadHandoff.upload(noteURL: note, transport: transport)
-        XCTAssertTrue(sent)
-        XCTAssertEqual(transport.uploaded.count, 1)
-
-        // The app, later: its pass takes the note over and sends nothing again.
-        let service = CloudRecordingSyncService(stateStore: SyncStateStore(stateURL: stateURL), transport: transport)
-        try await service.syncNow()
-
-        XCTAssertEqual(transport.uploaded.count, 1)
-        let syncId = try XCTUnwrap(transport.uploaded.first)
-        let entry = await SyncStateStore(stateURL: stateURL).entry(for: syncId)
-        XCTAssertEqual(entry?.status, .uploaded)
-        XCTAssertEqual(entry?.cloudChangeTag, "tag")
-        XCTAssertEqual(ShareUploadHandoff.pending().count, 0)
-    }
-
-    func testFailedShareUploadIsSentByTheApp() async throws {
-        let file = try dropInInbox("c.txt", text: "three", sharedAt: "2026-12-09T14:46:36Z")
-        guard case .imported(let note) = try await ShareInboxImport.importFile(at: file, into: core()) else { return XCTFail() }
-        let transport = ShareFakeTransport()
-        transport.offline = true
-
-        let sent = await ShareUploadHandoff.upload(noteURL: note, transport: transport)
-        XCTAssertFalse(sent)
-        XCTAssertEqual(ShareUploadHandoff.pending().count, 1, "the handoff written before the upload stays")
-
-        transport.offline = false
-        let service = CloudRecordingSyncService(stateStore: SyncStateStore(stateURL: stateURL), transport: transport)
-        try await service.syncNow()
-
-        XCTAssertEqual(transport.uploaded.count, 1)
-        XCTAssertEqual(ShareUploadHandoff.pending().count, 0)
-    }
-}
-
-private final class ShareFakeTransport: CloudRecordingSyncTransport, @unchecked Sendable {
-    struct Offline: Error {}
-    var offline = false
-    private(set) var uploaded: [SyncRecordingID] = []
-
-    func upload(bundle: LocalRecordingBundle) async throws -> String? {
-        if offline { throw Offline() }
-        uploaded.append(bundle.manifest.syncId)
-        return "tag"
-    }
-
-    func fetchChangeSummaries(since: Date?) async throws -> [RemoteRecordingSummary] {
-        if offline { throw Offline() }
-        return []
-    }
-
-    func fetchBundle(
-        syncId: SyncRecordingID,
-        skipping: @Sendable (RecordingBundleManifest, RecordingBundleFile) -> Bool
-    ) async throws -> RemoteRecordingBundle {
-        throw RecordingSyncError.invalidCloudPayload("not in this fake")
-    }
-
-    func markDeleted(syncId: SyncRecordingID, updatedAt: Date) async throws {}
 }

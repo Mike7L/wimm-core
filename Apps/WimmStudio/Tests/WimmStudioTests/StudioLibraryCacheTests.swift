@@ -37,7 +37,7 @@ final class StudioLibraryCacheTests: XCTestCase {
     private func makeLibrary() throws -> [URL] {
         try (1...8).map {
             let file = try write(String(format: "Wimm_2026-06-%02d_10-00-00.txt", $0))
-            FileStore.upsertMetadata(for: file, updates: ["inventedFixture": true])
+            try putSidecar(["inventedFixture": true], for: file)
             return file
         }
     }
@@ -200,7 +200,7 @@ final class StudioLibraryCacheTests: XCTestCase {
         XCTAssertFalse(removed.entries.contains { $0.path == files[7].path })
         await assertMatchesFresh(removed)
 
-        FileStore.upsertMetadata(for: files[5], updates: ["isCanceled": true])
+        try putSidecar(["isCanceled": true], for: files[5])
         let canceled = await live.update(changedFiles: [files[5]])
         XCTAssertFalse(canceled.entries.contains { $0.path == files[5].path })
         await assertMatchesFresh(canceled)
@@ -297,7 +297,7 @@ final class StudioLibraryCacheTests: XCTestCase {
         XCTAssertFalse(moved)
 
         // A sidecar written the usual way (atomic rename).
-        FileStore.upsertMetadata(for: files[0], updates: ["manualTitle": "Invented"])
+        try putSidecar(["manualTitle": "Invented"], for: files[0])
         moved = await live.libraryMoved()
         XCTAssertTrue(moved)
         _ = await live.update()

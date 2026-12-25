@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 
 /// Open matters as markers on paragraphs of the personal document (user's

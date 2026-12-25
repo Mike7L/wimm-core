@@ -61,16 +61,16 @@ final class PersonalGlossaryTests: XCTestCase {
         document.includeBundledTerms = false
         document.terms = [.init(canonical: "Name", context: "Customer")]
         document = try await store.save(document)
-        let file = folder.appendingPathComponent("note.txt")
+        let file = try openTestLibrary().appendingPathComponent("note.txt")
         try Data("source".utf8).write(to: file)
         let metadata = MetadataRepository()
         let processor = NoteProcessor(metadataRepository: metadata, personalGlossaryStore: store)
-        _ = try await processor.makeNoteCard(file: file, transcript: "Customer")
+        _ = try await processor.process(file: file)
         let before = await metadata.metadata(for: file)
         XCTAssertNotNil(before["analysisGlossary"] as? [String: Any])
         document.terms[0].isEnabled = false
         _ = try await store.save(document)
-        _ = try await processor.makeNoteCard(file: file, transcript: "Customer")
+        _ = try await processor.reprocess(file: file)
         let after = await metadata.metadata(for: file)
         XCTAssertNil(after["analysisGlossary"] as? [String: Any])
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "source")

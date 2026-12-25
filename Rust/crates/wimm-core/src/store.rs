@@ -184,6 +184,19 @@ pub fn preview_image_session_base(path: &Path) -> Option<String> {
     Some(strip_screen_suffix(&name).unwrap_or(&name).to_string())
 }
 
+/// Moves a file, and refuses where something already is.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both C strings live through the call.
+    match unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
 /// `path` with symlinks resolved. A library that does not exist yet resolves
 /// through its nearest existing ancestor, so its notes get the same ids before
 /// and after the directory is created.

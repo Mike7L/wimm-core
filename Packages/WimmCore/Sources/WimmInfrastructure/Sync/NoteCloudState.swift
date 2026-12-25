@@ -2,7 +2,7 @@ import Foundation
 import WimmDomain
 
 // Whether a note reached iCloud, for the note lists. A read-only view of this
-// device's sync ledger (`SyncStateStore`); nothing here queues or uploads.
+// device's sync ledger (the Rust core's `sync/ledger.rs`); nothing here queues or uploads.
 
 public enum NoteCloudState: Sendable, Equatable {
     /// The cloud holds the note: uploaded from here or downloaded from it. A
@@ -50,32 +50,27 @@ public enum NoteCloudState: Sendable, Equatable {
     }
 }
 
-/// The ledger keyed by file name, so a lookup does not depend on how the
-/// library path was spelled when the note was queued.
+/// The ledger by file name, so a lookup does not depend on how the library path was spelled when the note was queued.
 public struct NoteCloudStates: Sendable, Equatable {
     private var byName: [String: NoteCloudState] = [:]
-    /// Bases of every ledger file, so a note whose entry names another of its
-    /// files (`{base}.heic` beside `{base}.m4a`) is found.
+    /// Bases of every file of the ledger: an entry may name another of a note's files (`{base}.heic` beside `{base}.m4a`).
     private var bases: Set<String> = []
 
     public static let empty = NoteCloudStates()
 
     private init() {}
 
-    public init(_ state: RecordingSyncState) {
-        for entry in state.entries.values {
-            guard let cloud = Self.cloudState(of: entry) else { continue }
-            // The name comes from the string. A URL made from the ledger's
-            // library-relative path asked the system for the working directory
-            // and probed the disk, six calls per entry for ~10 000 entries.
-            let name = (entry.localRelativePath as NSString).lastPathComponent
-            guard !name.isEmpty, name != "/" else { continue }
-            byName[name] = cloud
-            bases.insert(autoreleasepool {
-                let file = URL(fileURLWithPath: "/" + name, isDirectory: false)
-                return FileStore.previewImageSessionBase(file) ?? file.deletingPathExtension().lastPathComponent
-            })
+    init(_ ledger: SyncStates.Answer) {
+        byName = (ledger.states ?? [:]).compactMapValues { state in
+            switch state {
+            case "inCloud": .inCloud
+            case "waiting": .waiting
+            case "failed": .failed(nil)
+            default: nil
+            }
         }
+        for (name, error) in ledger.errors ?? [:] { byName[name] = .failed(error) }
+        bases = Set(ledger.bases ?? []).union(byName.keys.map { ($0 as NSString).deletingPathExtension })
     }
 
     public var isEmpty: Bool { byName.isEmpty }
@@ -83,28 +78,5 @@ public struct NoteCloudStates: Sendable, Equatable {
     public func state(of fileURL: URL) -> NoteCloudState {
         if let state = byName[fileURL.lastPathComponent] { return state }
         return bases.contains(fileURL.deletingPathExtension().lastPathComponent) ? .waiting : .notQueued
-    }
-
-    /// Nil for an entry that is a delete on its way, not a note in the list.
-    static func cloudState(of entry: RecordingSyncEntry) -> NoteCloudState? {
-        switch entry.status {
-        case .pendingDelete: return nil
-        case .uploaded, .downloaded: return .inCloud
-        case .pendingUpload: return entry.cloudChangeTag != nil ? .inCloud : .waiting
-        case .failed: return entry.cloudChangeTag != nil ? .inCloud : .failed(entry.lastError)
-        }
-    }
-}
-
-extension SyncStateStore {
-    public func noteCloudStates() -> NoteCloudStates { NoteCloudStates(snapshot()) }
-
-    /// The states with the ledger revision they were built from, or nil while
-    /// the ledger is still at `revision`: a pass that changed no entry (most
-    /// 15 s polls) then costs the list nothing.
-    public func noteCloudStates(unlessAt revision: UInt64?) -> (states: NoteCloudStates, revision: UInt64)? {
-        let current = entriesRevision()
-        if current == revision { return nil }
-        return (NoteCloudStates(snapshot()), current)
     }
 }

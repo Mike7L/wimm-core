@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 
 /// Who is asked, and what it may cost.

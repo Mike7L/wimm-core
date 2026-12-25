@@ -13,20 +13,6 @@ final class DocumentRetranscribeTests: XCTestCase {
         func performOCR(on image: CGImage) async throws -> String { text }
     }
 
-    private func makeEnvIsolatedBase() throws -> URL {
-        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("wimm-retranscribe-tests-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        setenv("WIMM_BASE_DIR", tmp.path, 1)
-        try FileStore.ensureDirectoryExists()
-        return tmp
-    }
-
-    private func tearDownBase(_ base: URL) {
-        unsetenv("WIMM_BASE_DIR")
-        try? FileManager.default.removeItem(at: base)
-    }
-
     private func writePNG(to url: URL) throws {
         let width = 8
         let height = 8
@@ -52,15 +38,11 @@ final class DocumentRetranscribeTests: XCTestCase {
     }
 
     func testReadingAnImageNoteAgainKeepsFileAndMetadata() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let note = FileStore.recordingsDirectory()
+        let note = try openTestLibrary()
             .appendingPathComponent("Wimm_2026-07-24_18-13-06_D8FC8B.png")
         try writePNG(to: note)
         let metaURL = FileStore.metadataURL(forRecordingURL: note)
-        let syncId = SyncRecordingID()
-        try RecordingSyncMetadata.setSyncID(syncId, for: note, now: Date())
+        try putSidecar(["syncId": "0F1E2D3C-0000-4000-8000-000000000001"], for: note)
 
         let importer = DocumentImporter(ocrProvider: StubOCRProvider(text: "recognized text"))
         let extraction = try await importer.backfillDocumentText(for: note)
@@ -79,15 +61,13 @@ final class DocumentRetranscribeTests: XCTestCase {
         let document = meta[MetadataKey.document.rawValue] as? [String: Any]
         XCTAssertEqual(document?[MetadataKey.text.rawValue] as? String, "recognized text")
         XCTAssertEqual(
-            RecordingSyncMetadata.readSyncID(for: note), syncId,
+            meta["syncId"] as? String, "0F1E2D3C-0000-4000-8000-000000000001",
             "sync identity must survive re-processing")
     }
 
     /// Text and transcript are one write: a refused one leaves the note for the next backfill.
     func testAReadingThatCannotBeSavedIsAnErrorAndChangesNothing() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-        let note = FileStore.recordingsDirectory().appendingPathComponent("Wimm_2026-07-24_18-13-06_D8FC8B.png")
+        let note = try openTestLibrary().appendingPathComponent("Wimm_2026-07-24_18-13-06_D8FC8B.png")
         try writePNG(to: note)
         let sidecar = FileStore.metadataURL(forRecordingURL: note)
         let damaged = #"{"transcription":{"previousRuns":"lost?","transcript":"No text recognized"}}"#

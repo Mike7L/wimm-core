@@ -11,7 +11,6 @@ public enum MetadataKey: String {
     case createdAt = "createdAt"
     case fileExtension = "fileExtension"
     case publishedAt = "publishedAt"        // Publication/send date (e.g., when email was sent)
-    case sourcePath = "sourcePath"
     case document = "document"
     case ocr = "ocr"
     case ocrStatus = "ocrStatus"
@@ -20,9 +19,6 @@ public enum MetadataKey: String {
     case agentRouting = "agentRouting"
     case contentHash = "contentHash"
     case analysisGlossary = "analysisGlossary"
-    // Legacy: receipt of a masked analysis (pseudonymization was removed
-    // 2026-11-17). No longer written; cleared with the other analysis stamps.
-    case analysisPseudonymization = "analysisPseudonymization"
     // Device provenance: {"platform": "macOS"|"iPhone"|"iPad", "device": <name>}
     case origin = "origin"
     

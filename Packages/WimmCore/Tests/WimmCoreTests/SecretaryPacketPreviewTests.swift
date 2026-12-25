@@ -34,7 +34,7 @@ final class SecretaryPacketPreviewTests: XCTestCase {
         try (lines.joined(separator: "\n") + "\n").write(to: big, atomically: true, encoding: .utf8)
         try "Короткая заметка: Вера звонила.".write(to: short, atomically: true, encoding: .utf8)
         for (file, id) in [(big, "app"), (short, "short")] {
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { $0["recordingId"] = id; return true }
+            try putSidecar(["recordingId": id], for: file)
         }
         included = [big, short]
     }

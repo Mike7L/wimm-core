@@ -69,10 +69,9 @@ final class DocumentFeedLogicTests: XCTestCase {
         XCTAssertEqual(anchor.originFields["quote"], "Плитку берём ту же.")
         XCTAssertTrue(anchor.originFields["prompt"]?.contains("❓") == true)
 
-        try FileStore.ensureDirectoryExists()
-        let note = FileStore.recordingsDirectory().appendingPathComponent("reply-\(UUID().uuidString).txt")
+        let note = try openTestLibrary().appendingPathComponent("reply-\(UUID().uuidString).txt")
         try Data("❓ Непонятно".utf8).write(to: note)
-        FileStore.upsertMetadata(for: note, updates: [NoteOrigin.metadataKey: ["platform": "iPhone"]])
+        try putSidecar([NoteOrigin.metadataKey: ["platform": "iPhone"]], for: note)
         try anchor.stamp(note)
         let data = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: note))
         let origin = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["origin"] as? [String: Any])

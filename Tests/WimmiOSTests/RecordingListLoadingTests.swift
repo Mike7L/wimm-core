@@ -200,7 +200,7 @@ final class RecordingListLoadingTests: XCTestCase {
         XCTAssertEqual(state.recordings.first { $0.fileURL == edited }?.titlePreview, "edited body text")
         XCTAssertTrue(state.recordings.contains { $0.fileURL == added })
 
-        try RecordingMetadata(recordingURL: added, duration: 12.5, isComplete: true).save()
+        try putFinishedRecording(added, duration: 12.5)
         await state.reload()
         XCTAssertEqual(state.listItemBuilds, 33, "a sidecar change rebuilds its row")
         XCTAssertEqual(state.recordings.first { $0.fileURL == added }?.durationSeconds, 12.5)
@@ -248,9 +248,7 @@ final class RecordingListLoadingTests: XCTestCase {
     func testPublishedAudioHasTheSameDurationAndFilterStateAsReload() async throws {
         let url = FileStore.recordingsDirectory().appendingPathComponent("audio.aac")
         try Data().write(to: url)
-        FileStore.upsertMetadata(for: url, updates: ["transcription": [
-            "transcript": "file text", "provider": "parakeet", "audioDurationSec": 8.5
-        ]])
+        try putSidecar(["transcription": ["transcript": "file text", "provider": "parakeet", "audioDurationSec": 8.5]], for: url)
         let state = RecordingListModel()
         await state.publish(at: url)
         let first = try XCTUnwrap(state.recordings.first)
@@ -268,7 +266,7 @@ final class RecordingListLoadingTests: XCTestCase {
     func testAudioListUsesStoredDurationEvenWhenAudioCannotBeOpened() async throws {
         let url = FileStore.recordingsDirectory().appendingPathComponent("unfinished.m4a")
         try Data().write(to: url)
-        try RecordingMetadata(recordingURL: url, duration: 42, isComplete: true).save()
+        try putFinishedRecording(url, duration: 42)
         let state = RecordingListModel()
         await state.reload()
         XCTAssertEqual(state.recordings.map(\.fileURL), [url])

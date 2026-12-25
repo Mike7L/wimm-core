@@ -56,11 +56,7 @@ final class PhoneNotesTests: XCTestCase {
     private func put(_ name: String, _ text: String, _ fields: [String: Any] = [:]) throws {
         let file = FileStore.recordingsDirectory().appendingPathComponent(name)
         try text.write(to: file, atomically: true, encoding: .utf8)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { meta in
-            meta["recordingId"] = UUID().uuidString
-            meta.merge(fields) { $1 }
-            return true
-        }
+        try putSidecar(["recordingId": UUID().uuidString].merging(fields) { $1 }, for: file)
     }
 
     func testRequestsCarryDatesAsMillisecondsAndNoEmptyFields() throws {
@@ -108,7 +104,6 @@ final class PhoneNotesTests: XCTestCase {
         reset(fresh: false)
         let request = try JSONDecoder().decode(PhoneNotes.CreateRequest.self, from: Data(#"{"title":"Т","markdown":"т"}"#.utf8))
         XCTAssertTrue(try notes.create(request).repeated)
-        XCTAssertEqual(ShareUploadHandoff.pending().count, 0)
         XCTAssertEqual(Stub.shared.asked as NSArray, [
             ["op": "phone_create", "private": false, "title": "Т", "markdown": "т", "utc_offset": offset],
         ] as NSArray)
@@ -116,14 +111,13 @@ final class PhoneNotesTests: XCTestCase {
         reset(fresh: true)
         let test = try XCTUnwrap(self.notes(isTest: true))
         _ = try test.createDraft("т", client: nil, allowed: false)
-        XCTAssertEqual(ShareUploadHandoff.pending().count, 0, "a test place sends nothing")
         let saved = try notes.createDraft("т", client: "claude", allowed: true)
         XCTAssertEqual(saved.file.lastPathComponent, "Wimm_1.md")
-        XCTAssertEqual(ShareUploadHandoff.pending().map(\.handoff.syncId), [RecordingSyncMetadata.readSyncID(for: saved.file)?.rawValue])
-        XCTAssertNil(RecordingSyncMetadata.readExplicitSyncID(for: saved.file), "the sidecar is not written again")
         XCTAssertEqual(Stub.shared.asked as NSArray, [
             ["op": "phone_draft", "private": false, "text": "т", "allowed": false, "test": true, "utc_offset": offset],
             ["op": "phone_draft", "private": false, "text": "т", "client": "claude", "allowed": true, "test": false, "utc_offset": offset],
+            // Only a new note of the library itself is handed to the app: neither a repeated nor a test one.
+            ["op": "share_leave", "file": "Wimm_1.md"],
         ] as NSArray)
     }
 
@@ -248,8 +242,8 @@ final class PhoneNotesTests: XCTestCase {
         let item = try XCTUnwrap(PhoneTaskDraft.waiting().first)
         XCTAssertEqual(item.text, text)
         XCTAssertEqual(item.client, "claude")
-        XCTAssertEqual(ShareUploadHandoff.pending().map(\.handoff.syncId), [item.id.uuidString])
-        XCTAssertEqual(ShareUploadHandoff.pending().map(\.handoff.relativePath), [FileStore.relativePath(for: draft.file)])
+        let handOffs = root.appendingPathComponent("sync/share_handoff")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: handOffs.path), [item.id.uuidString + ".json"])
         for text in ["шов\u{200B}шов", "первое\n\n\nвторое", "а" + String(repeating: " ", count: 41) + "б"] {
             XCTAssertThrowsError(try notes.createDraft(text, client: nil, allowed: true))
         }

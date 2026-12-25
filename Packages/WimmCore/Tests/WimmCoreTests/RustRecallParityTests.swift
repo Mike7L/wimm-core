@@ -87,11 +87,7 @@ final class RustRecallParityTests: XCTestCase {
             // It shares the scan's sidecar and has none of its own.
             if name == companion { continue }
             let sidecar = FileStore.metadataURL(forRecordingURL: url)
-            try FileStore.mutateSidecar(at: sidecar) {
-                $0.merge(metadata) { _, new in new }
-                $0["fileExtension"] = url.pathExtension
-                return true
-            }
+            try putSidecar(metadata.merging(["fileExtension": url.pathExtension]) { $1 }, for: url)
             file["metadata"] = try JSONSerialization.jsonObject(with: Data(contentsOf: sidecar))
             try freeze(sidecar)
         }

@@ -5,7 +5,7 @@ import WimmInfrastructure
 
 /// Screen 6: deleted notes, as rows of the notes list, by the day they were
 /// deleted. "Восстановить" brings a note back here and on the other devices
-/// (`NoteTrash.restore` → `markRestored`). There is no "delete for good".
+/// (`NoteTrash.restore`). There is no "delete for good".
 struct TrashListView: View {
     @EnvironmentObject var appState: AppState
     @State private var groups: [TrashDayGroup] = []
@@ -138,7 +138,7 @@ struct TrashDayGroup: Identifiable, Sendable {
     /// One sidecar parse per note: the dates, the duration, the text and the
     /// facets all come from the same dictionary.
     static func load() -> [TrashDayGroup] {
-        let files = TrashTombstoneBackfill.trashedNotes(in: FileStore.trashDirectory())
+        let files = (try? NoteTrash.notes()) ?? []
         let dates = ISO8601DateFormatter()
         let items = files.map { url -> TrashItem in
             let sidecarURL = FileStore.metadataURL(forRecordingURL: url)

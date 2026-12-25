@@ -51,6 +51,13 @@ the unused `reader.attachment_card`/`note_view.attachments` strings, and the
 AGENTS.md paragraph. Then a sidecar with `attachments` is simply an unknown
 key nobody reads.
 
+**Removed 2026-12-25.** The Mac library lists no attachments. The iPhone's
+condition could not come true as written: 1,247 of its sidecars list 4,263
+attachments whose files it does not have, and such an entry stays. Every run
+since 2026-11-23 logged `changed 0, failed 0`, so nothing was left to do. The
+keys and the 103 `_Attach_` files that the split had left alone stay where they
+are.
+
 **`Attachments/` retired 2026-11-21** (user's decision). The folder held 305
 files no note pointed to: 112 per-recording transcript sidecars (their text
 was already in the split notes), 173 originals of converted files (their

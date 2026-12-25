@@ -7,7 +7,7 @@ final class NoteBodyTests: XCTestCase {
     private var directory: URL { base.appendingPathComponent("Recordings") }
 
     override func setUpWithError() throws {
-        // Swift and Rust must take the same lock whatever the spelling of a letter.
+        // Rust must find the file whatever the spelling of a letter.
         base = FileManager.default.temporaryDirectory.appendingPathComponent("мой ёж \(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
@@ -177,26 +177,4 @@ final class NoteBodyTests: XCTestCase {
         XCTAssertEqual(try text(file), "Один")
     }
 
-    /// The editor in Rust, everything else in Swift, on one sidecar at the same time.
-    func testNoChangeIsLostBetweenSwiftAndRust() async throws {
-        let core = try core()
-        let file = try note("Чай и ёлка.md", text: "0", sidecar: [:])
-        let sidecarURL = FileStore.metadataURL(forRecordingURL: file)
-        let swift = Task.detached {
-            for number in 1...150 {
-                try FileStore.mutateSidecar(at: sidecarURL) { sidecar in
-                    XCTAssertEqual(sidecar["swift"] as? Int ?? 0, number - 1)
-                    sidecar["swift"] = number
-                    return true
-                }
-            }
-        }
-        var body = NoteBody.load(file)
-        // Throws if the card is not as the last save left it.
-        for number in 1...150 { body = try body.saving("\(number)", title: "", with: core) }
-        try await swift.value
-        XCTAssertEqual(try sidecar(file)["swift"] as? Int, 150)
-        XCTAssertEqual(try card(file)["refined_text"] as? String, "150")
-        XCTAssertEqual(try text(file), "150")
-    }
 }

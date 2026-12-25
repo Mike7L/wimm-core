@@ -1,213 +1,138 @@
-import XCTest
 import WimmDomain
+import XCTest
 @testable import WimmInfrastructure
 
+/// The iPhone's logs reach the Mac over an invented iCloud. Which of them and when is tested in
+/// `Rust/crates/wimm-core/src/device_logs.rs`.
 final class DeviceLogSyncTests: XCTestCase {
-    private actor FakeCloud: DeviceLogTransport {
-        var devices: [String] = []
-        var indexes: [String: DeviceLogIndex] = [:]
-        var files: [String: Data] = [:]
-        var uploads: [String] = []
-        var deletes: [String] = []
-
-        func fetchDevices() async throws -> [String] { devices }
-        func registerDevice(_ deviceID: String) async throws {
-            if !devices.contains(deviceID) { devices.append(deviceID) }
-        }
-        func fetchIndex(deviceID: String) async throws -> DeviceLogIndex? { indexes[deviceID] }
-        func publishIndex(_ index: DeviceLogIndex) async throws { indexes[index.deviceID] = index }
-        func uploadFile(deviceID: String, name: String, data: Data) async throws {
-            files["\(deviceID)/\(name)"] = data
-            uploads.append(name)
-        }
-        func downloadFile(deviceID: String, name: String) async throws -> Data? { files["\(deviceID)/\(name)"] }
-        func deleteFiles(deviceID: String, names: [String]) async throws {
-            for name in names { files["\(deviceID)/\(name)"] = nil }
-            deletes += names
-        }
-    }
-
-    private final class Flag: @unchecked Sendable { var on = false }
-
     private var root: URL!
-    private let today: Date = {
-        var parts = DateComponents()
-        parts.year = 2026; parts.month = 11; parts.day = 19; parts.hour = 12
-        return Calendar.current.date(from: parts)!
-    }()
+    private let cloud = InventedLogCloud()
 
     override func setUpWithError() throws {
-        root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("wimm-device-logs-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: events, withIntermediateDirectories: true)
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("wimm-logs-" + UUID().uuidString)
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() {
+        unsetenv("WIMM_PRIVATE_MODE")
         try? FileManager.default.removeItem(at: root)
     }
 
-    private var events: URL { root.appendingPathComponent("phone/events") }
-
-    private func writeLog(_ name: String, _ text: String) throws {
-        try Data(text.utf8).write(to: events.appendingPathComponent(name))
+    private func sync(_ device: String, _ role: DeviceLogSync.Role) throws -> DeviceLogSync {
+        DeviceLogSync(core: try XCTUnwrap(RustCore(builtCoreFunctions(), base: root.appendingPathComponent(device))), cloud: cloud, role: role)
     }
 
-    private func phone(_ cloud: FakeCloud, privateMode: Flag = Flag(), at time: Date? = nil) -> DeviceLogSync {
-        let clock = time ?? today
-        return DeviceLogSync(
-            transport: cloud, role: .uploader,
-            eventsDirectory: events,
-            stateDirectory: root.appendingPathComponent("phone/sync"),
-            collectDirectory: root.appendingPathComponent("phone/devices"),
-            deviceID: "phone-1", deviceLabel: "iPhone17,1-phone-1",
-            now: { clock }, privateMode: { privateMode.on }
-        )
+    private var today: String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd"
+        return "events_\(format.string(from: Date())).jsonl"
     }
 
-    private func mac(_ cloud: FakeCloud) -> DeviceLogSync {
-        DeviceLogSync(
-            transport: cloud, role: .collector,
-            eventsDirectory: root.appendingPathComponent("mac/events"),
-            stateDirectory: root.appendingPathComponent("mac/sync"),
-            collectDirectory: root.appendingPathComponent("mac/devices"),
-            deviceID: "mac-1", now: { [today] in today }, privateMode: { false }
-        )
+    private func write(_ text: String) throws {
+        let events = root.appendingPathComponent("phone/logs/events")
+        try FileManager.default.createDirectory(at: events, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: events.appendingPathComponent(today))
     }
 
-    func testUploadsRecentDaysOnlyAndOnlyChangedFiles() async throws {
-        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n")
-        try writeLog("events_2026-11-17.jsonl", "{\"b\":2}\n")
-        try writeLog("events_2026-11-10.jsonl", "{\"old\":true}\n")
-        try writeLog("notes.txt", "not a log")
-        let cloud = FakeCloud()
-        let sync = phone(cloud)
-
-        let first = try await sync.upload()
-        XCTAssertEqual(first, ["events_2026-11-17.jsonl", "events_2026-11-19.jsonl"])
-        let devices = await cloud.devices
-        XCTAssertEqual(devices, ["phone-1"])
-
-        let unchanged = try await sync.upload()
-        XCTAssertEqual(unchanged, [])
-
-        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n{\"a\":2}\n")
-        let grown = try await sync.upload()
-        XCTAssertEqual(grown, ["events_2026-11-19.jsonl"])
+    private func collected() throws -> [String] {
+        let devices = root.appendingPathComponent("mac/logs/devices")
+        return try FileManager.default.contentsOfDirectory(at: devices, includingPropertiesForKeys: nil).map {
+            try String(contentsOf: $0.appendingPathComponent(today), encoding: .utf8)
+        }
     }
 
-    func testMacCollectsDecompressedCopies() async throws {
+    func testTheMacGetsWhatThePhoneWrote() async throws {
+        let phone = try sync("phone", .uploader), mac = try sync("mac", .collector)
         let text = String(repeating: "{\"event\":\"recording.saved\"}\n", count: 200)
-        try writeLog("events_2026-11-19.jsonl", text)
-        let cloud = FakeCloud()
-        try await phone(cloud).upload()
+        try write(text)
+        await phone.syncNow()
+        await mac.syncNow()
+        XCTAssertEqual(try collected(), [text])
+        XCTAssertEqual(cloud.downloads, 1)
+        await mac.syncNow(force: true)
+        XCTAssertEqual(cloud.downloads, 1, "a copy that is the same is not fetched again")
 
-        let packed = await cloud.files["phone-1/events_2026-11-19.jsonl"]
-        XCTAssertLessThan(packed?.count ?? .max, text.utf8.count)
-
-        let written = try await mac(cloud).collect()
-        XCTAssertEqual(written.map(\.lastPathComponent), ["events_2026-11-19.jsonl"])
-        let copy = root.appendingPathComponent("mac/devices/iPhone17,1-phone-1/events_2026-11-19.jsonl")
-        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), text)
-
-        let again = try await mac(cloud).collect()
-        XCTAssertEqual(again, [], "an unchanged file is not downloaded again")
+        try write(text + "{}\n")
+        await phone.syncNow()
+        await mac.syncNow(force: true)
+        XCTAssertEqual(try collected(), [text], "half an hour has not passed")
+        await phone.syncNow(force: true)
+        await mac.syncNow(force: true)
+        XCTAssertEqual(try collected(), [text + "{}\n"])
     }
 
-    /// One collector across runs: an unchanged copy is not read and hashed
-    /// again; a copy changed on the Mac is read, found different, replaced.
-    func testCollectorRereadsALocalCopyOnlyWhenItChanged() async throws {
-        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n")
-        let cloud = FakeCloud()
-        try await phone(cloud).upload()
-        let collector = mac(cloud)
-
-        let first = try await collector.collect()
-        XCTAssertEqual(first.count, 1)
-        let afterFirst = await collector.localDigestReads
-        XCTAssertEqual(afterFirst, 0, "nothing local yet: nothing to read")
-
-        let second = try await collector.collect()
-        XCTAssertEqual(second, [])
-        let afterSecond = await collector.localDigestReads
-        XCTAssertEqual(afterSecond, 1, "the fresh copy is read once")
-
-        let third = try await collector.collect()
-        XCTAssertEqual(third, [])
-        let afterThird = await collector.localDigestReads
-        XCTAssertEqual(afterThird, 1, "an unchanged copy is not read again")
-
-        let copy = root.appendingPathComponent("mac/devices/iPhone17,1-phone-1/events_2026-11-19.jsonl")
-        try Data("{\"edited\":true}\n".utf8).write(to: copy)
-        let fourth = try await collector.collect()
-        XCTAssertEqual(fourth.map(\.lastPathComponent), ["events_2026-11-19.jsonl"])
-        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), "{\"a\":1}\n")
-        let afterFourth = await collector.localDigestReads
-        XCTAssertEqual(afterFourth, 2)
+    /// Two devices put themselves into the list of devices at the same time.
+    func testTheListOfDevicesIsMadeAgainWhenItChangedMeanwhile() async throws {
+        try write("{}\n")
+        cloud.refusals = 1
+        await (try sync("phone", .uploader)).syncNow()
+        XCTAssertEqual(cloud.changes, 2)
+        await (try sync("mac", .collector)).syncNow()
+        XCTAssertEqual(try collected(), ["{}\n"])
     }
 
     func testPrivateModeSendsNothing() async throws {
-        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n")
-        let cloud = FakeCloud()
-        let flag = Flag()
-        flag.on = true
-        let sent = try await phone(cloud, privateMode: flag).upload()
-        XCTAssertEqual(sent, [])
-        let uploads = await cloud.uploads
-        XCTAssertTrue(uploads.isEmpty)
+        try write("{}\n")
+        setenv("WIMM_PRIVATE_MODE", "1", 1)
+        await (try sync("phone", .uploader)).syncNow(force: true)
+        XCTAssertEqual(cloud.saves, 0)
+    }
+}
+
+private final class InventedLogCloud: DeviceLogCloud, @unchecked Sendable {
+    private let lock = NSLock()
+    private var records: [String: (manifest: String?, file: URL?)] = [:]
+    private(set) var saves = 0
+    private(set) var changes = 0
+    private(set) var downloads = 0
+    /// How many changes come too late.
+    var refusals = 0
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wimm-log-cloud-" + UUID().uuidString)
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    func manifest(of record: String) async throws -> String? {
+        lock.withLock { records[record].map { $0.manifest ?? "" } }
     }
 
-    func testExpiredFilesLeaveTheCloud() async throws {
-        let cloud = FakeCloud()
-        try await cloud.publishIndex(DeviceLogIndex(deviceID: "phone-1", deviceLabel: "x", files: [
-            DeviceLogFile(name: "events_2026-10-01.jsonl", sha256: "s", byteCount: 1, uploadedAt: today),
-        ]))
-        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n")
-        try await phone(cloud).upload()
-
-        let deletes = await cloud.deletes
-        XCTAssertEqual(deletes, ["events_2026-10-01.jsonl"])
-        let index = await cloud.indexes["phone-1"]
-        XCTAssertEqual(index?.files.map(\.name), ["events_2026-11-19.jsonl"])
+    private func put(_ record: DeviceLogRecord) throws {
+        var file = records[record.record]?.file
+        if let asset = record.assets?.first {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let copy = folder.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: asset.path), to: copy)
+            file = copy
+        }
+        records[record.record] = (record.fields?.texts["manifestJSON"], file)
+        saves += 1
     }
 
-    func testThrottleSkipsRepeatedRuns() async throws {
-        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n")
-        let cloud = FakeCloud()
-        let sync = phone(cloud)
-        await sync.syncNow()
-        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n{\"a\":2}\n")
-        await sync.syncNow()
-        var uploads = await cloud.uploads
-        XCTAssertEqual(uploads.count, 1)
-        await sync.syncNow(force: true)
-        uploads = await cloud.uploads
-        XCTAssertEqual(uploads.count, 2)
+    func save(_ record: DeviceLogRecord) async throws {
+        try lock.withLock { try put(record) }
     }
 
-    func testThrottleHoldsAcrossLaunches() async throws {
-        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n")
-        let cloud = FakeCloud()
-        await phone(cloud).syncNow()
-        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n{\"a\":2}\n")
-
-        // A new process ten minutes later: the published record holds it off.
-        await phone(cloud, at: today.addingTimeInterval(10 * 60)).syncNow()
-        var uploads = await cloud.uploads
-        XCTAssertEqual(uploads.count, 1)
-
-        // Forced, or once the interval has passed, it sends the grown file.
-        await phone(cloud, at: today.addingTimeInterval(10 * 60)).syncNow(force: true)
-        uploads = await cloud.uploads
-        XCTAssertEqual(uploads.count, 2)
-        try writeLog("events_2026-11-19.jsonl", "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n")
-        await phone(cloud, at: today.addingTimeInterval(41 * 60)).syncNow()
-        uploads = await cloud.uploads
-        XCTAssertEqual(uploads.count, 3)
+    func delete(_ names: [String]) async throws {
+        lock.withLock { for name in names { records[name] = nil } }
     }
 
-    func testThrottleIgnoresAnUploadTimeAhead() {
-        XCTAssertTrue(DeviceLogSync.isWithin(1800, since: today, now: today.addingTimeInterval(60)))
-        XCTAssertFalse(DeviceLogSync.isWithin(1800, since: today, now: today.addingTimeInterval(1800)))
-        XCTAssertFalse(DeviceLogSync.isWithin(1800, since: today.addingTimeInterval(60), now: today))
+    func change(_ record: String, _ make: @Sendable (String?) throws -> DeviceLogRecord?) async throws -> Bool {
+        try lock.withLock {
+            changes += 1
+            let made = try make(records[record]?.manifest)
+            if refusals > 0 {
+                refusals -= 1
+                return false
+            }
+            if let made { try put(made) }
+            return true
+        }
+    }
+
+    func asset(of record: String) async throws -> SyncAsset? {
+        lock.withLock {
+            guard let file = records[record]?.file else { return nil }
+            downloads += 1
+            return SyncAsset(index: 0, path: file.path, role: nil, name: nil, relative: nil)
+        }
     }
 }

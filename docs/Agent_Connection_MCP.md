@@ -327,7 +327,7 @@ queued or run until it is restored or moved aside, and `get_note` and
 The worker runs the ordinary `TranscriptionService.transcribe` (as `wimm-cli
 transcript retry`) and, after a transcript with speech and `analyze: true`,
 `NoteProcessor.reprocess`. So the sidecar is written by `recordRunSuccess`
-under `FileStore.mutateSidecar`: the replaced transcript moves to
+through `NoteChange` (Rust `note_change`): the replaced transcript moves to
 `transcription.previousRuns` (shown by `get_note` as `earlier transcript
 N`), and the note comes back from `changed_notes` with `changes:
 transcript`. A no-speech verdict never replaces existing text
@@ -368,8 +368,8 @@ note analysis (a paid NoteCard call) unless `--analyze` is passed
 (2026-11-17; before that both analyzed by default).
 
 Sidecar coordination: sidecar writes are serialized across processes —
-`FileStore.mutateSidecar` holds an in-process `NSLock` plus a cross-process
-`flock` (`SidecarFileLock`, stripe files in the Darwin user temp dir),
+the Rust core (`sidecar.rs`) holds an in-process lock plus a cross-process
+`flock` (stripe files in the Darwin user temp dir),
 coordinating Studio, `wimm-cli`, the MCP server, and the background
 retranscription worker.
 

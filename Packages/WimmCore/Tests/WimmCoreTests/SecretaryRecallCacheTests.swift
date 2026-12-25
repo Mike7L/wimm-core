@@ -17,7 +17,7 @@ final class SecretaryRecallCacheTests: XCTestCase {
         for i in 0..<2 {
             let file = recordings.appendingPathComponent("Wimm_2026-10-30_12-00-0\(i).txt")
             try "Body \(i): Ёж 🦔".write(to: file, atomically: true, encoding: .utf8)
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { $0["recordingId"] = UUID().uuidString; return true }
+            try putSidecar(["recordingId": UUID().uuidString], for: file)
         }
     }
     override func tearDown() {
@@ -95,7 +95,7 @@ final class SecretaryRecallCacheTests: XCTestCase {
         let first = await loader().load()
         let file = recordings.appendingPathComponent("Wimm_2026-10-30_12-00-05.txt")
         try "Body new: маяк".write(to: file, atomically: true, encoding: .utf8)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { $0["recordingId"] = UUID().uuidString; return true }
+        try putSidecar(["recordingId": UUID().uuidString], for: file)
         let next = loader(), result = await next.load()
         let restored = await next.restoredFromDisk, rebuilt = await next.rebuiltNoteCount
         XCTAssertTrue(restored); XCTAssertEqual(rebuilt, 1); XCTAssertEqual(result.count, 3)
@@ -161,21 +161,15 @@ final class SecretaryRecallCacheTests: XCTestCase {
     func testBuiltFormOfAFixtureLibraryIsPinnedToTheBuilderVersion() async throws {
         let audio = recordings.appendingPathComponent("Wimm_2026-10-30_12-00-07.m4a")
         try Data([0, 1, 2, 3]).write(to: audio)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: audio)) {
-            $0["recordingId"] = "00000000-0000-0000-0000-000000000007"
-            $0["duration"] = 12.5
-            $0["device"] = "macOS"
-            $0["title"] = "Маяк"
-            $0["summary"] = "Разговор о маяке."
-            $0["transcription"] = ["transcript": "Привет, Маяк! Second line.", "provider": "parakeet",
-                                   "localTranscript": "привет маяк", "model": "parakeet:ultra"] as [String: Any]
-            return true
-        }
+        try putSidecar([
+            "recordingId": "00000000-0000-0000-0000-000000000007", "duration": 12.5, "device": "macOS",
+            "title": "Маяк", "summary": "Разговор о маяке.",
+            "transcription": ["transcript": "Привет, Маяк! Second line.", "provider": "parakeet",
+                              "localTranscript": "привет маяк", "model": "parakeet:ultra"],
+        ], for: audio)
         let note = recordings.appendingPathComponent("Wimm_2026-10-30_12-00-08.md")
         try "# Заголовок\n\nТекст с [[ссылкой]] и ÉCLAIR.".write(to: note, atomically: true, encoding: .utf8)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) {
-            $0["recordingId"] = "00000000-0000-0000-0000-000000000008"; return true
-        }
+        try putSidecar(["recordingId": "00000000-0000-0000-0000-000000000008"], for: note)
         // The note id follows the file's path, which is a new temporary directory each run.
         let library = await loader().load()
         let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd HH:mm:ss"

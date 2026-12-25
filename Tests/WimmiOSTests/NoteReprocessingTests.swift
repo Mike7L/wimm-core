@@ -130,7 +130,7 @@ final class NoteReprocessingTests: XCTestCase {
         let state = RecordingListModel()
         let lastYear = Date(timeIntervalSince1970: 1_700_000_000)
         try FileManager.default.setAttributes([.creationDate: lastYear], ofItemAtPath: old.path)
-        try RecordingMetadata(recordingURL: old, duration: 7, isComplete: true).save()
+        try putFinishedRecording(old, duration: 7)
         await state.publish(at: newer)
         await state.publish(at: old)
         try FileManager.default.setAttributes([.creationDate: Date()], ofItemAtPath: old.path)
@@ -214,11 +214,11 @@ private final class StubEngineAppState: AppState {
         if holdTranscription {
             await withCheckedContinuation { transcriptionGate = $0 }
         }
-        return storeTranscript(for: url)
+        return try storeTranscript(for: url)
     }
 
-    private func storeTranscript(for url: URL) -> String {
-        FileStore.upsertMetadata(for: url, updates: ["transcription": ["transcript": transcript]])
+    private func storeTranscript(for url: URL) throws -> String {
+        try putSidecar(["transcription": ["transcript": transcript]], for: url)
         return transcript
     }
 

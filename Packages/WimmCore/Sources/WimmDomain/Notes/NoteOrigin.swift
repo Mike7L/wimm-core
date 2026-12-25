@@ -41,9 +41,8 @@ public enum NoteOrigin {
     }
 
     /// Records the current device as the note's origin in its sidecar.
-    /// Merges via upsert, so it is safe to call repeatedly.
     public static func stamp(_ recordingURL: URL) {
-        FileStore.upsertMetadata(for: recordingURL, updates: [metadataKey: metadataValue])
+        NoteChange.fields([metadataKey: metadataValue], of: recordingURL)
     }
 
     /// Human-readable origin for a sidecar dict. Falls back to the filename

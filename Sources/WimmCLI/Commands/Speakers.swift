@@ -64,12 +64,16 @@ struct Speakers: AsyncParsableCommand {
             return
         }
         if let buildPersonProfile { return try await buildProfile(card: buildPersonProfile) }
-        if missing { return try await backfill() }
+        if missing {
+            if apply { try RustCoreLibrary.openToWrite() }
+            return try await backfill()
+        }
         guard let path else { throw ValidationError("Give an audio file, or --missing") }
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw ValidationError("No such file: \(url.path)")
         }
+        if apply { try RustCoreLibrary.openToWrite([url]) }
         if voiceEmbeddings { return try await printVoiceEmbeddings(url) }
         if who { return try await printWho(url) }
         if classify {

@@ -19,7 +19,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         (marks, core) = try makeLinkedLibrary(in: root)
         for (i, file) in files.enumerated() {
             try "Источник \(i): «Ёж 🦔»; это план, не исполненное действие.\n".write(to: file, atomically: true, encoding: .utf8)
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { $0["recordingId"] = "note-\(i)"; return true }
+            try putSidecar(["recordingId": "note-\(i)"], for: file)
         }
         try "# Личный документ\n\n## Маяк\n\nСтарый факт [S1].\n\n## Другая тема\n\nСтарый факт [S2].\n\n[S1]: ../recordings/one.meta.json\n[S2]: ../recordings/two.meta.json\n".write(to: document, atomically: true, encoding: .utf8)
         try "Сохранять все варианты и различать планы и факты.".write(to: root.appendingPathComponent("secretary/protocol/packet.md"), atomically: true, encoding: .utf8)
@@ -114,14 +114,14 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let attachment = root.appendingPathComponent("library/Recordings/one_Attach_Text.txt")
         try "Полный текст вложения, который журнал группирует с родителем.".write(to: attachment, atomically: true, encoding: .utf8)
         let sidecar = FileStore.metadataURL(forRecordingURL: attachment)
-        try FileStore.mutateSidecar(at: sidecar) { $0["recordingId"] = "attachment-fixture"; return true }
+        try putSidecar(["recordingId": "attachment-fixture"], for: attachment)
         let row: [String: Any] = ["source_id": "S3", "note_file": attachment.lastPathComponent,
                                   "path": "../recordings/" + sidecar.lastPathComponent, "status": "pending"]
         // A picture of a PDF's page is no source of its own, even with a row.
         for name in ["preview.pdf", "preview.heic"] {
             try Data("invented".utf8).write(to: root.appendingPathComponent("library/Recordings/\(name)"))
         }
-        try FileStore.mutateSidecar(at: root.appendingPathComponent("library/Recordings/preview.meta.json")) { $0["recordingId"] = "preview"; return true }
+        try putSidecar(["recordingId": "preview"], for: root.appendingPathComponent("library/Recordings/preview.pdf"))
         let page: [String: Any] = ["source_id": "S4", "note_file": "preview.heic", "path": "../recordings/preview.meta.json", "status": "pending"]
         let packetRows = try object(Data(contentsOf: registry))["sources"] as! [[String: Any]]
         try JSONSerialization.data(withJSONObject: ["sources": packetRows + [row, page], "source_count": 4, "counts": ["pending": 4], "batches": []]).write(to: registry)
@@ -252,7 +252,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
     func testACanceledRecordingDoesNotPinTheBoundary() throws {
         let canceled = root.appendingPathComponent("library/Recordings/canceled.m4a")
         try Data([0]).write(to: canceled)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: canceled)) { $0["isCanceled"] = true; return true }
+        try putSidecar(["isCanceled": true], for: canceled)
         let hourAgo = Date().addingTimeInterval(-3600)
         for url in [canceled, FileStore.metadataURL(forRecordingURL: canceled)] {
             try FileManager.default.setAttributes([.modificationDate: hourAgo], ofItemAtPath: url.path)
@@ -300,7 +300,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
     func testPacketHeaderPromisesWhatApplyReportsAndAHeldNoteDoesNotCount() throws {
         let heldFile = root.appendingPathComponent("library/Recordings/held.txt")
         try "Удержанная запись.\n".write(to: heldFile, atomically: true, encoding: .utf8)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: heldFile)) { $0["recordingId"] = "note-held"; return true }
+        try putSidecar(["recordingId": "note-held"], for: heldFile)
         try "# Личный документ\n\n## Маяк\n\nСтарый факт [S1].\n\n[S1]: ../recordings/one.meta.json\n".write(to: document, atomically: true, encoding: .utf8)
         let rows: [[String: Any]] = [
             ["source_id": "S1", "path": "../recordings/one.meta.json", "note_file": "one.txt", "status": "pending", "reason": "unread"],
@@ -438,10 +438,8 @@ final class SecretaryPacketFilesTests: XCTestCase {
 
     func testRefreshRendersNewVersionAndRetainsAllVariantsWithoutIncreasingBudget() throws {
         let m = try prepare(), id = m["run_id"] as! String
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: files[0])) {
-            $0["transcription"] = ["transcript": "Fresh cloud text", "provider": "gemini", "localTranscript": "Different realtime text",
-                                   "previousRuns": [["transcript": "Older local text", "provider": "parakeet"]]]; return true
-        }
+        try putSidecar(["transcription": ["transcript": "Fresh cloud text", "provider": "gemini", "localTranscript": "Different realtime text",
+                                          "previousRuns": [["transcript": "Older local text", "provider": "parakeet"]]]], for: files[0])
         _ = try read(id, "source", "S1", refresh: true)
         let exported = try String(contentsOf: URL(fileURLWithPath: m["sources"] as! String).appendingPathComponent("S1.txt"), encoding: .utf8)
         XCTAssertTrue(exported.contains("Fresh cloud text")); XCTAssertTrue(exported.contains("Different realtime text"))

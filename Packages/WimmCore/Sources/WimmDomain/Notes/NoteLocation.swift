@@ -74,12 +74,9 @@ public struct NoteLocation: Equatable, Sendable {
     /// once the note's file is gone (cancelled or trashed while the fix was
     /// still being taken), so no orphan sidecar appears.
     public static func stamp(_ location: NoteLocation, for recordingURL: URL) {
+        // Asked here too, or every cancelled note would be logged as a failed write.
         guard FileManager.default.fileExists(atPath: recordingURL.path) else { return }
-        try? FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: recordingURL)) { current in
-            guard current[metadataKey] == nil else { return false }
-            current[metadataKey] = location.sidecarValue
-            return true
-        }
+        NoteChange.fields(missing: [metadataKey: location.sidecarValue], of: recordingURL, needsFile: true)
     }
 
     /// Six decimals ≈ 0.1 m: more is noise and makes sidecars churn.

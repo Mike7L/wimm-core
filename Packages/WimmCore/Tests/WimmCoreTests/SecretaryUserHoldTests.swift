@@ -23,7 +23,7 @@ final class SecretaryUserHoldTests: XCTestCase {
                                                    withDestinationURL: root.appendingPathComponent("library/Recordings"))
         // What lost-to-text leaves: an old sidecar, now beside a new .txt.
         try "[Расшифровка утраченной аудиозаписи · 1 мин · записано 2026-01-14 09:12]\n\nтекст".write(to: media, atomically: true, encoding: .utf8)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: media)) { $0["recordingId"] = "lost"; return true }
+        try putSidecar(["recordingId": "lost"], for: media)
         try "# Документ\n\nТекст.\n".write(to: document, atomically: true, encoding: .utf8)
         try "# Источники".write(to: root.appendingPathComponent("secretary/protocol/packet.md"), atomically: true, encoding: .utf8)
         try "## Открытые вопросы\n\nНет.\n".write(to: root.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)

@@ -1,0 +1,3158 @@
+[
+ {
+  "reason": "What the user made of a card stays also when Swift could not read that card.",
+  "rows": {
+   "card, a language beside it: a card that cannot be read": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "de",
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": null,
+     "is_artifact": false,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "en",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": 5,
+     "refined_text": "моё",
+     "schema": "NoteCard@v1",
+     "summary": "To buy",
+     "title": "List"
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, a language only beside it: a card that cannot be read": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "de",
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": null,
+     "is_artifact": false,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "de",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": 5,
+     "refined_text": "моё",
+     "schema": "NoteCard@v1",
+     "summary": "To buy",
+     "title": "List"
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, a model and a draft: a card that cannot be read": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "ru",
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": null,
+     "is_artifact": false,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": 5,
+     "refined_text": "моё",
+     "schema": "NoteCard@v1",
+     "summary": "с",
+     "title": "Список"
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, bare: a card that cannot be read": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": null,
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": null,
+     "is_artifact": false,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": null,
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "refined_edited_at": 5,
+     "refined_text": "моё",
+     "schema": "NoteCard@v1",
+     "summary": "",
+     "title": ""
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, full: a card that cannot be read": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "ru",
+    "noteCard": {
+     "agent_reason": "Есть срок",
+     "agent_recommendation": "Напомнить",
+     "connected_note_ids": [
+      "c3"
+     ],
+     "is_artifact": true,
+     "is_insight": true,
+     "is_liked": true,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": 5,
+     "refined_text": "моё",
+     "schema": "NoteCard@v1",
+     "summary": "Что купить",
+     "title": "Список"
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, full: an edit without a text": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "ru",
+    "noteCard": {
+     "agent_reason": "Есть срок",
+     "agent_recommendation": "Напомнить",
+     "connected_note_ids": [
+      "c3"
+     ],
+     "is_artifact": true,
+     "is_insight": true,
+     "is_liked": true,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": 5,
+     "refined_text": "Куплю хлеб.",
+     "schema": "NoteCard@v1",
+     "summary": "Что купить",
+     "title": "Список"
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, no notes connected: a card that cannot be read": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "ru",
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": [],
+     "is_artifact": false,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": 5,
+     "refined_text": "моё",
+     "schema": "NoteCard@v1",
+     "summary": "с",
+     "title": "Список"
+    },
+    "schema": "WimmMeta@v1"
+   }
+  }
+ },
+ {
+  "reason": "The fields that the model does not write stay. Swift dropped the ones that it did not know.",
+  "rows": {
+   "card, a language beside it: a card with unknown fields": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "de",
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": null,
+     "future": {
+      "a": 1
+     },
+     "is_artifact": false,
+     "is_draft": true,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "en",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": null,
+     "refined_text": null,
+     "schema": "NoteCard@v1",
+     "summary": "To buy",
+     "tags": [
+      "еда"
+     ],
+     "title": "List"
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, a language only beside it: a card with unknown fields": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "de",
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": null,
+     "future": {
+      "a": 1
+     },
+     "is_artifact": false,
+     "is_draft": true,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "de",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": null,
+     "refined_text": null,
+     "schema": "NoteCard@v1",
+     "summary": "To buy",
+     "tags": [
+      "еда"
+     ],
+     "title": "List"
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, a model and a draft: a card with unknown fields": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "ru",
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": null,
+     "future": {
+      "a": 1
+     },
+     "is_artifact": false,
+     "is_draft": true,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": null,
+     "refined_text": null,
+     "schema": "NoteCard@v1",
+     "summary": "с",
+     "tags": [
+      "еда"
+     ],
+     "title": "Список"
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, analysis without a glossary: everything": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": "en",
+    "noteCard": {
+     "agent_reason": "Testing",
+     "agent_recommendation": "None",
+     "connected_note_ids": null,
+     "future": {
+      "a": 1
+     },
+     "is_artifact": false,
+     "is_draft": true,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "en",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.txt",
+     "processed_at": 850000000,
+     "refined_edited_at": null,
+     "refined_text": null,
+     "schema": "NoteCard",
+     "summary": "This is a mocked summary for testing.",
+     "tags": [
+      "еда"
+     ],
+     "title": "Mocked Note Title"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "schema": "WimmMeta@v1",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "купил хлеб и молоко",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   },
+   "card, analysis: a card with unknown fields": {
+    "analysisGlossary": {
+     "protocolVersion": "context-v3",
+     "schema": "TranscriptionGlossaryReceipt@v1",
+     "sha256": "524e9d14eda8f9b14c9a1f8b51dfbc400047e2bfc94f1efdd304ef9d5dd7b002",
+     "version": "2026-07-28.ab-v3"
+    },
+    "analysisPseudonymization": null,
+    "lang": "en",
+    "noteCard": {
+     "agent_reason": "Testing",
+     "agent_recommendation": "None",
+     "connected_note_ids": null,
+     "future": {
+      "a": 1
+     },
+     "is_artifact": false,
+     "is_draft": true,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "en",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.txt",
+     "processed_at": 850000000,
+     "refined_edited_at": null,
+     "refined_text": null,
+     "schema": "NoteCard",
+     "summary": "This is a mocked summary for testing.",
+     "tags": [
+      "еда"
+     ],
+     "title": "Mocked Note Title"
+    },
+    "schema": "WimmMeta@v1",
+    "transcription": {
+     "model": "ultra",
+     "provider": "parakeet",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "card, analysis: everything": {
+    "analysisGlossary": {
+     "protocolVersion": "context-v3",
+     "schema": "TranscriptionGlossaryReceipt@v1",
+     "sha256": "524e9d14eda8f9b14c9a1f8b51dfbc400047e2bfc94f1efdd304ef9d5dd7b002",
+     "version": "2026-07-28.ab-v3"
+    },
+    "analysisPseudonymization": null,
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": "en",
+    "noteCard": {
+     "agent_reason": "Testing",
+     "agent_recommendation": "None",
+     "connected_note_ids": null,
+     "future": {
+      "a": 1
+     },
+     "is_artifact": false,
+     "is_draft": true,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "en",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.txt",
+     "processed_at": 850000000,
+     "refined_edited_at": null,
+     "refined_text": null,
+     "schema": "NoteCard",
+     "summary": "This is a mocked summary for testing.",
+     "tags": [
+      "еда"
+     ],
+     "title": "Mocked Note Title"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "schema": "WimmMeta@v1",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "купил хлеб и молоко",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   },
+   "card, analysis: only the old file": {
+    "analysisGlossary": {
+     "protocolVersion": "context-v3",
+     "schema": "TranscriptionGlossaryReceipt@v1",
+     "sha256": "524e9d14eda8f9b14c9a1f8b51dfbc400047e2bfc94f1efdd304ef9d5dd7b002",
+     "version": "2026-07-28.ab-v3"
+    },
+    "analysisPseudonymization": null,
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": "en",
+    "noteCard": {
+     "agent_reason": "Testing",
+     "agent_recommendation": "None",
+     "connected_note_ids": null,
+     "future": {
+      "a": 1
+     },
+     "is_artifact": false,
+     "is_draft": true,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "en",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.txt",
+     "processed_at": 850000000,
+     "refined_edited_at": null,
+     "refined_text": null,
+     "schema": "NoteCard",
+     "summary": "This is a mocked summary for testing.",
+     "tags": [
+      "еда"
+     ],
+     "title": "Mocked Note Title"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "schema": "WimmMeta@v1",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "купил хлеб и молоко",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   },
+   "card, bare: a card with unknown fields": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": null,
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": null,
+     "future": {
+      "a": 1
+     },
+     "is_artifact": false,
+     "is_draft": true,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": null,
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "refined_edited_at": null,
+     "refined_text": null,
+     "schema": "NoteCard@v1",
+     "summary": "",
+     "tags": [
+      "еда"
+     ],
+     "title": ""
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, full: a card with unknown fields": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "ru",
+    "noteCard": {
+     "agent_reason": "Есть срок",
+     "agent_recommendation": "Напомнить",
+     "connected_note_ids": [
+      "c3"
+     ],
+     "future": {
+      "a": 1
+     },
+     "is_artifact": true,
+     "is_draft": true,
+     "is_insight": true,
+     "is_liked": true,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": null,
+     "refined_text": "Куплю хлеб.",
+     "schema": "NoteCard@v1",
+     "summary": "Что купить",
+     "tags": [
+      "еда"
+     ],
+     "title": "Список"
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, no notes connected: a card with unknown fields": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "lang": "ru",
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": [],
+     "future": {
+      "a": 1
+     },
+     "is_artifact": false,
+     "is_draft": true,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": 786000000.5,
+     "refined_edited_at": null,
+     "refined_text": null,
+     "schema": "NoteCard@v1",
+     "summary": "с",
+     "tags": [
+      "еда"
+     ],
+     "title": "Список"
+    },
+    "schema": "WimmMeta@v1"
+   },
+   "card, the model failed: everything": {
+    "analysisGlossary": null,
+    "analysisPseudonymization": null,
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": null,
+    "noteCard": {
+     "agent_reason": null,
+     "agent_recommendation": null,
+     "connected_note_ids": null,
+     "future": {
+      "a": 1
+     },
+     "is_artifact": false,
+     "is_draft": true,
+     "is_insight": false,
+     "is_liked": true,
+     "lang": null,
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.txt",
+     "processed_at": 850000000,
+     "refined_edited_at": null,
+     "refined_text": null,
+     "schema": "NoteCard@v1",
+     "summary": "Купил хлеб и молоко. Завтра куплю сыр.",
+     "tags": [
+      "еда"
+     ],
+     "title": "Купил хлеб и молоко"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "schema": "WimmMeta@v1",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "купил хлеб и молоко",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   }
+  }
+ },
+ {
+  "reason": "A text where an object belongs is not written over: the change is refused.",
+  "rows": {
+   "card, analysis: strings for objects": {
+    "document": "Чек",
+    "noteCard": "карточка",
+    "ocr": "Чек на 120 рублей",
+    "origin": "iPhone"
+   },
+   "document, a text: strings for objects": {
+    "document": "Чек",
+    "noteCard": "карточка",
+    "ocr": "Чек на 120 рублей",
+    "origin": "iPhone"
+   },
+   "document, pages without text: strings for objects": {
+    "document": "Чек",
+    "noteCard": "карточка",
+    "ocr": "Чек на 120 рублей",
+    "origin": "iPhone"
+   },
+   "document, pages: strings for objects": {
+    "document": "Чек",
+    "noteCard": "карточка",
+    "ocr": "Чек на 120 рублей",
+    "origin": "iPhone"
+   },
+   "fields, conversation: strings for objects": {
+    "document": "Чек",
+    "noteCard": "карточка",
+    "ocr": "Чек на 120 рублей",
+    "origin": "iPhone"
+   },
+   "images, the note itself: strings for objects": {
+    "document": "Чек",
+    "noteCard": "карточка",
+    "ocr": "Чек на 120 рублей",
+    "origin": "iPhone"
+   },
+   "picture, a picture as the note: strings for objects": {
+    "document": "Чек",
+    "noteCard": "карточка",
+    "ocr": "Чек на 120 рублей",
+    "origin": "iPhone"
+   },
+   "picture, a picture: strings for objects": {
+    "document": "Чек",
+    "noteCard": "карточка",
+    "ocr": "Чек на 120 рублей",
+    "origin": "iPhone"
+   },
+   "recorder, a new text: strings for objects": {
+    "document": "Чек",
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "noteCard": "карточка",
+    "ocr": "Чек на 120 рублей",
+    "origin": "iPhone",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   }
+  }
+ },
+ {
+  "reason": "A fallback card never takes the place of a card that is there, even of one that says little.",
+  "rows": {
+   "card, only where there is none: a card without its fields": {
+    "noteCard": {
+     "title": "Покупки"
+    },
+    "transcription": {
+     "model": "ultra",
+     "provider": "parakeet",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "card, only where there is none: strings for objects": {
+    "document": "Чек",
+    "noteCard": "карточка",
+    "ocr": "Чек на 120 рублей",
+    "origin": "iPhone"
+   }
+  }
+ },
+ {
+  "reason": "Only `processed_at` is taken away. Swift wrote the whole card anew and lost the fields that it did not know.",
+  "rows": {
+   "card_again, private mode: a card": {
+    "noteCard": {
+     "agent_reason": "Бытовое",
+     "agent_recommendation": "Ничего",
+     "connected_note_ids": null,
+     "is_artifact": false,
+     "is_insight": false,
+     "is_liked": false,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "refined_edited_at": null,
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "title": "Покупки"
+    },
+    "transcription": {
+     "model": "ultra",
+     "provider": "parakeet",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "card_again, private mode: an edited card": {
+    "noteCard": {
+     "connected_note_ids": [
+      "a1",
+      "b2"
+     ],
+     "is_artifact": true,
+     "is_insight": true,
+     "is_liked": true,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "refined_edited_at": 785000100.25,
+     "refined_text": "Купил хлеб, молоко и сыр.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "title": "Покупки"
+    },
+    "transcription": {
+     "model": "ultra",
+     "provider": "parakeet",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "card_again, private mode: everything": {
+    "analysisGlossary": {
+     "version": "1"
+    },
+    "analysisPseudonymization": {
+     "masked": 2
+    },
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": "ru",
+    "noteCard": {
+     "future": {
+      "a": 1
+     },
+     "is_draft": true,
+     "is_liked": true,
+     "is_unprocessed": true,
+     "model_used": "gemini-old",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "provider": "gemini",
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "tags": [
+      "еда"
+     ],
+     "title": "Покупки"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "schema": "WimmMeta@v0",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "купил хлеб и молоко",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   },
+   "card_again: a card": {
+    "noteCard": {
+     "agent_reason": "Бытовое",
+     "agent_recommendation": "Ничего",
+     "connected_note_ids": null,
+     "is_artifact": false,
+     "is_insight": false,
+     "is_liked": false,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "refined_edited_at": null,
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "title": "Покупки"
+    },
+    "transcription": {
+     "model": "ultra",
+     "provider": "parakeet",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "card_again: a card with unknown fields": {
+    "noteCard": {
+     "future": {
+      "a": 1
+     },
+     "is_draft": true,
+     "is_liked": true,
+     "is_unprocessed": true,
+     "model_used": "gemini-old",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "provider": "gemini",
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "tags": [
+      "еда"
+     ],
+     "title": "Покупки"
+    },
+    "transcription": {
+     "model": "ultra",
+     "provider": "parakeet",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "card_again: a card without its fields": {
+    "noteCard": {
+     "processed_at": null,
+     "title": "Покупки"
+    },
+    "transcription": {
+     "model": "ultra",
+     "provider": "parakeet",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "card_again: an edited card": {
+    "noteCard": {
+     "connected_note_ids": [
+      "a1",
+      "b2"
+     ],
+     "is_artifact": true,
+     "is_insight": true,
+     "is_liked": true,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "refined_edited_at": 785000100.25,
+     "refined_text": "Купил хлеб, молоко и сыр.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "title": "Покупки"
+    },
+    "transcription": {
+     "model": "ultra",
+     "provider": "parakeet",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "card_again: both files": {
+    "noteCard": {
+     "agent_reason": "Бытовое",
+     "agent_recommendation": "Ничего",
+     "connected_note_ids": null,
+     "is_artifact": false,
+     "is_insight": false,
+     "is_liked": false,
+     "lang": "ru",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "refined_edited_at": null,
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "title": "Покупки"
+    },
+    "transcription": {
+     "model": "ultra",
+     "provider": "parakeet",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "card_again: everything": {
+    "analysisGlossary": {
+     "version": "1"
+    },
+    "analysisPseudonymization": {
+     "masked": 2
+    },
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": "ru",
+    "noteCard": {
+     "future": {
+      "a": 1
+     },
+     "is_draft": true,
+     "is_liked": true,
+     "is_unprocessed": true,
+     "model_used": "gemini-old",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "provider": "gemini",
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "tags": [
+      "еда"
+     ],
+     "title": "Покупки"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "schema": "WimmMeta@v0",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "купил хлеб и молоко",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   },
+   "card_again: only the old file": {
+    "analysisGlossary": {
+     "version": "1"
+    },
+    "analysisPseudonymization": {
+     "masked": 2
+    },
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": "ru",
+    "noteCard": {
+     "future": {
+      "a": 1
+     },
+     "is_draft": true,
+     "is_liked": true,
+     "is_unprocessed": true,
+     "model_used": "gemini-old",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "processed_at": null,
+     "provider": "gemini",
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "tags": [
+      "еда"
+     ],
+     "title": "Покупки"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "schema": "WimmMeta@v0",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "купил хлеб и молоко",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   }
+  }
+ },
+ {
+  "reason": "No pages are no earlier version of the pages.",
+  "rows": {
+   "document, a page without text over no pages yet": {
+    "document": {
+     "pageCount": 2,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Invoice 42"
+      },
+      {
+       "error": "ocr_not_requested",
+       "page": 2,
+       "provider": "unknown",
+       "text": ""
+      }
+     ],
+     "pagesExtractedAt": "<now>",
+     "pagesSchema": 1,
+     "sourceSHA256": "b6dd107d869e3dee98f2305b6c583b9f18e9ab37c74e00945f781aa2dead5d0e",
+     "text": "[page 1]\nInvoice 42",
+     "textModel": "PDFKit",
+     "textProvider": "pdfkit"
+    },
+    "transcription": {
+     "audioDurationSec": 10.0,
+     "speechStatus": "speech",
+     "transcript": "[page 1]\nInvoice 42"
+    }
+   },
+   "document, only pages over no pages yet": {
+    "document": {
+     "pages": [
+      {
+       "error": "ocr_not_requested",
+       "page": 1,
+       "provider": "unknown",
+       "text": ""
+      }
+     ],
+     "pagesExtractedAt": "<now>",
+     "pagesSchema": 1,
+     "sourceSHA256": "f92c0f552173b02df8a59877abf2d24941c186912991fd8083afc49be95b8e80"
+    }
+   }
+  }
+ },
+ {
+  "reason": "A row that is only a text is still what a screenshot says. Swift let it fall.",
+  "rows": {
+   "images, a description over a row that is only a text": {
+    "ocr": {
+     "images": [
+      {
+       "source": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4_screen2.png",
+       "text": "Второй экран"
+      },
+      {
+       "caption": {
+        "caption": "A bakery door",
+        "finish_reason": "stop",
+        "generation_tokens": 7,
+        "peak_memory_gb": 1.25,
+        "prompt_mode": "brief_retry",
+        "seconds": 0.5
+       },
+       "completedAt": "2026-11-20T10:03:00Z",
+       "engine": "mlx",
+       "modelSnapshot": {
+        "configuredRevision": "da28692b5f139cb0ec58a356b437486b7dac7462",
+        "identifier": "local/mlx-community/Qwen3.5-0.8B-4bit",
+        "maxTokens": 64,
+        "maximumImageSide": 1024,
+        "repetitionPenalty": 1.15,
+        "seed": 42,
+        "temperature": 0.1
+       },
+       "pipeline": "vision-layout-2026-10-29-v3",
+       "seconds": 0.1239,
+       "source": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4_screen1.png",
+       "sourceSHA256": "abc",
+       "text": "[image description (local MLX, draft): A bakery door]\n\nShop sign",
+       "vision": {
+        "codes": [],
+        "detectedData": [],
+        "documentEngine": "Test Vision",
+        "isDenseDocument": true,
+        "issues": [],
+        "ocrText": "Shop sign"
+       }
+      }
+     ],
+     "model": "Vision image batch",
+     "previousRuns": [
+      {
+       "replacedAt": "<now>",
+       "text": "старое"
+      }
+     ],
+     "provider": "on-device",
+     "source": "screenshots",
+     "startedAt": "<now>",
+     "text": "[image source: Wimm_2026-11-20_11-00-00_A1B2C3D4_screen2.png]\nВторой экран\n\n[image source: Wimm_2026-11-20_11-00-00_A1B2C3D4_screen1.png]\n[image description (local MLX, draft): A bakery door]\n\nShop sign"
+    },
+    "transcription": {
+     "provider": "gemini",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "images, a screenshot over a row that is only a text": {
+    "ocr": {
+     "images": [
+      {
+       "source": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4_screen2.png",
+       "text": "Второй экран"
+      },
+      {
+       "completedAt": "2026-11-20T10:03:00Z",
+       "engine": "vision",
+       "pipeline": "vision-layout-2026-10-29-v3",
+       "seconds": 0.1239,
+       "source": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4_screen1.png",
+       "sourceSHA256": "abc",
+       "text": "Вывеска «Хлеб»",
+       "vision": {
+        "codes": [],
+        "detectedData": [],
+        "documentEngine": "Test Vision",
+        "isDenseDocument": true,
+        "issues": [],
+        "ocrText": "Вывеска «Хлеб»"
+       }
+      }
+     ],
+     "model": "Vision image batch",
+     "previousRuns": [
+      {
+       "replacedAt": "<now>",
+       "text": "старое"
+      }
+     ],
+     "provider": "vision",
+     "source": "screenshots",
+     "startedAt": "<now>",
+     "text": "[image source: Wimm_2026-11-20_11-00-00_A1B2C3D4_screen2.png]\nВторой экран\n\n[image source: Wimm_2026-11-20_11-00-00_A1B2C3D4_screen1.png]\nВывеска «Хлеб»"
+    },
+    "transcription": {
+     "provider": "gemini",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "images, nothing over a row that is only a text": {
+    "ocr": {
+     "images": [
+      {
+       "source": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4_screen2.png",
+       "text": "Второй экран"
+      },
+      {
+       "completedAt": "2026-11-20T10:03:00Z",
+       "engine": "vision",
+       "pipeline": "vision-layout-2026-10-29-v3",
+       "seconds": 0.1239,
+       "source": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4_screen1.png",
+       "sourceSHA256": "abc",
+       "text": "",
+       "vision": {
+        "codes": [],
+        "detectedData": [],
+        "documentEngine": "Test Vision",
+        "isDenseDocument": true,
+        "issues": [],
+        "ocrText": ""
+       }
+      }
+     ],
+     "model": "Vision image batch",
+     "previousRuns": [
+      {
+       "replacedAt": "<now>",
+       "text": "старое"
+      }
+     ],
+     "provider": "vision",
+     "source": "screenshots",
+     "startedAt": "<now>",
+     "text": "[image source: Wimm_2026-11-20_11-00-00_A1B2C3D4_screen2.png]\nВторой экран"
+    },
+    "transcription": {
+     "provider": "gemini",
+     "transcript": "Купил хлеб и молоко."
+    }
+   }
+  }
+ },
+ {
+  "reason": "What is stored there is no list of pictures, so nothing is written over it.",
+  "rows": {
+   "images, a description over rows that are no list": {
+    "ocr": {
+     "images": "x",
+     "text": "Экран"
+    }
+   },
+   "images, a description over rows with a string": {
+    "ocr": {
+     "images": [
+      {
+       "text": "Экран"
+      },
+      "x"
+     ],
+     "text": "Экран"
+    }
+   },
+   "images, a screenshot over rows that are no list": {
+    "ocr": {
+     "images": "x",
+     "text": "Экран"
+    }
+   },
+   "images, a screenshot over rows with a string": {
+    "ocr": {
+     "images": [
+      {
+       "text": "Экран"
+      },
+      "x"
+     ],
+     "text": "Экран"
+    }
+   },
+   "images, nothing over rows that are no list": {
+    "ocr": {
+     "images": "x",
+     "text": "Экран"
+    }
+   },
+   "images, nothing over rows with a string": {
+    "ocr": {
+     "images": [
+      {
+       "text": "Экран"
+      },
+      "x"
+     ],
+     "text": "Экран"
+    }
+   }
+  }
+ },
+ {
+  "reason": "A byte order mark is no space here. Swift trimmed it.",
+  "rows": {
+   "live, a byte order mark: an empty object": {
+    "transcription": {
+     "localTranscript": "﻿хлеб",
+     "speechStatus": "speech",
+     "transcript": "﻿хлеб"
+    }
+   },
+   "live, a byte order mark: everything": {
+    "analysisGlossary": {
+     "version": "1"
+    },
+    "analysisPseudonymization": {
+     "masked": 2
+    },
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": "ru",
+    "noteCard": {
+     "future": {
+      "a": 1
+     },
+     "is_draft": true,
+     "is_liked": true,
+     "is_unprocessed": true,
+     "model_used": "gemini-old",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "provider": "gemini",
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "tags": [
+      "еда"
+     ],
+     "title": "Покупки"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "schema": "WimmMeta@v0",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "﻿хлеб",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   }
+  }
+ },
+ {
+  "reason": "The transcript of the recorder is an object from the start, with the live text in it. Swift stored a string. A note that has only the old file keeps all of it.",
+  "rows": {
+   "live, the same text: only the old file, a string": {
+    "isComplete": false,
+    "transcription": {
+     "localTranscript": "Купил хлеб и молоко.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "live, the same text: transcription is a string": {
+    "duration": 12.5,
+    "isComplete": true,
+    "transcription": {
+     "localTranscript": "Купил хлеб и молоко.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "recorder, a new text: only the old file": {
+    "analysisGlossary": {
+     "version": "1"
+    },
+    "analysisPseudonymization": {
+     "masked": 2
+    },
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "duration": 4.5,
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "isComplete": false,
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": "ru",
+    "lastSaved": "<now>",
+    "noteCard": {
+     "future": {
+      "a": 1
+     },
+     "is_draft": true,
+     "is_liked": true,
+     "is_unprocessed": true,
+     "model_used": "gemini-old",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "provider": "gemini",
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "tags": [
+      "еда"
+     ],
+     "title": "Покупки"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "schema": "WimmMeta@v0",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   },
+   "recorder, a new text: only the old file, a string": {
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   },
+   "recorder, a new text: transcription is a blank string": {
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   },
+   "recorder, a new text: transcription is a number": {
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   },
+   "recorder, a new text: zero bytes": {
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   },
+   "recorder, no text: only the old file": {
+    "analysisGlossary": {
+     "version": "1"
+    },
+    "analysisPseudonymization": {
+     "masked": 2
+    },
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "duration": 4.5,
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "isComplete": false,
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": "ru",
+    "lastSaved": "<now>",
+    "noteCard": {
+     "future": {
+      "a": 1
+     },
+     "is_draft": true,
+     "is_liked": true,
+     "is_unprocessed": true,
+     "model_used": "gemini-old",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "provider": "gemini",
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "tags": [
+      "еда"
+     ],
+     "title": "Покупки"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "schema": "WimmMeta@v0",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "купил хлеб и молоко",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   }
+  }
+ },
+ {
+  "reason": "The transcript of the recorder is an object from the start, with the live text in it. Swift stored a string.",
+  "rows": {
+   "recorder, a blank text: missing": {
+    "duration": 0.25,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000C003",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": ""
+   },
+   "recorder, a long fraction: missing": {
+    "duration": 61.123456789,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000C003",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб и молоко.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "recorder, a new text: an empty object": {
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   },
+   "recorder, a new text: document.previousRuns is a string": {
+    "document": {
+     "previousRuns": "прошлый",
+     "text": "Чек"
+    },
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   },
+   "recorder, a new text: missing": {
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   },
+   "recorder, a new text: nulls": {
+    "document": null,
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "location": null,
+    "noteCard": null,
+    "ocr": null,
+    "origin": null,
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   },
+   "recorder, a new text: ocr.previousRuns is a string": {
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "ocr": {
+     "previousRuns": "прошлый",
+     "text": "Чек"
+    },
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   },
+   "recorder, a new text: transcription is a string": {
+    "duration": 4.5,
+    "isComplete": false,
+    "lastSaved": "<now>",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб, молоко и сыр.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   },
+   "recorder, nearly the next second: missing": {
+    "duration": 0.0,
+    "isComplete": true,
+    "lastSaved": "<now>",
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000C003",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб и молоко.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб и молоко."
+    }
+   },
+   "recorder, whole seconds: missing": {
+    "duration": 60.0,
+    "isComplete": true,
+    "lastSaved": "<now>",
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000C003",
+    "recordingURL": "Recordings/Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+    "timestamp": "2026-11-20T10:03:00Z",
+    "transcription": {
+     "localTranscript": "Купил хлеб и молоко.",
+     "speechStatus": "speech",
+     "transcript": "Купил хлеб и молоко."
+    }
+   }
+  }
+ },
+ {
+  "reason": "The same letters: ё and й are one character here, and two in Swift.",
+  "rows": {
+   "run, a loop with ё and capitals": {
+    "transcription": {
+     "audioDurationSec": 31.5,
+     "elapsedMs": 1234,
+     "model": "gemini-new",
+     "provider": "gemini",
+     "quality": {
+      "checks": {
+       "confidence": "unavailable",
+       "coverage": "unavailable",
+       "density": "unavailable",
+       "loop": "checked",
+       "silence": "unavailable",
+       "word_confidence": "unavailable"
+      },
+      "detectorVersion": "2026-10-27.1",
+      "issues": [
+       "loop:phrase"
+      ],
+      "repeated6GramShare": 0.927,
+      "schema": 2,
+      "status": "suspect",
+      "topRepeatedCount": 14,
+      "topRepeatedPhrase": "еж йод еще елка еж йод",
+      "wordCount": 60
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:03:00Z",
+     "transcript": "Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод, Ещё Ёлка ёж Йод,"
+    }
+   }
+  }
+ },
+ {
+  "reason": "A truth value is no number.",
+  "rows": {
+   "run, confidence of the earlier one is true": {
+    "transcription": {
+     "audioDurationSec": 31.5,
+     "elapsedMs": 1234,
+     "model": "gemini-new",
+     "previousRuns": [
+      {
+       "provider": "gemini",
+       "quality": {},
+       "replacedAt": "<now>",
+       "transcript": "было"
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "checks": {
+       "confidence": "unavailable",
+       "coverage": "unavailable",
+       "density": "unavailable",
+       "loop": "checked",
+       "silence": "unavailable",
+       "word_confidence": "unavailable"
+      },
+      "detectorVersion": "2026-10-27.1",
+      "issues": [],
+      "repeated6GramShare": 0.0,
+      "schema": 2,
+      "status": "unknown",
+      "wordCount": 5
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:03:00Z",
+     "transcript": "Купил хлеб, молоко и сыр."
+    }
+   }
+  }
+ },
+ {
+  "reason": "The same number, rounded once instead of twice.",
+  "rows": {
+   "run, dice 37": {
+    "transcription": {
+     "confidence": 0.4,
+     "elapsedMs": 6829,
+     "model": "gemini-new",
+     "previousRuns": [
+      {
+       "confidence": 0.041,
+       "provider": "whisperkit",
+       "quality": {
+        "status": "ok",
+        "wordCount": 2
+       },
+       "replacedAt": "<now>",
+       "startedAt": "2026-11-19T10:00:00Z",
+       "transcript": "Купил хлеб и молоко."
+      }
+     ],
+     "provider": "vision-on-device",
+     "quality": {
+      "checks": {
+       "confidence": "checked",
+       "coverage": "unavailable",
+       "density": "unavailable",
+       "loop": "checked",
+       "silence": "unavailable",
+       "word_confidence": "insufficient_data"
+      },
+      "confidence": 0.4,
+      "detectorVersion": "2026-10-27.1",
+      "issues": [
+       "confidence:low_confidence"
+      ],
+      "repeated6GramShare": 0.0,
+      "schema": 2,
+      "status": "suspect",
+      "wordCount": 45
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:03:00Z",
+     "transcript": "слово0 слово1 слово2 слово3 слово4 слово5 слово6 слово7 слово8 слово9 слово10 слово11 слово12 слово13 слово14 слово15 слово16 слово17 слово18 слово19 слово20 слово21 слово22 слово23 слово24 слово25 слово26 слово27 слово28 слово29 слово30 слово31 слово32 слово33 слово34 слово35 слово36 слово37 слово38 слово39 слово40 слово41 слово42 слово43 слово44"
+    }
+   }
+  }
+ },
+ {
+  "reason": "Times are compared as they are stored, in whole seconds.",
+  "rows": {
+   "voices, -0.5 seconds after the split": {
+    "analysisGlossary": {
+     "version": "1"
+    },
+    "analysisPseudonymization": {
+     "masked": 2
+    },
+    "audioInput": {
+     "future": 1,
+     "name": "Old microphone",
+     "transport": "usb"
+    },
+    "document": {
+     "future": [
+      1
+     ],
+     "pageCount": 1,
+     "pages": [
+      {
+       "page": 1,
+       "provider": "pdfkit",
+       "text": "Чек"
+      }
+     ],
+     "pagesExtractedAt": "2026-11-20T10:01:30Z",
+     "pagesSchema": 1,
+     "sourceSHA256": "aa",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей",
+     "textModel": "VNRecognizeText",
+     "textProvider": "vision"
+    },
+    "future": {
+     "a": [
+      1,
+      null,
+      2.5
+     ],
+     "b": {
+      "c": true
+     }
+    },
+    "journal": {
+     "date": "2026-11-20"
+    },
+    "lang": "ru",
+    "noteCard": {
+     "future": {
+      "a": 1
+     },
+     "is_draft": true,
+     "is_liked": true,
+     "is_unprocessed": true,
+     "model_used": "gemini-old",
+     "note_file": "Wimm_2026-11-20_11-00-00_A1B2C3D4.m4a",
+     "provider": "gemini",
+     "refined_text": "Купил хлеб и молоко.",
+     "schema": "NoteCard@v1",
+     "summary": "Хлеб и молоко",
+     "tags": [
+      "еда"
+     ],
+     "title": "Покупки"
+    },
+    "ocr": {
+     "elapsedMs": 40,
+     "future": 1,
+     "model": "VNRecognizeText",
+     "previousRuns": [
+      {
+       "provider": "vision",
+       "replacedAt": "2026-11-20T10:01:20Z",
+       "text": "Чек"
+      }
+     ],
+     "provider": "vision",
+     "source": "image",
+     "startedAt": "2026-11-20T10:01:30Z",
+     "text": "Чек на 120 рублей"
+    },
+    "origin": {
+     "device": "iPhone15,2",
+     "future": true,
+     "platform": "iPhone"
+    },
+    "recordingId": "0B7E4C1A-0000-4000-8000-00000000A001",
+    "schema": "WimmMeta@v0",
+    "suspectedNoSpeech": false,
+    "syncId": "S-1",
+    "title": "Покупки",
+    "transcription": {
+     "agentReason": "Список",
+     "agentRecommendation": "Купить",
+     "audioDurationSec": 31.5,
+     "confidence": 0.912,
+     "elapsedMs": 900,
+     "future": {
+      "x": [
+       1
+      ]
+     },
+     "localTranscript": "купил хлеб и молоко",
+     "model": "gemini-old",
+     "previousRuns": [
+      {
+       "future": 1,
+       "model": "ultra",
+       "provider": "parakeet",
+       "replacedAt": "2026-11-20T10:01:00Z",
+       "transcript": "Купил хлеб."
+      }
+     ],
+     "provider": "gemini",
+     "quality": {
+      "future": 1,
+      "schema": 2,
+      "status": "ok"
+     },
+     "raw": "{\"a\":1}",
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "engine": "old",
+      "future": 1,
+      "schema": 1,
+      "speakers": 2,
+      "turns": [
+       {
+        "end": 1.5,
+        "speaker": 1,
+        "start": 0,
+        "text": "Купил хлеб"
+       },
+       {
+        "end": 3.25,
+        "speaker": 2,
+        "start": 1.5,
+        "text": "и молоко."
+       }
+      ],
+      "voices": [
+       {
+        "card": "P003",
+        "score": 0.71,
+        "voice": 1,
+        "windows": 6
+       }
+      ]
+     },
+     "speakerTurnsSkipped": {
+      "attempts": 2,
+      "reason": "failed",
+      "transcriptSHA256": "00"
+     },
+     "speechClassification": {
+      "label": "one_person",
+      "schema": 1
+     },
+     "speechStatus": "speech",
+     "startedAt": "2026-11-20T10:01:00Z",
+     "transcript": "Купил хлеб и молоко."
+    },
+    "transcriptionFailure": {
+     "label": "Network",
+     "reason": "network"
+    },
+    "transcriptionFailureDetails": {
+     "code": 7,
+     "domain": "test"
+    }
+   }
+  }
+ },
+ {
+  "reason": "A split needs only its time to be known again.",
+  "rows": {
+   "voices, a split without a count": {
+    "transcription": {
+     "speakerTurns": {
+      "createdAt": "2026-11-20T10:02:00Z",
+      "voices": [
+       {
+        "card": "P004",
+        "score": 0.67,
+        "voice": 1,
+        "windows": 12
+       },
+       {
+        "voice": 2,
+        "windows": 3
+       }
+      ]
+     },
+     "transcript": "т"
+    }
+   }
+  }
+ }
+]

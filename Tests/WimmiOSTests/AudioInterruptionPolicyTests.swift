@@ -195,7 +195,7 @@ private final class CallStubRecorder: ReliableRecorder {
     override func stopRecording(keepingSessionActive: Bool = false) async {
         keptSession.append(keepingSessionActive)
         guard let url else { return }
-        try! RecordingMetadata(recordingURL: url, transcription: "", duration: 5, isComplete: true).save()
+        try! putFinishedRecording(url, duration: 5)
         isRecording = false
         self.url = nil
     }

@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 
 /// The phone's copy of the secretary workspace (docs/Secretary_On_iPhone.md). The Rust core keeps it

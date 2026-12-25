@@ -2,21 +2,6 @@ import XCTest
 @testable import WimmDomain
 
 final class NoteOriginTests: XCTestCase {
-    var tempDir: URL!
-
-    override func setUp() {
-        super.setUp()
-        tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        setenv("WIMM_BASE_DIR", tempDir.path, 1)
-    }
-
-    override func tearDown() {
-        unsetenv("WIMM_BASE_DIR")
-        try? FileManager.default.removeItem(at: tempDir)
-        super.tearDown()
-    }
-
     // MARK: - displayString
 
     func testDisplayStringFromFullOrigin() {
@@ -62,53 +47,19 @@ final class NoteOriginTests: XCTestCase {
         XCTAssertNil(RecordingInputDevice.displayName(metadata: ["audioInput": ["name": "  "]]))
     }
 
-    func testInputDeviceSurvivesOriginStampAndRecorderAutosave() throws {
-        let url = tempDir.appendingPathComponent("input.m4a")
-        RecordingInputDevice(name: "USB Microphone", transport: "usb").stamp(url)
+    /// The iPhone's recorder stamps a note before its file is there.
+    func testAFirstWriteAndTheStampsStandSideBySide() throws {
+        let url = try openTestLibrary().appendingPathComponent("Wimm_2026-07-19_10-00-00.m4a")
+        let identity = RecordingIdentity()
+        identity.persist(for: url, with: ["title": "Маяк"])
         NoteOrigin.stamp(url)
-        try RecordingMetadata(recordingURL: url, transcription: "Hello").save()
-        let data = try Data(contentsOf: RecordingMetadata.metadataURL(for: url))
+        RecordingInputDevice(name: "USB Microphone", transport: "usb").stamp(url)
+
+        let data = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: url))
         let meta = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(RecordingInputDevice.displayName(metadata: meta), "USB Microphone")
-        XCTAssertEqual((meta["audioInput"] as? [String: String])?["transport"], "usb")
-        XCTAssertEqual(meta["transcription"] as? String, "Hello")
-    }
-
-    func testStampWritesOriginIntoSidecar() throws {
-        let recordingURL = tempDir.appendingPathComponent("Wimm_2026-07-19_10-00-00.m4a")
-        try Data("audio".utf8).write(to: recordingURL)
-
-        NoteOrigin.stamp(recordingURL)
-
-        let metaURL = tempDir.appendingPathComponent("Wimm_2026-07-19_10-00-00.meta.json")
-        let json = try JSONSerialization.jsonObject(
-            with: Data(contentsOf: metaURL)) as? [String: Any]
-        let origin = json?["origin"] as? [String: Any]
-        XCTAssertEqual(origin?["platform"] as? String, NoteOrigin.currentPlatform)
-        XCTAssertEqual(origin?["device"] as? String, NoteOrigin.currentDevice)
-    }
-
-    /// RecordingMetadata.save() must merge into the shared sidecar, not wipe
-    /// keys owned by other writers (origin, noteCard, …).
-    func testRecordingMetadataSavePreservesOriginAndForeignKeys() throws {
-        let recordingURL = tempDir.appendingPathComponent("recording_test.m4a")
-        try Data("audio".utf8).write(to: recordingURL)
-
-        NoteOrigin.stamp(recordingURL)
-        FileStore.upsertMetadata(for: recordingURL, updates: ["noteCard": ["title": "Kept"]])
-
-        let metadata = RecordingMetadata(recordingURL: recordingURL, transcription: "Hello")
-        try metadata.save()
-
-        let metaURL = tempDir.appendingPathComponent("recording_test.meta.json")
-        let json = try JSONSerialization.jsonObject(
-            with: Data(contentsOf: metaURL)) as? [String: Any]
-        XCTAssertEqual((json?["origin"] as? [String: Any])?["platform"] as? String,
-                       NoteOrigin.currentPlatform)
-        XCTAssertEqual((json?["noteCard"] as? [String: Any])?["title"] as? String, "Kept")
-        XCTAssertEqual(json?["transcription"] as? String, "Hello")
-
-        let reloaded = try RecordingMetadata.load(for: recordingURL)
-        XCTAssertEqual(reloaded.transcription, "Hello")
+        XCTAssertEqual(meta["recordingId"] as? String, identity.id.uuidString)
+        XCTAssertEqual(meta["title"] as? String, "Маяк")
+        XCTAssertEqual(meta["origin"] as? [String: String], NoteOrigin.metadataValue)
+        XCTAssertEqual(meta["audioInput"] as? [String: String], ["name": "USB Microphone", "transport": "usb"])
     }
 }

@@ -41,25 +41,24 @@ enum EveningJournalStore {
         return nil
     }
 
-    static func create(day: Date, now: Date = Date(), directory: URL? = nil) throws -> Entry {
+    static func create(day: Date, now: Date = Date()) throws -> Entry {
         try FileStore.ensureDirectoryExists()
-        try FileManager.default.createDirectory(at: directory ?? FileStore.recordingsDirectory(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
         let identity = RecordingIdentity(createdAt: now)
-        let file = FileStore.newRecordingURL(identity: identity, extension: "md", in: directory)
+        let file = FileStore.newRecordingURL(identity: identity, extension: "md")
         let prompts = EveningJournal.prompts(for: day)
         let document = EveningJournal.Document(title: EveningJournal.title(for: day), sections: [])
         try Data(document.markdown.utf8).write(to: file, options: .atomic)
-        identity.persist(for: file)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
-            metadata["title"] = document.title
-            metadata["origin"] = ["source": "studio-evening-journal"]
-            metadata[metadataKey] = [
+        try NoteChange.make("fields", ["set": [
+            RecordingIdentity.metadataKey: identity.id.uuidString,
+            "title": document.title,
+            "origin": ["source": "studio-evening-journal"],
+            metadataKey: [
                 "date": EveningJournal.dateKey(day),
                 "prompts": prompts,
                 "source": EveningJournal.promptSource,
-            ]
-            return true
-        }
+            ],
+        ]], of: file, isNew: true)
         DeviceLocation.stampCurrent(for: file)
         return Entry(file: file, body: document.markdown, generatedDigest: nil, prompts: prompts, closedAt: nil)
     }
@@ -76,44 +75,25 @@ enum EveningJournalStore {
     static func save(body: String, previous: String, file: URL, digest: (text: String, notes: [String])? = nil,
                      history: NoteVersionStore = NoteVersionStore()) async throws {
         if body != previous {
-            // Another device's text arrived while the window was open: the
-            // screen wins, the other text stays in the history.
-            let onDisk = reload(file).body
-            if onDisk != previous, onDisk != body { try history.keep(onDisk, for: file) }
+            // Before anything is replaced, so that a save cut off anywhere loses no text. The file and
+            // the card differ when another device's text arrived while the window was open, or when an
+            // earlier save was cut off between them: the screen wins, the others stay in the history.
+            for text in [fileText(file), reload(file).body, previous] where text != body {
+                try history.keep(text, for: file)
+            }
             try Data(body.utf8).write(to: file, options: .atomic)
         }
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
-            var changed = false
-            if body != previous, var card = metadata["noteCard"] as? [String: Any], card["refined_text"] is String {
-                card["refined_text"] = body
-                card["refined_edited_at"] = Date().timeIntervalSinceReferenceDate
-                metadata["noteCard"] = card
-                changed = true
-            }
-            if let digest {
-                var journal = metadata[metadataKey] as? [String: Any] ?? [:]
-                journal["digest"] = [
-                    "text": digest.text,
-                    "notes": digest.notes,
-                    "builtAt": ISO8601.string(from: Date()),
-                ]
-                metadata[metadataKey] = journal
-                changed = true
-            }
-            return changed
-        }
+        var change: [String: Any] = [:]
+        if body != previous { change["body"] = body }
+        if let digest { change["digest"] = ["text": digest.text, "notes": digest.notes] }
+        if !change.isEmpty { try NoteChange.make("journal", change, of: file) }
         if body != previous {
             await history.record(previous: previous, new: body, source: .manual, for: file)
         }
     }
 
-    static func markClosed(_ file: URL, at date: Date = Date()) throws {
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
-            var journal = metadata[metadataKey] as? [String: Any] ?? [:]
-            journal["closedAt"] = ISO8601.string(from: date)
-            metadata[metadataKey] = journal
-            return true
-        }
+    static func markClosed(_ file: URL) throws {
+        try NoteChange.make("journal", ["is_closed": true], of: file)
     }
 
     // MARK: - Spoken answers
@@ -127,35 +107,22 @@ enum EveningJournalStore {
     /// The evening note links to it under the question; the question itself
     /// lives in the evening note (user decision 2026-11-09) and in the answer
     /// note only as provenance (`origin.journalPrompt`).
-    static func newAnswerAudioURL(now: Date = Date(), directory: URL? = nil) throws -> URL {
+    static func newAnswerAudioURL(now: Date = Date()) throws -> URL {
         try FileStore.ensureDirectoryExists()
-        try FileManager.default.createDirectory(at: directory ?? FileStore.recordingsDirectory(),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
         let identity = RecordingIdentity(createdAt: now)
-        let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension, in: directory)
+        let url = FileStore.newRecordingURL(identity: identity, extension: AudioFileSink.fileExtension)
         identity.persist(for: url)
         return url
     }
 
     /// Signs the answer's own note: where it came from, and the live text
-    /// heard while recording, stored the way Studio capture stores it.
+    /// heard while recording. The text first: it is what must not be lost.
     static func recordAnswer(_ audio: URL, text: String, prompt: String, day: Date) throws {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: audio)) { metadata in
-            var origin = metadata["origin"] as? [String: Any] ?? [:]
-            origin["source"] = answerOriginSource
-            origin["journalDate"] = EveningJournal.dateKey(day)
-            origin["journalPrompt"] = prompt
-            metadata["origin"] = origin
-            if !trimmed.isEmpty {
-                var transcription = FileStore.transcriptionDictionary(from: metadata["transcription"]) ?? [:]
-                transcription["transcript"] = trimmed
-                transcription["localTranscript"] = trimmed
-                transcription["speechStatus"] = TranscriptionSpeechStatus.speech.rawValue
-                metadata["transcription"] = transcription
-            }
-            return true
-        }
+        try NoteChange.make("answer", ["text": text], of: audio)
+        try NoteChange.make("fields", ["merge": ["origin": [
+            "source": answerOriginSource, "journalDate": EveningJournal.dateKey(day), "journalPrompt": prompt,
+        ]]], of: audio)
         DeviceLocation.stampCurrent(for: audio)
     }
 
@@ -198,14 +165,17 @@ enum EveningJournalStore {
         return json
     }
 
+    private static func fileText(_ file: URL) -> String {
+        (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+    }
+
     private static func entry(file: URL, metadata: [String: Any]) -> Entry {
-        let fileText = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
         let refined = (metadata["noteCard"] as? [String: Any])?["refined_text"] as? String
         let journal = metadata[metadataKey] as? [String: Any] ?? [:]
         let digest = journal["digest"] as? [String: Any]
         return Entry(
             file: file,
-            body: refined ?? fileText,
+            body: refined ?? fileText(file),
             generatedDigest: digest?["text"] as? String,
             prompts: journal["prompts"] as? [String] ?? [],
             closedAt: (journal["closedAt"] as? String).flatMap { ISO8601.date(from: $0) }

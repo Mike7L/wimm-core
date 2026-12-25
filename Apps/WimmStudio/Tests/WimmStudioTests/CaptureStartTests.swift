@@ -85,6 +85,7 @@ final class CaptureStartTests: XCTestCase {
     /// The identity sidecar is written beside the microphone start now, not before it;
     /// it must still be on disk before the audio file is created.
     func testTheIdentitySidecarIsWrittenBeforeTheAudioFile() async throws {
+        _ = try openTestLibrary()
         let seen = SidecarWrites()
         let observer = NotificationCenter.default.addObserver(
             forName: FileStore.sidecarDidChange, object: nil, queue: nil
@@ -116,7 +117,8 @@ final class CaptureStartTests: XCTestCase {
     }
 
     /// A start that fails while the sidecar is still being written leaves nothing behind.
-    func testAFailedStartLeavesNoSidecar() async {
+    func testAFailedStartLeavesNoSidecar() async throws {
+        _ = try openTestLibrary()
         let before = identitySidecars()
         for _ in 0..<5 {
             let capture = CaptureSession(sourceFactory: { StartTestMicrophone(refusesAccess: true) },

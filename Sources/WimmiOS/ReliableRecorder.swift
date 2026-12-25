@@ -231,17 +231,8 @@ class ReliableRecorder: ObservableObject {
         // Save final metadata for this segment with isComplete=true
         if let url = finalizedURL {
             let duration = await Self.savedDuration(clock: accumulatedDuration, url: url)
-            let metadata = RecordingMetadata(
-                recordingURL: url,
-                transcription: finalTranscription,
-                duration: duration,
-                timestamp: recordingStartTime ?? Date(),
-                isComplete: true,
-                lastSaved: Date()
-            )
             do {
-                try metadata.save()
-                FileStore.storeLiveText(finalTranscription, for: url)
+                try saveState(of: url, liveText: finalTranscription, duration: duration, isComplete: true)
                 print("ReliableRecorder: Split completed segment metadata saved for \(url.lastPathComponent)")
             } catch {
                 print("ReliableRecorder: Failed to save split segment metadata: \(error)")
@@ -375,22 +366,9 @@ class ReliableRecorder: ObservableObject {
             duration = accumulatedDuration
         }
         
-        // Create metadata object
-        let metadata = RecordingMetadata(
-            recordingURL: recordingURL,
-            transcription: liveText,
-            duration: duration,
-            timestamp: recordingStartTime ?? Date(),
-            isComplete: isComplete,
-            lastSaved: Date()
-        )
-        
         // Save to disk
         do {
-            try metadata.save()
-            // Live text in the shape Studio writes (`localTranscript` plus a
-            // copy in `transcript`), so every device reads it as live text.
-            FileStore.storeLiveText(liveText, for: recordingURL)
+            try saveState(of: recordingURL, liveText: liveText, duration: duration, isComplete: isComplete)
             lastSaveTime = Date()
             lastWrittenURL = recordingURL
             lastWrittenLiveText = liveText
@@ -401,6 +379,14 @@ class ReliableRecorder: ObservableObject {
         }
     }
     
+    private func saveState(of url: URL, liveText: String, duration: TimeInterval, isComplete: Bool) throws {
+        let startedAt = recordingStartTime ?? Date()
+        try NoteChange.make("recorder", [
+            "live_text": liveText, "seconds": duration, "is_complete": isComplete,
+            "started_at": Int((startedAt.timeIntervalSince1970 * 1000).rounded()),
+        ], of: url)
+    }
+
     /// An autosave tick is skipped when it would write the same note's same
     /// live text again within `unchangedSaveInterval`. Changed text is still
     /// on disk within one autosave interval, so a crash loses no more of it.

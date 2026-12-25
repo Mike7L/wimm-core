@@ -1,7 +1,7 @@
 import Foundation
 
 /// Recordings the iPhone did not finish (the app stopped mid-note): their
-/// `.metadata.json` still says `isComplete == false`. Every audio original is
+/// sidecar still says `isComplete == false`. Every audio original is
 /// checked, not the note list (which groups files into notes).
 ///
 /// `createdSince` limits the check to originals created at or after that
@@ -60,9 +60,11 @@ public enum RecordingRecovery {
     }
 
     public static func markAsComplete(_ url: URL) throws {
-        var metadata = try RecordingMetadata.load(for: url)
-        metadata.isComplete = true
-        metadata.lastSaved = Date()
-        try metadata.save()
+        let metadata = try RecordingMetadata.load(for: url)
+        // A plain string would not outlive the write; any other text stays without being named.
+        try NoteChange.make("recorder", [
+            "live_text": metadata.plainText, "seconds": metadata.duration, "is_complete": true,
+            "started_at": Int(metadata.timestamp.timeIntervalSince1970 * 1000),
+        ], of: url)
     }
 }

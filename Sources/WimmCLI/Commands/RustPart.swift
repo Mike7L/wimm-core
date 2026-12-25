@@ -45,6 +45,18 @@ enum RustCoreLibrary {
             throw RustPart.Missing(errorDescription: "\(path) does not open the library folder")
         }
         try SecretaryCore.check(core)
+        RustCore.current = core
         return core
+    }
+
+    /// For a command that changes notes, before it works on them: only the core writes, and only
+    /// about files of the library's `Recordings`.
+    static func openToWrite(_ files: [URL] = []) throws {
+        _ = try open()
+        func path(_ folder: URL) -> String { folder.resolvingSymlinksInPath().path }
+        let library = FileStore.recordingsDirectory()
+        for file in files where path(file.deletingLastPathComponent()) != path(library) {
+            throw RustPart.Missing(errorDescription: "\(file.path) is not a note of \(library.path); nothing was written")
+        }
     }
 }

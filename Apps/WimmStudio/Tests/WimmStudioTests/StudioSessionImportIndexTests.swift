@@ -15,12 +15,10 @@ final class StudioSessionImportIndexTests: XCTestCase {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent("session-index-\(UUID().uuidString)")
         addTeardownBlock { try? fm.removeItem(at: home) }
-        let library = Library(home: home, recordings: home.appendingPathComponent("Recordings"),
+        let library = Library(home: home, recordings: try openTestLibrary(),
                               index: home.appendingPathComponent("Cache/SessionImport/note-headers.json"),
                               codex: home.appendingPathComponent(".codex/sessions"))
-        for directory in [library.recordings, library.codex] {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
+        try fm.createDirectory(at: library.codex, withIntermediateDirectories: true)
         return library
     }
 

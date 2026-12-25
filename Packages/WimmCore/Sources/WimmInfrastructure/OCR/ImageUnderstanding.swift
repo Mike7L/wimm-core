@@ -46,18 +46,3 @@ public enum ImageUnderstanding {
         return count
     }
 }
-
-/// Keep distinct structured runs, including a previous caption after a native-only retry.
-public enum ImageAnalysisHistory {
-    public static func store(_ record: ImageBatchRecord, in container: inout [String:Any]) throws {
-        var value = try JSONSerialization.jsonObject(with:JSONEncoder().encode(record)) as! [String:Any]
-        value["source"] = FileStore.relativePath(for:URL(fileURLWithPath:record.source))
-        if let previous = container["imageAnalysis"] as? [String:Any],
-           !NSDictionary(dictionary:previous).isEqual(to:value) {
-            var history = try storedHistory("previousImageAnalyses", in: container)
-            if !history.contains(where:{ NSDictionary(dictionary:$0).isEqual(to:previous) }) { history.append(previous) }
-            container["previousImageAnalyses"] = history
-        }
-        container["imageAnalysis"] = value
-    }
-}

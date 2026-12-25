@@ -96,48 +96,19 @@ final class StudioNotePanelTests: XCTestCase {
         XCTAssertEqual(content.bodyTwinID, "transcript:local")
     }
 
-    func testTrashMovesTheNoteToTheLibraryTrashWithoutDeletingIt() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let name = "trash-\(UUID().uuidString).txt"
-        let file = dir.appendingPathComponent(name)
-        try "Ненужная заметка".write(to: file, atomically: true, encoding: .utf8)
-        let moved = await StudioNoteTrash.move(file, cloudSync: nil)
-        XCTAssertTrue(moved)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        let trashed = FileStore.trashDirectory().appendingPathComponent(name)
-        defer { try? FileManager.default.removeItem(at: trashed) }
-        XCTAssertEqual(try String(contentsOf: trashed, encoding: .utf8), "Ненужная заметка")
-    }
-
-    func testRestoreBringsATrashedNoteBackWithoutItsTrashMarker() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let name = "restore-\(UUID().uuidString).txt"
-        let file = dir.appendingPathComponent(name)
+    /// Where the files go is tested in `NoteTrashTests`.
+    func testANoteInTrashIsMarkedSoUntilItIsBack() async throws {
+        let file = try openTestLibrary().appendingPathComponent("restore-\(UUID().uuidString).txt")
         try "Нужная заметка".write(to: file, atomically: true, encoding: .utf8)
         let moved = await StudioNoteTrash.move(file, cloudSync: nil)
         XCTAssertTrue(moved)
-        let trashed = FileStore.trashDirectory().appendingPathComponent(name)
-        defer { try? FileManager.default.removeItem(at: trashed) }
+        let trashed = FileStore.trashDirectory().appendingPathComponent(file.lastPathComponent)
         XCTAssertTrue(StudioLibraryNote(Note(id: UUID(), index: 0, fileURL: trashed, fileCreated: Date(), start: 0, end: 0,
                                              text: "", isFailed: false, metadataURL: nil, hasRaw: false)).isInTrash)
-
         let back = await StudioNoteTrash.restore(trashed, cloudSync: nil)
         let restored = try XCTUnwrap(back)
-        defer {
-            try? FileManager.default.removeItem(at: restored)
-            try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: restored))
-        }
-        XCTAssertEqual(restored.deletingLastPathComponent().standardizedFileURL,
-                       FileStore.recordingsDirectory().standardizedFileURL)
         XCTAssertEqual(try String(contentsOf: restored, encoding: .utf8), "Нужная заметка")
         XCTAssertFalse(FileManager.default.fileExists(atPath: trashed.path))
-        let data = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: restored))
-        let meta = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertNil(meta["trashed"]); XCTAssertNil(meta["originalPath"])
     }
 
     func testLegacyOCROnlyDeduplicatesExactCopiesOfTheSameSource() {
@@ -164,14 +135,11 @@ final class StudioNotePanelTests: XCTestCase {
         let file = dir.appendingPathComponent("Recordings/note.txt")
         try "Исходный текст".write(to: file, atomically: true, encoding: .utf8)
         let sidecar = FileStore.metadataURL(forRecordingURL: file)
-        try FileStore.mutateSidecar(at: sidecar) { meta in
-            meta = ["syncId": "keep-sync", "transcription": ["transcript": "keep-transcript"],
-                    "noteCard": ["schema": Schemas.noteCard, "note_file": file.lastPathComponent,
-                                 "title": "Заголовок", "summary": "Сводка", "is_liked": true,
-                                 "is_draft": true, "provider": "keep-provider", "futureField": 42,
-                                 "refined_text": "До правки"]]
-            return true
-        }
+        try putSidecar(["syncId": "keep-sync", "transcription": ["transcript": "keep-transcript"],
+                        "noteCard": ["schema": Schemas.noteCard, "note_file": file.lastPathComponent,
+                                     "title": "Заголовок", "summary": "Сводка", "is_liked": true,
+                                     "is_draft": true, "provider": "keep-provider", "futureField": 42,
+                                     "refined_text": "До правки"]], for: file)
         let content = StudioNoteContent(note: note(file, text: "Исходный текст", refined: "До правки"), metadata: [:], versions: [])
         let history = NoteVersionStore(directory: dir.appendingPathComponent("history"))
         let versions = try await StudioNoteWriter.save("## После правки\n\nНовая мысль.", content: content, history: history, core: core)
@@ -204,11 +172,8 @@ final class StudioNotePanelTests: XCTestCase {
         let file = dir.appendingPathComponent("Recordings/note.txt")
         try "Исходный текст".write(to: file, atomically: true, encoding: .utf8)
         let sidecar = FileStore.metadataURL(forRecordingURL: file)
-        try FileStore.mutateSidecar(at: sidecar) { meta in
-            meta = ["noteCard": ["schema": Schemas.noteCard, "note_file": file.lastPathComponent,
-                                 "refined_text": "До правки"]]
-            return true
-        }
+        try putSidecar(["noteCard": ["schema": Schemas.noteCard, "note_file": file.lastPathComponent,
+                                     "refined_text": "До правки"]], for: file)
         var content = StudioNoteContent(note: note(file, text: "Исходный текст", refined: "До правки"), metadata: [:], versions: [])
         let history = NoteVersionStore(directory: dir.appendingPathComponent("history"))
         for text in ["До правки и", "До правки и после", "До правки и после паузы"] {
@@ -313,16 +278,14 @@ final class StudioNotePanelTests: XCTestCase {
         do { let file = try AVAudioFile(forWriting: audio, settings: format.settings); try file.write(from: buffer) }
         let fixtures = [("text", text), ("image", image), ("document", pdf), ("scan", scan), ("audio", audio)]
         for (name, file) in fixtures {
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { meta in
-                meta["noteCard"] = ["schema": Schemas.noteCard, "note_file": file.lastPathComponent,
-                                    "title": "Как я хочу работать со Studio", "summary": "", "refined_text": markdown]
-                if name == "audio" {
-                    meta["transcription"] = ["transcript": "Сохранённая расшифровка", "provider": "parakeet",
-                                             "model": "parakeet:ultra", "audioDurationSec": 1,
-                                             "localTranscript": "Текст во время записи"]
-                } else if name != "text" { meta["ocr"] = ["text": "Мысль → Запись → Документ", "provider": "vision"] }
-                return true
-            }
+            var meta: [String: Any] = ["noteCard": ["schema": Schemas.noteCard, "note_file": file.lastPathComponent,
+                                                    "title": "Как я хочу работать со Studio", "summary": "", "refined_text": markdown]]
+            if name == "audio" {
+                meta["transcription"] = ["transcript": "Сохранённая расшифровка", "provider": "parakeet",
+                                         "model": "parakeet:ultra", "audioDurationSec": 1,
+                                         "localTranscript": "Текст во время записи"] as [String: Any]
+            } else if name != "text" { meta["ocr"] = ["text": "Мысль → Запись → Документ", "provider": "vision"] }
+            try putSidecar(meta, for: file)
             let loaded = await NoteBuilder.build(file: file, index: 0, metaRepo: MetadataRepository(),
                                                 transcriptRepo: TranscriptRepository(), includeSearchMetadata: false)
             let panels = StudioWindowModel(defaults: UserDefaults(suiteName: "StudioNotePanelTests.snapshots")!)

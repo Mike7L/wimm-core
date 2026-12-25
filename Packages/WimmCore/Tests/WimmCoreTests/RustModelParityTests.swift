@@ -1,5 +1,6 @@
 import Combine
 import os
+import WimmDomain
 import XCTest
 @testable import WimmInfrastructure
 

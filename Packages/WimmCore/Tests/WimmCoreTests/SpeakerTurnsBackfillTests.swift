@@ -8,18 +8,13 @@ import WimmDomain
 final class SpeakerTurnsBackfillTests: XCTestCase {
     var tempDir: URL!
 
-    override func setUp() {
-        super.setUp()
-        tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        setenv("WIMM_BASE_DIR", tempDir.path, 1)
+    override func setUpWithError() throws {
+        tempDir = try openTestLibrary()
     }
 
     override func tearDown() {
         SpeakerTurnsBackfill.backgroundTimeHolder = nil
         SpeakerTurnsBackfill.runGate = nil
-        unsetenv("WIMM_BASE_DIR")
-        try? FileManager.default.removeItem(at: tempDir)
         super.tearDown()
     }
 
@@ -259,7 +254,8 @@ final class SpeakerTurnsBackfillTests: XCTestCase {
         try recordRunSuccess(file: cloud, provider: "gemini", model: "gemini-3-flash", audioDuration: 60,
                          startedAt: Date(), elapsedSeconds: 1, transcript: text, speechStatus: .speech, rawResponse: nil)
         let silent = try parakeetNote("silent.m4a")
-        FileStore.upsertTranscriptionFields(for: silent, updates: ["speechStatus": TranscriptionSpeechStatus.noSpeech.rawValue])
+        let verdict = ["speechStatus": TranscriptionSpeechStatus.noSpeech.rawValue]
+        try putSidecar(["transcription": transcription(silent).merging(verdict) { $1 }], for: silent)
         let split = try parakeetNote("split.m4a")
         SpeakerTurnsBackfill.store(twoSpeakers, for: split, ifTranscriptIs: text)
         let wanted = try parakeetNote("wanted.m4a")

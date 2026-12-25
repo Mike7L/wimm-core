@@ -6,16 +6,6 @@ import WimmDomain
 public actor FileRepository: FileRepositoryProtocol {
     public enum Order: Sendable { case ascending, descending }
 
-    public struct FileAssets: Sendable {
-        public let screenshotURL: URL?
-        public let metadataURL: URL?
-
-        public init(screenshotURL: URL?, metadataURL: URL?) {
-            self.screenshotURL = screenshotURL
-            self.metadataURL = metadataURL
-        }
-    }
-
     private let fileManager = FileManager.default
     /// Nil: Recordings (plus the legacy folder). Set: only this flat folder, e.g. the
     /// library Trash, listed and grouped like Recordings.
@@ -277,33 +267,4 @@ public actor FileRepository: FileRepositoryProtocol {
         cachedRecordings = nil
         cacheTimestamp = nil
     }
-
-    // MARK: - Assets
-
-    public func assets(for file: URL) -> FileAssets {
-        let base = file.deletingPathExtension()
-        var screenshot: URL?
-        
-        // Priority check for supported screenshot formats
-        // First check for main screenshot, then multi-screen variants
-        let allScreenshots = FileStore.allScreenshotURLs(forRecordingURL: file)
-        screenshot = allScreenshots.first
-        
-        // Legacy fallback: check for PNG screenshots
-        if screenshot == nil {
-            let extensions = ["png", "jpg", "jpeg"]
-            for ext in extensions {
-                let candidate = base.appendingPathExtension(ext)
-                if fileManager.fileExists(atPath: candidate.path) {
-                    screenshot = candidate
-                    break
-                }
-            }
-        }
-
-        let meta = FileStore.metadataURL(forRecordingURL: file)
-        let metadataURL = fileManager.fileExists(atPath: meta.path) ? meta : nil
-        return FileAssets(screenshotURL: screenshot, metadataURL: metadataURL)
-    }
-
 }

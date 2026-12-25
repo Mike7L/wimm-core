@@ -31,9 +31,9 @@ Before changing **read tools** for Алёна or MCP, have the test session run
   data or keys. Use invented fixtures. **Never point tests at the real library.**
 - Keep one media file per note. Never write `attachments`, trim or permanently
   delete originals, or lose good transcripts on re-runs.
-- Merge every `.meta.json` write under `FileStore.mutateSidecar(at:_:)`,
-  `upsertMetadata` or `mutateTranscription`. Never read then overwrite or
-  nest a writer inside the nonrecursive lock.
+- Write a note's `.meta.json` only through the Rust core: `NoteChange` in Swift,
+  `sidecar::lock_existing` or `sidecar::mutate` in Rust. Never read then
+  overwrite, or call one writer inside another: the lock is not recursive.
 - Trash requires a direct user request in chat and a dry run shown first.
   Use only Rust `wimm notes trash` for notes the user named or a list they
   confirmed. Follow [the Trash procedure](docs/agents/AGENTS-SYNC.MD) before running it.

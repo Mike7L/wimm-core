@@ -1,3 +1,4 @@
+import WimmDomain
 import XCTest
 import os
 @testable import WimmInfrastructure

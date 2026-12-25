@@ -25,16 +25,17 @@ private actor FakeSyncService: StudioSyncService {
         if let failure { throw failure }
         return applyRemoteChanges
     }
-    func enqueueNewRecording(_ recordingURL: URL) async throws -> SyncRecordingID {
-        enqueued.append(recordingURL)
-        return SyncRecordingID()
-    }
+    func enqueueNewRecording(_ recordingURL: URL) async throws { enqueued.append(recordingURL) }
     func uploadPending() async throws { uploads += 1 }
     var downloaded: [URL] = []
     func setDownloaded(_ files: [URL]) { downloaded = files }
     func drainFreshlyDownloaded() async -> [URL] { defer { downloaded = [] }; return downloaded }
     var cloudStateReads = 0
-    func noteCloudStates() async -> NoteCloudStates { cloudStateReads += 1; return .empty }
+    func noteCloudStates(unlessAt revision: UInt64?) async -> (states: NoteCloudStates, revision: UInt64)? {
+        cloudStateReads += 1
+        return (.empty, (revision ?? 0) + 1)
+    }
+    func isLedgerUnusable() async -> Bool { false }
     var awaitingNetwork = false
     func setAwaitingNetwork(_ value: Bool) { awaitingNetwork = value }
     func isAwaitingNetwork() async -> Bool { awaitingNetwork }

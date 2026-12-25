@@ -1,0 +1,118 @@
+{
+  "installs": [
+    {
+      "reason": "Swift let a null in the record erase the transcript of this device; words that are here are never replaced by nothing.",
+      "rows": {
+        "transcript: theirs is null": {
+          "after": {
+            "Wimm_2026-11-11_10-00-00_AAAAAAAA.m4a": {
+              "createdAt": 1794000000,
+              "modifiedAt": 1794000000,
+              "text": "звук"
+            },
+            "Wimm_2026-11-11_10-00-00_AAAAAAAA.meta.json": {
+              "json": {
+                "recordingId": "6A03CBEF-1234-5678-9ABC-DEF012345678",
+                "syncId": "6A03CBEF-1234-5678-9ABC-DEF012345678",
+                "syncUpdatedAt": "2026-11-06T21:21:30.000Z",
+                "transcription": {
+                  "localTranscript": "живой текст",
+                  "model": "parakeet:ultra",
+                  "provider": "parakeet",
+                  "transcript": "прогон на маке"
+                }
+              },
+              "modifiedAt": "<now>"
+            }
+          },
+          "changed": true,
+          "entryAfter": {
+            "cloudChangeTag": "cloud-2",
+            "localModifiedAt": "<now>",
+            "localRelativePath": "Recordings/Wimm_2026-11-11_10-00-00_AAAAAAAA.m4a",
+            "retryCount": 0,
+            "status": "downloaded",
+            "syncId": "6A03CBEF-1234-5678-9ABC-DEF012345678",
+            "updatedAt": 1794001000
+          },
+          "failed": false,
+          "fetches": [
+            [
+              "Wimm_2026-11-11_10-00-00_AAAAAAAA.meta.json"
+            ]
+          ],
+          "history": {}
+        }
+      }
+    },
+    {
+      "reason": "Swift dropped the plain text that an old build kept as the transcript when the record brought a run; it is now one of that run's earlier texts.",
+      "rows": {
+        "transcript: mine is a plain text": {
+          "after": {
+            "Wimm_2026-11-11_10-00-00_AAAAAAAA.m4a": {
+              "createdAt": 1794000000,
+              "modifiedAt": 1794000000,
+              "text": "звук"
+            },
+            "Wimm_2026-11-11_10-00-00_AAAAAAAA.meta.json": {
+              "json": {
+                "recordingId": "6A03CBEF-1234-5678-9ABC-DEF012345678",
+                "syncId": "6A03CBEF-1234-5678-9ABC-DEF012345678",
+                "syncUpdatedAt": "2026-11-06T21:21:30.000Z",
+                "transcription": {
+                  "previousRuns": [
+                    {
+                      "replacedAt": "<now>",
+                      "transcript": "старый живой текст"
+                    }
+                  ],
+                  "provider": "gemini",
+                  "transcript": "прогон телефона"
+                }
+              },
+              "modifiedAt": "<now>"
+            }
+          },
+          "changed": true,
+          "entryAfter": {
+            "cloudChangeTag": "cloud-2",
+            "localModifiedAt": "<now>",
+            "localRelativePath": "Recordings/Wimm_2026-11-11_10-00-00_AAAAAAAA.m4a",
+            "retryCount": 0,
+            "status": "downloaded",
+            "syncId": "6A03CBEF-1234-5678-9ABC-DEF012345678",
+            "updatedAt": 1794001000
+          },
+          "failed": false,
+          "fetches": [
+            [
+              "Wimm_2026-11-11_10-00-00_AAAAAAAA.meta.json"
+            ]
+          ],
+          "history": {}
+        }
+      }
+    },
+    {
+      "reason": "Both refuse a record whose own file did not come, but Swift had already put its picture among the notes; now nothing is written.",
+      "rows": {
+        "refused: the primary is listed but did not come": {
+          "after": {},
+          "changed": false,
+          "entryAfter": null,
+          "failed": true,
+          "fetches": [
+            [
+              "same.meta.json",
+              "same.heic"
+            ]
+          ],
+          "history": {}
+        }
+      }
+    }
+  ],
+  "stamps": [],
+  "uploads": []
+}

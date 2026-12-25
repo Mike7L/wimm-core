@@ -7,7 +7,7 @@ import WimmTranscription
 struct Transcript: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Transcript tools",
-        subcommands: [TranscriptRebuild.self, TranscriptRetry.self, TranscriptRetranscribe.self, TranscriptClearNoSpeech.self, TranscriptDrainQueue.self]
+        subcommands: [TranscriptRetry.self, TranscriptRetranscribe.self, TranscriptClearNoSpeech.self, TranscriptDrainQueue.self]
     )
 }
 
@@ -40,6 +40,7 @@ struct TranscriptRetry: AsyncParsableCommand {
         guard let engineID = EngineID(rawValue: engine.lowercased()) else {
             throw ValidationError("Engine must be gemini or openrouter")
         }
+        try RustCoreLibrary.openToWrite([file])
 
         let selectedModel = model?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             ?? Config.transcribeModel
@@ -103,6 +104,7 @@ struct TranscriptDrainQueue: AsyncParsableCommand {
     )
 
     func run() async throws {
+        try RustCoreLibrary.openToWrite()
         let done = try await RetranscriptionWorker.drain(
             origin: "WimmCLI.TranscriptDrainQueue",
             defaultReason: "Analyze note after a retranscription an agent requested"
@@ -174,6 +176,7 @@ struct TranscriptRetranscribe: AsyncParsableCommand {
             print("Nothing written; pass --apply to run it.")
             return
         }
+        try RustCoreLibrary.openToWrite([noteFile])
         var anyFailed = false
         for (i, target) in targets.enumerated() {
             // Analyze once, after the last attachment, so the card sees them all.
@@ -216,29 +219,21 @@ struct TranscriptClearNoSpeech: AsyncParsableCommand {
     var apply: Bool = false
 
     func run() async throws {
+        let files = paths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+        if apply { try RustCoreLibrary.openToWrite(files) }
         print("clear-no-speech — \(apply ? "APPLY" : "DRY-RUN")")
         var cleared = 0, skipped = 0, missing = 0
-        for path in paths {
-            let file = URL(fileURLWithPath: path).standardizedFileURL
-            let sidecar = FileStore.metadataURL(forRecordingURL: file)
-            guard FileManager.default.fileExists(atPath: sidecar.path) else {
+        for file in files {
+            guard FileManager.default.fileExists(atPath: FileStore.metadataURL(forRecordingURL: file).path) else {
                 print("  missing  \(file.lastPathComponent)")
                 missing += 1
                 continue
             }
-            var outcome: HallucinatedTranscriptClearing.Outcome = .skippedAlreadyEmpty
-            var preview = ""
-            try FileStore.mutateSidecar(at: sidecar) { meta in
-                preview = ((meta["transcription"] as? [String: Any])?["transcript"] as? String ?? "")
-                    .replacingOccurrences(of: "\n", with: " ")
-                outcome = HallucinatedTranscriptClearing.clear(&meta, reason: reason)
-                if case .cleared = outcome { return apply }
-                return false
-            }
-            switch outcome {
-            case .cleared(let words):
+            switch try HallucinatedTranscriptClearing.clear(file, reason: reason, apply: apply) {
+            case .cleared(let text):
                 cleared += 1
-                print("  clear    \(file.lastPathComponent)  (\(words) words) \"\(preview.prefix(80))\"")
+                let preview = text.replacingOccurrences(of: "\n", with: " ").prefix(80)
+                print("  clear    \(file.lastPathComponent)  (\(TranscriptHealth.words(text).count) words) \"\(preview)\"")
             case .skippedUserEdited:
                 skipped += 1
                 print("  skip     \(file.lastPathComponent)  (card text edited by hand)")
@@ -248,62 +243,5 @@ struct TranscriptClearNoSpeech: AsyncParsableCommand {
             }
         }
         print("cleared=\(cleared)\(apply ? "" : " (dry-run)") skipped=\(skipped) missing=\(missing)")
-    }
-}
-
-struct TranscriptRebuild: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "rebuild",
-        abstract: "Normalize and rewrite transcript metadata"
-    )
-
-    @Argument(help: "Path to a specific file to rebuild")
-    var path: String?
-
-    @Flag(name: .long, help: "Rebuild all recordings")
-    var all: Bool = false
-
-    @Flag(name: .long, help: "Output in JSON format")
-    var json: Bool = false
-
-    @Flag(name: .long, help: "Exit non-zero when any file fails")
-    var strict: Bool = false
-
-    func run() async throws {
-        if (path == nil && !all) || (path != nil && all) {
-            throw ValidationError("Specify either <path> or --all")
-        }
-
-        let service = MetadataAuditService()
-        let report = await service.rebuildTranscripts(path: path, all: all)
-
-        if json {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(report)
-            if let payload = String(data: data, encoding: .utf8) {
-                print(payload)
-            }
-        } else {
-            print("Transcript rebuild complete.")
-            print("Total: \(report.total)")
-            print("Rebuilt: \(report.rebuilt)")
-            print("Skipped: \(report.skipped)")
-            print("Failed: \(report.failed)")
-
-            if !report.items.isEmpty {
-                print("\nDetails:")
-                for item in report.items.prefix(20) {
-                    print("- \(item.file): \(item.status) - \(item.message)")
-                }
-                if report.items.count > 20 {
-                    print("- ... and \(report.items.count - 20) more")
-                }
-            }
-        }
-
-        if strict && report.failed > 0 {
-            throw ExitCode(1)
-        }
     }
 }

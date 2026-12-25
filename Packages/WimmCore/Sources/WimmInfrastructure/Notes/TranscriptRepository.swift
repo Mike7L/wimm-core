@@ -60,42 +60,6 @@ public actor TranscriptRepository: TranscriptRepositoryProtocol {
         return (fallback?.isEmpty == false) ? fallback : nil
     }
 
-    // MARK: - Mutations
-
-    public func updateTranscriptText(text: String, duration: Double, to file: URL) throws {
-        try FileStore.tryMutateTranscription(
-            for: file,
-            removingMetadataKeys: Self.failureKeys
-        ) { transcription in
-            try Self.store(text, duration: duration, in: &transcription)
-            return true
-        }
-    }
-
-    /// Sidecar keys of a failed run, removed once a text is stored.
-    static let failureKeys: Set<String> = ["transcriptionFailure", "transcriptionFailureDetails"]
-
-    /// Makes `text` the transcript; the one it replaces moves to `previousRuns`.
-    static func store(_ text: String, duration: Double, in transcription: inout [String: Any]) throws {
-        let transcript = normalizeTranscript(text)
-        try archivePreviousRun(in: &transcription, replacingWith: transcript)
-        transcription["transcript"] = transcript
-        if transcript.isEmpty {
-            transcription.removeValue(forKey: "speechStatus")
-        } else {
-            transcription["speechStatus"] = TranscriptionSpeechStatus.speech.rawValue
-        }
-        if duration.isFinite, duration > 0 {
-            transcription["audioDurationSec"] = duration
-        }
-    }
-
-    public func recordTranscriptionFailure(for file: URL, reason: CoreTranscriptionFailureReason, underlying: Error?) -> String {
-        let label = failureReasonLabel(reason, underlying: underlying)
-        persistTranscriptionFailure(file: file, reason: reason, underlying: underlying)
-        return label
-    }
-
     // MARK: - Private Helpers
 
     private func metadata(for file: URL) -> [String: Any] {
@@ -106,14 +70,5 @@ public actor TranscriptRepository: TranscriptRepositoryProtocol {
             return [:]
         }
         return obj
-    }
-
-    private static func normalizeTranscript(_ raw: String) -> String {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        while s.contains("  ") { s = s.replacingOccurrences(of: "  ", with: " ") }
-        s = s.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
-        s = s.replacingOccurrences(of: " ,", with: ",")
-        s = s.replacingOccurrences(of: " .", with: ".")
-        return s
     }
 }

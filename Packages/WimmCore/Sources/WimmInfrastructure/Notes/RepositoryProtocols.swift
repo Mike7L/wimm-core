@@ -3,7 +3,6 @@ import WimmDomain
 
 public protocol FileRepositoryProtocol: Sendable {
     func recordings(order: FileRepository.Order, limit: Int?) async -> [URL]
-    func assets(for file: URL) async -> FileRepository.FileAssets
     func invalidateCache() async
 }
 
@@ -25,8 +24,6 @@ public extension FileRepositoryProtocol {
         includeSearchText: Bool
     ) async -> sending (dictionary: [String: Any], noteCard: NoteCard?, searchText: String)
     func existingNoteCard(for file: URL) async -> NoteCard?
-    func upsertMetadata(for file: URL, updates: [String: Any]) async
-    func upsertNoteCard(for file: URL, card: NoteCard, lang: String?) async
     func naiveNoteCard(for file: URL, transcript: String) async -> NoteCard?
 }
 
@@ -45,10 +42,4 @@ public protocol TranscriptRepositoryProtocol: Sendable {
     func textOfRecord(for file: URL) async -> String?
     func transcriptText(for file: URL) async -> String?
     func localTranscriptText(for file: URL) async -> String?
-    func updateTranscriptText(text: String, duration: Double, to file: URL) async throws
-    @discardableResult func recordTranscriptionFailure(for file: URL, reason: CoreTranscriptionFailureReason, underlying: Error?) async -> String
-}
-
-public protocol TrashRepositoryProtocol: Sendable {
-    func emptyTrash() async
 }

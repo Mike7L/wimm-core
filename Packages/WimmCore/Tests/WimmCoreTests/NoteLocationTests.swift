@@ -42,12 +42,9 @@ final class NoteLocationTests: XCTestCase {
     }
 
     func testStampMergesAndNeverReplacesAnExistingPlace() throws {
-        let note = directory.appendingPathComponent("Wimm_2026-11-19_10-00-00.m4a")
+        let note = try openTestLibrary().appendingPathComponent("Wimm_2026-11-19_10-00-00.m4a")
         try Data("audio".utf8).write(to: note)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) { current in
-            current["recordingId"] = "kept"
-            return true
-        }
+        try putSidecar(["recordingId": "kept"], for: note)
         let first = try XCTUnwrap(NoteLocation(latitude: 48.2, longitude: 16.3, source: .device))
         let second = try XCTUnwrap(NoteLocation(latitude: 50.0, longitude: 14.4, source: .device))
         NoteLocation.stamp(first, for: note)
@@ -60,7 +57,7 @@ final class NoteLocationTests: XCTestCase {
     }
 
     func testStampWritesNothingForANoteWhoseFileIsGone() throws {
-        let note = directory.appendingPathComponent("Wimm_2026-11-19_10-00-01.m4a")
+        let note = try openTestLibrary().appendingPathComponent("Wimm_2026-11-19_10-00-01.m4a")
         let location = try XCTUnwrap(NoteLocation(latitude: 48.2, longitude: 16.3, source: .device))
         NoteLocation.stamp(location, for: note)
         XCTAssertFalse(FileManager.default.fileExists(atPath: FileStore.metadataURL(forRecordingURL: note).path))
@@ -139,13 +136,9 @@ final class NoteLocationTests: XCTestCase {
         XCTAssertNil(none)
     }
 
-    func testAddedDateIsKeptNextToTheNoteDateAndReadsOlderKeys() throws {
-        let note = directory.appendingPathComponent("Wimm_2025-08-14_18-30-00.jpg")
-        try Data("image".utf8).write(to: note)
+    func testAddedDateReadsOlderKeysToo() throws {
         let added = Date(timeIntervalSince1970: 1_800_000_000)
-        NoteAddedDate.stamp(note, at: added)
-        XCTAssertEqual(RecallSidecar(try sidecar(of: note)).addedAt, added)
-
+        XCTAssertEqual(RecallSidecar(["addedAt": ISO8601.string(from: added)]).addedAt, added)
         XCTAssertEqual(NoteAddedDate.read(metadata: ["origin": ["addedAt": ISO8601.string(from: added)]]), added)
         XCTAssertEqual(NoteAddedDate.read(metadata: ["shareSource": ["sharedAt": ISO8601.string(from: added)]]), added)
         XCTAssertNil(NoteAddedDate.read(metadata: ["origin": ["source": "studio-clipboard"]]))

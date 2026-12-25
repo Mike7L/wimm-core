@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 
 /// The owner's Anthropic API key: the environment first, then the key saved in
 /// Studio (the same Keychain entry the Claude secretary uses in «API-ключ» mode).

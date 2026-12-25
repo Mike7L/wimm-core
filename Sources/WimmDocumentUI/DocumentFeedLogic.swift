@@ -60,15 +60,9 @@ public struct DocumentReplyAnchor: Sendable, Equatable {
     }
 
     /// Merges the anchor into the note's `origin`, keeping the device keys
-    /// already there. Every sidecar write goes through `mutateSidecar`.
+    /// already there.
     public func stamp(_ noteURL: URL) throws {
-        let fields = originFields
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: noteURL)) { metadata in
-            var origin = metadata[NoteOrigin.metadataKey] as? [String: Any] ?? [:]
-            for (key, value) in fields { origin[key] = value }
-            metadata[NoteOrigin.metadataKey] = origin
-            return true
-        }
+        try NoteChange.make("fields", ["merge": [NoteOrigin.metadataKey: originFields]], of: noteURL)
     }
 
     /// Reading text of a block: inline Markdown markers dropped, whitespace folded.

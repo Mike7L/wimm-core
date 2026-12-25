@@ -91,16 +91,9 @@ public struct RecordingIdentity: Codable, Hashable, Sendable {
         return prefix + replace(stamp) + name[range.upperBound...]
     }
 
-    /// Seeds the adjacent sidecar before capture begins. Later metadata writes
-    /// merge with this payload, so the full identity survives recording,
-    /// transcription, and CloudKit enqueueing.
-    public func persist(for recordingURL: URL) {
-        FileStore.upsertMetadata(
-            for: recordingURL,
-            updates: [
-                Self.metadataKey: id.uuidString,
-                Self.createdAtMetadataKey: ISO8601.string(from: createdAt),
-            ]
-        )
+    /// The first write of a new note, before or right after its file is made: its identity and
+    /// whatever else is known by then.
+    public func persist(for recordingURL: URL, with fields: [String: Any] = [:]) {
+        NoteChange.fields(fields.merging([Self.metadataKey: id.uuidString]) { $1 }, of: recordingURL, isNew: true)
     }
 }

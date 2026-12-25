@@ -243,7 +243,7 @@ public struct RecallSidecar {
     public var conversationPrompt: String? { Self.text(origin?["prompt"]) }
 
     /// Links a recorded note to the conversation and document section it was spoken in,
-    /// merging into `origin` through `FileStore.mutateSidecar` so device/platform keys stay intact.
+    /// merging into `origin` so that device/platform keys stay intact.
     public static func linkConversation(
         forRecordingURL mediaURL: URL,
         source: String,
@@ -254,19 +254,14 @@ public struct RecallSidecar {
         conversationFile: String? = nil,
         prompt: String? = nil
     ) throws {
-        let sidecarURL = FileStore.metadataURL(forRecordingURL: mediaURL)
-        try FileStore.mutateSidecar(at: sidecarURL) { metadata in
-            var origin = metadata["origin"] as? [String: Any] ?? [:]
-            origin["source"] = source
-            if let doc = Self.text(doc) { origin["doc"] = doc }
-            if let section = Self.text(section) { origin["section"] = section }
-            if let heading = Self.text(heading) { origin["heading"] = heading }
-            if let conversationId = Self.text(conversationId) { origin["conversationId"] = conversationId }
-            if let conversationFile = Self.text(conversationFile) { origin["conversationFile"] = conversationFile }
-            if let prompt = Self.text(prompt) { origin["prompt"] = prompt }
-            metadata["origin"] = origin
-            return true
-        }
+        var origin: [String: Any] = ["source": source]
+        origin["doc"] = Self.text(doc)
+        origin["section"] = Self.text(section)
+        origin["heading"] = Self.text(heading)
+        origin["conversationId"] = Self.text(conversationId)
+        origin["conversationFile"] = Self.text(conversationFile)
+        origin["prompt"] = Self.text(prompt)
+        try NoteChange.make("fields", ["merge": ["origin": origin]], of: mediaURL)
     }
 
     var syncUpdatedAt: String? { Self.text(dict["syncUpdatedAt"]) }

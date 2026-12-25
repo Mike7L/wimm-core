@@ -27,6 +27,10 @@ public enum CaptureInProgress {
         return names.withLock { $0.contains(name) }
     }
 
+    public static func all() -> [String] {
+        names.withLock { $0.sorted() }
+    }
+
     public static var isEmpty: Bool {
         names.withLock { $0.isEmpty }
     }

@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 
 /// A bounded view of the source registry.

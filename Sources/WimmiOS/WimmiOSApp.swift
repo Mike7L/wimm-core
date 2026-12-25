@@ -60,7 +60,8 @@ struct WimmiOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        // Configure FileStore for iOS
+        // Before anything asks for the sync engine or changes a note.
+        RustCore.current = .shared
         do {
             try DefaultFileStore.shared.ensureDirectoryExists()
         } catch {
@@ -219,7 +220,7 @@ class AppState: ObservableObject, ProcessingPerformer {
 
     /// Set at init; the first foreground of the process does the launch work.
     private var launchWorkPending = false
-    /// The whole-library pass (`enqueueUntracked` and every cloud record)
+    /// The whole-library pass (every note here and every cloud record)
     /// this process still owes: once per process, on a foreground without a
     /// recording. Cleared when such a pass starts.
     private var fullScanPending = false
@@ -250,15 +251,9 @@ class AppState: ObservableObject, ProcessingPerformer {
 
     private func runLaunchWork() async {
         // Local notes must be visible even while CloudKit is offline or
-        // reconciling thousands of remote records after an update — and
-        // before the split below, which reads every sidecar (9–13 s per
-        // launch while the phone's leftover `missing` entries keep it unsettled).
+        // reconciling thousands of remote records after an update.
         await recordingList.reload()
         await refreshCloudStates()
-        // One note = one media: `{base}_Attach_*` files an older build
-        // kept become notes of their own before sync sees them; the
-        // reload at the end shows what it split.
-        await Self.splitOldAttachFiles()
         // Close recordings an earlier process left unfinished, before sync sends them.
         await recoverIncompleteRecordings()
         // Pick up files the share extension dropped while we were dead.
@@ -274,63 +269,6 @@ class AppState: ObservableObject, ProcessingPerformer {
         await recordingList.reload()
     }
     
-    /// One directory listing when there is nothing to do; otherwise the same
-    /// split as `wimm-cli notes split-attachments`, with its backup folder.
-    ///
-    /// A run that changed nothing is not repeated on every launch: it read every
-    /// sidecar (10–20 s of two cores while the phone's leftover `missing`
-    /// entries keep it unsettled). Whatever could change its answer arrives
-    /// through sync, whose install splits it (`AttachmentSplitMigration.splitSyncedParent`,
-    /// `AttachFileSplit` for bundled `.attachment` files), so the launch run
-    /// comes back only with a new build or after `LaunchSplitGate.maxAge`.
-    private static func splitOldAttachFiles() async {
-        await Task.detached(priority: .utility) {
-            let gate = LaunchSplitGate(defaults: .standard, build: LaunchSplitGate.currentBuild)
-            guard gate.isDue(now: Date()) else { return }
-            let library = StoragePaths.baseDirectory()
-            var idle = splitSidecarAttachments(library: library)
-            if AttachFileSplit.hasFiles(library: library) {
-                let stamp = ISO8601.string(from: Date()).replacingOccurrences(of: ":", with: "-")
-                let backup = library.appendingPathComponent("repair-backups/split-attach-files-\(stamp)", isDirectory: true)
-                do {
-                    let report = try AttachFileSplit.run(apply: true, backupDirectory: backup, library: library)
-                    log("[AttachFileSplit] \(report.byAction), failed: \(report.failed)")
-                    idle = idle && LaunchSplitGate.changedNothing(report)
-                } catch {
-                    log("[AttachFileSplit] failed: \(error.localizedDescription)")
-                    idle = false
-                }
-            }
-            gate.record(idle: idle, now: Date())
-        }.value
-    }
-
-    /// Sidecar `attachments` this phone still holds: sync merges keep a local
-    /// key the Mac removed, so the phone sent its unsplit copies back. Same run
-    /// as `wimm-cli notes split-attachments`; entries whose note already exists
-    /// just go. Repeats each launch until no sidecar lists an attachment.
-    private nonisolated static let sidecarSplitSettledKey = "attachmentSplitSettled"
-    /// True when the run changed nothing (or there was nothing left to run).
-    private nonisolated static func splitSidecarAttachments(library: URL) -> Bool {
-        guard !UserDefaults.standard.bool(forKey: sidecarSplitSettledKey) else { return true }
-        let stamp = ISO8601.string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let backup = library.appendingPathComponent("repair-backups/split-attachments-\(stamp)", isDirectory: true)
-        do {
-            let report = try AttachmentSplitMigration.run(.init(apply: true, backupDirectory: backup, library: library))
-            let totals = report.totals
-            log("[AttachmentSplit] parents \(totals.parentsWithAttachments), changed \(totals.parentsToChange), failed \(totals.parentsFailed), \(totals.byAction)")
-            // Settled only when no sidecar lists anything: until then each launch logs
-            // what is left, the evidence for removing the migration code.
-            if totals.parentsWithAttachments == 0 {
-                UserDefaults.standard.set(true, forKey: sidecarSplitSettledKey)
-            }
-            return totals.parentsToChange == 0 && totals.parentsFailed == 0
-        } catch {
-            log("[AttachmentSplit] failed: \(error.localizedDescription)")
-            return false
-        }
-    }
-
     private func setupRemoteCommands() {
         let cc = MPRemoteCommandCenter.shared()
         cc.togglePlayPauseCommand.isEnabled = true
@@ -556,8 +494,6 @@ class AppState: ObservableObject, ProcessingPerformer {
     static func upsertFallbackNoteCard(for url: URL, transcript: String) async {
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let repository = MetadataRepository()
-        guard await repository.existingNoteCard(for: url) == nil else { return }
         let card = NoteCard(
             note_file: url.lastPathComponent,
             lang: nil,
@@ -566,7 +502,7 @@ class AppState: ObservableObject, ProcessingPerformer {
             refined_text: text,
             refined_edited_at: nil
         )
-        await repository.upsertNoteCard(for: url, card: card, lang: nil)
+        _ = try? await MetadataRepository().upsertNoteCard(for: url, card: card, isFallback: true)
     }
 
     static func fallbackTitle(from text: String) -> String {
@@ -696,7 +632,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         guard let cloudSyncService else { return }
         let changesBefore = await cloudSyncService.remoteChangeCount()
         do {
-            _ = try await cloudSyncService.enqueueNewRecording(url)
+            try await cloudSyncService.enqueueNewRecording(url)
             try await cloudSyncService.uploadPending()
         } catch {
             print("[CloudSync] enqueue failed for \(url.lastPathComponent): \(error)")
@@ -726,7 +662,7 @@ class AppState: ObservableObject, ProcessingPerformer {
         do { try anchor.stamp(url) } catch { log("[Reply] anchor not stamped: \(error)") }
     }
 
-    /// Screen 6: the note's files go back and other devices get it again (`markRestored`).
+    /// Screen 6: the note's files go back and other devices get it again.
     @discardableResult
     func restoreFromTrash(_ trashedFile: URL) async -> URL? {
         let restored = await NoteTrash.restore(trashedFile, cloudSync: cloudSyncService)

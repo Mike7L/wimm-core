@@ -6,6 +6,11 @@
 `~/Library/Application Support/Wimm/Trash`, и заметка оставалась жить в
 iCloud и на iPhone. Studio своего удаления заметок не имеет.
 
+> С 25.12.2026 всё это решает Rust (`Rust/crates/wimm-core/src/sync/`,
+> `trash_files.rs`): файлы и надгробие — один вызов `trash_move`, восстановление —
+> `trash_restore`. Имена Swift ниже (`markTrashed`, `markRestored`,
+> `enqueueLocalChanges`) — история, правила те же.
+
 ## Как теперь
 
 - Wimm после переноса в Корзину вызывает
@@ -40,6 +45,9 @@ iCloud и на iPhone. Studio своего удаления заметок не 
 
 ## Догоняющий проход для старой Корзины
 
+Команда удалена 25.12.2026 вместе с движком на Swift: в Корзине намеренно
+лежат заметки, живые в iCloud. Ниже — как она работала.
+
 `wimm-cli sync tombstone-trash` — по умолчанию dry-run, ничего не пишет.
 CLI не может сам отправить их в CloudKit: бинарник с правом CloudKit без
 профиля приложения macOS убивает при запуске (код 137; так же падает и копия
@@ -54,7 +62,7 @@ CLI не может сам отправить их в CloudKit: бинарник
 `_micro`/`_mini`. Повторный `--apply` повторно шлёт уже отправленные
 tombstone'ы (безвредно, но лишние запросы).
 
-Тесты: `CloudSyncTombstoneTests` (фейковый transport).
+Тесты: `sync/upload/tests.rs`, `sync/download/tests.rs`; со стороны Swift — `NoteTrashTests`.
 
 ## Корзина по просьбе агента (2026-12-18)
 

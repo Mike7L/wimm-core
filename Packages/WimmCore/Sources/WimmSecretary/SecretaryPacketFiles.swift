@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 
 /// A pass made with files: `src/session.rs` in the Rust core prepares the packet, gives out more of it, checks the

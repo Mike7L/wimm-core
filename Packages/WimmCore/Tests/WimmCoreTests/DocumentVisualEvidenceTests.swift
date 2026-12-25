@@ -52,9 +52,11 @@ final class DocumentVisualEvidenceTests: XCTestCase {
         XCTAssertEqual(refused["isError"] as? Bool,true)
     }
     func testPDFFailureAndHistoryStayPageBound() throws {
-        var doc:[String:Any]=[:]
-        try DocumentPageEvidence.store([.init(page:1,text:"FIRST",provider:"pdfkit"),.init(page:2,text:"",provider:"vision",error:"ocr_failed")],sourceSHA256:"hash1",in:&doc)
-        try DocumentPageEvidence.store([.init(page:1,text:"NEW FIRST",provider:"pdfkit"),.init(page:2,text:"SECOND",provider:"vision")],sourceSHA256:"hash1",in:&doc)
+        func rows(_ pages:[DocumentPageEvidence]) throws -> Any { try JSONSerialization.jsonObject(with:JSONEncoder().encode(pages)) }
+        let doc:[String:Any]=["sourceSHA256":"hash1",
+            "pages":try rows([.init(page:1,text:"NEW FIRST",provider:"pdfkit"),.init(page:2,text:"SECOND",provider:"vision")]),
+            "previousPageRuns":[["sourceSHA256":"hash1","replacedAt":"2026-12-01T10:00:00Z",
+                "pages":try rows([.init(page:1,text:"FIRST",provider:"pdfkit"),.init(page:2,text:"",provider:"vision",error:"ocr_failed")])]]]
         let blocks=RecallSidecar(["document":doc]).imageEvidence
         XCTAssertTrue(blocks.contains { $0.label=="document page 2 text" && $0.text=="SECOND" })
         XCTAssertTrue(blocks.contains { $0.label=="document earlier run 1 page 2 unavailable content" && $0.text=="ocr_failed" })

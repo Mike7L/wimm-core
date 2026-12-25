@@ -305,8 +305,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func beginNote(recorder: AVAudioRecorder, url: URL, identity: RecordingIdentity) {
         audioRecorder = recorder
         recordingURL = url
-        identity.persist(for: url)
-        NoteOrigin.stamp(url)
+        identity.persist(for: url, with: [NoteOrigin.metadataKey: NoteOrigin.metadataValue])
         RecordingInputDeviceInspector.current()?.stamp(url)
         DeviceLocation.stampCurrent(for: url)
         inputName = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName
@@ -603,16 +602,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         guard voiceProcessingActive else { return }
         let key = atStop ? "micModeAtStop" : "micModeAtStart"
         let mode = RecordingAudioSession.activeMicrophoneModeName()
-        do {
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: url)) { sidecar in
-                var value = sidecar["audioVoiceProcessing"] as? [String: Any] ?? ["sessionMode": "videoChat"]
-                value[key] = mode
-                sidecar["audioVoiceProcessing"] = value
-                return true
-            }
-        } catch {
-            log("[IOSRecording] voice-processing note failed: \(error.localizedDescription)")
-        }
+        NoteChange.fields(merge: ["audioVoiceProcessing": ["sessionMode": "videoChat", key: mode]], of: url)
     }
 
     // MARK: - Route changes
@@ -721,9 +711,7 @@ class IOSAudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             offset: Date().timeIntervalSince(recordingStartedAt),
             name: input.portName, transport: input.portType.rawValue,
             reason: reason))
-        FileStore.upsertMetadata(for: url, updates: [
-            RecordingInputChange.metadataKey: inputChanges.map(\.sidecarValue)
-        ])
+        NoteChange.fields([RecordingInputChange.metadataKey: inputChanges.map(\.sidecarValue)], of: url)
         return true
     }
     

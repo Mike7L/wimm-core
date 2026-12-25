@@ -6,7 +6,7 @@ import WimmDomain
 /// (audio-duplicate and empty-file checks happen outside, with the real
 /// record dates from `CloudRecordings.db`); this code only does the safe
 /// writing: no re-encode, no overwrite, no transcription, no `attachments`,
-/// sidecar through `FileStore.upsertMetadata`. It does not touch the sync
+/// sidecar through `NoteChange`. It does not touch the sync
 /// ledger: a new note without `syncId` is picked up by the next app sync.
 public enum VoiceMemosImport {
     public struct Plan: Codable, Sendable {
@@ -52,7 +52,6 @@ public enum VoiceMemosImport {
     ) -> [Row] {
         let fm = FileManager.default
         let sourceDir = URL(fileURLWithPath: plan.sourceDir, isDirectory: true)
-        let importedAt = ISO8601DateFormatter().string(from: now)
         var rows: [Row] = []
         var done = 0
         var seen = Set<String>()
@@ -103,17 +102,15 @@ public enum VoiceMemosImport {
                 var voiceMemos: [String: Any] = ["file": item.src]
                 if let source = item.dateSource { voiceMemos["dateSource"] = source }
                 if let label = item.label, !label.isEmpty { voiceMemos["label"] = label }
-                FileStore.upsertMetadata(for: dest, updates: [
-                    MetadataKey.sourcePath.rawValue: source.path,
-                    "timestamp": item.timestamp,
-                    "importedAt": importedAt,
-                    // What `RecordingMetadata` needs to decode the sidecar on iPhone.
-                    "recordingURL": FileStore.relativePath(for: dest),
-                    "isComplete": true,
-                    "lastSaved": importedAt,
-                    "duration": 0,
-                    "voiceMemos": voiceMemos
-                ])
+                do {
+                    try NoteChange.make("voice_memo", [
+                        "source_path": source.path, "timestamp": item.timestamp, "voice_memos": voiceMemos,
+                    ], of: dest)
+                } catch {
+                    // Without its sidecar the copy would count as imported the next time.
+                    try? fm.removeItem(at: dest)
+                    throw error
+                }
                 row(.imported)
             } catch {
                 try? fm.removeItem(at: part)

@@ -80,7 +80,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     private func addNote(_ index: Int, _ text: String) throws -> URL {
         let file = mac.appendingPathComponent("recordings/n\(index).txt")
         try text.write(to: file, atomically: true, encoding: .utf8)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { $0["recordingId"] = "n\(index)"; return true }
+        try putSidecar(["recordingId": "n\(index)"], for: file)
         files.append(file)
         return file
     }

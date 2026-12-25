@@ -10,7 +10,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::evidence::{is_shown, object, text, trimmed, Source, TranscriptKind};
+use crate::evidence::{is_shown, object, text, trimmed, Source};
+use crate::runs::TranscriptKind;
 use crate::fingerprint::Fingerprint;
 use crate::library::{Note, NoteKind};
 use crate::marking::lock;

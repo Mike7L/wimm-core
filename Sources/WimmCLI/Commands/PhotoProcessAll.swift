@@ -86,6 +86,7 @@ struct PhotoApplyResults: AsyncParsableCommand {
         let manifest = try JSONDecoder().decode(LibraryImageInventory.Inventory.self, from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
         let lock: Int32?
         if apply {
+            try RustCoreLibrary.openToWrite()
             let path = StoragePaths.baseDirectory().appendingPathComponent(".image-extraction-apply.lock").path
             let descriptor = Darwin.open(path,O_RDWR | O_CREAT,S_IRUSR | S_IWUSR)
             guard descriptor >= 0 else { throw ValidationError("Cannot open image write lock") }

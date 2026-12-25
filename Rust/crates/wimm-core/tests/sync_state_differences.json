@@ -1,0 +1,979 @@
+[
+ {
+  "part": "merge",
+  "reason": "Swift cut the text of a date to milliseconds; no writer gives more, and later than another is decided by whole seconds.",
+  "rows": {
+   "cardDate 16": 816084000.123456
+  }
+ },
+ {
+  "part": "merge",
+  "reason": "No writer of a card makes a date with a space before it or a 30th of February: it counts as no date, and the text beside it is still kept as one written by hand.",
+  "rows": {
+   "cardDate 21": null,
+   "cardDate 22": null
+  }
+ },
+ {
+  "part": "merge",
+  "reason": "A time some 31,000 years ahead is damage; as a date it would make its text win over every later edit.",
+  "rows": {
+   "cardDate 8": null
+  }
+ },
+ {
+  "part": "merge",
+  "reason": "A truth value is no number: `\"confidence\": true` is not archived as 1, and the text itself is kept all the same.",
+  "rows": {
+   "mergedPhoneText 10": {
+    "confidence": true,
+    "localTranscript": "прогон на маке",
+    "previousRuns": [
+     {
+      "replacedAt": "<now>",
+      "transcript": "прогон на маке"
+     }
+    ],
+    "transcript": "новая правка"
+   },
+   "mergedTranscription 19": {
+    "confidence": 0.25,
+    "previousRuns": [
+     {
+      "replacedAt": "<now>",
+      "transcript": "прогон на маке"
+     }
+    ],
+    "provider": "gemini",
+    "transcript": "с телефона"
+   },
+   "mergedTranscription 21": {
+    "localTranscript": "живой, длиннее",
+    "previousRuns": [
+     {
+      "replacedAt": "<now>",
+      "transcript": "прогон на маке"
+     }
+    ],
+    "speechStatus": "speech",
+    "transcript": "живой, длиннее"
+   },
+   "mergedTranscription 22": {
+    "previousRuns": [
+     {
+      "transcript": "правка с телефона"
+     },
+     {
+      "provider": "openrouter",
+      "transcript": "девятый"
+     },
+     {
+      "provider": "gemini"
+     },
+     {
+      "replacedAt": "<now>",
+      "transcript": "прогон на маке"
+     }
+    ],
+    "transcript": "с телефона"
+   }
+  }
+ },
+ {
+  "part": "ledger",
+  "reason": "A damaged ledger is refused as a whole; Swift refused only the writes and showed the part that it had read before the damage, which may be long out of date.",
+  "rows": {
+   "damaged, a damaged record already in the snapshot": {
+    "end": {
+     "refused": "decoding"
+    },
+    "files": {
+     "journal": {
+      "lines": [
+       {
+        "entries": null,
+        "sequence": 9
+       },
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/c.m4a",
+          "retryCount": 0,
+          "status": "uploaded",
+          "syncId": "c",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 11
+       }
+      ],
+      "rest": []
+     },
+     "state": {
+      "entries": {
+       "a": {
+        "localRelativePath": "Recordings/a.m4a",
+        "retryCount": 2,
+        "status": "uploaded",
+        "syncId": "a",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       },
+       "b": {
+        "cloudChangeTag": "t1",
+        "lastError": "offline",
+        "localRelativePath": "Recordings/b.m4a",
+        "retryCount": 2,
+        "status": "failed",
+        "syncId": "b",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       }
+      },
+      "journalSequence": 10,
+      "lastSyncAt": "2026-11-06T20:00:00Z"
+     }
+    },
+    "opened": {
+     "refused": "decoding"
+    },
+    "refused": "decoding",
+    "wrote": false
+   },
+   "damaged, a gap": {
+    "end": {
+     "refused": "invalidJournalSequence"
+    },
+    "files": {
+     "journal": {
+      "lines": [
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/c.m4a",
+          "retryCount": 0,
+          "status": "uploaded",
+          "syncId": "c",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 11
+       },
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/d.m4a",
+          "retryCount": 0,
+          "status": "uploaded",
+          "syncId": "d",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 13
+       }
+      ],
+      "rest": []
+     },
+     "state": {
+      "entries": {
+       "a": {
+        "localRelativePath": "Recordings/a.m4a",
+        "retryCount": 2,
+        "status": "uploaded",
+        "syncId": "a",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       },
+       "b": {
+        "cloudChangeTag": "t1",
+        "lastError": "offline",
+        "localRelativePath": "Recordings/b.m4a",
+        "retryCount": 2,
+        "status": "failed",
+        "syncId": "b",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       }
+      },
+      "journalSequence": 10,
+      "lastSyncAt": "2026-11-06T20:00:00Z"
+     }
+    },
+    "opened": {
+     "refused": "invalidJournalSequence"
+    },
+    "refused": "invalidJournalSequence",
+    "wrote": false
+   },
+   "damaged, a gap after the snapshot": {
+    "end": {
+     "refused": "invalidJournalSequence"
+    },
+    "files": {
+     "journal": {
+      "lines": [
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/d.m4a",
+          "retryCount": 0,
+          "status": "uploaded",
+          "syncId": "d",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 12
+       }
+      ],
+      "rest": []
+     },
+     "state": {
+      "entries": {
+       "a": {
+        "localRelativePath": "Recordings/a.m4a",
+        "retryCount": 2,
+        "status": "uploaded",
+        "syncId": "a",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       },
+       "b": {
+        "cloudChangeTag": "t1",
+        "lastError": "offline",
+        "localRelativePath": "Recordings/b.m4a",
+        "retryCount": 2,
+        "status": "failed",
+        "syncId": "b",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       }
+      },
+      "journalSequence": 10,
+      "lastSyncAt": "2026-11-06T20:00:00Z"
+     }
+    },
+    "opened": {
+     "refused": "invalidJournalSequence"
+    },
+    "refused": "invalidJournalSequence",
+    "wrote": false
+   },
+   "damaged, a line that is not JSON": {
+    "end": {
+     "refused": "decoding"
+    },
+    "files": {
+     "journal": {
+      "lines": [
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/c.m4a",
+          "retryCount": 0,
+          "status": "uploaded",
+          "syncId": "c",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 11
+       },
+       {
+        "unreadable": [
+         110,
+         111,
+         116,
+         32,
+         106,
+         115,
+         111,
+         110,
+         10
+        ]
+       }
+      ],
+      "rest": []
+     },
+     "state": {
+      "entries": {
+       "a": {
+        "localRelativePath": "Recordings/a.m4a",
+        "retryCount": 2,
+        "status": "uploaded",
+        "syncId": "a",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       },
+       "b": {
+        "cloudChangeTag": "t1",
+        "lastError": "offline",
+        "localRelativePath": "Recordings/b.m4a",
+        "retryCount": 2,
+        "status": "failed",
+        "syncId": "b",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       }
+      },
+      "journalSequence": 10,
+      "lastSyncAt": "2026-11-06T20:00:00Z"
+     }
+    },
+    "opened": {
+     "refused": "decoding"
+    },
+    "refused": "decoding",
+    "wrote": false
+   },
+   "damaged, an empty line": {
+    "end": {
+     "refused": "decoding"
+    },
+    "files": {
+     "journal": {
+      "lines": [
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/c.m4a",
+          "retryCount": 0,
+          "status": "uploaded",
+          "syncId": "c",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 11
+       },
+       {
+        "unreadable": [
+         10
+        ]
+       },
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/d.m4a",
+          "retryCount": 0,
+          "status": "uploaded",
+          "syncId": "d",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 12
+       }
+      ],
+      "rest": []
+     },
+     "state": {
+      "entries": {
+       "a": {
+        "localRelativePath": "Recordings/a.m4a",
+        "retryCount": 2,
+        "status": "uploaded",
+        "syncId": "a",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       },
+       "b": {
+        "cloudChangeTag": "t1",
+        "lastError": "offline",
+        "localRelativePath": "Recordings/b.m4a",
+        "retryCount": 2,
+        "status": "failed",
+        "syncId": "b",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       }
+      },
+      "journalSequence": 10,
+      "lastSyncAt": "2026-11-06T20:00:00Z"
+     }
+    },
+    "opened": {
+     "refused": "decoding"
+    },
+    "refused": "decoding",
+    "wrote": false
+   },
+   "damaged, an unknown status in a record": {
+    "end": {
+     "refused": "decoding"
+    },
+    "files": {
+     "journal": {
+      "lines": [
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/c.m4a",
+          "retryCount": 0,
+          "status": "archived",
+          "syncId": "c",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 11
+       }
+      ],
+      "rest": []
+     },
+     "state": {
+      "entries": {
+       "a": {
+        "localRelativePath": "Recordings/a.m4a",
+        "retryCount": 2,
+        "status": "uploaded",
+        "syncId": "a",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       },
+       "b": {
+        "cloudChangeTag": "t1",
+        "lastError": "offline",
+        "localRelativePath": "Recordings/b.m4a",
+        "retryCount": 2,
+        "status": "failed",
+        "syncId": "b",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       }
+      },
+      "journalSequence": 10,
+      "lastSyncAt": "2026-11-06T20:00:00Z"
+     }
+    },
+    "opened": {
+     "refused": "decoding"
+    },
+    "refused": "decoding",
+    "wrote": false
+   },
+   "damaged, one number twice": {
+    "end": {
+     "refused": "invalidJournalSequence"
+    },
+    "files": {
+     "journal": {
+      "lines": [
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/c.m4a",
+          "retryCount": 0,
+          "status": "uploaded",
+          "syncId": "c",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 11
+       },
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/d.m4a",
+          "retryCount": 0,
+          "status": "uploaded",
+          "syncId": "d",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 11
+       }
+      ],
+      "rest": []
+     },
+     "state": {
+      "entries": {
+       "a": {
+        "localRelativePath": "Recordings/a.m4a",
+        "retryCount": 2,
+        "status": "uploaded",
+        "syncId": "a",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       },
+       "b": {
+        "cloudChangeTag": "t1",
+        "lastError": "offline",
+        "localRelativePath": "Recordings/b.m4a",
+        "retryCount": 2,
+        "status": "failed",
+        "syncId": "b",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       }
+      },
+      "journalSequence": 10,
+      "lastSyncAt": "2026-11-06T20:00:00Z"
+     }
+    },
+    "opened": {
+     "refused": "invalidJournalSequence"
+    },
+    "refused": "invalidJournalSequence",
+    "wrote": false
+   },
+   "damaged, snapshot is empty": {
+    "end": {
+     "refused": "decoding"
+    },
+    "files": {
+     "journal": null,
+     "state": {
+      "unreadable": []
+     }
+    },
+    "opened": {
+     "refused": "decoding"
+    },
+    "refused": "decoding",
+    "wrote": false
+   },
+   "damaged, snapshot is not JSON": {
+    "end": {
+     "refused": "decoding"
+    },
+    "files": {
+     "journal": {
+      "lines": [
+       {
+        "entries": [
+         {
+          "localRelativePath": "Recordings/c.m4a",
+          "retryCount": 0,
+          "status": "uploaded",
+          "syncId": "c",
+          "updatedAt": "2026-11-06T21:20:00Z"
+         }
+        ],
+        "sequence": 11
+       }
+      ],
+      "rest": []
+     },
+     "state": {
+      "unreadable": [
+       98,
+       114,
+       111,
+       107,
+       101,
+       110,
+       32,
+       115,
+       110,
+       97,
+       112,
+       115,
+       104,
+       111,
+       116
+      ]
+     }
+    },
+    "opened": {
+     "refused": "decoding"
+    },
+    "refused": "decoding",
+    "wrote": false
+   },
+   "damaged, snapshot with an unknown status": {
+    "end": {
+     "refused": "decoding"
+    },
+    "files": {
+     "journal": null,
+     "state": {
+      "entries": {
+       "a": {
+        "localRelativePath": "Recordings/a.m4a",
+        "retryCount": 2,
+        "status": "archived",
+        "syncId": "a",
+        "updatedAt": "2026-11-06T21:00:00Z"
+       }
+      },
+      "journalSequence": 3
+     }
+    },
+    "opened": {
+     "refused": "decoding"
+    },
+    "refused": "decoding",
+    "wrote": false
+   },
+   "damaged, snapshot without entries": {
+    "end": {
+     "refused": "decoding"
+    },
+    "files": {
+     "journal": null,
+     "state": {
+      "journalSequence": 10
+     }
+    },
+    "opened": {
+     "refused": "decoding"
+    },
+    "refused": "decoding",
+    "wrote": false
+   }
+  }
+ },
+ {
+  "part": "ledger",
+  "reason": "A restored note is queued and dated in one journal line, where Swift wrote two and a stop between them left the note older than its deletion; the entry is the same, the numbers after it are one lower.",
+  "rows": {
+   "restored: 3 markRestored": {
+    "after": {
+     "entries": {
+      "a": {
+       "cloudChangeTag": "t1",
+       "localModifiedAt": 1794000000.0,
+       "localRelativePath": "Recordings/one_1.m4a",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "a",
+       "updatedAt": 4000000011.0
+      }
+     },
+     "journalSequence": 3,
+     "lastSyncAt": null,
+     "revision": 3
+    },
+    "refused": null,
+    "removed": null
+   },
+   "restored: 4 markDeleteSent": {
+    "after": {
+     "entries": {
+      "a": {
+       "cloudChangeTag": "t1",
+       "localModifiedAt": 1794000000.0,
+       "localRelativePath": "Recordings/one_1.m4a",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "a",
+       "updatedAt": 4000000011.0
+      }
+     },
+     "journalSequence": 3,
+     "lastSyncAt": null,
+     "revision": 3
+    },
+    "refused": null,
+    "removed": null
+   },
+   "restored: 5 markDeleteSent": {
+    "after": {
+     "entries": {
+      "a": {
+       "localModifiedAt": 1794000000.0,
+       "localRelativePath": "Recordings/one_1.m4a",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "a",
+       "updatedAt": 4000000011.0
+      }
+     },
+     "journalSequence": 4,
+     "lastSyncAt": null,
+     "revision": 4
+    },
+    "refused": null,
+    "removed": null
+   },
+   "restored: 6 reopen": {
+    "after": {
+     "entries": {
+      "a": {
+       "localModifiedAt": 1794000000.0,
+       "localRelativePath": "Recordings/one_1.m4a",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "a",
+       "updatedAt": 4000000011.0
+      }
+     },
+     "journalSequence": 4,
+     "lastSyncAt": null,
+     "revision": 0
+    },
+    "refused": null,
+    "removed": null
+   },
+   "restored: on disk": {
+    "journal": {
+     "lines": [
+      {
+       "entries": [
+        {
+         "cloudChangeTag": "t1",
+         "localModifiedAt": "2026-11-06T21:20:00Z",
+         "localRelativePath": "",
+         "retryCount": 0,
+         "status": "uploaded",
+         "syncId": "a",
+         "updatedAt": "2096-10-02T07:06:40Z"
+        }
+       ],
+       "sequence": 1
+      },
+      {
+       "entries": [
+        {
+         "cloudChangeTag": "t1",
+         "localModifiedAt": "2026-11-06T21:20:00Z",
+         "localRelativePath": "Recordings/one.m4a",
+         "retryCount": 0,
+         "status": "pendingDelete",
+         "syncId": "a",
+         "updatedAt": "2096-10-02T07:06:50Z"
+        }
+       ],
+       "sequence": 2
+      },
+      {
+       "entries": [
+        {
+         "cloudChangeTag": "t1",
+         "localModifiedAt": "2026-11-06T21:20:00Z",
+         "localRelativePath": "Recordings/one_1.m4a",
+         "retryCount": 0,
+         "status": "pendingUpload",
+         "syncId": "a",
+         "updatedAt": "2096-10-02T07:06:51Z"
+        }
+       ],
+       "sequence": 3
+      },
+      {
+       "entries": [
+        {
+         "localModifiedAt": "2026-11-06T21:20:00Z",
+         "localRelativePath": "Recordings/one_1.m4a",
+         "retryCount": 0,
+         "status": "pendingUpload",
+         "syncId": "a",
+         "updatedAt": "2096-10-02T07:06:51Z"
+        }
+       ],
+       "sequence": 4
+      }
+     ],
+     "rest": []
+    },
+    "state": null
+   }
+  }
+ },
+ {
+  "part": "ledger",
+  "reason": "A failure of a note that has no entry makes none: Swift made one without a path, which could only fail for ever; the numbers after it are one lower.",
+  "rows": {
+   "spelling: ids, paths, errors: 10 reopen": {
+    "after": {
+     "entries": {
+      "B-2": {
+       "lastError": "invalidCloudPayload(\"no \\\"primary\\\" file / \\\\ \\t\\n\\u{01}   \\u{7F}\")",
+       "localRelativePath": "Recordings/a/b.m4a",
+       "retryCount": 1,
+       "status": "failed",
+       "syncId": "B-2",
+       "updatedAt": 1794000001.0
+      },
+      "b-10": {
+       "lastError": "missingPrimaryFile(file:///Volumes/Invented/%D0%BB%D0%BE%D0%B4%D0%BA%D0%B0%201.m4a)",
+       "localRelativePath": "Recordings/Лодка \"у моря\".m4a",
+       "retryCount": 1,
+       "status": "failed",
+       "syncId": "b-10",
+       "updatedAt": 1794000000.0
+      },
+      "b-9": {
+       "localRelativePath": "Recordings/emoji 🌊.md",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "b-9",
+       "updatedAt": 1794000003.0
+      },
+      "Ёж": {
+       "localRelativePath": "Recordings/ё.md",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "Ёж",
+       "updatedAt": 1794000002.0
+      }
+     },
+     "journalSequence": 7,
+     "lastSyncAt": null,
+     "revision": 0
+    },
+    "refused": null,
+    "removed": null
+   },
+   "spelling: ids, paths, errors: 7 markFailed": {
+    "after": {
+     "entries": {
+      "B-2": {
+       "lastError": "invalidCloudPayload(\"no \\\"primary\\\" file / \\\\ \\t\\n\\u{01}   \\u{7F}\")",
+       "localRelativePath": "Recordings/a/b.m4a",
+       "retryCount": 1,
+       "status": "failed",
+       "syncId": "B-2",
+       "updatedAt": 1794000001.0
+      },
+      "b-10": {
+       "lastError": "missingPrimaryFile(file:///Volumes/Invented/%D0%BB%D0%BE%D0%B4%D0%BA%D0%B0%201.m4a)",
+       "localRelativePath": "Recordings/Лодка \"у моря\".m4a",
+       "retryCount": 1,
+       "status": "failed",
+       "syncId": "b-10",
+       "updatedAt": 1794000000.0
+      },
+      "b-9": {
+       "localRelativePath": "Recordings/emoji 🌊.md",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "b-9",
+       "updatedAt": 1794000003.0
+      },
+      "Ёж": {
+       "localRelativePath": "Recordings/ё.md",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "Ёж",
+       "updatedAt": 1794000002.0
+      }
+     },
+     "journalSequence": 6,
+     "lastSyncAt": null,
+     "revision": 6
+    },
+    "refused": null,
+    "removed": null
+   },
+   "spelling: ids, paths, errors: 8 checkpoint": {
+    "after": {
+     "entries": {
+      "B-2": {
+       "lastError": "invalidCloudPayload(\"no \\\"primary\\\" file / \\\\ \\t\\n\\u{01}   \\u{7F}\")",
+       "localRelativePath": "Recordings/a/b.m4a",
+       "retryCount": 1,
+       "status": "failed",
+       "syncId": "B-2",
+       "updatedAt": 1794000001.0
+      },
+      "b-10": {
+       "lastError": "missingPrimaryFile(file:///Volumes/Invented/%D0%BB%D0%BE%D0%B4%D0%BA%D0%B0%201.m4a)",
+       "localRelativePath": "Recordings/Лодка \"у моря\".m4a",
+       "retryCount": 1,
+       "status": "failed",
+       "syncId": "b-10",
+       "updatedAt": 1794000000.0
+      },
+      "b-9": {
+       "localRelativePath": "Recordings/emoji 🌊.md",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "b-9",
+       "updatedAt": 1794000003.0
+      },
+      "Ёж": {
+       "localRelativePath": "Recordings/ё.md",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "Ёж",
+       "updatedAt": 1794000002.0
+      }
+     },
+     "journalSequence": 6,
+     "lastSyncAt": null,
+     "revision": 6
+    },
+    "refused": null,
+    "removed": null
+   },
+   "spelling: ids, paths, errors: 9 enqueueUploads": {
+    "after": {
+     "entries": {
+      "B-2": {
+       "lastError": "invalidCloudPayload(\"no \\\"primary\\\" file / \\\\ \\t\\n\\u{01}   \\u{7F}\")",
+       "localRelativePath": "Recordings/a/b.m4a",
+       "retryCount": 1,
+       "status": "failed",
+       "syncId": "B-2",
+       "updatedAt": 1794000001.0
+      },
+      "b-10": {
+       "lastError": "missingPrimaryFile(file:///Volumes/Invented/%D0%BB%D0%BE%D0%B4%D0%BA%D0%B0%201.m4a)",
+       "localRelativePath": "Recordings/Лодка \"у моря\".m4a",
+       "retryCount": 1,
+       "status": "failed",
+       "syncId": "b-10",
+       "updatedAt": 1794000000.0
+      },
+      "b-9": {
+       "localRelativePath": "Recordings/emoji 🌊.md",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "b-9",
+       "updatedAt": 1794000003.0
+      },
+      "Ёж": {
+       "localRelativePath": "Recordings/ё.md",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "Ёж",
+       "updatedAt": 1794000002.0
+      }
+     },
+     "journalSequence": 7,
+     "lastSyncAt": null,
+     "revision": 7
+    },
+    "refused": null,
+    "removed": null
+   },
+   "spelling: ids, paths, errors: on disk": {
+    "journal": {
+     "lines": [
+      {
+       "entries": [
+        {
+         "localRelativePath": "Recordings/emoji 🌊.md",
+         "retryCount": 0,
+         "status": "pendingUpload",
+         "syncId": "b-9",
+         "updatedAt": "2026-11-06T21:20:03Z"
+        }
+       ],
+       "sequence": 7
+      }
+     ],
+     "rest": []
+    },
+    "state": {
+     "entries": {
+      "B-2": {
+       "lastError": "invalidCloudPayload(\"no \\\"primary\\\" file / \\\\ \\t\\n\\u{01}   \\u{7F}\")",
+       "localRelativePath": "Recordings/a/b.m4a",
+       "retryCount": 1,
+       "status": "failed",
+       "syncId": "B-2",
+       "updatedAt": "2026-11-06T21:20:01Z"
+      },
+      "b-10": {
+       "lastError": "missingPrimaryFile(file:///Volumes/Invented/%D0%BB%D0%BE%D0%B4%D0%BA%D0%B0%201.m4a)",
+       "localRelativePath": "Recordings/Лодка \"у моря\".m4a",
+       "retryCount": 1,
+       "status": "failed",
+       "syncId": "b-10",
+       "updatedAt": "2026-11-06T21:20:00Z"
+      },
+      "b-9": {
+       "localRelativePath": "Recordings/emoji 🌊.md",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "b-9",
+       "updatedAt": "2026-11-06T21:20:03Z"
+      },
+      "Ёж": {
+       "localRelativePath": "Recordings/ё.md",
+       "retryCount": 0,
+       "status": "pendingUpload",
+       "syncId": "Ёж",
+       "updatedAt": "2026-11-06T21:20:02Z"
+      }
+     },
+     "journalSequence": 6
+    }
+   }
+  }
+ }
+]

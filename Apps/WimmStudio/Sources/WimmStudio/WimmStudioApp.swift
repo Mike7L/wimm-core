@@ -8,6 +8,7 @@ import WimmSecretary
 @main
 @MainActor enum StudioLauncher {
     static func main() {
+        RustCore.current = StudioNoteWriter.core
         if DocumentProfile.enabled {
             do { try DocumentProfile.prepare() }
             catch { FileHandle.standardError.write(Data("Invalid document profile: \(error)\n".utf8)); return }

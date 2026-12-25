@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 
 /// A multi-turn Gemini chat answered as a stream: text arrives in pieces as
 /// the model writes it, so a voice can start on the first sentence while the

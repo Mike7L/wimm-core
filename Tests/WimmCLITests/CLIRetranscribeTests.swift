@@ -3,7 +3,7 @@ import class Foundation.Bundle
 
 /// `wimm-cli transcript retranscribe` over a temp library (`WIMM_BASE_DIR`).
 /// `WIMM_TEST_MODE` swaps the provider for the deterministic adapter, which
-/// still writes through `recordRunSuccess` — so the sidecar rules are real.
+/// still writes through the real core — so the sidecar rules are real.
 final class CLIRetranscribeTests: XCTestCase {
     private var wimmURL: URL!
     private var tempDir: URL!
@@ -50,6 +50,8 @@ final class CLIRetranscribeTests: XCTestCase {
         task.executableURL = wimmURL
         task.arguments = args
         var env = ProcessInfo.processInfo.environment
+        guard let core = env["WIMM_TEST_SEARCH_DYLIB"] else { throw XCTSkip("WIMM_TEST_SEARCH_DYLIB names no library") }
+        env["WIMM_CORE_LIBRARY"] = core
         env["WIMM_BASE_DIR"] = tempDir.path
         env["WIMM_DISABLE_KEYCHAIN"] = "1"
         env["WIMM_TEST_MODE"] = "1"

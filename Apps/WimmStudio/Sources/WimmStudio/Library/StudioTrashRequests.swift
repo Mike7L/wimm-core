@@ -58,14 +58,12 @@ final class StudioTrashRequests {
         }
         running = true
         Task { @MainActor [weak self] in
-            let receipts = await Task.detached(priority: .utility) {
-                await NoteTrashRequests.runPending(trash: { url in
-                    await NoteTrash.moveToTrashReporting(url, cloudSync: .live())
-                })
+            let trashed = await Task.detached(priority: .utility) {
+                await NoteTrashRequests.runPending(cloudSync: .live())
             }.value
             guard let self else { return }
             self.running = false
-            if receipts.contains(where: { $0.notes.contains { $0.result == "trashed" } }) {
+            if trashed > 0 {
                 // The files left the library: only a full pass drops their entries.
                 self.onTrashed()
             }

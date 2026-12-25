@@ -22,8 +22,6 @@ public actor MetadataRepository: @preconcurrency MetadataRepositoryProtocol {
         }
     }
 
-    private let fileManager = FileManager.default
-
     // MARK: - In-memory metadata cache (avoids re-reading .meta.json within the same batch)
     private struct CachedMeta {
         let rawData: Data
@@ -145,9 +143,39 @@ public actor MetadataRepository: @preconcurrency MetadataRepositoryProtocol {
             note_file: file.lastPathComponent, lang: nil, title: title, summary: summary)
     }
 
-    public func upsertNoteCard(for file: URL, card: NoteCard, lang: String?) {
-        NoteMeta.upsertNoteCard(for: file, card: card, lang: lang)
-        invalidateMetaCache(for: file)
+    /// Writes a model's card. What the user made of the card before stays: flags, edited text, links.
+    /// `isFallback`: only for a note that has no card.
+    @discardableResult
+    public func upsertNoteCard(for file: URL, card: NoteCard, glossary: [String: String]? = nil,
+                               isFallback: Bool = false) throws -> NoteChange.Outcome {
+        defer { invalidateMetaCache(for: file) }
+        let lang = (card.lang as Any?) ?? NSNull()
+        return try NoteChange.make("card", [
+            "card": [
+                "schema": card.schema,
+                "note_file": card.note_file,
+                "lang": lang,
+                "title": card.title,
+                "summary": card.summary,
+                "refined_text": (card.refined_text as Any?) ?? NSNull(),
+                "refined_edited_at": card.refined_edited_at?.timeIntervalSinceReferenceDate ?? NSNull(),
+                "agent_recommendation": (card.agent_recommendation as Any?) ?? NSNull(),
+                "agent_reason": (card.agent_reason as Any?) ?? NSNull(),
+                "is_artifact": card.is_artifact,
+                "is_liked": card.is_liked,
+                "is_insight": card.is_insight,
+                "processed_at": card.processed_at?.timeIntervalSinceReferenceDate ?? NSNull(),
+                "connected_note_ids": (card.connected_note_ids as Any?) ?? NSNull(),
+            ] as [String: Any],
+            "lang": lang, "glossary": (glossary as Any?) ?? NSNull(), "is_fallback": isFallback,
+        ], of: file)
+    }
+
+    /// The note is to be analyzed again: its card counts as unfinished until then.
+    @discardableResult
+    public func reopenNoteCard(for file: URL) throws -> NoteChange.Outcome {
+        defer { invalidateMetaCache(for: file) }
+        return try NoteChange.make("card_again", of: file)
     }
 
     // MARK: - Metadata
@@ -161,50 +189,17 @@ public actor MetadataRepository: @preconcurrency MetadataRepositoryProtocol {
         return obj
     }
 
-    /// safe update of metadata file
-    public func upsertMetadata(for file: URL, updates: [String: Any]) {
-        FileStore.upsertMetadata(for: file, updates: updates)
-        invalidateMetaCache(for: file)
-    }
-
     public func transcriptionInfo(for file: URL) -> TranscriptionInfo {
-        // Try cached dict first (avoids re-reading the file)
-        let obj = cachedMeta(for: file)
-        if let transcription = obj["transcription"] as? [String: Any] {
-            return transcriptionInfoFromDict(transcription, file: file)
-        }
-        // Fallback to mini file (not cached — rare path)
-        let fallbackMini = FileStore.metadataURL(
-            forRecordingURL: FileStore.miniURL(forRecordingURL: file))
-        if let parsed = parseTranscriptionMeta(at: fallbackMini) {
-            return applyInference(parsed: parsed, file: file)
-        }
-        return TranscriptionInfo(provider: nil, model: nil, hasRaw: false)
+        // Old notes may keep it only in the sidecar of their `_mini` copy (not cached — rare path).
+        let mini = FileStore.metadataURL(forRecordingURL: FileStore.miniURL(forRecordingURL: file))
+        let transcription = cachedMeta(for: file)["transcription"] as? [String: Any]
+            ?? readSidecar(at: mini).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["transcription"]
+            as? [String: Any]
+        return Self.transcriptionInfo(from: transcription ?? [:])
     }
 
-    /// Build TranscriptionInfo from a pre-parsed transcription dict (cache-friendly path)
-    private func transcriptionInfoFromDict(_ transcription: [String: Any], file: URL) -> TranscriptionInfo {
-        let provider = (transcription["provider"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let model = (transcription["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let raw = (transcription["raw"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasRaw = !(raw ?? "").isEmpty
-        let speechStatus = (transcription["speechStatus"] as? String)
-            .flatMap(TranscriptionSpeechStatus.init(rawValue:))
-        let parsed = (
-            info: TranscriptionInfo(
-                provider: provider,
-                model: model,
-                hasRaw: hasRaw,
-                speechStatus: speechStatus
-            ),
-            raw: raw
-        )
-        return applyInference(parsed: parsed, file: file)
-    }
-
-    /// Resolve an already-read dictionary without a second sidecar read or a
-    /// migration write. Legacy callers of transcriptionInfo(for:) retain their
-    /// mini-sidecar fallback and persistence behavior.
+    /// The same of a dictionary already read. A model or provider that is not there is
+    /// told from the raw answer or the model's name.
     nonisolated public static func transcriptionInfo(from transcription: [String: Any]) -> TranscriptionInfo {
         func value(_ key: String) -> String? {
             guard let text = (transcription[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -227,61 +222,7 @@ public actor MetadataRepository: @preconcurrency MetadataRepositoryProtocol {
         )
     }
 
-    /// Shared inference + persistence logic for transcription metadata
-    private func applyInference(parsed: (info: TranscriptionInfo, raw: String?), file: URL) -> TranscriptionInfo {
-        let inferred = Self.inferProviderAndModel(existingModel: parsed.info.model, raw: parsed.raw)
-        let provider = parsed.info.provider ?? inferred.provider
-        let model = parsed.info.model ?? inferred.model
-        if provider != parsed.info.provider || model != parsed.info.model {
-            FileStore.mutateTranscription(for: file) { transcription in
-                if let provider { transcription["provider"] = provider }
-                if let model { transcription["model"] = model }
-                return true
-            }
-            invalidateMetaCache(for: file)
-            return TranscriptionInfo(
-                provider: provider,
-                model: model,
-                hasRaw: parsed.info.hasRaw,
-                speechStatus: parsed.info.speechStatus
-            )
-        }
-        return TranscriptionInfo(
-            provider: parsed.info.provider,
-            model: parsed.info.model,
-            hasRaw: parsed.info.hasRaw,
-            speechStatus: parsed.info.speechStatus
-        )
-    }
-
     // MARK: - Private helpers
-
-    private func parseTranscriptionMeta(at url: URL) -> (info: TranscriptionInfo, raw: String?)? {
-        guard fileManager.fileExists(atPath: url.path),
-            let data = readSidecar(at: url),
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let transcription = json["transcription"] as? [String: Any]
-        else {
-            return nil
-        }
-        let provider = (transcription["provider"] as? String)?.trimmingCharacters(
-            in: .whitespacesAndNewlines)
-        let model = (transcription["model"] as? String)?.trimmingCharacters(
-            in: .whitespacesAndNewlines)
-        let raw = (transcription["raw"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasRaw = !(raw ?? "").isEmpty
-        let speechStatus = (transcription["speechStatus"] as? String)
-            .flatMap(TranscriptionSpeechStatus.init(rawValue:))
-        return (
-            TranscriptionInfo(
-                provider: provider,
-                model: model,
-                hasRaw: hasRaw,
-                speechStatus: speechStatus
-            ),
-            raw
-        )
-    }
 
     nonisolated private static func inferProviderAndModel(existingModel: String?, raw: String?) -> (
         provider: String?, model: String?

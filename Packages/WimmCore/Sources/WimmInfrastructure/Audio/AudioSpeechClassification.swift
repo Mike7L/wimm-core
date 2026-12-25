@@ -41,20 +41,6 @@ public enum AudioSpeechClassification {
         (metadata[overrideKey] as? String).flatMap(AudioSpeechLabel.init(rawValue:))
     }
 
-    public static func setOverride(_ label: AudioSpeechLabel?, for file: URL) throws {
-        guard FileStore.isAudioFile(file), !FileStore.isDerivedAudioFile(file) else { return }
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
-            guard FileManager.default.fileExists(atPath: file.path) else { return false }
-            if let label {
-                guard metadata[overrideKey] as? String != label.rawValue else { return false }
-                metadata[overrideKey] = label.rawValue
-            } else {
-                guard metadata.removeValue(forKey: overrideKey) != nil else { return false }
-            }
-            return true
-        }
-    }
-
     public static func classify(file: URL, spans: [SpeakerTurns.Span]) async throws -> Detection? {
         let count = Set(spans.map(\.speaker)).count
         guard let label = AudioSpeechLabel.speakerCount(count) else { return nil }
@@ -98,15 +84,9 @@ public enum AudioSpeechClassification {
         try Task.checkCancellation()
         guard let result = try await classify(file: file, spans: spans) else { return }
         try Task.checkCancellation()
-        try FileStore.mutateSidecar(at: sidecar) { current in
-            guard !current.isEmpty, FileManager.default.fileExists(atPath: file.path) else { return false }
-            guard current[overrideKey] == nil else { return false }
-            var latest = FileStore.transcriptionDictionary(from: current["transcription"]) ?? [:]
-            guard latest["transcript"] as? String == transcript,
-                  latest["speechStatus"] as? String == transcription["speechStatus"] as? String else { return false }
-            latest[key] = result.metadata
-            current["transcription"] = latest
-            return true
-        }
+        var what: [String: Any] = ["found": result.metadata]
+        what["transcript"] = transcript
+        what["speech_status"] = transcription["speechStatus"] as? String
+        try NoteChange.make("speech", what, of: file)
     }
 }

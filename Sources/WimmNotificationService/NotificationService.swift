@@ -198,12 +198,12 @@ final class NotificationService: UNNotificationServiceExtension {
             // A note saved to the library goes to iCloud now, after the reply:
             // the assistant never waits for it. Read tools and test notes
             // start no CloudKit. On a failure the hand-off stays for the app.
-            if let upload, !PrivateMode.isEnabled {
+            if let upload, let core = RustCore.shared, !PrivateMode.isEnabled {
                 stage(banner)
                 let left = min(uploadWait, uploadEnd - Date().timeIntervalSince(started))
                 if left >= 2 {
-                    let sent = await ShareUploadHandoff.uploadSaved(
-                        upload.note, transport: CloudKitRecordingSyncTransport(), within: left)
+                    let sent = await ShareUploadHandoff.upload(
+                        upload.note, core: core, cloud: CloudKitSyncCloud(), from: "relay", within: left)
                     if sent, confirmed { banner = upload.sent }
                 }
             }

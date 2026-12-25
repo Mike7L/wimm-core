@@ -33,7 +33,6 @@ final class NoteContentTests: XCTestCase {
         }
         XCTAssertEqual(NoteContent.kind(of: url("a.docx")), .document)
         XCTAssertEqual(RecallNote.kind(of: url("a.md")), "text")
-        XCTAssertEqual(AttachmentSplitMigration.kind(of: url("a.docx")), "other")
     }
 
     func testTextNoteBodyIsTheFileNotTheSidecarCopy() {
@@ -95,7 +94,7 @@ final class NoteContentTests: XCTestCase {
     func testReadersSayTheFileCouldNotBeRead() async throws {
         let withCopy = tempDir.appendingPathComponent("import.txt")
         try Data([0xFF, 0xFE, 0x00]).write(to: withCopy)
-        FileStore.upsertMetadata(for: withCopy, updates: ["document": ["text": "sidecar copy"]])
+        try putSidecar(["document": ["text": "sidecar copy"]], for: withCopy)
         let note = await build(withCopy)
         XCTAssertEqual(note.text, "sidecar copy")
         let record = await TranscriptRepository().textOfRecord(for: withCopy)
@@ -168,7 +167,7 @@ final class NoteContentTests: XCTestCase {
     func testMarkdownWithoutDocumentTextShowsItsFile() async throws {
         let file = tempDir.appendingPathComponent("Wimm_2026-11-01_19-57-05_9C23FC5A.md")
         try "# Вечер\n\nТекст журнала".write(to: file, atomically: true, encoding: .utf8)
-        FileStore.upsertMetadata(for: file, updates: ["title": "Вечерний журнал"])
+        try putSidecar(["title": "Вечерний журнал"], for: file)
         let note = await build(file)
         XCTAssertEqual(note.text, "# Вечер\n\nТекст журнала")
         XCTAssertFalse(note.isFailed)
@@ -182,7 +181,7 @@ final class NoteContentTests: XCTestCase {
     func testEditedMarkdownWinsOverStaleSidecarCopy() async throws {
         let file = tempDir.appendingPathComponent("agent.md")
         try "new body".write(to: file, atomically: true, encoding: .utf8)
-        FileStore.upsertMetadata(for: file, updates: ["document": ["title": "T", "text": "old body"]])
+        try putSidecar(["document": ["title": "T", "text": "old body"]], for: file)
         let note = await build(file)
         XCTAssertEqual(note.text, "new body")
         let transcript = await TranscriptRepository().transcriptText(for: file)
@@ -210,7 +209,7 @@ final class NoteContentTests: XCTestCase {
     func testReadNoteHidesEqualCopyAndFlagsStaleOne() async throws {
         let same = tempDir.appendingPathComponent("same.txt")
         try "line one\nline two".write(to: same, atomically: true, encoding: .utf8)
-        FileStore.upsertMetadata(for: same, updates: ["document": ["text": "line one\r\nline two", "textProvider": "plain-text"]])
+        try putSidecar(["document": ["text": "line one\r\nline two", "textProvider": "plain-text"]], for: same)
         let sameRead = await read(same)
         XCTAssertFalse(sameRead.contains("stale sidecar copy"), sameRead)
         XCTAssertFalse(sameRead.contains("document (extracted)"), sameRead)
@@ -218,7 +217,7 @@ final class NoteContentTests: XCTestCase {
 
         let edited = tempDir.appendingPathComponent("edited.md")
         try "new body".write(to: edited, atomically: true, encoding: .utf8)
-        FileStore.upsertMetadata(for: edited, updates: ["document": ["title": "T", "text": "old body"]])
+        try putSidecar(["document": ["title": "T", "text": "old body"]], for: edited)
         let editedRead = await read(edited)
         XCTAssertTrue(editedRead.contains("document (stale sidecar copy, not the note's text)"), editedRead)
         XCTAssertTrue(editedRead.contains("new body"))
@@ -229,7 +228,7 @@ final class NoteContentTests: XCTestCase {
     func testReadNoteShowsLostToTextBodyOnce() async throws {
         let file = tempDir.appendingPathComponent("Wimm_2026-01-14_09-12-03_ABCD1234.txt")
         try "[Расшифровка утраченной аудиозаписи · 1 мин · записано 2026-01-14 09:12]\n\nсказанное раз\r\nи два".write(to: file, atomically: true, encoding: .utf8)
-        FileStore.upsertMetadata(for: file, updates: ["transcription": ["transcript": "сказанное раз\nи два ", "provider": "gemini"]])
+        try putSidecar(["transcription": ["transcript": "сказанное раз\nи два ", "provider": "gemini"]], for: file)
         let text = await read(file)
         XCTAssertEqual(text.components(separatedBy: "сказанное раз").count - 1, 1, text)
         XCTAssertTrue(text.contains("--- primary document ---"), text)
@@ -237,7 +236,7 @@ final class NoteContentTests: XCTestCase {
         // A sidecar transcript that the file does not carry is still shown, after the primary document.
         let other = tempDir.appendingPathComponent("typed.txt")
         try "typed body".write(to: other, atomically: true, encoding: .utf8)
-        FileStore.upsertMetadata(for: other, updates: ["transcription": ["transcript": "something else"]])
+        try putSidecar(["transcription": ["transcript": "something else"]], for: other)
         let otherText = await read(other)
         XCTAssertTrue(otherText.contains("something else"), otherText)
         let docIndex = try XCTUnwrap(otherText.range(of: "--- primary document ---\ntyped body")?.lowerBound)

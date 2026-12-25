@@ -121,17 +121,9 @@ public enum PersonVoiceProfiles {
     /// they were computed for. Never creates a split.
     @discardableResult
     public static func store(_ tags: [SpeakerTurnsRecord.VoiceTag], for file: URL, ifSplitCreatedAt createdAt: Date) -> Bool {
-        var stored = false
-        FileStore.mutateTranscription(for: file) { transcription in
-            guard var split = transcription[SpeakerTurnsRecord.sidecarKey] as? [String: Any],
-                  let record = SpeakerTurnsRecord(sidecarValue: split),
-                  abs(record.createdAt.timeIntervalSince(createdAt)) < 1 else { return false }
-            if tags.isEmpty { split.removeValue(forKey: SpeakerTurnsRecord.voicesKey) }
-            else { split[SpeakerTurnsRecord.voicesKey] = SpeakerTurnsRecord.voicesValue(tags) }
-            transcription[SpeakerTurnsRecord.sidecarKey] = split
-            stored = true
-            return true
-        }
-        return stored
+        let split = ISO8601DateFormatter().string(from: createdAt)
+        let voices = SpeakerTurnsRecord.voicesValue(tags)
+        guard let outcome = try? NoteChange.make("voices", ["created_at": split, "voices": voices], of: file) else { return false }
+        return outcome.kept == nil
     }
 }

@@ -26,7 +26,7 @@ final class NoteBuilderSidecarReadTests: XCTestCase {
     private func file(_ name: String, sidecar: [String: Any]?) throws -> URL {
         let url = tempDir.appendingPathComponent(name)
         try Data("fixture body".utf8).write(to: url)
-        if let sidecar { FileStore.upsertMetadata(for: url, updates: sidecar) }
+        if let sidecar { try putSidecar(sidecar, for: url) }
         return url
     }
 
@@ -65,9 +65,9 @@ final class NoteBuilderSidecarReadTests: XCTestCase {
             XCTAssertEqual(fast.note, reference, name)
         }
 
-        let ocr = try file("menu.heic", sidecar: ["title": "Screenshot"])
-        try NoteOCRStore.saveDocumentOCR(for: ocr, text: "Меню дня", provider: "vision",
-                                         model: "VNRecognizeText", startedAt: Date())
+        let read: [String: Any] = ["text": "Меню дня", "provider": "vision", "model": "VNRecognizeText"]
+        let ocr = try file("menu.heic", sidecar: ["title": "Screenshot", "ocr": read, "document": read, "transcription": [
+            "transcript": "Меню дня", "speechStatus": "speech", "provider": "vision", "model": "VNRecognizeText"]])
         let ocrReference = await referenceBuild(ocr)
         let ocrFast = await fastBuild(ocr)
         XCTAssertEqual(ocrFast.note, ocrReference)
@@ -86,8 +86,8 @@ final class NoteBuilderSidecarReadTests: XCTestCase {
     func testLegacyMiniSidecarStillGivesTheTranscriptionDetails() async throws {
         let url = try file("old.m4a", sidecar: ["duration": 30.0])
         let mini = FileStore.miniURL(forRecordingURL: url)
-        FileStore.upsertMetadata(for: mini, updates: ["transcription": [
-            "transcript": "Старый текст", "provider": "gemini", "model": "gemini-1.5-flash"]])
+        try putSidecar(["transcription": [
+            "transcript": "Старый текст", "provider": "gemini", "model": "gemini-1.5-flash"]], for: mini)
 
         let reference = await referenceBuild(url)
         let fast = await fastBuild(url)
@@ -96,18 +96,16 @@ final class NoteBuilderSidecarReadTests: XCTestCase {
         XCTAssertEqual(fast.note.transcriptionModel, "gemini-1.5-flash")
     }
 
-    func testLegacyMiniInferenceIsStillWrittenToTheNote() async throws {
+    func testAProviderIsReadFromTheModelOfALegacyMini() async throws {
         let url = try file("older.m4a", sidecar: ["duration": 30.0])
         let mini = FileStore.miniURL(forRecordingURL: url)
-        FileStore.upsertMetadata(for: mini, updates: ["transcription": [
-            "transcript": "Старый текст", "model": "gemini-1.5-flash"]])
+        try putSidecar(["transcription": [
+            "transcript": "Старый текст", "model": "gemini-1.5-flash"]], for: mini)
 
         let fast = await fastBuild(url)
         XCTAssertEqual(fast.note.transcriptionProvider, "gemini")
         XCTAssertEqual(fast.note.transcriptionModel, "gemini-1.5-flash")
         let written = await MetadataRepository().metadata(for: url)
-        let transcription = try XCTUnwrap(written["transcription"] as? [String: Any])
-        XCTAssertEqual(transcription["provider"] as? String, "gemini")
-        XCTAssertEqual(transcription["model"] as? String, "gemini-1.5-flash")
+        XCTAssertNil(written["transcription"], "reading a note does not change it")
     }
 }

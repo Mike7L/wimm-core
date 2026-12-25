@@ -1727,9 +1727,7 @@ public final class CaptureSession {
             ))
             let snapshot = inputChanges
             Task.detached(priority: .utility) {
-                FileStore.upsertMetadata(for: url, updates: [
-                    InputChange.metadataKey: snapshot.map(\.sidecarValue)
-                ])
+                NoteChange.fields([InputChange.metadataKey: snapshot.map(\.sidecarValue)], of: url)
             }
         }
         log("[Capture] input changed from \(oldName ?? "none") to \(nextDevice.name) (\(reason))")
@@ -1751,10 +1749,6 @@ public final class CaptureSession {
     private func stampLocation() {
         guard let url = recordingURL else { return }
         DeviceLocation.stampCurrent(for: url)
-    }
-
-    private static func storeLiveText(_ text: String, for url: URL) {
-        FileStore.storeLiveText(text, for: url)
     }
 
     private struct InputChange: Equatable, Sendable {

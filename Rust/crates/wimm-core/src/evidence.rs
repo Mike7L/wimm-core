@@ -14,7 +14,6 @@ use std::path::Path;
 use std::str::FromStr;
 
 use chrono::{DateTime, Local, TimeDelta};
-use serde::Serialize;
 use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -22,6 +21,7 @@ use crate::letters::{compose, is_mark, swift_trim, without_bom};
 use crate::library::{awaits_transcript, Note, NoteKind};
 use crate::recall::{format_seconds, MAX_NOTE_CHARS};
 use crate::receipts::{Coverage, ReadReceipt};
+use crate::runs::{is_realtime_copy, kind_of, of_provider, TranscriptKind};
 use crate::store::{is_sidecar_name, sidecar_path};
 
 pub(crate) type Object = Map<String, Value>;
@@ -30,8 +30,6 @@ pub(crate) type Object = Map<String, Value>;
 const MINIMUM_CHARS_PER_SECOND: f64 = 3.0;
 const PLACEHOLDERS: [&str; 4] =
     ["no speech detected", "transcription failed", "no text recognized", "the note's file could not be read"];
-const LOCAL_PROVIDERS: [&str; 8] =
-    ["parakeet", "whisperkit", "native", "local", "mlx", "vision", "pdfkit", "plain_text"];
 
 /// The note's provenance and texts. Without `full` the texts share
 /// `MAX_NOTE_CHARS` and those that differ only in case, punctuation or spacing
@@ -469,46 +467,6 @@ impl Split {
 
 // MARK: - Transcription runs
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum TranscriptKind {
-    /// Heard while recording.
-    Realtime,
-    Local,
-    Cloud,
-}
-
-/// Whether a run was made on a device or in the cloud; `None` for a provider that is neither.
-fn run_kind(provider: Option<&str>) -> Option<TranscriptKind> {
-    let provider = swift_trim(provider?).to_lowercase();
-    if LOCAL_PROVIDERS.contains(&provider.as_str()) || provider.starts_with("apple") || provider.contains("on-device") {
-        Some(TranscriptKind::Local)
-    } else if provider.starts_with("gemini") || provider.starts_with("openrouter") {
-        Some(TranscriptKind::Cloud)
-    } else {
-        None
-    }
-}
-
-/// By the provider, else by the model's name.
-fn transcript_kind(run: Option<&Object>) -> Option<TranscriptKind> {
-    let of_model = |model: &str| {
-        let model = model.to_lowercase();
-        let is_parakeet = model.strip_prefix("parakeet:").is_some_and(|variant| !variant.is_empty());
-        let is_local = is_parakeet
-            || ["whisper:", "whisper/", "local/", "apple"].iter().any(|start| model.starts_with(start))
-            || ["native", "vnrecognizetext", "vision", "pdfkit"].contains(&model.as_str());
-        if is_local { TranscriptKind::Local } else { TranscriptKind::Cloud }
-    };
-    run_kind(text(run, "provider")).or_else(|| text(run, "model").map(of_model))
-}
-
-/// A transcript that only repeats the live text: no file run has replaced it yet.
-fn is_realtime_copy(transcription: &Object) -> bool {
-    let live = text(Some(transcription), "localTranscript");
-    !transcription.contains_key("provider") && live.is_some() && text(Some(transcription), "transcript") == live
-}
-
 /// What an archived run's diagnostics or the current run's say, by named fields. `None`
 /// when nothing was recorded, which is not the same as healthy.
 fn quality(run: &Object) -> Option<String> {
@@ -659,7 +617,7 @@ fn blocks(note: &Note, source: &Source, split: Option<&Split>) -> Vec<Block> {
         let made_by = joined(text(transcription, "provider"), text(transcription, "model"));
         let started = text(transcription, "startedAt").or(text(transcription, "transcribedAt")).map(iso_raw);
         let is_realtime = legacy.is_some() || transcription.is_some_and(is_realtime_copy);
-        let kind = if is_realtime { Some(TranscriptKind::Realtime) } else { transcript_kind(transcription) };
+        let kind = if is_realtime { Some(TranscriptKind::Realtime) } else { kind_of(transcription) };
         blocks.push(Block {
             is_transcript: is_audio,
             kind: kind.filter(|_| is_audio),
@@ -745,12 +703,12 @@ fn labeled(label: &str, made_by: Option<String>) -> String {
 fn archived_runs(transcription: &Object, is_audio: bool) -> Vec<Block> {
     let archived = objects(Some(transcription), "previousRuns");
     let has_run = text(Some(transcription), "transcript").is_some() && !is_realtime_copy(transcription);
-    let current = has_run.then(|| run_kind(raw(transcription, "provider"))).flatten();
+    let current = has_run.then(|| of_provider(raw(transcription, "provider"))).flatten();
     let mut blocks = Vec::new();
     for (kind, name) in [(TranscriptKind::Local, "local"), (TranscriptKind::Cloud, "cloud")] {
         let newest = archived.iter().rev().find_map(|run| {
             let words = text(Some(run), "transcript").or(text(Some(run), "text"))?;
-            (run_kind(raw(run, "provider")) == Some(kind)).then_some((run, words))
+            (of_provider(raw(run, "provider")) == Some(kind)).then_some((run, words))
         });
         let Some((run, words)) = newest.filter(|_| current != Some(kind)) else { continue };
         let started =
@@ -774,7 +732,7 @@ fn archived_runs(transcription: &Object, is_audio: bool) -> Vec<Block> {
         ];
         blocks.push(Block {
             is_transcript: is_audio,
-            kind: transcript_kind(run).filter(|_| is_audio),
+            kind: kind_of(run).filter(|_| is_audio),
             quality: run.and_then(quality),
             ..Block::new(labeled(&format!("earlier transcript {}", i + 1), details(detail)), words)
         });

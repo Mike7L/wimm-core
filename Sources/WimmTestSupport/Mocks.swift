@@ -8,7 +8,6 @@ import WimmDomain
 
 public actor MockFileRepository: FileRepositoryProtocol {
     public var recordingsToReturn: [URL] = []
-    public var assetsToReturn: [URL: FileRepository.FileAssets] = [:]
 
     public init() {}
     public func setRecordings(_ urls: [URL]) {
@@ -17,9 +16,6 @@ public actor MockFileRepository: FileRepositoryProtocol {
     
     public func recordings(order: FileRepository.Order, limit: Int?) -> [URL] {
         return recordingsToReturn
-    }
-    public func assets(for file: URL) -> FileRepository.FileAssets {
-        return assetsToReturn[file] ?? FileRepository.FileAssets(screenshotURL: nil, metadataURL: nil)
     }
     public func invalidateCache() async {}
 }
@@ -45,20 +41,13 @@ public actor MockMetadataRepository: @preconcurrency MetadataRepositoryProtocol 
     public func existingNoteCard(for file: URL) -> NoteCard? {
         return existingNoteCardToReturn[file]
     }
-    public func upsertMetadata(for file: URL, updates: [String: Any]) {
-        var current = metadataToReturn[file] ?? [:]
-        for (k, v) in updates { current[k] = v }
-        metadataToReturn[file] = current
-    }
-    public func upsertNoteCard(for file: URL, card: NoteCard, lang: String?) async {}
     public func naiveNoteCard(for file: URL, transcript: String) async -> NoteCard? { return nil }
 }
 
 public actor MockTranscriptRepository: TranscriptRepositoryProtocol {
     public var textsToReturn: [URL: String] = [:]
     public var localTextsToReturn: [URL: String] = [:]
-    public var recordedFailures: [URL: String] = [:]
-    
+
     public init() {}
     public func textOfRecord(for file: URL) -> String? {
         return textsToReturn[file]
@@ -68,14 +57,6 @@ public actor MockTranscriptRepository: TranscriptRepositoryProtocol {
     }
     public func localTranscriptText(for file: URL) -> String? {
         return localTextsToReturn[file]
-    }
-    public func updateTranscriptText(text: String, duration: Double, to file: URL) async throws {
-        textsToReturn[file] = text
-    }
-    public func recordTranscriptionFailure(for file: URL, reason: CoreTranscriptionFailureReason, underlying: Error?) async -> String {
-        let msg = "Failure: \(reason)"
-        recordedFailures[file] = msg
-        return msg
     }
 }
 

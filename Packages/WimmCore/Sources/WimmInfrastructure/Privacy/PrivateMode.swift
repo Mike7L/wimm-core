@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 
 /// Private mode: nothing reaches a cloud model. Every cloud request refuses;
 /// on-device work (Parakeet, Vision OCR, local search) is unaffected. Off by
@@ -41,16 +42,5 @@ public enum PrivateMode {
     public static func refuseCloudAudio(provider: String) throws {
         guard isEnabled else { return }
         throw PrivateModeError.cloudRequestRefused("audio to \(provider)")
-    }
-}
-
-public enum PrivateModeError: LocalizedError, Equatable, Sendable {
-    case cloudRequestRefused(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case .cloudRequestRefused(let what):
-            return "Private mode: \(what) was not sent to the cloud."
-        }
     }
 }

@@ -29,6 +29,7 @@ struct OCR: AsyncParsableCommand {
             guard recent >= 1 else {
                 throw ValidationError("--recent must be at least 1")
             }
+            if apply { try RustCoreLibrary.openToWrite() }
             try await runRecentPhotoNotes(limit: recent)
             return
         }
@@ -52,6 +53,7 @@ struct OCR: AsyncParsableCommand {
             )
         }
 
+        if apply { try RustCoreLibrary.openToWrite([fileURL]) }
         let importer = DocumentImporter()
         let startedAt = Date()
 

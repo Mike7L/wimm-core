@@ -33,10 +33,8 @@ final class VikContextToolsTests: XCTestCase {
         let files = names.map { dir.appendingPathComponent($0) }
         try Data("Старое".utf8).write(to: files[0])
         try Data().write(to: files[1])
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: files[1])) { meta in
-            meta["transcription"] = ["localTranscript": "Они живут в Киле", "transcript": "Они живут у моря", "provider": "parakeet"]
-            return true
-        }
+        try putSidecar(["transcription": ["localTranscript": "Они живут в Киле", "transcript": "Они живут у моря", "provider": "parakeet"]],
+                       for: files[1])
         let now = try XCTUnwrap(FileStore.recordingDateFromFileName(files[2])).addingTimeInterval(12)
         let tools = VikContextTools(document: "", source: files[2], asOf: now, isAllowed: { true }, files: { files })
         let list = try object(await tools.read("notes_last_hour", arguments: "{}"))

@@ -30,13 +30,13 @@ final class NoteBuilderDocumentNoteTests: XCTestCase {
     }
 
     func testDocumentOCRUpdatesReaderAndArchivesTheReplacedText() async throws {
-        let file = tempDir.appendingPathComponent("scan.pdf")
+        let file = try openTestLibrary().appendingPathComponent("scan.pdf")
         try Data([1]).write(to: file)
-        FileStore.upsertMetadata(for: file, updates: [
+        try putSidecar([
             "transcription": ["transcript": "Old body", "provider": "gemini", "model": "gemini-test"],
             "document": ["text": "Old body"],
             "title": "Keep title",
-        ])
+        ], for: file)
         try NoteOCRStore.saveDocumentOCR(for: file, text: " New OCR ", provider: "vision",
                                          model: "VNRecognizeText", startedAt: Date())
         let note = await buildNote(for: file)
@@ -56,7 +56,7 @@ final class NoteBuilderDocumentNoteTests: XCTestCase {
 
     /// Both texts are saved in one step: when one cannot be, neither is.
     func testOCRRefusesUnreadableEarlierTextsAndChangesNothing() throws {
-        let file = tempDir.appendingPathComponent("scan.pdf")
+        let file = try openTestLibrary().appendingPathComponent("scan.pdf")
         try Data([1]).write(to: file)
         let sidecar = FileStore.metadataURL(forRecordingURL: file)
         let damaged = #"{"document":{"previousRuns":"lost?","text":"Old body"},"ocr":{"text":"Old OCR"}}"#
@@ -68,9 +68,9 @@ final class NoteBuilderDocumentNoteTests: XCTestCase {
 
     /// Old imports keep `ocr` as a bare string.
     func testOCRKeepsTheTextOfAnOldPlainRecord() throws {
-        let file = tempDir.appendingPathComponent("recording.m4a")
+        let file = try openTestLibrary().appendingPathComponent("recording.m4a")
         try Data([1]).write(to: file)
-        FileStore.upsertMetadata(for: file, updates: ["ocr": "Old screen text"])
+        try putSidecar(["ocr": "Old screen text"], for: file)
         try NoteOCRStore.saveOCR(for: file, text: "New screen text", provider: "vision",
                                  model: "VNRecognizeText", startedAt: Date())
         let meta = try JSONSerialization.jsonObject(
@@ -81,9 +81,9 @@ final class NoteBuilderDocumentNoteTests: XCTestCase {
     }
 
     func testScreenshotOCRDoesNotReplaceTheAudioTranscript() async throws {
-        let file = tempDir.appendingPathComponent("recording.m4a")
+        let file = try openTestLibrary().appendingPathComponent("recording.m4a")
         try Data([1]).write(to: file)
-        FileStore.upsertMetadata(for: file, updates: ["transcription": ["transcript": "Spoken text"]])
+        try putSidecar(["transcription": ["transcript": "Spoken text"]], for: file)
         try NoteOCRStore.saveDocumentOCR(for: file, text: "Screen text", provider: "vision",
                                          model: "VNRecognizeText", startedAt: Date())
         let note = await buildNote(for: file)
@@ -93,9 +93,9 @@ final class NoteBuilderDocumentNoteTests: XCTestCase {
     func testDocumentWithTranscriptIsNotFailed() async throws {
         let file = tempDir.appendingPathComponent("scan.pdf")
         try Data(repeating: 1, count: 16).write(to: file)
-        FileStore.upsertMetadata(for: file, updates: [
+        try putSidecar([
             "transcription": ["transcript": "распознанный текст документа"]
-        ])
+        ], for: file)
 
         let note = await buildNote(for: file)
 
@@ -107,9 +107,9 @@ final class NoteBuilderDocumentNoteTests: XCTestCase {
         // Older imports stored extracted text only under document.text.
         let file = tempDir.appendingPathComponent("photo.jpg")
         try Data(repeating: 1, count: 16).write(to: file)
-        FileStore.upsertMetadata(for: file, updates: [
+        try putSidecar([
             "document": ["text": "текст с фотографии", "textProvider": "ocr"]
-        ])
+        ], for: file)
 
         let note = await buildNote(for: file)
 
@@ -130,7 +130,7 @@ final class NoteBuilderDocumentNoteTests: XCTestCase {
     func testSourceMetadataMarksNoteAsImported() async throws {
         let file = tempDir.appendingPathComponent("imported.txt")
         try "Imported text".write(to: file, atomically: true, encoding: .utf8)
-        FileStore.upsertMetadata(for: file, updates: ["sourcePath": "/original/imported.txt"])
+        try putSidecar(["sourcePath": "/original/imported.txt"], for: file)
 
         let note = await buildNote(for: file)
 

@@ -18,12 +18,18 @@ mod citation_links;
 mod comments;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod conversation;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod device_logs;
 pub mod document;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod earlier_passes;
 pub mod evidence;
 pub mod fingerprint;
 pub mod helper;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod health;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod history;
 #[cfg(target_os = "macos")]
 pub mod holds;
 pub mod identity;
@@ -38,6 +44,8 @@ pub mod mcp;
 pub mod model;
 #[cfg(target_os = "macos")]
 pub mod mirror;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod note_change;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod note_edit;
 pub mod ogg;
@@ -77,6 +85,7 @@ pub mod retranscription;
 pub mod review;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod review_queue;
+mod runs;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod section_round;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -97,7 +106,11 @@ mod status_lines;
 pub mod store;
 pub mod trash;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+mod trash_files;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod studio;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod sync;
 #[cfg(any(target_os = "macos", windows))]
 pub mod transcribe;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

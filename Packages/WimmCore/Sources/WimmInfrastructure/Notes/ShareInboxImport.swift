@@ -163,10 +163,16 @@ public enum ShareInboxImport {
     /// for at once: at the next start the device may be somewhere else.
     public static func stamp(_ location: NoteLocation, onWaiting file: URL) {
         guard FileManager.default.fileExists(atPath: file.path) else { return }
-        try? FileStore.mutateSidecar(at: URL(fileURLWithPath: file.path + NoteShareSource.inboxSidecarSuffix)) {
-            $0[NoteLocation.metadataKey] = location.sidecarValue
-            return true
-        }
+        let sidecar = URL(fileURLWithPath: file.path + NoteShareSource.inboxSidecarSuffix)
+        var waiting: [String: Any] = [:]
+        do {
+            // What cannot be read is not replaced: it holds the note's title.
+            guard let known = try JSONSerialization.jsonObject(with: Data(contentsOf: sidecar)) as? [String: Any] else { return }
+            waiting = known
+        } catch CocoaError.fileReadNoSuchFile {
+        } catch { return }
+        waiting[NoteLocation.metadataKey] = location.sidecarValue
+        try? JSONSerialization.data(withJSONObject: waiting).write(to: sidecar, options: .atomic)
     }
 
     private static func place(_ location: NoteLocation?) -> Request.Place? {

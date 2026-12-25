@@ -14,12 +14,11 @@ public enum DocumentNoteWriter {
         let identity = RecordingIdentity()
         let noteURL = FileStore.newRecordingURL(identity: identity, extension: "txt")
         try Data(trimmed.utf8).write(to: noteURL, options: .atomic)
-        identity.persist(for: noteURL)
 
         let section = document.section(of: block)
         let selector = DocumentNoteWriter.tailSelector(of: plainBlockText)
         let firstLine = String(trimmed.split(whereSeparator: \.isNewline).first ?? Substring(trimmed)).prefix(80)
-        FileStore.upsertMetadata(for: noteURL, updates: [
+        identity.persist(for: noteURL, with: [
             "title": String(firstLine),
             "origin": [
                 "source": "personal-document",

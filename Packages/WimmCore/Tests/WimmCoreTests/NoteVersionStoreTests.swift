@@ -68,36 +68,15 @@ final class NoteVersionStoreTests: XCTestCase {
         XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged])
     }
 
-    func testReTranscriptionArchivesThePreviousRun() throws {
-        try Data().write(to: noteFile)
-        try recordRunSuccess(file: noteFile, provider: "gemini", model: "flash-lite", audioDuration: 4,
-                         startedAt: Date(), elapsedSeconds: 1, transcript: "first take",
-                         speechStatus: .speech, rawResponse: nil)
-        try recordRunSuccess(file: noteFile, provider: "gemini", model: "3-flash", audioDuration: 4,
-                         startedAt: Date(), elapsedSeconds: 1, transcript: "second take",
-                         speechStatus: .speech, rawResponse: nil)
-        // Same text again: nothing new to keep.
-        try recordRunSuccess(file: noteFile, provider: "gemini", model: "3-flash", audioDuration: 4,
-                         startedAt: Date(), elapsedSeconds: 1, transcript: "second take",
-                         speechStatus: .speech, rawResponse: nil)
-        FileStore.upsertTranscriptionFields(for: noteFile, updates: ["localTranscript": "live take"])
-
-        let variants = NoteTranscriptVariant.variants(forNoteFile: noteFile)
+    func testVariantsAreTheLiveTextTheRunAndTheReplacedOnes() {
+        let variants = NoteTranscriptVariant.variants(fromSidecar: ["transcription": [
+            "localTranscript": "live take", "transcript": "second take", "provider": "gemini", "model": "3-flash",
+            "previousRuns": [["transcript": "first take", "provider": "gemini", "model": "flash-lite"]],
+        ]])
         XCTAssertEqual(variants.map(\.kind), [.realtime, .cloud, .previous])
         XCTAssertEqual(variants.map(\.text), ["live take", "second take", "first take"])
         XCTAssertEqual(variants.map(\.isCurrentRun), [false, true, false])
         XCTAssertEqual(variants.last?.model, "flash-lite")
-    }
-
-    func testPreviousRunsAreCapped() throws {
-        var transcription: [String: Any] = [:]
-        for i in 0..<(transcriptionPreviousRunsLimit + 3) {
-            transcription["transcript"] = "take \(i)"
-            try archivePreviousRun(in: &transcription, replacingWith: "take \(i + 1)")
-        }
-        let runs = transcription[transcriptionPreviousRunsKey] as? [[String: Any]] ?? []
-        XCTAssertEqual(runs.count, transcriptionPreviousRunsLimit)
-        XCTAssertEqual(runs.last?["transcript"] as? String, "take \(transcriptionPreviousRunsLimit + 2)")
     }
 
     func testKeptTextIsStoredOnceAndAFailureIsReported() async throws {

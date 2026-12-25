@@ -162,7 +162,7 @@ final class WorkoutHeartRateCapture: NSObject, RecordingHeartRateCapturing,
     private func record(bpm: Double, at date: Date) {
         guard let url = noteURL, track?.add(bpm: bpm, at: date) == true, let track else { return }
         if track.samples.count == 1 { log("[HeartRate] first reading for \(url.lastPathComponent)") }
-        FileStore.upsertMetadata(for: url, updates: [HeartRateTrack.metadataKey: track.sidecarValue])
+        NoteChange.fields([HeartRateTrack.metadataKey: track.sidecarValue], of: url)
         onReading?(track.samples.last?.bpm)
     }
 

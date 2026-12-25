@@ -26,10 +26,11 @@ struct NotesImportVoiceMemos: AsyncParsableCommand {
     var allowRunningApp: Bool = false
 
     func run() async throws {
-        if apply && !allowRunningApp && NotesSplitAttachments.desktopAppIsRunning() {
+        if apply && !allowRunningApp && isLibraryAppRunning() {
             print("Wimm or Wimm Studio is running. Quit it first (or pass --allow-running-app).")
             throw ExitCode.failure
         }
+        if apply { try RustCoreLibrary.openToWrite() }
         let planURL = URL(fileURLWithPath: (plan as NSString).expandingTildeInPath)
         let loaded = try VoiceMemosImport.load(planAt: planURL)
         let library = FileStore.recordingsDirectory()

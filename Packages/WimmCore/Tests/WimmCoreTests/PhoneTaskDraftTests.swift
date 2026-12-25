@@ -25,12 +25,9 @@ final class PhoneTaskDraftTests: XCTestCase {
     }
 
     private func setOrigin(_ key: String, _ value: String, of file: URL) throws {
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
-            var origin = metadata["origin"] as? [String: Any] ?? [:]
-            origin[key] = value
-            metadata["origin"] = origin
-            return true
-        }
+        var origin = RecallSidecar.load(forRecordingURL: file)?.sidecar.dict["origin"] as? [String: Any] ?? [:]
+        origin[key] = value
+        try putSidecar(["origin": origin], for: file)
     }
 
     private func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
@@ -38,7 +35,8 @@ final class PhoneTaskDraftTests: XCTestCase {
     func testADraftIsReadBack() throws {
         let file = try save()
         let item = try XCTUnwrap(PhoneTaskDraft.item(at: file, now: at(60)))
-        XCTAssertEqual(item.id.uuidString, RecordingSyncMetadata.readSyncID(for: file)?.rawValue)
+        let sidecar = try JSONSerialization.jsonObject(with: Data(contentsOf: FileStore.metadataURL(forRecordingURL: file)))
+        XCTAssertEqual(item.id.uuidString, (sidecar as? [String: Any])?["recordingId"] as? String)
         XCTAssertEqual(item.text, text)
         XCTAssertEqual(item.created, start)
         XCTAssertEqual(item.client, "claude")

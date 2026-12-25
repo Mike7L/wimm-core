@@ -34,15 +34,15 @@ private actor PacedSyncService: StudioSyncService {
         if let failure { throw failure }
         return false
     }
-    func enqueueNewRecording(_ recordingURL: URL) async throws -> SyncRecordingID { SyncRecordingID() }
+    func enqueueNewRecording(_ recordingURL: URL) async throws {}
     func uploadPending() async throws { uploads += 1 }
     func drainFreshlyDownloaded() async -> [URL] { [] }
-    func noteCloudStates() async -> NoteCloudStates { builds += 1; return .empty }
     func noteCloudStates(unlessAt known: UInt64?) async -> (states: NoteCloudStates, revision: UInt64)? {
         if known == revision { return nil }
         builds += 1
         return (.empty, revision)
     }
+    func isAwaitingNetwork() async -> Bool { false }
     func isLedgerUnusable() async -> Bool { ledgerUnusable }
 }
 

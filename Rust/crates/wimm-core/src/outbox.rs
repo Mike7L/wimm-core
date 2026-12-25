@@ -337,14 +337,7 @@ mod pull {
     /// Moves without ever replacing a Studio file.
     #[cfg(target_os = "macos")]
     fn publish(from: &Path, to: &Path) -> Result<()> {
-        use std::{ffi::CString, os::unix::ffi::OsStrExt};
-        let a = CString::new(from.as_os_str().as_bytes())?;
-        let b = CString::new(to.as_os_str().as_bytes())?;
-        // SAFETY: both C strings live through the call. Never replace a Studio file.
-        if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        Ok(())
+        Ok(crate::store::move_new(from, to)?)
     }
 
     /// The tests' stand-in on other systems; delivery itself runs on the Mac.

@@ -9,7 +9,7 @@ final class NoteFingerprintSnapshotTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("note.txt")
         try "original".write(to: file, atomically: true, encoding: .utf8)
-        FileStore.upsertMetadata(for: file, updates: ["transcription": ["transcript": "spoken"]])
+        try putSidecar(["transcription": ["transcript": "spoken"]], for: file)
         let before = NoteFingerprintSnapshot.stamps(for: file)
         let sidecar = try XCTUnwrap(RecallSidecar.load(forRecordingURL: file)).sidecar.dict
         let snapshot = try XCTUnwrap(NoteFingerprintSnapshot.capture(file: file, sidecar: sidecar, before: before))
@@ -30,7 +30,7 @@ final class NoteFingerprintSnapshotTests: XCTestCase {
         copied.append(0, of: builder.build())
         XCTAssertEqual(copied.build()[0].fingerprintSnapshot, snapshot)
 
-        FileStore.upsertMetadata(for: file, updates: ["transcription": ["transcript": "changed"]])
+        try putSidecar(["transcription": ["transcript": "changed"]], for: file)
         XCTAssertNil(snapshot.current(for: file))
         XCTAssertNil(NoteFingerprintSnapshot.capture(file: file, sidecar: sidecar, before: before))
         let freshMeta = try XCTUnwrap(RecallSidecar.load(forRecordingURL: file)).sidecar.dict

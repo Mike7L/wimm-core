@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 import WimmSecretary
 import Observation

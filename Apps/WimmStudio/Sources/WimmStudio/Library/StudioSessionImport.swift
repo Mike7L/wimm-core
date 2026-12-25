@@ -441,13 +441,11 @@ actor StudioSessionImport {
         let name = identity.fileName(extension: "txt", idLength: 32, timeZone: .gmt)
         let file = recordings.appendingPathComponent(name)
         guard !FileManager.default.fileExists(atPath: file.path) else { return (file, false) }
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
-            metadata[RecordingIdentity.metadataKey] = id.uuidString
-            metadata[RecordingIdentity.createdAtMetadataKey] = ISO8601.string(from: session.date)
-            metadata["processingStatus"] = LegacyProcessingStatus.completed.rawValue
-            metadata["origin"] = ["source": SessionJournal.originSource, "sessionId": id.uuidString]
-            return true
-        }
+        try NoteChange.make("fields", ["set": [
+            RecordingIdentity.metadataKey: id.uuidString,
+            "processingStatus": LegacyProcessingStatus.completed.rawValue,
+            "origin": ["source": SessionJournal.originSource, "sessionId": id.uuidString],
+        ]], of: file, isNew: true)
         try Data(body(session, source: source, id: id).utf8).write(to: file, options: .atomic)
         return (file, true)
     }

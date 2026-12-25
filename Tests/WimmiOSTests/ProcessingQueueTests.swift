@@ -200,7 +200,7 @@ final class ProcessingQueueTests: XCTestCase {
         for (name, sidecar, expected) in fixtures {
             let url = note(name)
             try Data().write(to: url)
-            FileStore.upsertMetadata(for: url, updates: sidecar)
+            try putSidecar(sidecar, for: url)
             await state.recordingList.publish(at: url)
             let row = try XCTUnwrap(state.recordings.first { $0.id == name })
             XCTAssertEqual(RecordingFilter.untranscribed.admits(row.facets), expected, name)
@@ -209,7 +209,7 @@ final class ProcessingQueueTests: XCTestCase {
         }
         let tap = note("short.aac")
         try Data().write(to: tap)
-        try RecordingMetadata(recordingURL: tap, duration: 0.2, isComplete: true).save()
+        try putFinishedRecording(tap, duration: 0.2)
         await state.recordingList.publish(at: tap)
         state.processingQueue.enqueue(note("new.aac"), kind: .transcribeLocal)
         CaptureInProgress.insert(note("live.aac"))

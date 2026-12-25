@@ -56,39 +56,6 @@ final class CLIMetadataToolsTests: XCTestCase {
         )
     }
 
-    func testMetaValidateFixCreatesMissingMetadata() throws {
-        let note = recordingsDir.appendingPathComponent("meta_fix_note.txt")
-        try "content".write(to: note, atomically: true, encoding: .utf8)
-        let meta = recordingsDir.appendingPathComponent("meta_fix_note.meta.json")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: meta.path))
-
-        let (out, _, status) = try runWimm(["meta", "validate", "--fix"])
-        XCTAssertEqual(status, 0)
-        XCTAssertTrue(out.contains("Meta validation complete."))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: meta.path))
-    }
-
-    func testTranscriptRebuildNormalizesLegacyTranscription() throws {
-        let audio = recordingsDir.appendingPathComponent("legacy_audio.m4a")
-        FileManager.default.createFile(atPath: audio.path, contents: Data())
-
-        let meta = recordingsDir.appendingPathComponent("legacy_audio.meta.json")
-        try """
-        {
-          "transcription": "legacy transcript text"
-        }
-        """.write(to: meta, atomically: true, encoding: .utf8)
-
-        let (out, _, status) = try runWimm(["transcript", "rebuild", audio.path])
-        XCTAssertEqual(status, 0)
-        XCTAssertTrue(out.contains("Rebuilt: 1"))
-
-        let data = try Data(contentsOf: meta)
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let transcription = json?["transcription"] as? [String: Any]
-        XCTAssertEqual(transcription?["transcript"] as? String, "legacy transcript text")
-    }
-
     func testCleanDerivedMiniKeepsOrphansAndListsThem() throws {
         let withOriginal = recordingsDir.appendingPathComponent("rec_a_mini.m4a")
         try Data(repeating: 1, count: 100).write(to: recordingsDir.appendingPathComponent("rec_a.m4a"))

@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 
 /// Wimm's own audit of bookkeeping; independent of result.checks from the model.

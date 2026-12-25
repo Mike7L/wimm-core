@@ -44,47 +44,6 @@ final class FileStoreTests: XCTestCase {
         XCTAssertEqual(resolvedUrl.absoluteString, urlString, "Should handle URL strings as absolute paths")
     }
 
-    func testUpsertMetadata_doesNotWriteRedundantKeys() throws {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("wimm-tests-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let rec = dir.appendingPathComponent("X.m4a")
-        FileManager.default.createFile(atPath: rec.path, contents: Data())
-
-        FileStore.upsertMetadata(for: rec, updates: [
-            "createdAt": "2020-01-01T00:00:00Z",
-            "importedAt": "2020-01-02T00:00:00Z",
-            "duration": 123,
-            "sourcePath": "/tmp/source.m4a",
-            "document": [
-                "createdAt": "2020-01-01T00:00:00Z",
-                "importedAt": "2020-01-02T00:00:00Z",
-                "duration": 123,
-                "sourcePath": "/tmp/source.pdf",
-                "pageCount": 3
-            ]
-        ])
-
-        let metaURL = FileStore.metadataURL(forRecordingURL: rec)
-        let data = try Data(contentsOf: metaURL)
-        let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-
-        XCTAssertNil(json["createdAt"])
-        XCTAssertNil(json["importedAt"])
-        XCTAssertNil(json["duration"])
-        XCTAssertEqual(json["sourcePath"] as? String, "/tmp/source.m4a")
-
-        let doc = json["document"] as? [String: Any]
-        XCTAssertNotNil(doc)
-        XCTAssertNil(doc?["createdAt"])
-        XCTAssertNil(doc?["importedAt"])
-        XCTAssertNil(doc?["duration"])
-        XCTAssertEqual(doc?["sourcePath"] as? String, "/tmp/source.pdf")
-        XCTAssertEqual(doc?["pageCount"] as? Int, 3)
-    }
-
     func testSupportedDocumentExtensionsCoverRecognizedUploads() {
         for ext in ["pdf", "md", "markdown", "png", "jpg", "jpeg"] {
             XCTAssertTrue(

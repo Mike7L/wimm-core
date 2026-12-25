@@ -134,14 +134,14 @@ final class EveningPhotos {
         let identity = RecordingIdentity(createdAt: date)
         let url = FileStore.newRecordingURL(identity: identity, extension: ext.isEmpty ? "jpg" : ext)
         try data.write(to: url, options: .atomic)
-        identity.persist(for: url)
         var origin = origin
         origin["sha256"] = hash
         origin["addedAt"] = ISO8601.string(from: Date())
         let trimmed = caption.trimmingCharacters(in: .whitespacesAndNewlines)
-        FileStore.upsertMetadata(for: url, updates: ["title": trimmed.isEmpty ? "Фото" : trimmed, "origin": origin])
+        var fields: [String: Any] = ["title": trimmed.isEmpty ? "Фото" : trimmed, "origin": origin]
         // Where the photo was shot, from the file itself; none if it has no GPS tag.
-        if let location = MediaLocation.read(imageData: data) { NoteLocation.stamp(location, for: url) }
+        fields[NoteLocation.metadataKey] = MediaLocation.read(imageData: data)?.sidecarValue
+        identity.persist(for: url, with: fields)
         Task.detached(priority: .utility) { await recognizeText(in: url) }
         return url
     }

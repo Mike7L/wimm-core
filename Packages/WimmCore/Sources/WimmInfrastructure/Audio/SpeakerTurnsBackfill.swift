@@ -147,25 +147,25 @@ public enum SpeakerTurnsBackfill {
             return interruption ? .interrupted : .failed(error.localizedDescription)
         }
         guard apply else { return .wouldStore(speakers: record.speakers) }
-        return store(record, for: file, ifTranscriptIs: candidate.transcript)
-            ? .stored(speakers: record.speakers) : .transcriptChanged
+        do {
+            return try write(record, for: file, ifTranscriptIs: candidate.transcript)
+                ? .stored(speakers: record.speakers) : .transcriptChanged
+        } catch {
+            return .failed(error.localizedDescription)
+        }
     }
 
-    // MARK: - Writes (all through `mutateTranscription`)
+    // MARK: - Writes
 
     /// Stores the split only while the note's transcript is still `text`; clears a skip marker.
     @discardableResult
     public static func store(_ record: SpeakerTurnsRecord, for file: URL, ifTranscriptIs text: String) -> Bool {
-        var stored = false
-        FileStore.mutateTranscription(for: file) { transcription in
-            guard normalized(transcription["transcript"] as? String) == normalized(text) else { return false }
-            transcription[SpeakerTurnsRecord.sidecarKey] = record.sidecarValue
-            transcription.removeValue(forKey: AudioSpeechClassification.key)
-            transcription.removeValue(forKey: skipKey)
-            stored = true
-            return true
-        }
-        return stored
+        (try? write(record, for: file, ifTranscriptIs: text)) == true
+    }
+
+    /// False when the note has another transcript by now.
+    private static func write(_ record: SpeakerTurnsRecord, for file: URL, ifTranscriptIs text: String) throws -> Bool {
+        try NoteChange.make("split", ["transcript": text, "split": record.sidecarValue], of: file).kept == nil
     }
 
     static let interruptedReason = "interrupted"
@@ -197,42 +197,13 @@ public enum SpeakerTurnsBackfill {
         // A refusal by the iPhone's gate (app left the front, a recording started) says nothing
         // about the note: it spends no attempt, and the next foreground run tries again.
         guard mayRunNow else { return }
-        let hash = sha256(normalized(text) ?? "")
-        FileStore.mutateTranscription(for: file) { transcription in
-            guard normalized(transcription["transcript"] as? String) == normalized(text),
-                  transcription[SpeakerTurnsRecord.sidecarKey] == nil else { return false }
-            let previous = transcription[skipKey] as? [String: Any]
-            let same = (previous?["transcriptSHA256"] as? String) == hash
-            var attempts = same ? ((previous?["attempts"] as? NSNumber)?.intValue ?? 0) : 0
-            var interrupted = same ? ((previous?["interrupted"] as? NSNumber)?.intValue ?? 0) : 0
-            if interruption { interrupted += 1 } else { attempts += 1 }
-            var value = marker(hash: hash, reason: attempts > 0 ? "failed" : interruptedReason,
-                               attempts: attempts, error: interruption ? nil : error.localizedDescription)
-            if interrupted > 0 { value["interrupted"] = interrupted }
-            transcription[skipKey] = value
-            return true
-        }
+        var what: [String: Any] = ["transcript": text]
+        if !interruption { what["error"] = error.localizedDescription }
+        _ = try? NoteChange.make("split_failed", what, of: file)
     }
 
     static func markSkipped(_ file: URL, transcript text: String, reason: String) {
-        let hash = sha256(normalized(text) ?? "")
-        FileStore.mutateTranscription(for: file) { transcription in
-            guard normalized(transcription["transcript"] as? String) == normalized(text),
-                  transcription[SpeakerTurnsRecord.sidecarKey] == nil else { return false }
-            transcription[skipKey] = marker(hash: hash, reason: reason, attempts: nil, error: nil)
-            return true
-        }
-    }
-
-    private static func marker(hash: String, reason: String, attempts: Int?, error: String?) -> [String: Any] {
-        var value: [String: Any] = [
-            "transcriptSHA256": hash,
-            "reason": reason,
-            "at": ISO8601DateFormatter().string(from: Date()),
-        ]
-        if let attempts { value["attempts"] = attempts }
-        if let error { value["error"] = String(error.prefix(300)) }
-        return value
+        _ = try? NoteChange.make("split_skipped", ["transcript": text, "reason": reason], of: file)
     }
 
     // MARK: - Background time

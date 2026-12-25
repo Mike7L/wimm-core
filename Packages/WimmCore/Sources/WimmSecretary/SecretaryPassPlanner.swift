@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 import WimmInfrastructure
 
 /// Whether a full pass has anything to decide, answered from Wimm's own data

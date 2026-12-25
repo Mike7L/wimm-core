@@ -1,4 +1,5 @@
 import Foundation
+import WimmDomain
 
 /// Why a chat could not go through the Rust core. `code` is one of the core's own
 /// error codes, `no_core` or `bad_reply`, never any text of the chat.

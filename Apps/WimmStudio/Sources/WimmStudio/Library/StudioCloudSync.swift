@@ -8,25 +8,15 @@ import WimmInfrastructure
 protocol StudioSyncService: Sendable {
     func subscribeToChanges() async
     func syncNow(fullScan: Bool, recentOnly: Bool) async throws -> Bool
-    func enqueueNewRecording(_ recordingURL: URL) async throws -> SyncRecordingID
+    func enqueueNewRecording(_ recordingURL: URL) async throws
     func uploadPending() async throws
     func drainFreshlyDownloaded() async -> [URL]
-    func noteCloudStates() async -> NoteCloudStates
-    /// The same, unless the ledger is still at `revision`: then nil, and
-    /// nothing is rebuilt.
+    /// Nil while the ledger is still at `revision`: nothing is rebuilt then.
     func noteCloudStates(unlessAt revision: UInt64?) async -> (states: NoteCloudStates, revision: UInt64)?
     /// The last pass stopped because the network was gone.
     func isAwaitingNetwork() async -> Bool
     /// The ledger cannot be read or written, so every pass fails the same way.
     func isLedgerUnusable() async -> Bool
-}
-
-extension StudioSyncService {
-    func noteCloudStates(unlessAt revision: UInt64?) async -> (states: NoteCloudStates, revision: UInt64)? {
-        (await noteCloudStates(), (revision ?? 0) &+ 1)
-    }
-    func isAwaitingNetwork() async -> Bool { false }
-    func isLedgerUnusable() async -> Bool { false }
 }
 
 extension CloudRecordingSyncService: StudioSyncService {}
@@ -320,7 +310,7 @@ final class StudioCloudSync {
         let files = pendingUploads
         pendingUploads.removeAll()
         for file in files {
-            do { _ = try await service.enqueueNewRecording(file) }
+            do { try await service.enqueueNewRecording(file) }
             catch { log("[CloudSync] enqueue failed for \(file.lastPathComponent): \(error)") }
         }
         do { try await service.uploadPending() }

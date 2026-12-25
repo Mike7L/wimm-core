@@ -147,52 +147,18 @@ public struct DocumentImporter: @unchecked Sendable {
             return nil
         }
         let normalized = normalize(extraction.text)
-        if let pages = extraction.pages, normalized.isEmpty {
-            try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:fileURL)) { meta in
-                var doc = meta["document"] as? [String:Any] ?? [:]
-                try DocumentPageEvidence.store(pages,sourceSHA256:extraction.sourceSHA256,in:&doc)
-                meta["document"] = doc;return true
-            }
-        }
-        if let image = extraction.imageAnalysis, normalized.isEmpty {
-            try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:fileURL)) { meta in
-                var doc = meta["document"] as? [String:Any] ?? [:]
-                try ImageAnalysisHistory.store(image,in:&doc);meta["document"] = doc;return true
-            }
-        }
+        var document: [String: Any] = [
+            "text": normalized, "provider": extraction.provider, "seconds": estimateDuration(for: normalized),
+        ]
+        document["model"] = extraction.model
+        document["page_count"] = extraction.pageCount
+        document["source_path"] = sourceURL?.path
+        document["pages"] = try extraction.pages.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+        document["source_sha256"] = extraction.sourceSHA256
+        document["image"] = try extraction.imageAnalysis?.sidecarValue()
+        // Also without a text: the pages then say why there is none.
+        try NoteChange.make("document", document, of: fileURL)
         guard !normalized.isEmpty else { return nil }
-
-        try FileStore.tryMutateMetadata(for: fileURL) { meta in
-            var docMeta = meta[MetadataKey.document.rawValue] as? [String: Any] ?? [:]
-            if let pages = extraction.pages { try DocumentPageEvidence.store(pages,sourceSHA256:extraction.sourceSHA256,in:&docMeta) }
-            try archivePreviousExtractionRun(
-                in: &docMeta,
-                replacingWith: normalized,
-                textKey: MetadataKey.text.rawValue,
-                providerKey: MetadataKey.textProvider.rawValue,
-                modelKey: MetadataKey.textModel.rawValue
-            )
-            docMeta[MetadataKey.text.rawValue] = normalized
-            docMeta[MetadataKey.textProvider.rawValue] = extraction.provider
-            if let image = extraction.imageAnalysis { try ImageAnalysisHistory.store(image,in:&docMeta) }
-            if let model = extraction.model, !model.isEmpty {
-                docMeta[MetadataKey.textModel.rawValue] = model
-            }
-            if let pageCount = extraction.pageCount {
-                docMeta[MetadataKey.pageCount.rawValue] = pageCount
-            }
-            if let sourceURL {
-                docMeta[MetadataKey.sourcePath.rawValue] = sourceURL.path
-            }
-            meta[MetadataKey.document.rawValue] = docMeta
-            // In the same write: with `document.text` alone the next backfill would
-            // take the note as done while the reader still shows the old transcript.
-            var transcription = FileStore.transcriptionDictionary(from: meta["transcription"]) ?? [:]
-            try TranscriptRepository.store(normalized, duration: estimateDuration(for: normalized), in: &transcription)
-            meta["transcription"] = transcription
-            for key in TranscriptRepository.failureKeys { meta.removeValue(forKey: key) }
-            return true
-        }
 
         return TextExtractionResult(
             text: normalized,

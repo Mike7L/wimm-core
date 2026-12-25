@@ -23,9 +23,7 @@ final class RecordingRecoveryWindowTests: XCTestCase {
         let url = FileStore.recordingsDirectory().appendingPathComponent(name)
         FileManager.default.createFile(atPath: url.path, contents: Data("a".utf8))
         try FileManager.default.setAttributes([.creationDate: createdAt], ofItemAtPath: url.path)
-        var metadata = RecordingMetadata(recordingURL: url)
-        metadata.isComplete = false
-        try metadata.save()
+        try putSidecar(recorderState(of: url, isComplete: false), for: url)
         return url
     }
 

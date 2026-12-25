@@ -12,7 +12,7 @@ final class StudioSessionImportTests: XCTestCase {
 
         let codex = home.appendingPathComponent(".codex/sessions")
         let claude = home.appendingPathComponent(".claude/projects/example")
-        let recordings = home.appendingPathComponent("Recordings")
+        let recordings = try openTestLibrary()
         for directory in [codex, claude, recordings] {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         }
@@ -101,7 +101,7 @@ final class StudioSessionImportTests: XCTestCase {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: home) }
-        let recordings = home.appendingPathComponent("Recordings")
+        let recordings = try openTestLibrary()
         let cursorID = UUID()
         let cursorDir = home.appendingPathComponent(".cursor/projects/p/agent-transcripts/\(cursorID)")
         let conversations = home.appendingPathComponent(".gemini/antigravity/conversations")
@@ -162,7 +162,7 @@ final class StudioSessionImportTests: XCTestCase {
         defer { try? fm.removeItem(at: home) }
         // A packet replay started outside the workspace: only its first prompt gives it away.
         let claude = home.appendingPathComponent(".claude/projects/-tmp-scratchpad-ab")
-        let recordings = home.appendingPathComponent("Recordings")
+        let recordings = try openTestLibrary()
         for directory in [claude, recordings] { try fm.createDirectory(at: directory, withIntermediateDirectories: true) }
         let packet = #"{\"as_of\":\"2026-11-19T17:44:43+01:00\",\"document_blocks\":[{\"id\":\"b0\",\"text\":\"Документ\"}],\"sources\":[]}"#
         let replay = claude.appendingPathComponent("\(UUID()).jsonl")
@@ -195,7 +195,7 @@ final class StudioSessionImportTests: XCTestCase {
             defaults.removePersistentDomain(forName: suite)
         }
         let claude = home.appendingPathComponent(".claude/projects/-tmp-work")
-        let recordings = home.appendingPathComponent("Recordings")
+        let recordings = try openTestLibrary()
         for directory in [claude, recordings] { try fm.createDirectory(at: directory, withIntermediateDirectories: true) }
         // A log with no prompt gives no note.
         let log = claude.appendingPathComponent("\(UUID()).jsonl")
@@ -224,7 +224,7 @@ final class StudioSessionImportTests: XCTestCase {
 
         let codex = home.appendingPathComponent(".codex/sessions")
         let conversations = home.appendingPathComponent(".gemini/antigravity/conversations")
-        let recordings = home.appendingPathComponent("Recordings")
+        let recordings = try openTestLibrary()
         for directory in [codex, conversations, recordings] {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         }

@@ -53,15 +53,14 @@ final class ModelSendingTests: XCTestCase {
     /// Analysis asked for in private mode: the card a model wrote earlier stays, not a stub of the first words.
     func testARefusedAnalysisKeepsTheCard() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let file = folder.appendingPathComponent("note.txt")
+        let file = try openTestLibrary().appendingPathComponent("note.txt")
         try Data("Сырой текст заметки".utf8).write(to: file)
         let metadata = MetadataRepository()
         var card = NoteCard(schema: Schemas.noteCard, note_file: "note.txt", lang: "ru", title: "Хороший заголовок",
                             summary: "Пересказ", refined_text: "Чистый текст")
         card.markProcessed()
-        await metadata.upsertNoteCard(for: file, card: card, lang: nil)
+        try await metadata.upsertNoteCard(for: file, card: card)
         setenv("WIMM_PRIVATE_MODE", "1", 1)
         // The release gate sets it, and the client then answers with a mock instead of asking.
         let mode = ProcessInfo.processInfo.environment["WIMM_TEST_MODE"]

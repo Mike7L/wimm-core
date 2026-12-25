@@ -1,106 +1,27 @@
 import Foundation
 import WimmDomain
 
-/// Commit only derived image data, merging current sidecars. No note bodies/audio,
-/// analysis cards, marks, boundaries or glossary entries are modified here.
+/// Stores what was read off a note's pictures. Of the note itself only a picture's own text
+/// changes, never the words of a recording.
 public enum ImageBatchStore {
+    /// Returns how many of the records were stored.
     public static func apply(_ records: [(LibraryImageInventory.Target, ImageBatchRecord)], to note: URL) throws -> Int {
-        var changed = 0
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) { meta in
-            var screenshots = (meta["ocr"] as? [String: Any])?["images"] as? [[String: Any]] ?? []
-            var rootRecord: ImageBatchRecord?
-            let previousOCR = ocrDictionary(in: meta)["text"] as? String ?? ""
-            let previousDocument = (meta["document"] as? [String:Any])?["text"] as? String ?? ""
-            let oldSource = (meta["ocr"] as? [String:Any])?["source"] as? String
-            let stem = note.deletingPathExtension()
-            let audioEvidence = oldSource == "screenshot" || oldSource == "screenshots" ||
-                FileManager.default.fileExists(atPath:FileStore.microURL(forRecordingURL:note).path) ||
-                FileManager.default.fileExists(atPath:FileStore.miniURL(forRecordingURL:note).path) ||
-                FileStore.supportedAudioExtensions.contains { FileManager.default.fileExists(atPath:stem.appendingPathExtension($0).path) }
-            for (target, record) in records where record.isComplete {
-                var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as! [String: Any]
-                json["source"] = FileStore.relativePath(for: URL(fileURLWithPath: record.source))
-                json["text"] = record.text
-                let text = record.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                switch target.kind {
-                case .orphan: continue
-                case .standalone:
-                    guard LibraryImageInventory.isImage(note) else {
-                        throw NSError(domain: "ImageBatchStore", code: 1, userInfo: [NSLocalizedDescriptionKey:"Refusing to replace a non-image or parent transcript"])
-                    }
-                    rootRecord = record; changed += 1
-                case .screenshot:
-                    let i = screenshots.firstIndex { value in
-                        guard let raw = value["source"] as? String, let url = FileStore.resolveStoredPath(raw) else { return false }
-                        return url.standardizedFileURL.resolvingSymlinksInPath().path == target.image
-                    }
-                    if let i {
-                        let oldText = (screenshots[i]["text"] as? String) ?? ""
-                        if text.isEmpty && !oldText.isEmpty { screenshots[i]["lastEmptyAttempt"] = json }
-                        else {
-                            var container = screenshots[i]
-                            // Screenshot rows are records themselves, so retain earlier full rows.
-                            var history = try storedHistory("previousImageAnalyses", in: container)
-                            container.removeValue(forKey:"previousImageAnalyses")
-                            if !NSDictionary(dictionary:container).isEqual(to:json) { history.append(container) }
-                            json["previousImageAnalyses"] = history
-                            screenshots[i] = json
-                        }
-                    } else { screenshots.append(json) }
-                    changed += 1
-                }
+        var images: [[String: Any]] = []
+        for (target, record) in records where record.isComplete && target.kind != .orphan {
+            var image: [String: Any] = [
+                "record": try record.sidecarValue(), "text": record.text, "provider": record.provider, "model": record.model,
+                "elapsed_ms": Int(record.seconds * 1000),
+            ]
+            image["completed_at"] = record.completedAt
+            if target.kind == .screenshot {
+                image["screenshot"] = target.image
+            } else if !LibraryImageInventory.isImage(note) {
+                throw NSError(domain: "ImageBatchStore", code: 1, userInfo: [NSLocalizedDescriptionKey:"Refusing to replace a non-image or parent transcript"])
             }
-            if let record = rootRecord {
-                var ocr = ocrDictionary(in: meta)
-                let old = ocr["text"] as? String ?? ""
-                if !record.text.isEmpty || old.isEmpty {
-                    try archivePreviousExtractionRun(in: &ocr, replacingWith: record.text)
-                    ocr["text"] = record.text; ocr["provider"] = record.provider; ocr["model"] = record.model
-                    ocr["source"] = oldSource ?? "image"
-                    ocr["startedAt"] = record.completedAt ?? ISO8601.string(from: Date())
-                    ocr["elapsedMs"] = Int(record.seconds * 1000)
-                }
-                try ImageAnalysisHistory.store(record,in:&ocr)
-                meta["ocr"] = ocr
-                if !record.text.isEmpty {
-                    var doc = meta["document"] as? [String: Any] ?? [:]
-                    try archivePreviousExtractionRun(in: &doc, replacingWith: record.text, providerKey: "textProvider", modelKey: "textModel")
-                    doc["text"] = record.text; doc["textProvider"] = record.provider; doc["textModel"] = record.model
-                    meta["document"] = doc
-                    // A screenshot can become the anchor after its original audio was
-                    // lost. Never mistake that for permission to replace the voice text.
-                    var transcription = FileStore.transcriptionDictionary(from: meta["transcription"]) ?? [:]
-                    let prior = transcription["transcript"] as? String ?? ""
-                    let knownImageOCR = !audioEvidence && (prior.isEmpty || prior == previousOCR || prior == previousDocument)
-                    if knownImageOCR {
-                        try archivePreviousRun(in: &transcription, replacingWith: record.text)
-                        for key in transcriptionRunScopedKeys.union(transcriptionContentKeys).union(transcriptionDerivedKeys) { transcription.removeValue(forKey:key) }
-                        transcription["transcript"] = record.text; transcription["provider"] = record.provider
-                        transcription["model"] = record.model; transcription["speechStatus"] = "speech"
-                        transcription["startedAt"] = record.completedAt ?? ISO8601.string(from:Date())
-                        meta["transcription"] = transcription
-                    }
-                }
-            }
-            if !screenshots.isEmpty {
-                var ocr = ocrDictionary(in: meta)
-                let combined = screenshots.compactMap { value -> String? in
-                    guard let raw = try? JSONSerialization.data(withJSONObject: value),
-                          let record = try? JSONDecoder().decode(ImageBatchRecord.self, from: raw), !record.text.isEmpty else { return nil }
-                    return "[image source: \(URL(fileURLWithPath: record.source).lastPathComponent)]\n" + record.text
-                }.joined(separator: "\n\n")
-                let old = ocr["text"] as? String ?? ""
-                if !combined.isEmpty || old.isEmpty {
-                    try archivePreviousExtractionRun(in: &ocr, replacingWith: combined)
-                    ocr["text"] = combined; ocr["provider"] = screenshots.contains { $0["caption"] != nil } ? "on-device" : "vision"
-                    ocr["model"] = "Vision image batch"
-                    ocr["startedAt"] = ISO8601.string(from: Date())
-                    ocr["source"] = "screenshots"
-                }
-                ocr["images"] = screenshots; meta["ocr"] = ocr
-            }
-            return changed > 0
+            images.append(image)
         }
-        return changed
+        guard !images.isEmpty else { return 0 }
+        try NoteChange.make("images", ["images": images], of: note)
+        return images.count
     }
 }

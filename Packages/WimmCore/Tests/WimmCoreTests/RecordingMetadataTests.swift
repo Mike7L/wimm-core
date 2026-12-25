@@ -17,80 +17,23 @@ final class RecordingMetadataTests: XCTestCase {
         super.tearDown()
     }
     
-    func testLegacyMigration() throws {
-        // Setup: Create a legacy metadata file (recording.metadata.json)
-        // AND a recording file (recording.m4a)
-        let recordingURL = tempDir.appendingPathComponent("recording.m4a")
-        // Create dummy recording file
-        try "audio data".write(to: recordingURL, atomically: true, encoding: .utf8)
-        
-        let legacyURL = tempDir.appendingPathComponent("recording.metadata.json")
-        let metadata = RecordingMetadata(
-            recordingURL: recordingURL,
-            transcription: "Legacy Content",
-            duration: 123
-        )
-        
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(metadata)
-        try data.write(to: legacyURL)
-        
-        // Ensure new format doesn't exist yet
-        let newURL = tempDir.appendingPathComponent("recording.meta.json")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: newURL.path))
-        
-        // Execute: Load for recording
-        // This should trigger fallback to legacy AND migration
-        let loaded = try RecordingMetadata.load(for: recordingURL)
-        
-        // Verify:
-        XCTAssertEqual(loaded.transcription, "Legacy Content")
-        
-        // Check migration happened (new file exists)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: newURL.path), "New meta.json should be created")
-        
-        // Verify content of new file
-        let newData = try Data(contentsOf: newURL)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let migratedMetadata = try decoder.decode(RecordingMetadata.self, from: newData)
-        XCTAssertEqual(migratedMetadata.transcription, "Legacy Content")
+    /// An old note has only a `.metadata.json`, and reading it writes nothing.
+    func testAnOldSidecarIsReadAndLeftAlone() throws {
+        let recording = tempDir.appendingPathComponent("recording.m4a")
+        let old = tempDir.appendingPathComponent("recording.metadata.json")
+        try JSONSerialization.data(withJSONObject: recorderState(of: recording, transcription: "Old text", isComplete: true)).write(to: old)
+
+        let loaded = try RecordingMetadata.load(for: recording)
+        XCTAssertEqual(loaded.transcription, "Old text")
+        XCTAssertEqual(loaded.duration, 4)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDir.path), [old.lastPathComponent])
     }
 
-    func testSavePreservesSeededRecordingIdentityAndOtherSidecarFields() throws {
-        let recordingURL = tempDir.appendingPathComponent("recording.m4a")
-        try Data().write(to: recordingURL)
-        let identity = RecordingIdentity(
-            id: UUID(uuidString: "6A03CBEF-1234-5678-9ABC-DEF012345678")!,
-            createdAt: Date(timeIntervalSince1970: 1_700_000_000)
-        )
-        identity.persist(for: recordingURL)
-        FileStore.upsertMetadata(
-            for: recordingURL,
-            updates: ["noteCard": ["title": "Keep me"]]
-        )
-
-        let metadata = RecordingMetadata(
-            recordingURL: recordingURL,
-            transcription: "Saved text",
-            duration: 12,
-            timestamp: identity.createdAt,
-            isComplete: true
-        )
-        try metadata.save()
-
-        let data = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: recordingURL))
-        let json = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: data) as? [String: Any]
-        )
-        XCTAssertEqual(
-            json[RecordingIdentity.metadataKey] as? String,
-            identity.id.uuidString
-        )
-        XCTAssertEqual(
-            (json["noteCard"] as? [String: Any])?["title"] as? String,
-            "Keep me"
-        )
+    func testTheTextOfAFileRunIsRead() throws {
+        let recording = tempDir.appendingPathComponent("recording.m4a")
+        try putSidecar(recorderState(of: recording, transcription: ["localTranscript": "live"], isComplete: false), for: recording)
+        XCTAssertEqual(try RecordingMetadata.load(for: recording).transcription, "live")
+        try putSidecar(["transcription": ["transcript": "run", "localTranscript": "live"]], for: recording)
+        XCTAssertEqual(try RecordingMetadata.load(for: recording).transcription, "run")
     }
 }

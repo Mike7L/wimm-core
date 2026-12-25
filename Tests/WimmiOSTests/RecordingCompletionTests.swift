@@ -95,12 +95,7 @@ private final class StubRecorder: ReliableRecorder {
 
     override func stopRecording(keepingSessionActive: Bool = false) async {
         guard let url else { return }
-        try! RecordingMetadata(
-            recordingURL: url,
-            transcription: transcribedText,
-            duration: 12,
-            isComplete: true
-        ).save()
+        try! putFinishedRecording(url, duration: 12, liveText: transcribedText)
         isRecording = false
         self.url = nil
     }

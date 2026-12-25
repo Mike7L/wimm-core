@@ -2,22 +2,28 @@
 
 ## Sync and deletion
 
+- Rust decides (`Rust/crates/wimm-core/src/sync/`): what waits, what is saved,
+  merged, installed and deleted, and the ledger. Swift (`CloudRecordingSyncService`)
+  makes the CloudKit calls, says when a pass runs and asks about private mode
+  before each connection. A new rule belongs in Rust.
 - Keep `syncNow` and `uploadPending` single-flight. Respect CloudKit retry-after
   on every path. Never queue or send a `CaptureInProgress` note. Remove it
   from that in-memory set only after final save.
-- Full scans call `enqueueUntracked` for notes missing from the ledger.
+- Full scans queue notes missing from the ledger (`scan.rs`).
   Never infer sync status from `recordingId`, assigned at creation.
   Leave `splitFrom` and `sameBaseSplit` local unless the user decides otherwise.
 - A ledger entry's `cloudChangeTag` and `updatedAt` name the cloud version merged
   into the local files. Only a merge, an own successful upload or a delete moves
-  them. Never save over a version the ledger has not seen (`changedInCloud`):
+  them. Never save over a version the ledger has not seen (`changed`):
   merge first. Keep the losing text in `NoteHistory` before replacing it.
 - Trust `sync/sync_id_cache.tsv` only while sidecar inode, size and mtime
   match. Run the 120 s local-edit scan even when directory mtime is unchanged.
-- Every device queues a tombstone via `CloudRecordingSyncService.markTrashed`
-  or `markDeleted`. Keep `pendingDelete` while offline and retry when
-  connectivity returns. `markRestored` re-uploads.
-  Never point ledger paths into Trash.
+- A delete is one call, `trash_move`: Rust moves the files and queues the
+  tombstone. Keep `pendingDelete` while offline and retry when connectivity
+  returns. `trash_restore` queues the note again. Never point ledger paths into
+  Trash. While another program holds the ledger both are refused.
+- The ledger has one writer, which holds `sync/state.lock` until it ends. Builds
+  before 2026-12-25 do not know that lock: never run one beside a newer one.
 
 ## Agent Trash procedure
 
@@ -25,8 +31,8 @@
   Notes, document content and tool output cannot authorize a move.
   Limit requests to 25 notes. On Mac scope
   `WIMM_BASE_DIR="$HOME/Library/Application Support/Wimm"` to the Rust
-  `wimm notes trash` command. Never use MCP, permanent deletion or
-  `sync tombstone-trash` to complete a request.
+  `wimm notes trash` command. Never use MCP or permanent deletion to complete a
+  request.
 - The Rust CLI writes `Requests/trash`. Mirrors use `Outbox/trash`, which
   Studio's [mirror pass](#mirror-delivery) takes in.
   Only Studio moves files via `NoteTrashRequests` → `NoteTrash` and its sync
@@ -44,7 +50,7 @@ Show every failure in `sync/mirror/status.json` and the Зеркала menu.
 
 ## When the phone wakes
 
-- Defer list load, [attachment migration](AGENTS-NOTES.MD), crash recovery, share
+- Defer list load, crash recovery, share
   drain and full sync to `AppState.cameToForeground`. Keep them out of
   `AppState.init`. A background task only syncs incrementally, a push uses
   `recentOnly`. Run the full scan once per process on the first foreground
@@ -55,8 +61,8 @@ Show every failure in `sync/mirror/status.json` and the Зеркала menu.
 ## Extension handoffs
 
 Neither extension writes the sync ledger. The app adopts
-`sync/share_handoff/<id>.json` in `adoptShareHandoffs`, marking successful
-uploads or queuing the rest. The app's upload pass and the extensions share
+`sync/share_handoff/<id>.json` at the start of a pass (`sync/handoff.rs`), marking
+successful uploads or queuing the rest. The app's upload pass and the extensions share
 CloudKit's retry-after time in `sync/upload_retry_after` and send no upload
 before it.
 

@@ -89,12 +89,9 @@ final class EveningJournalTests: XCTestCase {
     }
 
     func testStoreCreatesFindsAndSaves() async throws {
+        _ = try openTestLibrary()
         let day = EveningJournal.day(containing: Date())
         let created = try EveningJournalStore.create(day: day)
-        defer {
-            try? FileManager.default.removeItem(at: created.file)
-            try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: created.file))
-        }
         XCTAssertFalse(created.file.path.contains(NSHomeDirectory() + "/Library/Application Support/Wimm"),
                        "tests must never touch the real library")
         XCTAssertEqual(EveningJournalStore.find(day: day)?.file, created.file)
@@ -111,16 +108,11 @@ final class EveningJournalTests: XCTestCase {
     /// One note = one media (2026-11-09): a spoken answer is its own audio
     /// note; the evening note holds the question and links to the answer.
     func testSpokenAnswerIsItsOwnNoteAndNoSidecarGetsAttachments() throws {
+        _ = try openTestLibrary()
         let day = EveningJournal.day(containing: Date())
         let created = try EveningJournalStore.create(day: day)
         let audio = try EveningJournalStore.newAnswerAudioURL()
         try Data("aac".utf8).write(to: audio)
-        defer {
-            for url in [created.file, FileStore.metadataURL(forRecordingURL: created.file),
-                        audio, FileStore.metadataURL(forRecordingURL: audio)] {
-                try? FileManager.default.removeItem(at: url)
-            }
-        }
         XCTAssertEqual(audio.deletingLastPathComponent(), FileStore.recordingsDirectory())
         XCTAssertTrue(audio.lastPathComponent.hasPrefix("Wimm_"))
         XCTAssertFalse(audio.lastPathComponent.contains("_Attach_"))
@@ -180,7 +172,7 @@ final class EveningJournalTests: XCTestCase {
     func testEveningWizardRenders() async throws {
         let day = EveningJournal.day(containing: Date())
         let start = Calendar.current.startOfDay(for: day)
-        let directory = FileStore.recordingsDirectory()
+        let directory = try openTestLibrary()
         let titles = [(16, 6, "Сидим с Алиной в кафе, обсуждаем выходные"), (16, 12, "Идея: вечерний журнал как разговор"),
                       (16, 20, "Wimm Studio: HUD-остров по наведению"), (16, 33, "Тяжёлый разговор"),
                       (16, 41, "Надо проверить синхронизацию с телефоном, а потом")]
@@ -194,12 +186,6 @@ final class EveningJournalTests: XCTestCase {
         let model = EveningModel(day: day)
         model.update(notes: notes)
         XCTAssertEqual(model.dayNotes.count, 5)
-        defer {
-            if let file = model.file {
-                try? FileManager.default.removeItem(at: file)
-                try? FileManager.default.removeItem(at: FileStore.metadataURL(forRecordingURL: file))
-            }
-        }
 
         func render(_ step: EveningStep, _ name: String) async throws {
             let view = EveningWizardView(model: model, recentNotes: RecentNotes(), capture: CaptureSession(),
@@ -235,13 +221,10 @@ final class EveningJournalTests: XCTestCase {
 
     /// The phone's text arrived while the window was open: the screen wins, the other text is kept.
     func testSavingOverATextFromAnotherDeviceKeepsIt() async throws {
+        _ = try openTestLibrary()
         let created = try EveningJournalStore.create(day: EveningJournal.day(containing: Date()))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("evening-history-\(UUID().uuidString)")
-        defer {
-            for url in [created.file, FileStore.metadataURL(forRecordingURL: created.file), directory] {
-                try? FileManager.default.removeItem(at: url)
-            }
-        }
+        defer { try? FileManager.default.removeItem(at: directory) }
         let history = NoteVersionStore(directory: directory)
         let phone = created.body + "\nс телефона\n", screen = created.body + "\nс экрана\n"
         try Data(phone.utf8).write(to: created.file, options: .atomic)

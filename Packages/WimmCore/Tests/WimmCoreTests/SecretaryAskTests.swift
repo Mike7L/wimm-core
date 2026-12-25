@@ -33,7 +33,7 @@ final class SecretaryAskTests: XCTestCase {
         for i in 0..<2 {
             let file = root.appendingPathComponent("library/Recordings/n\(i).txt")
             try "Заметка \(i): Маяк, экспорт Markdown пока только план.".write(to: file, atomically: true, encoding: .utf8)
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { $0["recordingId"] = "n\(i)"; return true }
+            try putSidecar(["recordingId": "n\(i)"], for: file)
             rows.append(["source_id": "S\(i + 1)", "path": "../recordings/n\(i).meta.json", "note_file": "n\(i).txt", "status": "pending", "reason": "unread"])
         }
         try JSONSerialization.data(withJSONObject: ["sources": rows, "source_count": rows.count, "counts": ["pending": rows.count], "batches": []])

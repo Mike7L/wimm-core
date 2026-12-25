@@ -14,7 +14,7 @@ import WimmDomain
 /// `transcription.transcript` (+ `provider`/`model`), the runs it replaced in
 /// `transcription.previousRuns`. The latest local and cloud run are derived
 /// from those two by provider, and the archive never evicts the newest run of
-/// a kind (`archivePreviousRun`), so both stay addressable however often the
+/// a kind (`runs.rs`), so both stay addressable however often the
 /// note is re-run with the other one.
 public enum TranscriptKind: String, Sendable, CaseIterable {
     case realtime
@@ -78,7 +78,7 @@ public struct TranscriptRun: Sendable, Equatable {
 
 public enum TranscriptRuns {
     /// The `transcription` value of a sidecar as a dictionary. A plain string
-    /// (what `RecordingMetadata` — the iPhone recorder — writes) is that
+    /// (what old iPhone builds wrote) is that
     /// device's live text: it is both the current transcript and the realtime
     /// one until a file run replaces the transcript.
     public static func transcription(fromSidecar metadata: [String: Any]) -> [String: Any]? {
@@ -160,25 +160,6 @@ public enum TranscriptRuns {
     public static func latest(_ kind: TranscriptKind, in transcription: [String: Any]) -> TranscriptRun? {
         guard kind != .realtime else { return nil }
         return runs(in: transcription).first { $0.kind == kind }
-    }
-
-    /// Whether a run has succeeded on this note: `recordRunSuccess` always
-    /// stamps `speechStatus` (speech or noSpeech), a failure placeholder
-    /// removes it, and the promoted iPhone string carries it too.
-    public static func hasSuccessfulRun(_ transcription: [String: Any]) -> Bool {
-        transcription["speechStatus"] is String
-    }
-
-    public static func hasSuccessfulRun(forNoteFile file: URL) -> Bool {
-        let url = FileStore.metadataURL(forRecordingURL: file)
-        guard let data = try? Data(contentsOf: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let transcription = transcription(fromSidecar: json) else { return false }
-        // Runs older than `speechStatus` count when they left a provider and
-        // text and no failure marker came after them.
-        return hasSuccessfulRun(transcription)
-            || (transcription["provider"] is String && nonEmpty(transcription["transcript"]) != nil
-                && json["transcriptionFailure"] == nil)
     }
 
     /// Audio with no file run and no verdict yet — one rule for every device.

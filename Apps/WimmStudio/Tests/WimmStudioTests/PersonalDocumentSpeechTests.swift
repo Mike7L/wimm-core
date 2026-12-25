@@ -1,6 +1,7 @@
 import AVFoundation
 import CryptoKit
 import SQLite3
+import WimmDomain
 import XCTest
 import WimmDocumentUI
 import WimmInfrastructure

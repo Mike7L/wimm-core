@@ -27,8 +27,11 @@ import WimmDomain
         for i in 0..<count {
             let file = FileStore.recordingsDirectory().appendingPathComponent(String(format: "Wimm_2026-10-25_10-00-00_%05d.txt", i))
             try text.write(to: file, atomically: true, encoding: .utf8)
-            FileStore.upsertMetadata(for: file, updates: ["noteCard": ["schema": Schemas.noteCard, "note_file": file.lastPathComponent,
-                "title": "Fixture \(i)", "summary": "Synthetic fixture", "refined_text": text], "processingStatus": "completed"])
+            // A new file of a library made for this: up to 10,000 of them, so no lock and no fsync.
+            let sidecar: [String: Any] = ["noteCard": ["schema": Schemas.noteCard, "note_file": file.lastPathComponent,
+                "title": "Fixture \(i)", "summary": "Synthetic fixture", "refined_text": text],
+                "processingStatus": "completed", RecordingIdentity.fileExtensionMetadataKey: "txt"]
+            try JSONSerialization.data(withJSONObject: sidecar).write(to: FileStore.metadataURL(forRecordingURL: file))
         }
     }
 

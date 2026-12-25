@@ -1,1132 +1,378 @@
-import XCTest
+import CloudKit
 import WimmDomain
+import XCTest
 @testable import WimmInfrastructure
 
+/// The engine as the apps run it: passes, the talk with iCloud and the real core, on two invented libraries.
+/// What is merged, installed and kept has its tests in Rust (`Rust/crates/wimm-core/src/sync`).
 final class CloudSyncTests: XCTestCase {
-    func testQuotaExceededIsRecognizedAndRepeatedFailuresAreThinned() {
-        XCTAssertTrue(CloudRecordingSyncService.isQuotaExceeded(NSError(domain: "CKErrorDomain", code: 25)))
-        XCTAssertFalse(CloudRecordingSyncService.isQuotaExceeded(NSError(domain: "CKErrorDomain", code: 3)))
-        XCTAssertFalse(CloudRecordingSyncService.isQuotaExceeded(NSError(domain: "Other", code: 25)))
-        let logged = (0...20).filter { CloudRecordingSyncService.shouldLogFailure(retryCount: $0) }
-        XCTAssertEqual(logged, [0, 1, 2, 4, 8, 16])
+    private var root: URL!
+    private let cloud = InventedCloud()
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("wimm-sync-" + UUID().uuidString)
     }
 
-    private func makeEnvIsolatedBase() throws -> URL {
-        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("wimm-sync-tests-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        setenv("WIMM_BASE_DIR", tmp.path, 1)
-        try FileStore.ensureDirectoryExists()
-        return tmp
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: root)
     }
 
-    private func tearDownBase(_ base: URL) {
-        unsetenv("WIMM_BASE_DIR")
-        try? FileManager.default.removeItem(at: base)
-    }
+    private struct Device {
+        let service: CloudRecordingSyncService
+        let core: RustCore
+        let notes: URL
 
-    func testUploadsFreshNotesFirstAndRetriesLast() {
-        func entry(_ name: String, _ status: RecordingSyncStatus, _ seconds: TimeInterval) -> RecordingSyncEntry {
-            RecordingSyncEntry(syncId: SyncRecordingID(rawValue: name), localRelativePath: name,
-                               status: status, updatedAt: Date(timeIntervalSince1970: seconds))
-        }
-        let ordered = CloudRecordingSyncService.uploadOrder([
-            entry("old-failed", .failed, 100), entry("old", .pendingUpload, 200),
-            entry("new-failed", .failed, 900), entry("new", .pendingUpload, 1000),
-        ])
-        XCTAssertEqual(ordered.map(\.syncId.rawValue), ["new", "old", "new-failed", "old-failed"])
-    }
-
-    func testDownloadsNewestChangesFirst() {
-        let summaries = [100, 300, 200].map {
-            RemoteRecordingSummary(syncId: SyncRecordingID(rawValue: "r\($0)"),
-                                   updatedAt: Date(timeIntervalSince1970: TimeInterval($0)), isDeleted: false)
-        }
-        let ordered = CloudRecordingSyncService.downloadOrder(summaries)
-        XCTAssertEqual(ordered.map(\.syncId.rawValue), ["r300", "r200", "r100"])
-    }
-
-    func testRecordingBundleBuilderCollectsPrimaryMetadataNeverAttachments() throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let recordingsDir = FileStore.recordingsDirectory()
-        let recording = recordingsDir.appendingPathComponent("Wimm_2026-05-31_10-00-00.m4a")
-        let attachment = recordingsDir.appendingPathComponent("Wimm_2026-05-31_10-00-00_Attach_clip.txt")
-        try Data("audio".utf8).write(to: recording)
-        try Data("clip".utf8).write(to: attachment)
-        let metadata: [String: Any] = [
-            "attachments": [[
-                "id": UUID().uuidString,
-                "url": attachment.absoluteString,
-                "type": "text",
-            ]],
-        ]
-        let metaData = try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted])
-        try metaData.write(to: FileStore.metadataURL(forRecordingURL: recording))
-
-        let bundle = try RecordingBundleBuilder(originDeviceId: "test-device")
-            .build(for: recording, assignSyncID: true)
-
-        XCTAssertEqual(bundle.manifest.originDeviceId, "test-device")
-        // One note = one media: neither the sidecar entry nor the old-form file travels.
-        XCTAssertEqual(Set(bundle.files.map { $0.descriptor.role }), [.primary, .metadata])
-        XCTAssertEqual(bundle.manifest.files.count, 2)
-        XCTAssertNotNil(RecordingSyncMetadata.readSyncID(for: recording))
-    }
-
-    func testEnsureSyncIdIsStable() throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let recording = FileStore.recordingsDirectory().appendingPathComponent("stable.m4a")
-        try Data("audio".utf8).write(to: recording)
-
-        let first = try RecordingSyncMetadata.ensureSyncID(for: recording)
-        let second = try RecordingSyncMetadata.ensureSyncID(for: recording)
-
-        XCTAssertEqual(first, second)
-    }
-
-    func testSyncStateStoreRestoresQueueAfterRestart() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let stateURL = base.appendingPathComponent("sync-state.json")
-        let recording = FileStore.recordingsDirectory().appendingPathComponent("queued.m4a")
-        try Data("audio".utf8).write(to: recording)
-        let syncId = try RecordingSyncMetadata.ensureSyncID(for: recording)
-
-        let firstStore = SyncStateStore(stateURL: stateURL)
-        try await firstStore.enqueueUpload(syncId: syncId, localURL: recording)
-
-        let secondStore = SyncStateStore(stateURL: stateURL)
-        let pending = await secondStore.entries(with: [.pendingUpload])
-
-        XCTAssertEqual(pending.map(\.syncId), [syncId])
-    }
-
-    func testTombstoneMovesSyncedRecordingToTrash() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let recording = FileStore.recordingsDirectory().appendingPathComponent("delete-me.m4a")
-        try Data("audio".utf8).write(to: recording)
-        let syncId = try RecordingSyncMetadata.ensureSyncID(for: recording)
-        let stateStore = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
-        try await stateStore.enqueueUpload(syncId: syncId, localURL: recording)
-
-        let deletedManifest = RecordingBundleManifest(
-            syncId: syncId,
-            filenamePrefix: "delete-me",
-            createdAt: Date(),
-            updatedAt: Date().addingTimeInterval(5),
-            originDeviceId: "remote",
-            files: [],
-            isDeleted: true
-        )
-        let transport = FakeCloudTransport(remote: [RemoteRecordingBundle(manifest: deletedManifest, files: [])])
-        let service = CloudRecordingSyncService(stateStore: stateStore, transport: transport)
-
-        try await service.downloadRemoteChanges()
-
-        XCTAssertFalse(FileManager.default.fileExists(atPath: recording.path))
-        let trashed = FileStore.trashDirectory().appendingPathComponent(recording.lastPathComponent)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: trashed.path))
-        let meta = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: FileStore.metadataURL(forRecordingURL: trashed))) as? [String: Any])
-        XCTAssertEqual(meta["trashed"] as? Bool, true, "a synced delete carries the same trash marker as a local one")
-        XCTAssertNotNil(meta["trashedAt"])
-    }
-
-    private func makeRemoteBundle(name: String, updatedAt: Date, content: String = "remote") -> RemoteRecordingBundle {
-        let descriptor = RecordingBundleFile(
-            role: .primary,
-            relativePath: "Recordings/\(name).m4a",
-            fileName: "\(name).m4a",
-            byteSize: UInt64(content.utf8.count),
-            modifiedAt: updatedAt
-        )
-        let manifest = RecordingBundleManifest(
-            syncId: SyncRecordingID(),
-            filenamePrefix: name,
-            createdAt: updatedAt,
-            updatedAt: updatedAt,
-            originDeviceId: "iphone",
-            files: [descriptor]
-        )
-        return RemoteRecordingBundle(
-            manifest: manifest,
-            files: [RemoteRecordingBundleFile(descriptor: descriptor, data: Data(content.utf8))]
-        )
-    }
-
-    /// The iPhone stamps a bundle with its file time, then uploads it whenever
-    /// it gets to it. A Mac sync that ran in between must not hide that note.
-    func testNoteUploadedAfterLastSyncButStampedBeforeItIsDownloaded() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let lastSync = Date()
-        let stateURL = base.appendingPathComponent("state.json")
-        let seeded = SyncStateStore(stateURL: stateURL)
-        try await seeded.updateLastSyncAt(lastSync)
-
-        let late = makeRemoteBundle(name: "Wimm_late_upload", updatedAt: lastSync.addingTimeInterval(-600))
-        let service = CloudRecordingSyncService(
-            stateStore: SyncStateStore(stateURL: stateURL),
-            transport: FakeCloudTransport(remote: [late])
-        )
-
-        let changed = try await service.downloadRemoteChanges()
-
-        XCTAssertTrue(changed)
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: FileStore.recordingsDirectory().appendingPathComponent("Wimm_late_upload.m4a").path
-        ))
-    }
-
-    func testLegacyPhoneBundleDoesNotRestoreOldNameOrDuplicateMigratedRecording() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let oldBase = "recording_2026-07-23T08:47:17Z"
-        let newBase = "recording_2026-07-23T08-47-17Z"
-        let ledger = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
-        let remoteTime = Date()
-        let remote = makeRemoteBundle(name: oldBase, updatedAt: remoteTime, content: "updated audio")
-        let transport = FakeCloudTransport(remote: [remote])
-        let old = FileStore.recordingsDirectory().appendingPathComponent(oldBase + ".m4a")
-        let migrated = FileStore.recordingsDirectory().appendingPathComponent(newBase + ".m4a")
-        try Data("old audio".utf8).write(to: migrated)
-        try RecordingSyncMetadata.setSyncID(remote.manifest.syncId, for: migrated, now: remoteTime)
-        // Even a ledger left pointing at the old name must land on the already
-        // migrated file. A newer upload can still carry the old phone name.
-        try await ledger.markDownloaded(remote.manifest.syncId, localURL: old,
-                                        updatedAt: remoteTime.addingTimeInterval(-120))
-        let service = CloudRecordingSyncService(stateStore: ledger, transport: transport)
-        XCTAssertEqual(old.stableUUID, migrated.stableUUID)
-        XCTAssertEqual(FileStore.resolveRelativePath(FileStore.relativePath(for: old)).path, migrated.path)
-        let changed = try await service.downloadRemoteChanges(fullScan: true)
-        XCTAssertTrue(changed)
-        let repeated = try await service.downloadRemoteChanges(fullScan: true)
-        XCTAssertFalse(repeated)
-        XCTAssertEqual(try String(contentsOf: migrated, encoding: .utf8), "updated audio")
-        XCTAssertEqual(RecordingSyncMetadata.readSyncID(for: migrated), remote.manifest.syncId)
-        XCTAssertEqual(
-            try FileManager.default.contentsOfDirectory(atPath: FileStore.recordingsDirectory().path).sorted(),
-            [newBase + ".m4a", newBase + ".meta.json"].sorted()
-        )
-    }
-
-    func testLegacyPhoneBundleOnEmptyLibraryUsesPortableName() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let remote = makeRemoteBundle(name: "recording_2026-07-23T08:47:17Z_remote_DFC047E9", updatedAt: Date())
-        let service = CloudRecordingSyncService(
-            stateStore: SyncStateStore(stateURL: base.appendingPathComponent("state.json")),
-            transport: FakeCloudTransport(remote: [remote])
-        )
-        let changed = try await service.downloadRemoteChanges(fullScan: true)
-        XCTAssertTrue(changed)
-        let expected = "recording_2026-07-23T08-47-17Z_remote_DFC047E9"
-        XCTAssertEqual(
-            try FileManager.default.contentsOfDirectory(atPath: FileStore.recordingsDirectory().path).sorted(),
-            [expected + ".m4a", expected + ".meta.json"].sorted()
-        )
-    }
-
-    func testFullScanAdoptsNoteAlreadyOnDiskInsteadOfReinstallingIt() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let remote = makeRemoteBundle(name: "Wimm_known", updatedAt: Date().addingTimeInterval(-90 * 24 * 3600))
-        let local = FileStore.recordingsDirectory().appendingPathComponent("Wimm_known.m4a")
-        try Data("local analysis".utf8).write(to: local)
-        try RecordingSyncMetadata.setSyncID(remote.manifest.syncId, for: local, now: Date())
-
-        let transport = FakeCloudTransport(remote: [remote])
-        let service = CloudRecordingSyncService(
-            stateStore: SyncStateStore(stateURL: base.appendingPathComponent("state.json")),
-            transport: transport
-        )
-
-        let changed = try await service.downloadRemoteChanges(fullScan: true)
-
-        XCTAssertFalse(changed)
-        XCTAssertTrue(transport.fetchedBundles.isEmpty)
-        XCTAssertEqual(try String(contentsOf: local, encoding: .utf8), "local analysis")
-        let again = try await service.downloadRemoteChanges(fullScan: true)
-        XCTAssertFalse(again)
-    }
-
-    /// CloudKit hands back milliseconds; the ledger keeps whole seconds.
-    func testSubSecondCloudTimestampDoesNotRedownloadKnownNote() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let stamp = Date(timeIntervalSince1970: 1_800_000_000.4)
-        let remote = makeRemoteBundle(name: "Wimm_known_ms", updatedAt: stamp)
-        let stateURL = base.appendingPathComponent("state.json")
-        let seeded = SyncStateStore(stateURL: stateURL)
-        try await seeded.markDownloaded(
-            remote.manifest.syncId,
-            localURL: FileStore.recordingsDirectory().appendingPathComponent("Wimm_known_ms.m4a"),
-            updatedAt: Date(timeIntervalSince1970: 1_800_000_000)
-        )
-        let transport = FakeCloudTransport(remote: [remote])
-        let service = CloudRecordingSyncService(
-            stateStore: SyncStateStore(stateURL: stateURL),
-            transport: transport
-        )
-
-        let changed = try await service.downloadRemoteChanges(fullScan: true)
-
-        XCTAssertFalse(changed)
-        XCTAssertTrue(transport.fetchedBundles.isEmpty)
-    }
-
-    func testRemoteUpdateKeepsLocalOnlySidecarFields() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let name = "Wimm_merge"
-        let primary = RecordingBundleFile(
-            role: .primary, relativePath: "Recordings/\(name).m4a", fileName: "\(name).m4a",
-            byteSize: 5, modifiedAt: Date()
-        )
-        let metadata = RecordingBundleFile(
-            role: .metadata, relativePath: "Recordings/\(name).meta.json", fileName: "\(name).meta.json",
-            byteSize: 0, modifiedAt: Date()
-        )
-        let syncId = SyncRecordingID()
-        let manifest = RecordingBundleManifest(
-            syncId: syncId, filenamePrefix: name, createdAt: Date(), updatedAt: Date(),
-            originDeviceId: "iphone", files: [primary, metadata]
-        )
-        let remoteMeta = try JSONSerialization.data(withJSONObject: ["transcription": "from phone"])
-        let remote = RemoteRecordingBundle(manifest: manifest, files: [
-            RemoteRecordingBundleFile(descriptor: primary, data: Data("audio".utf8)),
-            RemoteRecordingBundleFile(descriptor: metadata, data: remoteMeta),
-        ])
-
-        let local = FileStore.recordingsDirectory().appendingPathComponent("\(name).m4a")
-        try Data("audio".utf8).write(to: local)
-        let sidecar = FileStore.metadataURL(forRecordingURL: local)
-        try JSONSerialization.data(withJSONObject: [
-            "syncId": syncId.rawValue, "summary": "made on the mac", "transcription": "old",
-        ]).write(to: sidecar)
-        let stateURL = base.appendingPathComponent("state.json")
-        try await SyncStateStore(stateURL: stateURL).markDownloaded(
-            syncId, localURL: local, updatedAt: Date().addingTimeInterval(-3600)
-        )
-        let service = CloudRecordingSyncService(
-            stateStore: SyncStateStore(stateURL: stateURL),
-            transport: FakeCloudTransport(remote: [remote])
-        )
-
-        try await service.downloadRemoteChanges(fullScan: true)
-
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: sidecar)) as? [String: Any])
-        XCTAssertEqual(json["summary"] as? String, "made on the mac")
-        XCTAssertEqual(json["transcription"] as? String, "from phone")
-    }
-
-    /// A phone still holding an edit this Mac took and then re-transcribed
-    /// must not bring the old edit back.
-    func testPhoneEchoOfArchivedEditKeepsNewerRun() throws {
-        let record: [String: Any] = [
-            "transcript": "mac re-run", "localTranscript": "live", "provider": "gemini",
-            "previousRuns": [["transcript": "edited on the phone"]],
-        ]
-        let merged = try CloudRecordingSyncService.mergedTranscription(record, phoneText: "edited on the phone")
-        XCTAssertEqual(merged["transcript"] as? String, "mac re-run")
-    }
-
-    /// Two full records: the remote run wins, the local one is archived, and
-    /// an empty remote transcript never wipes local text.
-    func testRemoteRecordArchivesDifferentLocalRun() throws {
-        let local: [String: Any] = [
-            "transcript": "mac run", "provider": "parakeet", "model": "parakeet:ultra",
-            "previousRuns": [["transcript": "older"]],
-        ]
-        let remote: [String: Any] = ["transcript": "phone run", "provider": "gemini"]
-        let merged = try CloudRecordingSyncService.mergedTranscription(local, remote: remote)
-        XCTAssertEqual(merged["transcript"] as? String, "phone run")
-        let runs = try XCTUnwrap(merged["previousRuns"] as? [[String: Any]])
-        XCTAssertEqual(Set(runs.compactMap { $0["transcript"] as? String }), ["older", "mac run"])
-
-        let same = try CloudRecordingSyncService.mergedTranscription(["transcript": "phone run"], remote: remote)
-        XCTAssertNil(same["previousRuns"])
-
-        let silent = try CloudRecordingSyncService.mergedTranscription(local, remote: ["transcript": "", "speechStatus": "noSpeech"])
-        XCTAssertEqual(silent["transcript"] as? String, "mac run")
-
-        // Earlier texts that cannot be read are not replaced, on either side.
-        XCTAssertThrowsError(try CloudRecordingSyncService.mergedTranscription(
-            ["transcript": "mac run", "previousRuns": "lost?"], remote: remote))
-        XCTAssertThrowsError(try CloudRecordingSyncService.mergedTranscription(
-            local, remote: ["transcript": "phone run", "previousRuns": "lost?"]))
-    }
-
-    /// A phone's live-text record (no file run yet) never replaces a file run
-    /// this Mac already has; it only refreshes the live text.
-    func testRemoteLiveTextKeepsLocalFileRun() throws {
-        let local: [String: Any] = ["transcript": "mac run", "localTranscript": "live", "provider": "parakeet"]
-        let remote: [String: Any] = ["transcript": "live, longer", "localTranscript": "live, longer", "speechStatus": "speech"]
-        let merged = try CloudRecordingSyncService.mergedTranscription(local, remote: remote)
-        XCTAssertEqual(merged["transcript"] as? String, "mac run")
-        XCTAssertEqual(merged["provider"] as? String, "parakeet")
-        XCTAssertEqual(merged["localTranscript"] as? String, "live, longer")
-        XCTAssertNil(merged["previousRuns"])
-
-        // Without a local run the phone's live record lands as is.
-        let fresh = try CloudRecordingSyncService.mergedTranscription(["transcript": "live"], remote: remote)
-        XCTAssertEqual(fresh["transcript"] as? String, "live, longer")
-    }
-
-    /// The phone's plain string is its live text or the user's edit. An echo
-    /// of text the Mac already has must not replace the cloud run; a real edit
-    /// wins and the cloud run goes to previousRuns. An unparseable remote
-    /// sidecar must not land at all.
-    func testRemoteSidecarCannotDestroyLocalTranscript() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let name = "Wimm_keep"
-        let primary = RecordingBundleFile(
-            role: .primary, relativePath: "Recordings/\(name).m4a", fileName: "\(name).m4a",
-            byteSize: 5, modifiedAt: Date()
-        )
-        let metadata = RecordingBundleFile(
-            role: .metadata, relativePath: "Recordings/\(name).meta.json", fileName: "\(name).meta.json",
-            byteSize: 0, modifiedAt: Date()
-        )
-        let syncId = SyncRecordingID()
-        let manifest = RecordingBundleManifest(
-            syncId: syncId, filenamePrefix: name, createdAt: Date(), updatedAt: Date(),
-            originDeviceId: "iphone", files: [primary, metadata]
-        )
-        let local = FileStore.recordingsDirectory().appendingPathComponent("\(name).m4a")
-        try Data("audio".utf8).write(to: local)
-        let sidecar = FileStore.metadataURL(forRecordingURL: local)
-        let stateURL = base.appendingPathComponent("state.json")
-
-        func download(_ remoteMeta: Data) async throws {
-            try JSONSerialization.data(withJSONObject: [
-                "syncId": syncId.rawValue, "transcription": ["transcript": "cloud run", "localTranscript": "live phone text",
-                                  "provider": "gemini", "model": "gemini-3-flash"],
-            ]).write(to: sidecar)
-            try await SyncStateStore(stateURL: stateURL).markDownloaded(
-                syncId, localURL: local, updatedAt: Date().addingTimeInterval(-3600)
-            )
-            let remote = RemoteRecordingBundle(manifest: manifest, files: [
-                RemoteRecordingBundleFile(descriptor: primary, data: Data("audio".utf8)),
-                RemoteRecordingBundleFile(descriptor: metadata, data: remoteMeta),
-            ])
-            try? await CloudRecordingSyncService(
-                stateStore: SyncStateStore(stateURL: stateURL),
-                transport: FakeCloudTransport(remote: [remote])
-            ).downloadRemoteChanges(fullScan: true)
-        }
-        func transcript() throws -> String? {
-            let json = try JSONSerialization.jsonObject(with: Data(contentsOf: sidecar)) as? [String: Any]
-            return (json?["transcription"] as? [String: Any])?["transcript"] as? String
+        func write(_ text: String, _ name: String) throws -> URL {
+            let file = notes.appendingPathComponent(name)
+            try Data(text.utf8).write(to: file)
+            return file
         }
 
-        try await download(JSONSerialization.data(withJSONObject: ["transcription": "live phone text", "title": "t"]))
-        XCTAssertEqual(try transcript(), "cloud run")
-        let merged = try JSONSerialization.jsonObject(with: Data(contentsOf: sidecar)) as? [String: Any]
-        XCTAssertEqual(merged?["title"] as? String, "t", "the remote update must actually have been applied")
-
-        try await download(JSONSerialization.data(withJSONObject: ["transcription": "edited on the phone"]))
-        XCTAssertEqual(try transcript(), "edited on the phone")
-        let edited = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: sidecar)) as? [String: Any])
-        let record = try XCTUnwrap(edited["transcription"] as? [String: Any])
-        XCTAssertNil(record["provider"])
-        let archived = try XCTUnwrap(record["previousRuns"] as? [[String: Any]])
-        XCTAssertEqual(archived.last?["transcript"] as? String, "cloud run")
-
-        try await download(Data("not json".utf8))
-        XCTAssertEqual(try transcript(), "cloud run")
-    }
-
-    /// A transcript or card written after the first upload has to reach the
-    /// other device; before, a note went up exactly once.
-    func testLocalEditAfterUploadIsUploadedAgain() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let recording = FileStore.recordingsDirectory().appendingPathComponent("Wimm_edited.m4a")
-        try Data("audio".utf8).write(to: recording)
-        let transport = FakeCloudTransport()
-        let service = CloudRecordingSyncService(
-            stateStore: SyncStateStore(stateURL: base.appendingPathComponent("state.json")),
-            transport: transport
-        )
-        _ = try await service.enqueueNewRecording(recording)
-        try await service.syncNow()
-        XCTAssertEqual(transport.uploaded.count, 1)
-
-        try await service.syncNow()
-        XCTAssertEqual(transport.uploaded.count, 1, "an unchanged note must not go up again")
-
-        let sidecar = FileStore.metadataURL(forRecordingURL: recording)
-        try FileStore.mutateSidecar(at: sidecar) { json in
-            json["transcription"] = "written later"
-            return true
-        }
-        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(10)], ofItemAtPath: sidecar.path)
-        try await service.syncNow()
-
-        XCTAssertEqual(transport.uploaded.count, 2)
-    }
-
-    /// A queued note whose file left Recordings used to fail on every sync.
-    func testQueuedNoteWithMissingFileIsFollowedOrSettled() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let recordings = FileStore.recordingsDirectory()
-        let store = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
-        let transport = FakeCloudTransport()
-        let service = CloudRecordingSyncService(stateStore: store, transport: transport)
-
-        // Reached iCloud, then trashed without a tombstone.
-        let gone = recordings.appendingPathComponent("Wimm_trashed.aac")
-        try Data("a".utf8).write(to: gone)
-        let goneID = try await service.enqueueNewRecording(gone)
-        try await service.uploadPending()
-        XCTAssertEqual(transport.uploaded, [goneID])
-        let trashed = try XCTUnwrap(RecordingTrashSupport.moveToTrash(file: gone))
-        try await store.enqueueUpload(syncId: goneID, localURL: gone)
-
-        // Ledger names `.heic`, the note's media is now `.m4a`.
-        let audio = recordings.appendingPathComponent("Wimm_renamed.m4a")
-        try Data("audio".utf8).write(to: audio)
-        let renamedID = try await service.enqueueNewRecording(audio)
-        let oldName = recordings.appendingPathComponent("Wimm_renamed.heic")
-        try await store.enqueueUpload(syncId: renamedID, localURL: oldName)
-        try await store.markFailed(renamedID, error: RecordingSyncError.missingPrimaryFile(oldName))
-
-        // Never uploaded and gone: stays for `sync prune-failed`.
-        let lost = recordings.appendingPathComponent("Wimm_lost.aac")
-        let lostID = SyncRecordingID()
-        try await store.enqueueUpload(syncId: lostID, localURL: lost)
-
-        try await service.uploadPending()
-        try await service.uploadPending()
-
-        let renamed = await store.entry(for: renamedID)
-        XCTAssertEqual(renamed?.status, .uploaded)
-        XCTAssertEqual(renamed?.localRelativePath, FileStore.relativePath(for: audio))
-        let settled = await store.entry(for: goneID)
-        XCTAssertEqual(settled?.status, .uploaded)
-        XCTAssertEqual(settled?.cloudChangeTag, "fake-change-tag")
-        XCTAssertEqual(settled?.localRelativePath, FileStore.relativePath(for: gone), "the ledger never points into Trash")
-        XCTAssertEqual(transport.uploaded.filter { $0 == goneID }.count, 1, "a trashed note is not sent again")
-        XCTAssertEqual(transport.uploaded.filter { $0 == renamedID }.count, 1)
-        let lostEntry = await store.entry(for: lostID)
-        XCTAssertEqual(lostEntry?.status, .failed)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: trashed.path))
-    }
-
-    /// Old backfills queued an audio note's screenshot as its primary, so
-    /// the cloud record carried the `.heic` and no audio.
-    func testLedgerOnScreenshotIsMovedToTheNotesAudio() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let recordings = FileStore.recordingsDirectory()
-        let audio = recordings.appendingPathComponent("Wimm_shot.m4a")
-        let shot = recordings.appendingPathComponent("Wimm_shot.heic")
-        try Data("audio".utf8).write(to: audio)
-        try Data("image".utf8).write(to: shot)
-        let lone = recordings.appendingPathComponent("Wimm_photo.heic")
-        try Data("photo".utf8).write(to: lone)
-        let notes = FileRepository.noteFiles(in: try FileManager.default.contentsOfDirectory(at: recordings, includingPropertiesForKeys: nil))
-        XCTAssertEqual(FileRepository.noteFile(for: shot, in: notes)?.lastPathComponent, audio.lastPathComponent)
-        XCTAssertEqual(FileRepository.noteFile(for: recordings.appendingPathComponent("Wimm_shot_screen1.heic"), in: notes)?.lastPathComponent, audio.lastPathComponent)
-        XCTAssertEqual(FileRepository.noteFile(for: lone, in: notes)?.lastPathComponent, lone.lastPathComponent, "a standalone image is its own note")
-
-        let store = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
-        let transport = FakeCloudTransport()
-        let service = CloudRecordingSyncService(stateStore: store, transport: transport)
-        let id = try RecordingSyncMetadata.ensureSyncID(for: audio)
-        try await store.enqueueUpload(syncId: id, localURL: shot)
-        try await store.markUploaded(id, changeTag: "old", updatedAt: Date(), localModifiedAt: Date().addingTimeInterval(60))
-
-        try await service.syncNow()
-        XCTAssertEqual(transport.uploadedPrimaries, [audio.lastPathComponent])
-        let entry = await store.entry(for: id)
-        XCTAssertEqual(entry?.localRelativePath, FileStore.relativePath(for: audio))
-        XCTAssertEqual(entry?.status, .uploaded)
-
-        try await service.syncNow()
-        XCTAssertEqual(transport.uploadedPrimaries.count, 1, "moved once, then an ordinary note")
-
-        // Two media under one base: each stays what it is.
-        let pdf = recordings.appendingPathComponent("Angebot.pdf")
-        let docx = recordings.appendingPathComponent("Angebot.docx")
-        try Data("pdf".utf8).write(to: pdf)
-        try Data("docx".utf8).write(to: docx)
-        let pdfID = try RecordingSyncMetadata.ensureSyncID(for: pdf)
-        try await store.enqueueUpload(syncId: pdfID, localURL: pdf)
-        try await service.uploadPending()
-        XCTAssertEqual(transport.uploadedPrimaries.last, pdf.lastPathComponent)
-        let pdfEntry = await store.entry(for: pdfID)
-        XCTAssertEqual(pdfEntry?.localRelativePath, FileStore.relativePath(for: pdf))
-    }
-
-    /// A JPEG screenshot is a preview like `.heic`/`.png`: the ledger left
-    /// on it moves to the audio, and the JPEG travels as the screenshot.
-    func testJPEGScreenshotBesideAudioTravelsWithTheAudio() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let recordings = FileStore.recordingsDirectory()
-        let audio = recordings.appendingPathComponent("Wimm_jpeg.m4a")
-        let shot = recordings.appendingPathComponent("Wimm_jpeg.jpeg")
-        try Data("audio".utf8).write(to: audio)
-        try Data("image".utf8).write(to: shot)
-        XCTAssertTrue(FileStore.isDerivedPreviewImage(shot, sessionBase: "Wimm_jpeg"))
-
-        let store = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
-        let transport = FakeCloudTransport()
-        let service = CloudRecordingSyncService(stateStore: store, transport: transport)
-        let id = try RecordingSyncMetadata.ensureSyncID(for: audio)
-        try await store.enqueueUpload(syncId: id, localURL: shot)
-        try await store.markUploaded(id, changeTag: "old", updatedAt: Date(), localModifiedAt: Date().addingTimeInterval(60))
-
-        try await service.syncNow()
-        XCTAssertEqual(transport.uploadedPrimaries, [audio.lastPathComponent])
-        XCTAssertEqual(transport.uploadedScreenshots, [[shot.lastPathComponent]])
-        let entry = await store.entry(for: id)
-        XCTAssertEqual(entry?.localRelativePath, FileStore.relativePath(for: audio))
-    }
-
-    func testLegacyDownloadedEntryIsBaselinedNotUploaded() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let recording = FileStore.recordingsDirectory().appendingPathComponent("Wimm_from_phone.m4a")
-        try Data("audio".utf8).write(to: recording)
-        let syncId = try RecordingSyncMetadata.ensureSyncID(for: recording)
-        let stateURL = base.appendingPathComponent("state.json")
-        try await SyncStateStore(stateURL: stateURL).markDownloaded(
-            syncId, localURL: recording, updatedAt: Date().addingTimeInterval(-86_400)
-        )
-        let transport = FakeCloudTransport()
-        let service = CloudRecordingSyncService(stateStore: SyncStateStore(stateURL: stateURL), transport: transport)
-
-        try await service.syncNow()
-        try await service.syncNow()
-
-        XCTAssertTrue(transport.uploaded.isEmpty)
-    }
-
-    func testUpdatedRemoteSidecarDoesNotRedownloadUnchangedAudio() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let name = "Wimm_same_audio"
-        let audio = Data("audio-bytes".utf8)
-        let primary = RecordingBundleFile(
-            role: .primary, relativePath: "Recordings/\(name).m4a", fileName: "\(name).m4a",
-            byteSize: UInt64(audio.count), modifiedAt: Date()
-        )
-        let metadata = RecordingBundleFile(
-            role: .metadata, relativePath: "Recordings/\(name).meta.json", fileName: "\(name).meta.json",
-            byteSize: 0, modifiedAt: Date()
-        )
-        let syncId = SyncRecordingID()
-        let remote = RemoteRecordingBundle(
-            manifest: RecordingBundleManifest(
-                syncId: syncId, filenamePrefix: name, createdAt: Date(), updatedAt: Date(),
-                originDeviceId: "iphone", files: [primary, metadata]
-            ),
-            files: [
-                RemoteRecordingBundleFile(descriptor: primary, data: audio),
-                RemoteRecordingBundleFile(
-                    descriptor: metadata,
-                    data: try JSONSerialization.data(withJSONObject: ["transcription": "new"])
-                ),
-            ]
-        )
-        let local = FileStore.recordingsDirectory().appendingPathComponent("\(name).m4a")
-        try audio.write(to: local)
-        _ = try RecordingSyncMetadata.setSyncID(syncId, for: local, now: Date())
-        let stateURL = base.appendingPathComponent("state.json")
-        try await SyncStateStore(stateURL: stateURL).markDownloaded(
-            syncId, localURL: local, updatedAt: Date().addingTimeInterval(-3600)
-        )
-        let transport = FakeCloudTransport(remote: [remote])
-        let service = CloudRecordingSyncService(stateStore: SyncStateStore(stateURL: stateURL), transport: transport)
-
-        let changed = try await service.downloadRemoteChanges(fullScan: true)
-
-        XCTAssertTrue(changed)
-        XCTAssertEqual(transport.skippedFiles, 1)
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(
-            with: Data(contentsOf: FileStore.metadataURL(forRecordingURL: local))
-        ) as? [String: Any])
-        XCTAssertEqual(json["transcription"] as? String, "new")
-        XCTAssertEqual(try Data(contentsOf: local), audio)
-    }
-
-    /// One digit replaced: same byte count, different text. Size alone used to
-    /// call the file unchanged and the edit never arrived.
-    func testRemoteTextEditOfSameSizeIsDownloaded() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let name = "Wimm_same_size_text"
-        let installedAt = Date().addingTimeInterval(-7200)
-        let edited = Data("Hausnummer 18".utf8)
-        let primary = RecordingBundleFile(
-            role: .primary, relativePath: "Recordings/\(name).md", fileName: "\(name).md",
-            byteSize: UInt64(edited.count), modifiedAt: Date().addingTimeInterval(-60)
-        )
-        let metadata = RecordingBundleFile(
-            role: .metadata, relativePath: "Recordings/\(name).meta.json", fileName: "\(name).meta.json",
-            byteSize: 0, modifiedAt: Date()
-        )
-        let syncId = SyncRecordingID()
-        let remote = RemoteRecordingBundle(
-            manifest: RecordingBundleManifest(
-                syncId: syncId, filenamePrefix: name, createdAt: installedAt, updatedAt: Date(),
-                originDeviceId: "iphone", files: [primary, metadata]
-            ),
-            files: [
-                RemoteRecordingBundleFile(descriptor: primary, data: edited),
-                RemoteRecordingBundleFile(descriptor: metadata, data: try JSONSerialization.data(withJSONObject: [:])),
-            ]
-        )
-        let local = FileStore.recordingsDirectory().appendingPathComponent("\(name).md")
-        try Data("Hausnummer 17".utf8).write(to: local)
-        _ = try RecordingSyncMetadata.setSyncID(syncId, for: local, now: installedAt)
-        XCTAssertTrue(FileStore.trySetFileDates(local, created: nil, modified: installedAt))
-        let stateURL = base.appendingPathComponent("state.json")
-        try await SyncStateStore(stateURL: stateURL).markDownloaded(
-            syncId, localURL: local, updatedAt: installedAt
-        )
-        let transport = FakeCloudTransport(remote: [remote])
-        let service = CloudRecordingSyncService(stateStore: SyncStateStore(stateURL: stateURL), transport: transport)
-
-        _ = try await service.downloadRemoteChanges(fullScan: true)
-
-        XCTAssertEqual(transport.skippedFiles, 0)
-        XCTAssertEqual(try String(contentsOf: local, encoding: .utf8), "Hausnummer 18")
-    }
-
-    func testRemoteNameConflictDoesNotOverwriteLocalFile() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let local = FileStore.recordingsDirectory().appendingPathComponent("same-name.m4a")
-        try Data("local".utf8).write(to: local)
-        _ = try RecordingSyncMetadata.ensureSyncID(for: local)
-
-        let remoteSyncId = SyncRecordingID()
-        let descriptor = RecordingBundleFile(
-            role: .primary,
-            relativePath: FileStore.relativePath(for: local),
-            fileName: local.lastPathComponent,
-            byteSize: 6,
-            modifiedAt: Date()
-        )
-        let manifest = RecordingBundleManifest(
-            syncId: remoteSyncId,
-            filenamePrefix: "same-name",
-            createdAt: Date(),
-            updatedAt: Date(),
-            originDeviceId: "remote",
-            files: [descriptor]
-        )
-        let remote = RemoteRecordingBundle(
-            manifest: manifest,
-            files: [RemoteRecordingBundleFile(descriptor: descriptor, data: Data("remote".utf8))]
-        )
-        let service = CloudRecordingSyncService(
-            stateStore: SyncStateStore(stateURL: base.appendingPathComponent("state.json")),
-            transport: FakeCloudTransport(remote: [remote])
-        )
-
-        try await service.downloadRemoteChanges()
-
-        XCTAssertEqual(try String(contentsOf: local, encoding: .utf8), "local")
-        let shortID = String(
-            remoteSyncId.rawValue
-                .replacingOccurrences(of: "-", with: "")
-                .uppercased()
-                .prefix(8)
-        )
-        let conflictFiles = try FileManager.default.contentsOfDirectory(at: FileStore.recordingsDirectory(), includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent == "same-name_\(shortID).m4a" }
-        XCTAssertEqual(conflictFiles.count, 1)
-        XCTAssertEqual(try String(contentsOf: conflictFiles[0], encoding: .utf8), "remote")
-    }
-
-    func testRemoteNameConflictRenamesWholeBundleAndRewritesMetadataPaths() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let local = FileStore.recordingsDirectory().appendingPathComponent("same-name.m4a")
-        try Data("local".utf8).write(to: local)
-        _ = try RecordingSyncMetadata.ensureSyncID(for: local)
-
-        let remoteSyncId = SyncRecordingID(
-            rawValue: "6A03CBEF-1234-5678-9ABC-DEF012345678"
-        )
-        let primaryDescriptor = RecordingBundleFile(
-            role: .primary,
-            relativePath: "Recordings/same-name.m4a",
-            fileName: "same-name.m4a",
-            byteSize: 6,
-            modifiedAt: Date()
-        )
-        let metadataDescriptor = RecordingBundleFile(
-            role: .metadata,
-            relativePath: "Recordings/same-name.meta.json",
-            fileName: "same-name.meta.json",
-            byteSize: 0,
-            modifiedAt: Date()
-        )
-        let attachmentDescriptor = RecordingBundleFile(
-            role: .attachment,
-            relativePath: "Recordings/same-name_Attach_photo.heic",
-            fileName: "same-name_Attach_photo.heic",
-            byteSize: 5,
-            modifiedAt: Date()
-        )
-        let metadata: [String: Any] = [
-            "recordingURL": "Recordings/same-name.m4a",
-            "noteCard": ["note_file": "same-name.m4a"],
-        ]
-        let metadataData = try JSONSerialization.data(withJSONObject: metadata)
-        let manifest = RecordingBundleManifest(
-            syncId: remoteSyncId,
-            filenamePrefix: "same-name",
-            createdAt: Date(),
-            updatedAt: Date(),
-            originDeviceId: "remote",
-            files: [primaryDescriptor, metadataDescriptor, attachmentDescriptor]
-        )
-        let remote = RemoteRecordingBundle(
-            manifest: manifest,
-            files: [
-                RemoteRecordingBundleFile(
-                    descriptor: primaryDescriptor,
-                    data: Data("remote".utf8)
-                ),
-                RemoteRecordingBundleFile(
-                    descriptor: metadataDescriptor,
-                    data: metadataData
-                ),
-                RemoteRecordingBundleFile(
-                    descriptor: attachmentDescriptor,
-                    data: Data("image".utf8)
-                ),
-            ]
-        )
-        let service = CloudRecordingSyncService(
-            stateStore: SyncStateStore(stateURL: base.appendingPathComponent("state.json")),
-            transport: FakeCloudTransport(remote: [remote])
-        )
-
-        try await service.downloadRemoteChanges()
-
-        let renamedBase = "same-name_6A03CBEF"
-        let remotePrimary = FileStore.recordingsDirectory()
-            .appendingPathComponent("\(renamedBase).m4a")
-        let remoteMetadata = FileStore.recordingsDirectory()
-            .appendingPathComponent("\(renamedBase).meta.json")
-        let remoteAttachment = FileStore.recordingsDirectory()
-            .appendingPathComponent("\(renamedBase)_Attach_photo.heic")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: remotePrimary.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: remoteMetadata.path))
-        // An old device's attachment file becomes a note of its own at once.
-        XCTAssertFalse(FileManager.default.fileExists(atPath: remoteAttachment.path))
-        let photos = try FileManager.default.contentsOfDirectory(atPath: FileStore.recordingsDirectory().path)
-            .filter { $0.hasSuffix(".heic") }
-        XCTAssertEqual(photos.count, 1, "\(photos)")
-        let photoSidecar = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: FileStore.metadataURL(
-            forRecordingURL: FileStore.recordingsDirectory().appendingPathComponent(photos[0])))) as? [String: Any])
-        let splitFrom = try XCTUnwrap(photoSidecar[AttachmentSplitMigration.splitFromKey] as? [String: Any])
-        XCTAssertEqual(splitFrom["parentSidecar"] as? String, "\(renamedBase).meta.json")
-        XCTAssertEqual(try Data(contentsOf: FileStore.recordingsDirectory().appendingPathComponent(photos[0])),
-                       Data("image".utf8))
-
-        let installedData = try Data(contentsOf: remoteMetadata)
-        let installed = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: installedData) as? [String: Any]
-        )
-        XCTAssertEqual(
-            installed["recordingURL"] as? String,
-            "Recordings/\(renamedBase).m4a"
-        )
-        XCTAssertEqual(
-            (installed["noteCard"] as? [String: Any])?["note_file"] as? String,
-            "\(renamedBase).m4a"
-        )
-        XCTAssertEqual(
-            RecordingSyncMetadata.readSyncID(for: remotePrimary),
-            remoteSyncId
-        )
-    }
-
-    /// A device that still holds a note unsplit sends `attachments` back:
-    /// install splits it, and the same bundle again (sync echo) changes nothing.
-    func testInstalledSidecarWithAttachmentsIsSplitIntoNotesOfTheirOwn() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let syncId = SyncRecordingID(rawValue: "7B14DCF0-2345-6789-ABCD-EF0123456789")
-        let primary = RecordingBundleFile(role: .primary, relativePath: "Recordings/Wimm_2026-03-02_10-00-00.m4a",
-                                          fileName: "Wimm_2026-03-02_10-00-00.m4a", byteSize: 5, modifiedAt: Date())
-        let metadata = RecordingBundleFile(role: .metadata, relativePath: "Recordings/Wimm_2026-03-02_10-00-00.meta.json",
-                                           fileName: "Wimm_2026-03-02_10-00-00.meta.json", byteSize: 0, modifiedAt: Date())
-        let photoName = "Wimm_2026-03-02_10-00-00_Attach_photo.heic"
-        let photo = RecordingBundleFile(role: .attachment, relativePath: "Recordings/\(photoName)",
-                                        fileName: photoName, byteSize: 5, modifiedAt: Date())
-        let sidecar: [String: Any] = [
-            "attachments": [["id": "5D3C2B1A-0000-4000-8000-000000000001", "type": "image",
-                             "url": "Recordings/\(photoName)", "extractedText": "Табличка: Гартенштрассе"]],
-        ]
-        // Each round is a newer remote version, so the second one installs again.
-        func bundle(_ round: Int) throws -> RemoteRecordingBundle { RemoteRecordingBundle(
-            manifest: RecordingBundleManifest(syncId: syncId, filenamePrefix: "Wimm_2026-03-02_10-00-00",
-                                              createdAt: Date(), updatedAt: Date().addingTimeInterval(Double(round) * 3600),
-                                              originDeviceId: "phone",
-                                              files: [primary, metadata, photo]),
-            files: [
-                RemoteRecordingBundleFile(descriptor: primary, data: Data("audio".utf8)),
-                RemoteRecordingBundleFile(descriptor: metadata, data: try JSONSerialization.data(withJSONObject: sidecar)),
-                RemoteRecordingBundleFile(descriptor: photo, data: Data("image".utf8)),
-            ]
-        ) }
-        let recordings = FileStore.recordingsDirectory()
-        func children() throws -> [String] {
-            try FileManager.default.contentsOfDirectory(atPath: recordings.path)
-                .filter { $0.hasSuffix(".heic") }.sorted()
-        }
-        func parent() throws -> [String: Any] {
-            let data = try Data(contentsOf: recordings.appendingPathComponent("Wimm_2026-03-02_10-00-00.meta.json"))
-            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        }
-
-        for round in 1...2 {
-            let service = CloudRecordingSyncService(
-                stateStore: SyncStateStore(stateURL: base.appendingPathComponent("state-\(round).json")),
-                transport: FakeCloudTransport(remote: [try bundle(round)])
-            )
-            try await service.downloadRemoteChanges()
-
-            XCTAssertNil(try parent()["attachments"], "round \(round)")
-            let heics = try children()
-            XCTAssertEqual(heics.count, 1, "round \(round): one note of its own, the echo removed: \(heics)")
-            XCTAssertFalse(heics.contains(photoName), "round \(round)")
-            let child = recordings.appendingPathComponent(try XCTUnwrap(heics.first))
-            XCTAssertEqual(try Data(contentsOf: child), Data("image".utf8))
-            let childData = try Data(contentsOf: FileStore.metadataURL(forRecordingURL: child))
-            let childMeta = try XCTUnwrap(JSONSerialization.jsonObject(with: childData) as? [String: Any])
-            XCTAssertEqual((childMeta[AttachmentSplitMigration.splitFromKey] as? [String: Any])?["parentSidecar"] as? String,
-                           "Wimm_2026-03-02_10-00-00.meta.json")
+        func text(_ name: String) -> String? {
+            try? String(contentsOf: notes.appendingPathComponent(name), encoding: .utf8)
         }
     }
 
-    func testRemoteAbsoluteDevicePathInstallsIntoLocalRecordingsDirectory() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        let descriptor = RecordingBundleFile(
-            role: .primary,
-            relativePath: "/var/mobile/Containers/Shared/AppGroup/example/Wimm/Recordings/phone.m4a",
-            fileName: "phone.m4a",
-            byteSize: 5,
-            modifiedAt: Date()
-        )
-        let manifest = RecordingBundleManifest(
-            syncId: SyncRecordingID(),
-            filenamePrefix: "phone",
-            createdAt: Date(),
-            updatedAt: Date(),
-            originDeviceId: "iphone",
-            files: [descriptor]
-        )
-        let remote = RemoteRecordingBundle(
-            manifest: manifest,
-            files: [RemoteRecordingBundleFile(descriptor: descriptor, data: Data("audio".utf8))]
-        )
-        let service = CloudRecordingSyncService(
-            stateStore: SyncStateStore(stateURL: base.appendingPathComponent("state.json")),
-            transport: FakeCloudTransport(remote: [remote])
-        )
-
-        try await service.downloadRemoteChanges()
-
-        let installed = FileStore.recordingsDirectory().appendingPathComponent("phone.m4a")
-        XCTAssertEqual(try String(contentsOf: installed, encoding: .utf8), "audio")
+    private func device(_ name: String) throws -> Device {
+        let base = root.appendingPathComponent(name)
+        let notes = base.appendingPathComponent("Recordings")
+        try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+        let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: base))
+        return Device(service: CloudRecordingSyncService(core: core, cloud: cloud), core: core, notes: notes)
     }
 
-    func testBackfillDryRunDoesNotMutateMetadata() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
+    private let noteName = "Wimm_2026-12-06_15-30-00_A1B2C3D4.md"
 
-        let recording = FileStore.recordingsDirectory().appendingPathComponent("old.m4a")
-        try Data("audio".utf8).write(to: recording)
+    // MARK: - Two devices
 
-        let service = RecordingSyncBackfillService()
-        let summary = await service.run(options: RecordingSyncBackfillOptions(dryRun: true, limit: 1))
+    func testANoteAndItsEditsTravelBothWays() async throws {
+        let mac = try device("mac"), phone = try device("phone")
+        try await mac.service.enqueueNewRecording(mac.write("Купить хлеб", noteName))
+        try await mac.service.uploadPending()
+        let arrived = try await phone.service.syncNow()
+        XCTAssertTrue(arrived)
+        XCTAssertEqual(phone.text(noteName), "Купить хлеб")
+        let downloaded = await phone.service.drainFreshlyDownloaded()
+        XCTAssertEqual(downloaded.map(\.lastPathComponent), [noteName])
+        let left = await phone.service.drainFreshlyDownloaded()
+        XCTAssertEqual(left, [])
 
-        XCTAssertEqual(summary.eligible, 1)
-        XCTAssertNil(RecordingSyncMetadata.readSyncID(for: recording))
+        let edited = try phone.write("Купить хлеб и молоко", noteName)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(20)], ofItemAtPath: edited.path)
+        _ = try await phone.service.syncNow()
+        _ = try await mac.service.syncNow()
+        XCTAssertEqual(mac.text(noteName), "Купить хлеб и молоко")
+        let again = try await mac.service.syncNow()
+        XCTAssertFalse(again, "nothing new")
     }
 
-    /// Every note gets `recordingId` when it is made, queued or not, and
-    /// `readSyncID` falls back to it: the catch-up scan must go by the ledger.
-    func testCatchUpQueuesNoteThatOnlyHasRecordingID() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
-
-        // What the CLI's `create_note` leaves: a file and its id, no queue entry.
-        let note = try MarkdownNoteCapture.save(
-            title: "Saved by an agent", markdown: "Body",
-            directory: FileStore.recordingsDirectory(), date: Date())
-        let noteID = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: note))
-        XCTAssertNil(RecordingSyncMetadata.readExplicitSyncID(for: note))
-
-        let state = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
-        let service = CloudRecordingSyncService(stateStore: state, transport: FakeCloudTransport(remote: []))
-
-        let queued = await service.enqueueUntracked()
-        XCTAssertEqual(queued, 1)
-        let entry = await state.entry(for: noteID)
-        XCTAssertEqual(entry?.status, .pendingUpload)
-        XCTAssertEqual(entry.map { FileStore.resolveRelativePath($0.localRelativePath).lastPathComponent }, note.lastPathComponent)
-
-        // In the ledger now: the next scan leaves it alone.
-        let again = await service.enqueueUntracked()
-        XCTAssertEqual(again, 0)
-        let entries = await state.snapshot().entries
-        XCTAssertEqual(entries.count, 1)
-    }
-
-    /// A relay task draft does not wait for that scan: the notification
-    /// extension leaves a hand-off, and a push pass queues and sends the note.
-    func testRelayTaskDraftGoesUpInAPassWithoutFullScan() async throws {
-        let base = try makeEnvIsolatedBase()
-        setenv("WIMM_PRIVATE_MODE", "0", 1)
-        defer {
-            unsetenv("WIMM_PRIVATE_MODE")
-            tearDownBase(base)
+    func testAVersionSavedMeanwhileIsTakenInBeforeTheUpload() async throws {
+        let mac = try device("mac"), phone = try device("phone")
+        try await mac.service.enqueueNewRecording(mac.write("Один", noteName))
+        try await mac.service.uploadPending()
+        _ = try await phone.service.syncNow()
+        for (device, text, later) in [(mac, "Один с Mac", 20.0), (phone, "Один с iPhone", 40.0)] {
+            let file = try device.write(text, noteName)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(later)], ofItemAtPath: file.path)
+            try await device.service.enqueueNewRecording(file)
         }
-
-        let note = try putRelayNote("Сверь расписание парома на субботу.")
-        ShareUploadHandoff.leave(for: note)
-        let noteID = try XCTUnwrap(RecordingSyncMetadata.readSyncID(for: note))
-
-        let state = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
-        let transport = FakeCloudTransport()
-        let service = CloudRecordingSyncService(stateStore: state, transport: transport)
-        try await service.syncNow(recentOnly: true)
-
-        XCTAssertEqual(transport.uploaded, [noteID])
-        let entry = await state.entry(for: noteID)
-        XCTAssertEqual(entry?.status, .uploaded)
-        XCTAssertEqual(ShareUploadHandoff.pending().count, 0)
-        // Still the same draft after the upload.
-        XCTAssertEqual(PhoneTaskDraft.item(at: note)?.id.uuidString, noteID.rawValue)
+        try await mac.service.uploadPending()
+        try await phone.service.uploadPending()
+        _ = try await mac.service.syncNow()
+        XCTAssertEqual(mac.text(noteName), phone.text(noteName))
+        let history = try String(contentsOf: phone.notes.deletingLastPathComponent()
+            .appendingPathComponent("NoteHistory/\(noteName).json"), encoding: .utf8)
+        XCTAssertTrue(history.contains("Один с Mac"), "the text that lost stays readable")
     }
 
-    func testCatchUpLeavesSplitOffNoteLocal() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
+    func testADeletionReachesTheOtherDeviceAndARestoreTakesItBack() async throws {
+        let mac = try device("mac"), phone = try device("phone")
+        try await mac.service.enqueueNewRecording(mac.write("Старая", noteName))
+        try await mac.service.uploadPending()
+        _ = try await phone.service.syncNow()
 
-        for (name, key) in [("split.png", AttachmentSplitMigration.splitFromKey), ("same-base.png", SameBaseSplit.splitKey)] {
-            let file = FileStore.recordingsDirectory().appendingPathComponent(name)
-            try Data("image".utf8).write(to: file)
-            try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { metadata in
-                metadata[RecordingIdentity.metadataKey] = UUID().uuidString
-                metadata[key] = ["sidecar": "parent.meta.json"]
-                return true
-            }
+        struct Move: RustCoreRequest { let op: String; let file: String; let in_cloud = true }
+        struct Moved: Decodable { let file: String?; let id: String?; let cloud: NoteTrash.CloudOutcome? }
+        let moved: Moved = try mac.core.call(Move(op: "trash_move", file: noteName))
+        XCTAssertEqual(moved.cloud, .queued)
+        let isSent = await mac.service.sendDeleteNow(try XCTUnwrap(moved.id))
+        XCTAssertTrue(isSent)
+        _ = try await phone.service.syncNow()
+        XCTAssertNil(phone.text(noteName))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: phone.notes.deletingLastPathComponent().appendingPathComponent("Trash/\(noteName)").path))
+
+        let _: Moved = try mac.core.call(Move(op: "trash_restore", file: try XCTUnwrap(moved.file)))
+        try await mac.service.uploadPending()
+        _ = try await phone.service.syncNow()
+        XCTAssertEqual(phone.text(noteName), "Старая")
+    }
+
+    // MARK: - Recording in progress
+
+    func testANoteBeingRecordedGoesUpWhenItIsFinished() async throws {
+        let phone = try device("phone")
+        let live = try phone.write("Растёт", noteName)
+        CaptureInProgress.insert(live)
+        defer { CaptureInProgress.remove(live) }
+        try await phone.service.enqueueNewRecording(live)
+        try await phone.service.enqueueNewRecording(phone.write("Готова", "Wimm_2026-12-06_15-00-00_B1B2C3D4.md"))
+        try await phone.service.uploadPending()
+        XCTAssertEqual(cloud.saves, 1, "the rest of the queue still goes up")
+        CaptureInProgress.remove(live)
+        try await phone.service.uploadPending()
+        XCTAssertEqual(cloud.saves, 2)
+    }
+
+    // MARK: - One pass at a time
+
+    func testOverlappingUploadsSendEachNoteOnce() async throws {
+        let mac = try device("mac")
+        for index in 0..<3 {
+            try await mac.service.enqueueNewRecording(mac.write("\(index)", "Wimm_2026-12-06_20-3\(index)-00_A1B2C3D\(index).md"))
         }
-
-        let state = SyncStateStore(stateURL: base.appendingPathComponent("state.json"))
-        let service = CloudRecordingSyncService(stateStore: state, transport: FakeCloudTransport(remote: []))
-        let queued = await service.enqueueUntracked()
-        XCTAssertEqual(queued, 0)
-        let entries = await state.snapshot().entries
-        XCTAssertTrue(entries.isEmpty)
-
-        let summary = await RecordingSyncBackfillService(stateStore: state).run(options: RecordingSyncBackfillOptions(dryRun: true))
-        XCTAssertEqual(summary.splitOffLeft, 2)
-        XCTAssertEqual(summary.eligible, 0)
+        cloud.delay = 20_000_000
+        async let first: Void = mac.service.uploadPending()
+        async let second: Void = mac.service.uploadPending()
+        async let third: Void = mac.service.uploadPending()
+        _ = try await (first, second, third)
+        XCTAssertEqual(cloud.saves, 3)
+        XCTAssertEqual(cloud.mostAtOnce, 1)
     }
 
-    func testBackfillSkipsRenderedPDFPreviewAsSeparateRecording() async throws {
-        let base = try makeEnvIsolatedBase()
-        defer { tearDownBase(base) }
+    func testOverlappingPassesFollowEachOther() async throws {
+        let mac = try device("mac")
+        _ = try await mac.service.syncNow()
+        cloud.asked = []
+        cloud.delay = 50_000_000
+        let first = Task { try await mac.service.syncNow() }
+        try await Task.sleep(nanoseconds: 10_000_000)
+        async let second = mac.service.syncNow()
+        async let third = mac.service.syncNow(fullScan: true)
+        _ = try await (first.value, second, third)
+        XCTAssertEqual(cloud.mostAtOnce, 1)
+        // The first caller's pass, then one for both that came meanwhile, doing what all of them asked.
+        XCTAssertEqual(cloud.asked.map { $0 == nil }, [false, true])
+    }
 
-        let pdf = FileStore.recordingsDirectory().appendingPathComponent("Scan_20150518_111223.pdf")
-        try Data("%PDF".utf8).write(to: pdf)
-        // First-page render written by DocumentImportService; ships as a .screenshot
-        // inside the PDF's own bundle, so it must not be scanned as a primary too.
-        try Data("preview".utf8).write(to: FileStore.screenshotURL(forRecordingURL: pdf))
+    func testMergedRequestDoesWhatEveryCallerAsked() {
+        typealias Request = CloudRecordingSyncService.SyncRequest
+        let quick = Request(fullScan: false, recentOnly: true)
+        let normal = Request(fullScan: false, recentOnly: false)
+        let full = Request(fullScan: true, recentOnly: false)
+        XCTAssertEqual(quick.merged(with: quick), quick)
+        XCTAssertEqual(quick.merged(with: normal), normal)
+        XCTAssertEqual(normal.merged(with: full), full)
+        XCTAssertEqual(quick.merged(with: full), full)
+    }
 
-        let service = RecordingSyncBackfillService()
-        let summary = await service.run(options: RecordingSyncBackfillOptions(dryRun: true))
+    // MARK: - An extension's own upload
 
-        XCTAssertEqual(summary.scanned, 1)
-        XCTAssertEqual(summary.eligible, 1)
+    private struct Left: Decodable { let is_sent: Bool }
+    private struct Leave: RustCoreRequest {
+        let op = "share_leave"
+        let file: String
+    }
+
+    private func isSent(_ note: URL, _ core: RustCore) throws -> Bool {
+        try (core.sync(Leave(file: note.lastPathComponent)) as Left).is_sent
+    }
+
+    /// A note as an extension leaves it, with its id.
+    private func saved(_ text: String, on phone: Device) throws -> URL {
+        let note = try phone.write(text, noteName)
+        try putSidecar(["recordingId": UUID().uuidString], for: note)
+        return note
+    }
+
+    func testAnExtensionsUploadIsTakenOverAndNotSentAgain() async throws {
+        let phone = try device("phone"), mac = try device("mac")
+        let note = try saved("Сверь расписание парома", on: phone)
+        let first = await ShareUploadHandoff.upload(note, core: phone.core, cloud: cloud, from: "relay", within: 5)
+        XCTAssertTrue(first)
+        // The assistant lost the reply and asks again.
+        let second = await ShareUploadHandoff.upload(note, core: phone.core, cloud: cloud, from: "relay", within: 5)
+        XCTAssertTrue(second)
+        _ = try await phone.service.syncNow(recentOnly: true)
+        XCTAssertEqual(cloud.saves, 1)
+        _ = try await mac.service.syncNow()
+        XCTAssertEqual(mac.text(noteName), "Сверь расписание парома")
+    }
+
+    func testAnExtensionGivesUpInTimeAndStillNotesWhatCameLater() async throws {
+        let phone = try device("phone")
+        let note = try saved("Долго", on: phone)
+        cloud.delay = 200_000_000
+        let sent = await ShareUploadHandoff.upload(note, core: phone.core, cloud: cloud, from: "relay", within: 0.05)
+        XCTAssertFalse(sent)
+        for _ in 0..<100 where try !isSent(note, phone.core) { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(try isSent(note, phone.core))
+    }
+
+    func testWhatAnExtensionCouldNotSendGoesWithTheApp() async throws {
+        let phone = try device("phone")
+        let note = try saved("Без сети", on: phone)
+        cloud.error = CKError(.networkUnavailable)
+        let sent = await ShareUploadHandoff.upload(note, core: phone.core, cloud: cloud)
+        XCTAssertFalse(sent)
+        cloud.error = nil
+        _ = try await phone.service.syncNow(recentOnly: true)
+        XCTAssertEqual(cloud.saves, 1)
+    }
+
+    func testAnExtensionSendsNothingInPrivateMode() async throws {
+        let phone = try device("phone")
+        let note = try saved("Личное", on: phone)
+        setenv("WIMM_PRIVATE_MODE", "1", 1)
+        defer { unsetenv("WIMM_PRIVATE_MODE") }
+        let sent = await ShareUploadHandoff.upload(note, core: phone.core, cloud: cloud)
+        XCTAssertFalse(sent)
+        XCTAssertEqual(cloud.requests, 0)
+    }
+
+    // MARK: - What CloudKit answers
+
+    func testNothingIsSentBeforeTheTimeCloudKitAskedFor() async throws {
+        let mac = try device("mac")
+        try await mac.service.enqueueNewRecording(mac.write("Ждёт", noteName))
+        cloud.error = CKError(.serviceUnavailable, userInfo: [CKErrorRetryAfterKey: NSNumber(value: 60.0)])
+        try await mac.service.uploadPending()
+        cloud.error = nil
+        let asked = cloud.requests
+        try await mac.service.uploadPending()
+        XCTAssertEqual(cloud.requests, asked)
+    }
+
+    func testAPassStoppedByTheNetworkWaitsForIt() async throws {
+        let mac = try device("mac")
+        try await mac.service.enqueueNewRecording(mac.write("Ждёт", noteName))
+        cloud.error = CKError(.networkUnavailable)
+        do {
+            _ = try await mac.service.syncNow()
+            XCTFail("offline")
+        } catch {}
+        let waits = await mac.service.isAwaitingNetwork()
+        XCTAssertTrue(waits)
+        cloud.error = nil
+        _ = try await mac.service.syncNow()
+        let stillWaits = await mac.service.isAwaitingNetwork()
+        XCTAssertFalse(stillWaits)
+        XCTAssertEqual(cloud.saves, 1)
+    }
+
+    /// `Rust/crates/wimm-core/src/sync.rs`, `code`.
+    func testTheCoreKnowsCloudKitsErrorCodes() {
+        let codes: [CKError.Code] = [.networkUnavailable, .networkFailure, .serviceUnavailable, .requestRateLimited, .zoneBusy, .quotaExceeded]
+        XCTAssertEqual(codes.map(\.rawValue), [3, 4, 6, 7, 23, 25])
+        let asked = SyncCloudError(CKError(.requestRateLimited, userInfo: [CKErrorRetryAfterKey: NSNumber(value: 3.0)]))
+        XCTAssertEqual(asked.code, 7)
+        XCTAssertEqual(asked.retry_after, 3)
+        XCTAssertNil(SyncCloudError(SyncError.noRecord).code)
+    }
+
+    func testAPlanBecomesARecordAndARecordItsHead() throws {
+        let plan = try JSONDecoder().decode(SyncPlan.self, from: Data(#"""
+        {"fields":{"texts":{"syncId":"n1","manifestJSON":"{}","asset0RelativePath":"Recordings/a.md"},
+        "numbers":{"isDeleted":0,"assetCount":1},"times":{"updatedAt":1765000000000}},
+        "assets":[{"key":"asset0","path":"/tmp/a.md"}],"receipt":"r","log":[]}
+        """#.utf8))
+        let record = CKRecord(recordType: "RecordingBundle", recordID: .init(recordName: "n1"))
+        CloudKitSyncCloud.fill(record, with: plan)
+        XCTAssertEqual((record["asset0"] as? CKAsset)?.fileURL?.path, "/tmp/a.md")
+        let head = CloudKitSyncCloud.head(record)
+        XCTAssertEqual(head.summary, SyncSummary(id: "n1", updatedAt: Date(timeIntervalSince1970: 1_765_000_000), isDeleted: false, tag: nil))
+        XCTAssertEqual(head.assets, ["Recordings/a.md"])
+        XCTAssertEqual(head.manifest, "{}")
     }
 }
 
-private final class FakeCloudTransport: CloudRecordingSyncTransport, @unchecked Sendable {
-    private let remote: [RemoteRecordingBundle]
-    private(set) var uploaded: [SyncRecordingID] = []
-    private(set) var uploadedPrimaries: [String] = []
-    private(set) var uploadedScreenshots: [[String]] = []
-    private(set) var fetchedBundles: [SyncRecordingID] = []
-    private(set) var skippedFiles = 0
-
-    init(remote: [RemoteRecordingBundle] = []) {
-        self.remote = remote
+/// iCloud's private database in memory: a save needs the tag of the version that it replaces.
+final class InventedCloud: SyncCloud, @unchecked Sendable {
+    private struct Record {
+        var tag: String
+        var texts: [String: String] = [:]
+        var numbers: [String: Int64] = [:]
+        var times: [String: Int64] = [:]
+        var files: [String: URL] = [:]
     }
 
-    func upload(bundle: LocalRecordingBundle) async throws -> String? {
-        uploaded.append(bundle.manifest.syncId)
-        uploadedPrimaries.append(bundle.manifest.files.first { $0.role == .primary }?.fileName ?? "")
-        uploadedScreenshots.append(bundle.manifest.files.filter { $0.role == .screenshot }.map(\.fileName))
-        return "fake-change-tag"
-    }
+    private let lock = NSLock()
+    private var records: [String: Record] = [:]
+    private var running = 0
+    private(set) var mostAtOnce = 0
+    private(set) var requests = 0
+    private(set) var saves = 0
+    var asked: [Date?] = []
+    var delay: UInt64 = 0
+    var error: Error?
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wimm-cloud-" + UUID().uuidString)
 
-    func fetchChangeSummaries(since: Date?) async throws -> [RemoteRecordingSummary] {
-        remote
-            .filter { since == nil || $0.manifest.updatedAt > since! }
-            .map {
-                RemoteRecordingSummary(
-                    syncId: $0.manifest.syncId,
-                    updatedAt: $0.manifest.updatedAt,
-                    isDeleted: $0.manifest.isDeleted,
-                    filenamePrefix: $0.manifest.filenamePrefix
-                )
-            }
-    }
+    deinit { try? FileManager.default.removeItem(at: folder) }
 
-    func fetchBundle(
-        syncId: SyncRecordingID,
-        skipping: @Sendable (RecordingBundleManifest, RecordingBundleFile) -> Bool
-    ) async throws -> RemoteRecordingBundle {
-        fetchedBundles.append(syncId)
-        guard let bundle = remote.first(where: { $0.manifest.syncId == syncId }) else {
-            throw RecordingSyncError.invalidCloudPayload("no such record")
+    private func answer<T>(_ act: () throws -> T) async throws -> T {
+        lock.withLock {
+            requests += 1
+            running += 1
+            mostAtOnce = max(mostAtOnce, running)
         }
-        let kept = bundle.files.filter { !skipping(bundle.manifest, $0.descriptor) }
-        skippedFiles += bundle.files.count - kept.count
-        return RemoteRecordingBundle(manifest: bundle.manifest, files: kept)
+        defer { lock.withLock { running -= 1 } }
+        if delay > 0 { try await Task.sleep(nanoseconds: delay) }
+        if let error { throw error }
+        return try lock.withLock(act)
     }
 
-    func markDeleted(syncId: SyncRecordingID, updatedAt: Date) async throws {}
+    private func summary(_ id: String, _ record: Record) -> SyncSummary {
+        SyncSummary(id: id, updatedAt: Date(timeIntervalSince1970: Double(record.times["updatedAt"] ?? 0) / 1000),
+                    isDeleted: record.numbers["isDeleted"] == 1, tag: record.tag)
+    }
+
+    func head(of id: String) async throws -> SyncHead? {
+        try await answer {
+            records[id].map { record in
+                SyncHead(summary: summary(id, record), manifest: record.texts["manifestJSON"],
+                         assets: (0..<Int(record.numbers["assetCount"] ?? 0)).map { record.texts["asset\($0)RelativePath"] })
+            }
+        }
+    }
+
+    func save(_ plan: SyncPlan, as id: String, over head: SyncHead?) async throws -> SyncSaved? {
+        try await answer {
+            guard records[id]?.tag == head?.summary.tag else { return nil }
+            saves += 1
+            var record = records[id] ?? Record(tag: "")
+            record.tag = "tag\(saves)"
+            record.texts.merge(plan.fields.texts) { $1 }
+            record.numbers.merge(plan.fields.numbers) { $1 }
+            record.times.merge(plan.fields.times) { $1 }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for asset in plan.assets {
+                let copy = folder.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.copyItem(at: URL(fileURLWithPath: asset.path), to: copy)
+                record.files[asset.key] = copy
+            }
+            records[id] = record
+            return SyncSaved(tag: record.tag)
+        }
+    }
+
+    func changes(since: Date?) async throws -> [SyncSummary] {
+        try await answer {
+            asked.append(since)
+            return records.map { summary($0.key, $0.value) }.filter { $0.updated_at > (since?.syncMillis ?? .min) }
+        }
+    }
+
+    func assets(_ indexes: [Int], of id: String) async throws -> SyncAssets {
+        try await answer {
+            guard let record = records[id] else { return SyncAssets(files: [], tag: nil) }
+            let files = indexes.compactMap { index in
+                record.files["asset\(index)"].map {
+                    SyncAsset(index: index, path: $0.path, role: record.texts["asset\(index)Role"],
+                              name: record.texts["asset\(index)Name"], relative: record.texts["asset\(index)RelativePath"])
+                }
+            }
+            return SyncAssets(files: files, tag: record.tag)
+        }
+    }
+
+    func subscribe() async throws {}
 }

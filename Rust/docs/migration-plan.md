@@ -116,9 +116,7 @@ with its exact answer in `tests/document_differences.json`.
   The comparison also found a flaw of both: of two requests at once the
   one that began first could get the lock last, take the other's receipt for one
   from the future, and save a second note. Rust now accepts either order.
-  `VoiceNoteCreate` is gone. Sending the note to iCloud and its hand-off stay in
-  Swift (`ShareUploadHandoff`) until stage 11, and `PhoneTaskDraft` reads drafts
-  for Studio.
+  `VoiceNoteCreate` is gone. `PhoneTaskDraft` reads drafts for Studio.
 - A file shared to the app becomes a note through Rust too
   (`src/share_import.rs`, 2026-12-24), in the share extension and, for what it
   left behind, in the app. Swift still reads what Apple's frameworks tell about
@@ -138,8 +136,7 @@ with its exact answer in `tests/document_differences.json`.
   whose sidecar could not be written stayed without its date, place and card, and a
   text that could not be pasted was reported as pasted. Now the note is there whole
   or the user is told. A photo just taken or a scan then waits in the inbox.
-- Left: the other changes to existing notes (transcripts, marks of the recorder,
-  sync, Trash), which stay in Swift until their stages.
+- The other changes to existing notes went with stage 11.
 
 ## Where stage 9 stands
 
@@ -197,6 +194,34 @@ dispatcher's packet in memory (Studio, `secretary run`) and the file session
 | 11 | The run around a pass | Done: lock, records, bookkeeping, host queues and boundary with slice 10; the answer to comments in `src/conversation/comments.rs` and `src/review.rs`, what Swift did in `tests/swift_comments.json` (34 runs), with three error texts that differ on purpose in `tests/comments_differences.json`. Every pass is a packet; the pass by an agent with tools was deleted (user decision, 2026-12-25). Swift finds the program, runs it and shows what it is told |
 | 12 | The iPhone's copy of the workspace | Done: `src/workspace_archive.rs`, `src/workspace_transfer.rs`, `src/phone_copy.rs`, archives that Swift made in `tests/swift_workspace.json`. Swift carries archives through CloudKit and asks. Unlike Swift, an install or a pass that was cut off is finished or taken back, and a mark set later on the Mac stays. Not run on two devices yet |
 
+## Where stage 11 stands
+
+Sync, Trash and every write of a note's sidecar are in Rust. Swift keeps CloudKit,
+the timers and what Apple's frameworks read off a file.
+
+- Sync: `src/sync.rs`, `src/sync/`. Rust finds what changed, keeps the ledger, makes the
+  fields of a CloudKit record, chooses what of a downloaded note to install and merges
+  the sidecars; Swift sends and fetches records (`SyncCloud.swift`). The extensions leave
+  their notes to the app through `src/sync/handoff.rs`.
+- The ledger has one writer at a time: `sync/state.lock` is held around each change. The
+  format did not change. While another program holds it, a note is neither moved to
+  Trash nor brought back.
+- Trash and restore: `src/trash.rs`, `src/trash_files.rs`.
+- Every other change to a sidecar is one request, `note_change` (`src/note_change.rs`,
+  `NoteChange.swift`): transcripts, speakers, texts of pictures and documents, cards,
+  what the recorder knows. Whatever text it replaces goes to the earlier ones.
+- What Swift did is in `tests/swift_note_change.json` (1,380 changes) and
+  `tests/swift_sync_*.json`; the `*_differences.json` beside them say what differs on
+  purpose and why.
+- The migrations that split old attachments are gone. On 2026-12-25 the Mac library had
+  no sidecar with `attachments` and no `Attachments/`, and the iPhone's last logs changed
+  nothing, though it still counted parents. An old attachment file stays where it is.
+- The Voice Memos import stays (2026-12-25).
+- Known and left as in Swift: a full scan gives a note that lost its sidecar a second
+  record; after the loss of the whole ledger, an edit that was not yet sent stays
+  different on two devices until the next one.
+- Not run yet: two devices with one CloudKit database, and a refusal by CloudKit.
+
 ## Constraints found while planning
 
 - `SecretaryDocumentReader` stays for the secretary, Alyona, Studio
@@ -204,13 +229,9 @@ dispatcher's packet in memory (Studio, `secretary run`) and the file session
 - `MCPRecallServer.swift` also serves the Swift secretary, Alyona's note
   rendering, `AgentInbox`, the document tool types and tool
   eval. The file goes with its last user.
-- The attachment-split migrations are live code: sync runs them on every
-  installed note and the iPhone at launch. They stay until stage 11.
 - Stage 7 also needs `secretary_review_document` and the capability markers
   `SecretaryCLICheck` asks for. The Rust server opens its own library by
   default, so `wimm-cli mcp` must pass the Swift library path.
-- Moving a note to Trash also queues a tombstone in the sync ledger. That is
-  why Trash moves with sync and not with the other note writes.
 - A `marks.json` that exists but cannot be read is an error, never "no
   marks": Swift refuses every write, merge and pass on it
   (`AgentMarkStore.Unreadable`). Rust must do the same from its first reader.
@@ -223,6 +244,3 @@ dispatcher's packet in memory (Studio, `secretary run`) and the file session
 
 - At any time: the date of a note whose file was replaced or copied and got a
   new creation time.
-- Before stage 5 deletes anything: may the finished Voice Memos import go
-  instead of being ported?
-- Before stage 12: should Alyona behave the same on the iPhone and in Studio?

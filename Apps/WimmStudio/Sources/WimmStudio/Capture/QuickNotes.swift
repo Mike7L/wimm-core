@@ -26,7 +26,7 @@ enum QuickNotes {
     /// Captures the display under the pointer with `screencapture`, hiding
     /// the HUD for the shot.
     static func screenshot() async throws -> URL {
-        let url = try newNoteURL(extension: "heic")
+        let url = try newNoteURL(extension: "heic", with: ["title": "Screenshot", "origin": ["source": "studio-screenshot"]])
         let temporary = FileManager.default.temporaryDirectory
             .appendingPathComponent("wimm-screenshot-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: temporary) }
@@ -54,7 +54,6 @@ enum QuickNotes {
             try? FileManager.default.removeItem(at: url)
             throw Failure.screenshotFailed
         }
-        FileStore.upsertMetadata(for: url, updates: ["title": "Screenshot", "origin": ["source": "studio-screenshot"]])
         DeviceLocation.stampCurrent(for: url)
         return url
     }
@@ -88,32 +87,26 @@ enum QuickNotes {
             urls = try files.map { source in
                 // A copied photo is dated by when it was shot; `addedAt` keeps today.
                 let url = try newNoteURL(extension: source.pathExtension.lowercased(),
-                                         createdAt: MediaOrigin.shotAt(imageAt: source))
-                try FileManager.default.copyItem(at: source, to: url)
-                FileStore.upsertMetadata(for: url, updates: [
+                                         createdAt: MediaOrigin.shotAt(imageAt: source), with: [
                     "title": source.deletingPathExtension().lastPathComponent,
                     "origin": ["source": "studio-clipboard", "file": source.lastPathComponent],
                     NoteAddedDate.metadataKey: ISO8601.string(from: Date()),
                 ])
+                try FileManager.default.copyItem(at: source, to: url)
                 // A copied file carries its own place (photo EXIF) or none.
                 MediaLocation.stampFromFile(for: url)
                 return url
             }
         } else if let png = clipboardImagePNG(board) {
-            let url = try newNoteURL(extension: "png")
+            let url = try newNoteURL(extension: "png", with: ["title": "Pasted image", "origin": ["source": "studio-clipboard"]])
             try png.write(to: url, options: .atomic)
-            FileStore.upsertMetadata(for: url, updates: ["title": "Pasted image", "origin": ["source": "studio-clipboard"]])
             DeviceLocation.stampCurrent(for: url)
             urls = [url]
         } else {
             let text = (board.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { throw Failure.emptyClipboard }
-            let url = try newNoteURL(extension: "txt")
-            try Data(text.utf8).write(to: url, options: .atomic)
             let firstLine = String(text.split(whereSeparator: \.isNewline).first ?? Substring(text)).prefix(80)
-            FileStore.upsertMetadata(for: url, updates: ["title": String(firstLine), "origin": ["source": "studio-clipboard"]])
-            DeviceLocation.stampCurrent(for: url)
-            urls = [url]
+            urls = [try saveText(text, title: String(firstLine), source: "studio-clipboard")]
         }
         return urls
     }
@@ -130,19 +123,18 @@ enum QuickNotes {
 
     /// A typed text note.
     static func saveText(_ text: String, title: String, source: String) throws -> URL {
-        let url = try newNoteURL(extension: "txt")
+        let url = try newNoteURL(extension: "txt", with: ["title": title, "origin": ["source": source]])
         try Data(text.utf8).write(to: url, options: .atomic)
-        FileStore.upsertMetadata(for: url, updates: ["title": title, "origin": ["source": source]])
         DeviceLocation.stampCurrent(for: url)
         return url
     }
 
-    private static func newNoteURL(extension ext: String, createdAt: Date? = nil) throws -> URL {
+    private static func newNoteURL(extension ext: String, createdAt: Date? = nil, with fields: [String: Any]) throws -> URL {
         try FileStore.ensureDirectoryExists()
         try FileManager.default.createDirectory(at: FileStore.recordingsDirectory(), withIntermediateDirectories: true)
         let identity = RecordingIdentity(createdAt: createdAt ?? Date())
         let url = FileStore.newRecordingURL(identity: identity, extension: ext)
-        identity.persist(for: url)
+        identity.persist(for: url, with: fields)
         return url
     }
 }

@@ -4,47 +4,29 @@ import WimmDomain
 @testable import WimmInfrastructure
 
 final class ImageBatchStoreTests: XCTestCase {
-    func testMultipleScreenshotsKeepVoiceAndUnknownMetadata() throws {
-        let folder = try fixture(), note = folder.appendingPathComponent("voice.m4a")
-        defer { try? FileManager.default.removeItem(at: folder) }
+    /// What a reading may replace is tested in Rust (`note_change/tests.rs`).
+    func testPicturesOfANoteAndAPictureThatIsOneAreStored() throws {
+        let folder = try openTestLibrary(), note = folder.appendingPathComponent("voice.m4a")
         try Data().write(to: note)
         let a = folder.appendingPathComponent("voice_screen1.png"), b = folder.appendingPathComponent("voice_screen3.png")
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) {
-            $0["transcription"] = ["transcript":"Original voice", "quality":["score":0.8]]
-            $0["ocr"] = ["text":"Earlier screenshot OCR"]
-            $0["syncId"] = "KEEP"; $0["noteCard"] = ["title":"KEEP"]; return true
-        }
+        try putSidecar(["transcription": ["transcript":"Original voice"], "ocr": ["text":"Earlier screenshot OCR"]], for: note)
         let ta = LibraryImageInventory.Target(note: note.path, image: a.path, kind: .screenshot)
         let tb = LibraryImageInventory.Target(note: note.path, image: b.path, kind: .screenshot)
         XCTAssertEqual(try ImageBatchStore.apply([(ta,record(a,"First screen")),(tb,record(b,"Third screen"))], to: note),2)
-        var meta = try read(note), ocr = try XCTUnwrap(meta["ocr"] as? [String:Any])
+        var meta = try read(note)
+        let ocr = try XCTUnwrap(meta["ocr"] as? [String:Any]), text = try XCTUnwrap(ocr["text"] as? String)
         XCTAssertEqual((meta["transcription"] as? [String:Any])?["transcript"] as? String,"Original voice")
-        XCTAssertEqual(meta["syncId"] as? String,"KEEP")
-        XCTAssertEqual((meta["noteCard"] as? [String:Any])?["title"] as? String,"KEEP")
-        let text = try XCTUnwrap(ocr["text"] as? String)
         XCTAssertTrue(text.contains("First screen")); XCTAssertTrue(text.contains("Third screen"))
         XCTAssertEqual((ocr["images"] as? [[String:Any]])?.count,2)
         XCTAssertTrue(((ocr["previousRuns"] as? [[String:Any]]) ?? []).contains { $0["text"] as? String == "Earlier screenshot OCR" })
-        _ = try ImageBatchStore.apply([(tb,record(b,""))],to:note)
-        meta = try read(note); ocr = try XCTUnwrap(meta["ocr"] as? [String:Any])
-        XCTAssertTrue((ocr["text"] as? String ?? "").contains("Third screen"))
-    }
-    func testStandaloneArchivesOldRunAndDoesNotBorrowConfidence() throws {
-        let folder = try fixture(), note = folder.appendingPathComponent("photo.png")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try Data().write(to:note)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) {
-            $0["transcription"] = ["transcript":"Old image OCR","confidence":0.9,"quality":["old":true],"provider":"gemini","custom":"KEEP"]
-            $0["ocr"] = ["text":"Old image OCR"]; $0["refinedText"] = "User refinement"; return true
-        }
-        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone)
-        _ = try ImageBatchStore.apply([(target,record(note,"New image OCR"))],to:note)
-        let meta = try read(note), transcription = try XCTUnwrap(meta["transcription"] as? [String:Any])
-        XCTAssertEqual(transcription["transcript"] as? String,"New image OCR")
-        XCTAssertNil(transcription["confidence"]); XCTAssertNil(transcription["quality"])
-        XCTAssertEqual(transcription["custom"] as? String,"KEEP")
-        XCTAssertEqual(meta["refinedText"] as? String,"User refinement")
-        XCTAssertTrue(((transcription["previousRuns"] as? [[String:Any]]) ?? []).contains { $0["transcript"] as? String == "Old image OCR" })
+
+        let photo = folder.appendingPathComponent("photo.png")
+        try Data().write(to: photo)
+        let target = LibraryImageInventory.Target(note:photo.path,image:photo.path,kind:.standalone)
+        XCTAssertEqual(try ImageBatchStore.apply([(target,record(photo,"New image OCR"))],to:photo),1)
+        meta = try read(photo)
+        XCTAssertEqual((meta["transcription"] as? [String:Any])?["transcript"] as? String,"New image OCR")
+        XCTAssertEqual(((meta["ocr"] as? [String:Any])?["imageAnalysis"] as? [String:Any])?["source"] as? String,"Recordings/photo.png")
     }
     func testInventoryIncludesScreenGapsAndNoOldFormAttachments() async throws {
         let dir = FileStore.recordingsDirectory(), token = "TEST-"+UUID().uuidString
@@ -61,10 +43,9 @@ final class ImageBatchStoreTests: XCTestCase {
         XCTAssertFalse(own.contains { $0.image == attach })
     }
     func testStandaloneCannotOverwriteAudio() throws {
-        let folder = try fixture(), note = folder.appendingPathComponent("voice.m4a")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let note = try openTestLibrary().appendingPathComponent("voice.m4a")
         try Data().write(to: note)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: note)) { $0["transcription"] = ["transcript":"Voice stays"]; return true }
+        try putSidecar(["transcription": ["transcript":"Voice stays"]], for: note)
         let target = LibraryImageInventory.Target(note: note.path, image: note.path, kind: .standalone)
         XCTAssertThrowsError(try ImageBatchStore.apply([(target,record(note,"Wrong image text"))],to:note))
         XCTAssertEqual((try read(note)["transcription"] as? [String:Any])?["transcript"] as? String,"Voice stays")
@@ -73,13 +54,15 @@ final class ImageBatchStoreTests: XCTestCase {
     func testCLIApplyBacksUpAndResumesWithoutRewriting() throws {
         let binary = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/debug/WimmCLI")
         guard FileManager.default.isExecutableFile(atPath:binary.path) else { throw XCTSkip("CLI not built") }
+        guard let core = ProcessInfo.processInfo.environment["WIMM_TEST_SEARCH_DYLIB"] else { throw XCTSkip("WIMM_TEST_SEARCH_DYLIB names no library") }
         let folder = try fixture(), library = folder.appendingPathComponent("library"), run = folder.appendingPathComponent("run")
         defer { try? FileManager.default.removeItem(at:folder) }
-        try FileManager.default.createDirectory(at:library,withIntermediateDirectories:true)
+        let recordings = library.appendingPathComponent("Recordings")
+        try FileManager.default.createDirectory(at:recordings,withIntermediateDirectories:true)
         try FileManager.default.createDirectory(at:run.appendingPathComponent("results"),withIntermediateDirectories:true)
-        let note = library.appendingPathComponent("photo.png")
+        let note = recordings.appendingPathComponent("photo.png")
         try Data("image fixture".utf8).write(to:note)
-        try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL:note)) { $0["custom"] = "KEEP"; $0["ocr"] = ["text":"Old OCR"]; return true }
+        try putSidecar(["custom":"KEEP", "ocr":["text":"Old OCR"]], for:note)
         let original = try Data(contentsOf:FileStore.metadataURL(forRecordingURL:note))
         let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone)
         let inventory = LibraryImageInventory.Inventory(targets:[target],notes:1,excludedPreviews:0,missingAttachments:0)
@@ -90,7 +73,7 @@ final class ImageBatchStoreTests: XCTestCase {
         func launch() throws {
             let child = Process(); child.executableURL = binary
             child.arguments = ["photos","apply-results","--run",run.path,"--apply"]
-            var env = ProcessInfo.processInfo.environment; env["WIMM_BASE_DIR"] = library.path; env["WIMM_TEST_MODE"] = "1"
+            var env = ProcessInfo.processInfo.environment; env["WIMM_BASE_DIR"] = library.path; env["WIMM_TEST_MODE"] = "1"; env["WIMM_CORE_LIBRARY"] = core
             child.environment = env; child.standardOutput = FileHandle.nullDevice; child.standardError = FileHandle.nullDevice
             try child.run(); child.waitUntilExit(); XCTAssertEqual(child.terminationStatus,0)
         }
@@ -102,29 +85,6 @@ final class ImageBatchStoreTests: XCTestCase {
         try launch(); XCTAssertEqual(try Data(contentsOf:FileStore.metadataURL(forRecordingURL:note)),saved)
     }
     #endif
-    func testImageAnchorWithSurvivingMicroNeverReplacesVoice() throws {
-        let folder = try fixture(), note = folder.appendingPathComponent("lost-audio.heic")
-        defer { try? FileManager.default.removeItem(at:folder) }
-        try Data().write(to:note); try Data().write(to:FileStore.microURL(forRecordingURL:note))
-        try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:note)) {
-            $0["transcription"] = ["transcript":"Only surviving voice transcript","provider":"gemini"]
-            $0["ocr"] = ["source":"screenshot","text":"Previous screen text"]; return true
-        }
-        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone)
-        _ = try ImageBatchStore.apply([(target,record(note,"New screen OCR"))],to:note)
-        let meta = try read(note)
-        XCTAssertEqual((meta["transcription"] as? [String:Any])?["transcript"] as? String,"Only surviving voice transcript")
-        XCTAssertEqual((meta["ocr"] as? [String:Any])?["text"] as? String,"New screen OCR")
-    }
-    func testUnclassifiedExistingImageBodyIsPreserved() throws {
-        let folder = try fixture(), note = folder.appendingPathComponent("photo.png")
-        defer { try? FileManager.default.removeItem(at:folder) }
-        try Data().write(to:note)
-        try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:note)) { $0["transcription"] = ["transcript":"User edited body"]; return true }
-        let target = LibraryImageInventory.Target(note:note.path,image:note.path,kind:.standalone)
-        _ = try ImageBatchStore.apply([(target,record(note,"New OCR"))],to:note)
-        XCTAssertEqual((try read(note)["transcription"] as? [String:Any])?["transcript"] as? String,"User edited body")
-    }
     func testTinyImageIsAnExplicitSkippedCheck() async throws {
         let context = try XCTUnwrap(CGContext(data:nil,width:5,height:42,bitsPerComponent:8,bytesPerRow:20,
             space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue))

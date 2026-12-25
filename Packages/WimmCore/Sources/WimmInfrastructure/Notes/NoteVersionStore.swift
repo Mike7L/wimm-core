@@ -279,11 +279,4 @@ public struct NoteTranscriptVariant: Identifiable, Sendable, Equatable {
     }
 
     static func speakerPlaceholder(_ number: Int) -> String { "{speaker:\(number)}" }
-
-    public static func variants(forNoteFile file: URL) -> [NoteTranscriptVariant] {
-        let url = FileStore.metadataURL(forRecordingURL: file)
-        guard let data = try? Data(contentsOf: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-        return variants(fromSidecar: json)
-    }
 }

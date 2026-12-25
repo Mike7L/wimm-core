@@ -19,10 +19,12 @@
 
 ## Writing metadata
 
-Use the sidecar writers in [AGENTS.md](../../AGENTS.md). Keep both the
-`NSLock` and `SidecarFileLock` cross-process `flock` with stripes in Darwin
-user temp storage. `RecordingMetadata.save()` merges only its own keys and
-preserves dictionary `transcription`.
+Swift writes a sidecar only through `NoteChange`, which asks the Rust core
+(`note_change`). The rules and the lock are there: a cross-process `flock`
+with stripes in Darwin user temp storage, shared with older builds. Without
+a core (the iOS simulator) or for a file outside `Recordings/` nothing is
+written and the call fails, so ask `NoteChange.writer(of:)` before paying a
+model for a text.
 
 | Field | Source |
 | --- | --- |
@@ -43,22 +45,10 @@ merging or splitting cards. See [voice tags](AGENTS-AUDIO.MD).
 | What Rust reads a note into (text, date, folding, empty notes) | `RULES` in `Rust/crates/wimm-core/src/phone.rs` for `Cache/VoiceSearch/notes-v1.snapshot`. A test pins it |
 | `StudioLibraryNote` title, label, timeline kind/minutes, date or ID | `StudioLibraryCache.projectionVersion` for `Cache/StudioLibrary/projection.bin` |
 
-## Migrating old attachments
+## Old attachments
 
-Only the migration may read `attachments`. Never restore `Attachments/`,
-emit `.attachment` bundles or group by `_Attach_` in a reader, listing or
-`FileStore.metadataURL`. Migrate via `notes split-attachments`, iPhone launch
-or sync install.
-
-- For listed files use `AttachmentSplitMigration.splitSyncedParent` and
-  `splitParentOfSyncedChild` for late children. Drop `resume` and `trashed`
-  entries before checking files. After an unchanged launch scan,
-  `LaunchSplitGate` waits for a new build or seven days.
-- Only `AttachFileSplit` reads unlisted `{base}_Attach_*` files, including
-  legacy incoming `.attachment` files. Back up exact copies, fill a note
-  missing its media, otherwise create a separate note. Move stranded marks
-  to the displayed file (`moveLeftMarks`).
-- `SplitMarkInheritance` can carry applied/noise status. Never reuse an
-  `S…` number. Keep split notes local during [sync catch-up](AGENTS-SYNC.MD).
-- Retire the migration only after both devices report zero remaining
-  per the [checklist](../One_Note_One_Media_Decision_2026-11-09.md).
+The migrations are done and deleted ([how it ended](../One_Note_One_Media_Decision_2026-11-09.md)).
+A sidecar with `attachments` holds an unknown key that nobody reads: leave it.
+Never restore `Attachments/`, emit `.attachment` bundles or group by `_Attach_`
+in a reader or listing. Never reuse an `S…` number. Notes with `splitFrom` or
+`sameBaseSplit` stay local in [sync](AGENTS-SYNC.MD).

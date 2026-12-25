@@ -74,6 +74,7 @@ struct AuditSilence: AsyncParsableCommand {
     }
 
     func run() async throws {
+        if apply { try RustCoreLibrary.openToWrite() }
         let localeIDs = locales.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
         let recDir = FileStore.recordingsDirectory()
         print("🔎 audit-silence — \(apply ? "APPLY (writing flags)" : "DRY-RUN") — dir \(recDir.path)")
@@ -130,12 +131,12 @@ struct AuditSilence: AsyncParsableCommand {
             if let reason {
                 row.flagged = true
                 if apply {
-                    FileStore.upsertMetadata(for: url, updates: [
+                    NoteChange.fields([
                         "suspectedNoSpeech": true,
                         "suspectedNoSpeechReason": reason,
                         "acousticRMS": Double(row.rms),
                         "silenceAuditedAt": ISO8601.now,
-                    ])
+                    ], of: url)
                 }
             }
             rows.append(row)
@@ -183,12 +184,12 @@ struct AuditSilence: AsyncParsableCommand {
                 let was = obj["suspectedNoSpeechReason"] as? String ?? "?"
                 print(String(format: "  clear %@ peak=%.4f was=%@", url.lastPathComponent, peak, was))
                 if apply {
-                    FileStore.upsertMetadata(for: url, updates: [
+                    NoteChange.fields([
                         "suspectedNoSpeech": false,
                         "suspectedNoSpeechReason": "cleared_audible_peak",
                         "acousticRMS": Double(peak),
                         "silenceAuditedAt": ISO8601.now,
-                    ])
+                    ], of: url)
                 }
             } else {
                 kept += 1

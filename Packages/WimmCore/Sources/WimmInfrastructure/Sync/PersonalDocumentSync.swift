@@ -178,7 +178,7 @@ public actor PersonalDocumentSync {
         role: Role,
         channel: PersonalDocumentChannel = .document,
         cache: PersonalDocumentSnapshotCache? = nil,
-        deviceID: String = RecordingSyncDeviceIdentity.currentDeviceID(),
+        deviceID: String,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.transport = transport
@@ -244,7 +244,7 @@ public actor PersonalDocumentSync {
         if let local = cache.info, local.sha256 == remote.sha256, cache.holdsText(of: local) { return false }
         guard let (info, data) = try await transport.fetchSnapshot() else { return false }
         guard PersonalDocumentSnapshotInfo.digest(data) == info.sha256 else {
-            throw RecordingSyncError.invalidCloudPayload("personal document hash mismatch")
+            throw SyncError.invalidRecord("personal document hash mismatch")
         }
         try cache.store(info, text: data)
         return true
@@ -278,7 +278,7 @@ public actor PersonalDocumentSync {
         #endif
     }
 
-    static func makeLive(containerIdentifier: String, channel: PersonalDocumentChannel = .document) -> PersonalDocumentSync? {
+    static func makeLive(deviceID: String, containerIdentifier: String, channel: PersonalDocumentChannel = .document) -> PersonalDocumentSync? {
         #if canImport(CloudKit)
         let transport = CloudKitPersonalDocumentTransport(containerIdentifier: containerIdentifier, channel: channel)
         #if os(macOS)
@@ -286,9 +286,9 @@ public actor PersonalDocumentSync {
         let source: @Sendable () -> URL? = {
             isQueue ? PersonalDocumentLocation.reviewQueue() : PersonalDocumentLocation.current()
         }
-        return PersonalDocumentSync(transport: transport, role: .publisher(source: source), channel: channel)
+        return PersonalDocumentSync(transport: transport, role: .publisher(source: source), channel: channel, deviceID: deviceID)
         #else
-        return PersonalDocumentSync(transport: transport, role: .reader, channel: channel)
+        return PersonalDocumentSync(transport: transport, role: .reader, channel: channel, deviceID: deviceID)
         #endif
         #else
         return nil
@@ -429,7 +429,7 @@ final class CloudKitPersonalDocumentTransport: PersonalDocumentSnapshotTransport
     func fetchSnapshot() async throws -> (PersonalDocumentSnapshotInfo, Data)? {
         guard let record = try await fetch(keys: ["manifestJSON", "asset0"]) else { return nil }
         guard let asset = record["asset0"] as? CKAsset, let url = asset.fileURL else {
-            throw RecordingSyncError.invalidCloudPayload("personal document without text")
+            throw SyncError.invalidRecord("personal document without text")
         }
         return (try info(of: record), try Data(contentsOf: url))
     }
@@ -447,7 +447,7 @@ final class CloudKitPersonalDocumentTransport: PersonalDocumentSnapshotTransport
         guard let json = record["manifestJSON"] as? String,
               let info = try? JSONDecoder.wimmSyncDecoder.decode(PersonalDocumentSnapshotInfo.self, from: Data(json.utf8)),
               info.kind == channel.kind else {
-            throw RecordingSyncError.invalidCloudPayload("personal document record without its info")
+            throw SyncError.invalidRecord("personal document record without its info")
         }
         return info
     }

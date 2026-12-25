@@ -28,7 +28,6 @@ public struct MCPRecallServer: Sendable {
     private let readLog: URL?
     private let reviewContext: SecretaryCompletion.ReviewContext?
     private let allowedTools: Set<String>?
-    private let noteDirectory: @Sendable () -> URL
     private let extraTools: [ExtraTool]
     private let extraInstructions: String?
 
@@ -72,7 +71,6 @@ public struct MCPRecallServer: Sendable {
         readLog: URL? = nil,
         reviewConfiguration: String? = nil,
         allowedTools: Set<String>? = nil,
-        noteDirectory: @escaping @Sendable () -> URL = { FileStore.recordingsDirectory() },
         extraTools: [ExtraTool] = [],
         extraInstructions: String? = nil,
         library: @escaping @Sendable () async -> RecallLibrary
@@ -80,7 +78,6 @@ public struct MCPRecallServer: Sendable {
         self.allowedTools = allowedTools
         self.extraTools = extraTools
         self.extraInstructions = extraInstructions
-        self.noteDirectory = noteDirectory
         self.readLog = readLog
         self.reviewContext = reviewConfiguration.flatMap { try? JSONDecoder().decode(SecretaryCompletion.ReviewContext.self, from: Data($0.utf8)) }
         self.pageLimit = pageLimit
@@ -339,6 +336,7 @@ public struct MCPRecallServer: Sendable {
                 ],
             ],
         ],
+        // Only named here, for `ordinaryTools`: the Rust program makes the note.
         [
             "name": "create_note",
             "description": "Save a new Markdown note from the discussion when the user asks to save it in Wimm. Creates a .md file in the ordinary note library; preserves the Markdown verbatim. Does not edit existing notes or run paid analysis. Returns the note id and file path. Each call creates a new note; do not retry blindly after an uncertain result. Unavailable in private mode or restricted secretary sessions.",
@@ -396,14 +394,6 @@ public struct MCPRecallServer: Sendable {
                 }
                 return ["content":[["type":"text","text":String(decoding:data,as:UTF8.self)],
                     ["type":"image","mimeType":"image/jpeg","data":exported.data.base64EncodedString()]]]
-            case "create_note":
-                guard let title = arguments["title"] as? String,
-                      let markdown = arguments["markdown"] as? String else {
-                    throw ToolError("title and markdown are required strings")
-                }
-                let file = try MarkdownNoteCapture.save(title: title, markdown: markdown,
-                                                        directory: noteDirectory(), date: now())
-                text = "Created Markdown note.\nid: \(file.stableUUID.uuidString)\nfile: \(file.path)"
             case "secretary_review_document":
                 guard let reviewContext else { throw ToolError("Document review is only available in a configured secretary run.") }
                 guard let page = arguments["page"] as? Int else { throw ToolError("page is required (integer, starting at 0)") }

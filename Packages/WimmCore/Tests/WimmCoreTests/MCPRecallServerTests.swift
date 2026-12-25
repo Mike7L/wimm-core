@@ -332,7 +332,7 @@ final class MCPRecallServerTests: XCTestCase {
         MCPRecallServer(now: { Self.base }, timeZone: Self.berlin, isPrivate: { false }, library: { RecallLibrary(notes) })
     }
 
-    /// The dates come from the real writer, which stores numbers; the fingerprint must not notice them.
+    /// A card's dates are stored as numbers; the fingerprint must not notice them.
     func testRefinedTextSaysWhoWroteItWhenTheCardHoldsNumericDates() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -342,9 +342,9 @@ final class MCPRecallServerTests: XCTestCase {
         let note = RecallNote(id: UUID().uuidString, date: Self.base, kind: "text", title: "Маяк", summary: nil,
                               text: "Черновик про маяк и лодку", filePath: media.path)
         func read(edited: Date?, processed: Date?) throws -> (short: String, full: String) {
-            NoteMeta.upsertNoteCard(for: media, card: NoteCard(
-                note_file: media.lastPathComponent, lang: nil, title: "Маяк", summary: "", refined_text: "Маяк и лодку!",
-                refined_edited_at: edited, processed_at: processed), lang: nil)
+            let card = NoteCard(note_file: media.lastPathComponent, lang: nil, title: "Маяк", summary: "", refined_text: "Маяк и лодку!",
+                                refined_edited_at: edited, processed_at: processed)
+            try putSidecar(["noteCard": JSONSerialization.jsonObject(with: JSONEncoder().encode(card))], for: media)
             return (factServer([note]).readNote(note, full: false, format: .standard).text,
                     factServer([note]).readNote(note, full: true, format: .secretaryPacketWithMetadata).text)
         }

@@ -4,7 +4,7 @@ import WimmInfrastructure
 
 /// The one retranscription run behind `transcript retranscribe` and the MCP
 /// queue worker. The sidecar is written only by `TranscriptionService`
-/// (`recordRunSuccess` under `FileStore.mutateSidecar`): the replaced text
+/// (`recordRunSuccess`): the replaced text
 /// moves to `transcription.previousRuns`, and a no-speech verdict never
 /// replaces earlier text.
 public enum NoteRetranscription {

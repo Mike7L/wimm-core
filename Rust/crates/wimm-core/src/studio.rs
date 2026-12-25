@@ -8,9 +8,10 @@
 //! ID or the request.
 #[cfg(target_os = "macos")]
 use crate::holds;
-use crate::library::{SnapshotError, StudioLibrary};
+use crate::library::{trashed_notes, SnapshotError, StudioLibrary};
 use crate::conversation::{self, Conversations};
 use crate::model::{self, ModelError, Models};
+use crate::note_change;
 use crate::note_edit;
 use crate::open_items;
 use crate::phone::{self, PhoneError};
@@ -24,6 +25,9 @@ use crate::registry;
 use crate::session;
 use crate::share_import;
 use crate::sidecar::Refusal;
+use crate::sync;
+use crate::trash;
+use crate::trash_files;
 use crate::waiting;
 use crate::workspace_transfer;
 use crate::Store;
@@ -39,7 +43,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Grows with every change that a caller of the secretary's operations must have:
 /// `SecretaryCore.interface` in Swift says what that program needs.
-const SECRETARY_INTERFACE: u32 = 10;
+const SECRETARY_INTERFACE: u32 = 11;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -81,6 +85,7 @@ enum Failure {
     NoteUnreadable,
     NoteChanged,
     UnknownExchange,
+    SyncLedger,
     Internal,
 }
 
@@ -153,6 +158,7 @@ impl Failure {
             Failure::NoteUnreadable => "note_unreadable",
             Failure::NoteChanged => "note_changed",
             Failure::UnknownExchange => "unknown_exchange",
+            Failure::SyncLedger => "sync_ledger",
             Failure::Internal => "internal",
         }
     }
@@ -176,6 +182,7 @@ impl Failure {
             Failure::NoteUnreadable => "the note could not be read, so it was not changed",
             Failure::NoteChanged => "the note changed meanwhile",
             Failure::UnknownExchange => "the exchange with the model is not open",
+            Failure::SyncLedger => "the record of what iCloud has cannot be used until the program starts again",
             Failure::Internal => "the operation failed",
         }
     }
@@ -447,6 +454,59 @@ impl Core {
         }
         if op == "note_edit" {
             return Ok(note_edit::edit(&self.store, fields(request)?)?);
+        }
+        if op == "trash_move" || op == "trash_restore" {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Asked {
+                file: String,
+                /// Whether this library is synchronized at all.
+                in_cloud: bool,
+            }
+            let Asked { file, in_cloud } = fields(request)?;
+            let moved = match op.as_str() {
+                "trash_move" => sync::to_trash(&self.store, &file, in_cloud, Local::now()),
+                _ => sync::restore(&self.store, &file, in_cloud, Local::now()),
+            };
+            return match moved {
+                Ok(moved) => Ok(moved),
+                Err(trash_files::Refusal::Missing) => Err(Failure::NoteMissing),
+                Err(trash_files::Refusal::Stuck(file)) => Ok(json!({"refused":file})),
+            };
+        }
+        if op == "trash_list" {
+            let Nothing {} = fields(request)?;
+            let files = trashed_notes(&self.store).map_err(|_| Failure::LibraryUnreadable)?;
+            return Ok(json!({"files":files}));
+        }
+        if op == "trash_claim" {
+            let Nothing {} = fields(request)?;
+            let claimed = trash::claim(&self.store, Local::now()).map_err(|_| Failure::Internal)?;
+            return Ok(json!({"request":claimed}));
+        }
+        if op == "trash_finish" {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Asked {
+                id: String,
+                notes: Vec<trash::ReceiptNote>,
+            }
+            let Asked { id, notes } = fields(request)?;
+            let receipt = trash::finish(&self.store, &id, notes, Local::now()).map_err(|_| Failure::Internal)?;
+            return Ok(json!({"receipt":receipt}));
+        }
+        // The user's own notes between their own devices. Swift asks about private mode before it opens a connection;
+        // what came down is still written, and a hand-off still left.
+        if ["sync_", "share_", "logs_"].iter().any(|kind| op.starts_with(kind)) {
+            return match sync::answer(&self.store, &op, request, Utc::now()) {
+                Ok(answer) => Ok(answer),
+                Err(sync::Failure::Invalid) => Err(Failure::InvalidRequest),
+                Err(sync::Failure::Ledger) => Err(Failure::SyncLedger),
+                Err(sync::Failure::Refused(reason)) => Ok(json!({"refused":reason})),
+            };
+        }
+        if op == "note_change" {
+            return Ok(note_change::change(&self.store, fields(request)?, Local::now())?);
         }
         // What a caller asks before it relies on this library: `wimm-cli` finds its copy on disk.
         if op == "interface" {

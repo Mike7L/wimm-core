@@ -35,35 +35,6 @@ final class LibraryPathFormTests: XCTestCase {
         XCTAssertEqual(listed.first?.stableUUID, built.stableUUID)
     }
 
-    /// On the iPhone the bundle named its files `/var/mobile/…`, outside the
-    /// library `/private/var/mobile/…`: the "relative" path sent to iCloud
-    /// was the whole device path.
-    func testSyncBundleNamesItsFilesInsideTheLibrary() throws {
-        let note = FileStore.recordingsDirectory().appendingPathComponent("Wimm_2031-03-04_11-00-00.txt")
-        try Data("invented".utf8).write(to: note)
-        let bundle = try RecordingBundleBuilder(originDeviceId: "path-form-test").build(for: note, assignSyncID: true)
-        XCTAssertEqual(bundle.files.first { $0.descriptor.role == .primary }?.url, note)
-        XCTAssertEqual(Set(bundle.files.map(\.descriptor.relativePath)),
-                       ["Recordings/Wimm_2031-03-04_11-00-00.txt", "Recordings/Wimm_2031-03-04_11-00-00.meta.json"])
-    }
-
-    /// A path that no longer exists kept `/private` while its folder lost it.
-    func testFileAlreadyGoneStillBelongsToItsFolder() throws {
-        try FileManager.default.createDirectory(at: FileStore.trashDirectory(), withIntermediateDirectories: true)
-        let goneFromTrash = FileStore.trashDirectory().appendingPathComponent("Wimm_2031-03-04_12-00-00.txt")
-        XCTAssertTrue(CloudRecordingSyncService.isInTrash(goneFromTrash))
-        XCTAssertTrue(CloudRecordingSyncService.isInTrash(goneFromTrash.standardizedFileURL))
-
-        let library = StoragePaths.baseDirectory()
-        let gone = FileStore.recordingsDirectory().appendingPathComponent("Wimm_2031-03-04_12-00-00_Attach_1.png")
-        XCTAssertFalse(CloudRecordingSyncService.isInTrash(gone))
-        for spelling in [gone, gone.standardizedFileURL] {
-            XCTAssertEqual(AttachmentSplitMigration.relativePath(spelling, library: library),
-                           "Recordings/Wimm_2031-03-04_12-00-00_Attach_1.png")
-            XCTAssertEqual(AttachmentSplitMigration.localize(spelling, library: library)?.path, gone.path)
-        }
-    }
-
     func testLibraryFolderIsSpelledAsItsOwnListingSpellsIt() throws {
         for directory in [StoragePaths.baseDirectory(), StoragePaths.isolatedTestBaseDirectory] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

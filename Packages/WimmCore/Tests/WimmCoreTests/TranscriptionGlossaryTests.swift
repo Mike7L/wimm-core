@@ -82,8 +82,8 @@ final class TranscriptionGlossaryTests: XCTestCase {
     func testSuccessfulNoteCardPersistsGlossaryReceipt() async throws {
         setenv("WIMM_TEST_MODE", "SUCCESS", 1)
         let glossary = try XCTUnwrap(TranscriptionGlossary.production)
-        let file = tempDirectory.appendingPathComponent("note.m4a")
-        try Data([0]).write(to: file)
+        let file = try openTestLibrary().appendingPathComponent("note.txt")
+        try Data("Открываю хад в Vim".utf8).write(to: file)
         let metadataRepository = MetadataRepository()
         let processor = NoteProcessor(
             metadataRepository: metadataRepository,
@@ -91,11 +91,7 @@ final class TranscriptionGlossaryTests: XCTestCase {
             personalGlossaryStore: nil
         )
 
-        _ = try await processor.makeNoteCard(
-            file: file,
-            transcript: "Открываю хад в Vim",
-            lang: "ru"
-        )
+        _ = try await processor.process(file: file)
 
         let metadata = await metadataRepository.metadata(for: file)
         let receipt = try XCTUnwrap(

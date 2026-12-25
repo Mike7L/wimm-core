@@ -109,13 +109,14 @@ public actor NoteProcessor {
         progress?(0.3)
 
         // 2. Generate NoteCard via LLM
+        try NoteChange.writer(of: file)
         let transcriptionGlossary = try await resolvedGlossary()
         let requestedModel = requestContext?["model"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let analysisModel = requestedModel.flatMap { $0.isEmpty ? nil : $0 } ?? Config.smartModel
         let client = makeClient(model: analysisModel, glossary: transcriptionGlossary)
         var card: NoteCard
-        var glossaryWasApplied = false
+        var glossary: [String: String]?
 
         let localHypothesis = await transcriptRepository.localTranscriptText(for: file)
         if let generated = await LLMCostContext.with(
@@ -134,7 +135,7 @@ public actor NoteProcessor {
         {
             card = generated.card
             card.markProcessed()
-            glossaryWasApplied = transcriptionGlossary != nil
+            glossary = transcriptionGlossary?.metadataReceipt
         } else {
             // Neither a cancelled request nor a refused one is a failure of the model:
             // the card there is stays.
@@ -163,28 +164,14 @@ public actor NoteProcessor {
         // 3. Ensure file name linkage
         card.note_file = file.lastPathComponent
 
-        // 3a. Carry over what the user owns. The LLM response carries no flags
-        // at all (see NoteCardExtractionResult), so anything not restored here
-        // would silently reset to false on every reprocess. Read again: the
-        // text may have been edited while the model was working (not from the cache).
-        if let existing = await metadataRepository.metadataAndNoteCard(for: file).1 {
-            card.preserveUserState(from: existing)
+        // 4. Persist it. What the user owns of the card before is kept there, as it is at that
+        // moment: the text may have been edited while the model was working.
+        do {
+            try await metadataRepository.upsertNoteCard(for: file, card: card, glossary: glossary)
+        } catch {
+            throw ProcessingError.persistenceFailed(error)
         }
-
-        // 4. Persist NoteCard
-        await metadataRepository.upsertNoteCard(for: file, card: card, lang: nil)
-        if glossaryWasApplied, let transcriptionGlossary {
-            await metadataRepository.upsertMetadata(
-                for: file,
-                updates: [
-                    MetadataKey.analysisGlossary.rawValue:
-                        transcriptionGlossary.metadataReceipt
-                ]
-            )
-        } else {
-            await metadataRepository.upsertMetadata(for: file, updates: [MetadataKey.analysisGlossary.rawValue: NSNull()])
-        }
-        await clearLegacyPseudonymization(for: file)
+        card = await metadataRepository.existingNoteCard(for: file) ?? card
 
         // 4a. Notify UI that NoteCard was created
         Task { @MainActor in
@@ -214,10 +201,12 @@ public actor NoteProcessor {
         requestContext: [String: String]? = nil
     ) async throws -> NoteCard {
         // Reset processed state so process() won't skip it
-        if var existing = await metadataRepository.existingNoteCard(for: file) {
-            existing.markForReprocessing()
-            await metadataRepository.upsertNoteCard(for: file, card: existing, lang: nil)
-            log("NoteProcessor: Reset processed state for \(file.lastPathComponent)")
+        do {
+            if try await metadataRepository.reopenNoteCard(for: file).is_written {
+                log("NoteProcessor: Reset processed state for \(file.lastPathComponent)")
+            }
+        } catch {
+            throw ProcessingError.persistenceFailed(error)
         }
 
         return try await process(
@@ -226,71 +215,6 @@ public actor NoteProcessor {
             requestContext: requestContext,
             markFallbackProcessed: true
         )
-    }
-
-    // MARK: - Batch Retry for Missing/Unprocessed NoteCards
-
-    /// Generate and persist a NoteCard without running assignments.
-    /// Useful for backfill flows that only need metadata enrichment.
-    @discardableResult
-    public func makeNoteCard(
-        file: URL,
-        transcript: String,
-        lang: String? = nil,
-        context: [String: String]? = nil
-    ) async throws -> NoteCard {
-        guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ProcessingError.emptyContent
-        }
-
-        let transcriptionGlossary = try await resolvedGlossary()
-        let client = makeClient(model: Config.smartModel, glossary: transcriptionGlossary)
-        let localHypothesis = await transcriptRepository.localTranscriptText(for: file)
-        guard
-            let result = await LLMCostContext.with(
-                noteFile: file.lastPathComponent, operation: .card,
-                {
-                    await client.makeNoteCardResult(
-                        noteId: UUID().uuidString,
-                        transcript: transcript,
-                        lang: lang,
-                        fileName: file.lastPathComponent,
-                        localTranscript: localHypothesis,
-                        origin: context?["origin"] ?? "NoteProcessor.makeNoteCard",
-                        reason: context?["reason"]
-                    )
-                })
-        else {
-            throw ProcessingError.llmFailed(reason: nil)
-        }
-
-        var card = result.card
-        card.note_file = file.lastPathComponent
-        card.markProcessed()
-        if let existing = await metadataRepository.existingNoteCard(for: file) {
-            card.preserveUserState(from: existing)
-        }
-        await metadataRepository.upsertNoteCard(for: file, card: card, lang: lang)
-        if let transcriptionGlossary {
-            await metadataRepository.upsertMetadata(
-                for: file,
-                updates: [
-                    MetadataKey.analysisGlossary.rawValue:
-                        transcriptionGlossary.metadataReceipt
-                ]
-            )
-        } else {
-            await metadataRepository.upsertMetadata(for: file, updates: [MetadataKey.analysisGlossary.rawValue: NSNull()])
-        }
-        await clearLegacyPseudonymization(for: file)
-
-        return card
-    }
-
-    /// A fresh analysis is never masked; drop a stale receipt from the removed pseudonymization.
-    private func clearLegacyPseudonymization(for file: URL) async {
-        await metadataRepository.upsertMetadata(
-            for: file, updates: [MetadataKey.analysisPseudonymization.rawValue: NSNull()])
     }
 
     // MARK: - Context Building (SINGLE SOURCE OF TRUTH)

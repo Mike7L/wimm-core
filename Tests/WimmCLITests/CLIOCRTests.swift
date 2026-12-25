@@ -42,6 +42,7 @@ final class CLIOCRTests: XCTestCase {
         var env = ProcessInfo.processInfo.environment
         env["WIMM_BASE_DIR"] = tempDir.path
         env["WIMM_DISABLE_KEYCHAIN"] = "1"
+        env["WIMM_CORE_LIBRARY"] = env["WIMM_TEST_SEARCH_DYLIB"]
         task.environment = env
 
         let stdout = Pipe()
@@ -85,11 +86,14 @@ final class CLIOCRTests: XCTestCase {
     }
 
     func testRecentOCRFailuresReturnNonzeroWithoutChangingSidecar() throws {
+        guard ProcessInfo.processInfo.environment["WIMM_TEST_SEARCH_DYLIB"] != nil else {
+            throw XCTSkip("WIMM_TEST_SEARCH_DYLIB names no library")
+        }
         let image = recordingsDir.appendingPathComponent("broken.png")
         try Data("not an image".utf8).write(to: image)
-        FileStore.upsertMetadata(for: image, updates: ["title": "Keep me", "transcription": ["transcript": "Previous text"]])
         let sidecar = FileStore.metadataURL(forRecordingURL: image)
-        let original = try Data(contentsOf: sidecar)
+        let original = Data(#"{"title":"Keep me","transcription":{"transcript":"Previous text"}}"#.utf8)
+        try original.write(to: sidecar)
 
         let (out, _, status) = try runWimm(["ocr", "--recent", "1", "--apply"])
         XCTAssertNotEqual(status, 0, out)

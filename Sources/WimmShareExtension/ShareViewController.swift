@@ -9,7 +9,7 @@ import WimmInfrastructure
 /// to iCloud at once (`ShareUploadHandoff`), so the Mac has it within seconds —
 /// the app may not be opened for hours. Whatever does not get that far stays in the inbox or
 /// the handoff, and the app finishes it (`AppState.drainShareInbox`,
-/// `CloudRecordingSyncService.adoptShareHandoffs`).
+/// `sync/handoff.rs`).
 final class ShareViewController: UIViewController {
     /// The inbox path is `ShareInboxImport.inboxDirectory()`; spelled out here
     /// too because the files are staged beside it.
@@ -562,7 +562,9 @@ private final class ShareSendRun: @unchecked Sendable {
     }
 
     private func work() async {
-        let transport = CloudKitRecordingSyncTransport()
+        // Before the first note is made: its place is written through this one.
+        RustCore.current = .shared
+        let cloud = CloudKitSyncCloud()
         var sentAll = true
         for file in files {
             do {
@@ -570,7 +572,7 @@ private final class ShareSendRun: @unchecked Sendable {
                 guard let core = RustCore.shared else { throw NoteReadError(code: "no_core") }
                 let outcome = try await ShareInboxImport.importFile(at: file, into: core, voiceMemosName: voiceMemosName)
                 guard case .imported(let note) = outcome else { continue }
-                if !(await ShareUploadHandoff.upload(noteURL: note, transport: transport)) {
+                if !(await ShareUploadHandoff.upload(note, core: core, cloud: cloud)) {
                     sentAll = false
                 }
             } catch {

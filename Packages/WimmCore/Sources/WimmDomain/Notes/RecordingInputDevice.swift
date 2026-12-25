@@ -13,9 +13,7 @@ public struct RecordingInputDevice: Equatable, Sendable {
     }
 
     public func stamp(_ recordingURL: URL) {
-        FileStore.upsertMetadata(for: recordingURL, updates: [
-            Self.metadataKey: ["name": name, "transport": transport]
-        ])
+        NoteChange.fields([Self.metadataKey: ["name": name, "transport": transport]], of: recordingURL)
     }
 
     public static func displayName(metadata: [String: Any]) -> String? {

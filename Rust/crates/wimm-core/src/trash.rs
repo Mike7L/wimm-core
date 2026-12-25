@@ -78,10 +78,11 @@ pub struct ReceiptNote {
     pub name: String,
     /// `trashed` or `refused`.
     pub result: String,
-    /// For a trashed note: `sent`, `queued` (iCloud later) or `local` (never in iCloud).
-    #[serde(default)]
+    /// For a trashed note: `sent`, `queued` (iCloud later), `local` (never in iCloud) or
+    /// `failed` (it is in Trash here, and iCloud does not know).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 
@@ -121,6 +122,7 @@ pub struct Plan {
 /// image and PDF originals are not copied, so a note counts as present when its
 /// file or its sidecar is there.
 pub fn plan(store: &Store, names: &[String]) -> Plan {
+    let is_mirror = is_mirror(store).unwrap_or(false);
     let recordings = store.recordings_dir();
     let mut plan = Plan::default();
     let mut seen = std::collections::HashSet::new();
@@ -143,7 +145,7 @@ pub fn plan(store: &Store, names: &[String]) -> Plan {
             plan.rejected.push((name.into(), Rejection::NotANote));
             continue;
         }
-        if !(path.is_file() || sidecar_path(&path).is_file()) {
+        if !(path.is_file() || is_mirror && sidecar_path(&path).is_file()) {
             plan.rejected.push((name.into(), Rejection::NotFound));
             continue;
         }
@@ -391,6 +393,108 @@ fn import_cancel(queue: &Path, path: &Path) -> Result<()> {
     }
 }
 
+/// A request that Studio has taken: these notes are to go, one by one, and then `finish`.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct Claimed {
+    pub id: String,
+    pub names: Vec<String>,
+}
+
+/// Answered and cancelled requests are kept this long.
+const KEPT_DAYS: u64 = 30;
+
+/// Takes the next request in which there is something to do. One that says nothing, has
+/// expired or names no note is answered here. A request that was taken and never answered
+/// comes first: Studio was interrupted, and what it had already moved is found no more.
+pub fn claim(store: &Store, now: DateTime<Local>) -> Result<Option<Claimed>> {
+    let dir = mac_queue(store);
+    remove_old(&dir)?;
+    for path in files_with(&dir, &format!(".{CLAIMED}"))? {
+        let id = file_base(&path);
+        if receipt_path(&dir, &id).try_exists()? {
+            // Answered, and stopped before it was taken away.
+            fs::remove_file(&path)?;
+        } else if let Some(claimed) = open(store, &dir, &id, now)? {
+            return Ok(Some(claimed));
+        }
+    }
+    for path in files_with(&dir, &format!(".{REQUEST}"))? {
+        let id = file_base(&path);
+        if state_path(&dir, &id, CANCELLED).try_exists()? {
+            fs::remove_file(&path)?;
+            continue;
+        }
+        // The same rename that a cancel makes, so only one of them succeeds.
+        if fs::rename(&path, state_path(&dir, &id, CLAIMED)).is_err() {
+            continue;
+        }
+        if let Some(claimed) = open(store, &dir, &id, now)? {
+            return Ok(Some(claimed));
+        }
+    }
+    Ok(None)
+}
+
+fn open(store: &Store, dir: &Path, id: &str, now: DateTime<Local>) -> Result<Option<Claimed>> {
+    let Ok(request) = read_request(&state_path(dir, id, CLAIMED)) else {
+        answer(dir, id, "invalid", vec![], now)?;
+        return Ok(None);
+    };
+    if DateTime::parse_from_rfc3339(&request.expires_at)? < now {
+        let refuse = |name: &String| refused(name, "request expired");
+        answer(dir, id, "expired", request.names.iter().map(refuse).collect(), now)?;
+        return Ok(None);
+    }
+    let names: Vec<String> = plan(store, &request.names).notes.into_iter().map(|note| note.name).collect();
+    if names.is_empty() {
+        finish(store, id, vec![], now)?;
+        return Ok(None);
+    }
+    Ok(Some(Claimed { id: id.into(), names }))
+}
+
+/// Answers a taken request: `done` is what became of the notes that `claim` named.
+pub fn finish(store: &Store, id: &str, done: Vec<ReceiptNote>, now: DateTime<Local>) -> Result<Receipt> {
+    let dir = mac_queue(store);
+    let request = read_request(&state_path(&dir, id, CLAIMED))?;
+    let mut notes: Vec<ReceiptNote> = Vec::new();
+    for name in request.names.iter().map(|name| name.trim()) {
+        if name.is_empty() || notes.iter().any(|note| note.name == name) {
+            continue;
+        }
+        let result = done.iter().find(|note| note.name == name).cloned();
+        notes.push(result.unwrap_or_else(|| {
+            let why = plan(store, &[name.to_string()]).rejected.first().map(|(_, why)| why.text());
+            refused(name, why.unwrap_or("could not be moved to Trash"))
+        }));
+    }
+    answer(&dir, id, "done", notes, now)
+}
+
+fn refused(name: &str, reason: &str) -> ReceiptNote {
+    ReceiptNote { name: name.into(), result: "refused".into(), cloud: None, reason: Some(reason.into()) }
+}
+
+/// The request goes only once its receipt is there.
+fn answer(dir: &Path, id: &str, status: &str, notes: Vec<ReceiptNote>, now: DateTime<Local>) -> Result<Receipt> {
+    let finished_at = now.to_rfc3339_opts(SecondsFormat::Secs, false);
+    let receipt = Receipt { version: 1, id: id.into(), finished_at, status: status.into(), notes };
+    crate::sidecar::write_atomically(&receipt_path(dir, id), &serde_json::to_vec_pretty(&receipt)?, None)?;
+    fs::remove_file(state_path(dir, id, CLAIMED))?;
+    Ok(receipt)
+}
+
+fn remove_old(dir: &Path) -> Result<()> {
+    let kept = std::time::Duration::from_secs(KEPT_DAYS * 24 * 3600);
+    for path in files_with(dir, RECEIPT_SUFFIX)?.into_iter().chain(files_with(dir, &format!(".{CANCELLED}"))?) {
+        let age = fs::metadata(&path)?.modified()?.elapsed().unwrap_or_default();
+        if age > kept {
+            fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
 /// Tells a running Studio to look at the queue now (it also looks at launch
 /// and every few minutes). Nothing happens when Studio is not running.
 #[cfg(target_os = "macos")]
@@ -545,5 +649,45 @@ mod tests {
         fs::write(fetched.path().join(format!("{id}.request")), serde_json::to_vec(&request).unwrap()).unwrap();
         import(&mac, fetched.path()).unwrap();
         assert!(waiting(&mac).unwrap().is_empty());
+    }
+
+    #[test]
+    fn studio_takes_a_request_once_and_answers_every_name() {
+        let (_dir, store) = library();
+        let names = ["a.m4a", "b.m4a"].map(String::from);
+        names.iter().for_each(|name| note(&store, name));
+        let now = Local::now();
+        let request = submit(&store, &plan(&store, &names), now).unwrap();
+        fs::remove_file(store.recordings_dir().join("b.m4a")).unwrap();
+        let claimed = claim(&store, now).unwrap().unwrap();
+        assert_eq!((claimed.id.as_str(), claimed.names.as_slice()), (request.id.as_str(), &names[..1]));
+        assert_eq!(cancel(&store, &request.id).unwrap(), CancelOutcome::TooLate);
+        // Interrupted, it is taken up again.
+        assert_eq!(claim(&store, now).unwrap(), Some(claimed));
+        let done = ReceiptNote { name: "a.m4a".into(), result: "trashed".into(), cloud: Some("sent".into()), reason: None };
+        let answer = finish(&store, &request.id, vec![done.clone()], now).unwrap();
+        assert_eq!(answer.notes, [done, refused("b.m4a", "not found in Recordings")]);
+        assert_eq!(receipt(&store, &request.id).unwrap(), Some(answer));
+        assert_eq!(claim(&store, now).unwrap(), None);
+    }
+
+    #[test]
+    fn what_needs_no_studio_is_answered_at_once() {
+        let (_dir, store) = library();
+        note(&store, "a.m4a");
+        let now = Local::now();
+        let submit = || submit(&store, &plan(&store, &["a.m4a".to_string()]), now).unwrap();
+        let expired = submit();
+        assert_eq!(claim(&store, now + Duration::hours(25)).unwrap(), None);
+        let answer = receipt(&store, &expired.id).unwrap().unwrap();
+        assert_eq!((answer.status.as_str(), answer.notes), ("expired", vec![refused("a.m4a", "request expired")]));
+        let broken = submit();
+        fs::write(state_path(&mac_queue(&store), &broken.id, REQUEST), "{}").unwrap();
+        assert_eq!(claim(&store, now).unwrap(), None);
+        assert_eq!(receipt(&store, &broken.id).unwrap().unwrap().status, "invalid");
+        let gone = submit();
+        fs::remove_file(store.recordings_dir().join("a.m4a")).unwrap();
+        assert_eq!(claim(&store, now).unwrap(), None);
+        assert_eq!(receipt(&store, &gone.id).unwrap().unwrap().notes, [refused("a.m4a", "not found in Recordings")]);
     }
 }

@@ -28,6 +28,7 @@ struct MetaBackfillText: AsyncParsableCommand {
     var json: Bool = false
 
     mutating func run() async throws {
+        if apply { try RustCoreLibrary.openToWrite() }
         let request = DocumentTextBackfillRequest(
             apply: apply,
             onlyMissingNoteCard: onlyMissingNoteCard,

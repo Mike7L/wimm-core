@@ -32,12 +32,12 @@ final class NoteBuilderSkippedNoteTests: XCTestCase {
     func testStreamingSkippedNoteIsNotFailedAndKeepsDuration() async throws {
         let file = tempDir.appendingPathComponent("skipped.m4a")
         try Data(repeating: 1, count: 16).write(to: file)
-        FileStore.upsertMetadata(for: file, updates: [
+        try putSidecar([
             "isStreamingSkipped": true,
             "streamingSkipReason": "silent_audio",
             "streamingSkipDurationSec": 2.9,
             "streamingHadConfirmedSpeech": false,
-        ])
+        ], for: file)
 
         let note = await buildNote(for: file)
 
@@ -54,12 +54,12 @@ final class NoteBuilderSkippedNoteTests: XCTestCase {
         // A skipped recording re-transcribed afterwards must show its transcript.
         let file = tempDir.appendingPathComponent("retranscribed.m4a")
         try Data(repeating: 1, count: 16).write(to: file)
-        FileStore.upsertMetadata(for: file, updates: [
+        try putSidecar([
             "isStreamingSkipped": true,
             "streamingSkipReason": "silent_audio",
             "streamingSkipDurationSec": 2.9,
             "transcription": ["transcript": "тихая речь", "audioDurationSec": 3.1],
-        ])
+        ], for: file)
 
         let note = await buildNote(for: file)
 
@@ -73,9 +73,9 @@ final class NoteBuilderSkippedNoteTests: XCTestCase {
     func testUnskippedFailedNoteStillReportsFailure() async throws {
         let file = tempDir.appendingPathComponent("failed.m4a")
         try Data(repeating: 1, count: 16).write(to: file)
-        FileStore.upsertMetadata(for: file, updates: [
+        try putSidecar([
             "transcription": ["transcript": "Transcription failed"]
-        ])
+        ], for: file)
 
         let note = await buildNote(for: file)
 
@@ -86,7 +86,7 @@ final class NoteBuilderSkippedNoteTests: XCTestCase {
     func testConfirmedNoSpeechIsCompletedAndTyped() async throws {
         let file = tempDir.appendingPathComponent("confirmed-silent.m4a")
         try Data(repeating: 1, count: 16).write(to: file)
-        FileStore.upsertMetadata(for: file, updates: [
+        try putSidecar([
             "transcription": [
                 "provider": "gemini",
                 "model": "gemini-test",
@@ -94,7 +94,7 @@ final class NoteBuilderSkippedNoteTests: XCTestCase {
                 "speechStatus": TranscriptionSpeechStatus.noSpeech.rawValue,
                 "audioDurationSec": 7.25,
             ]
-        ])
+        ], for: file)
 
         let note = await buildNote(for: file)
 

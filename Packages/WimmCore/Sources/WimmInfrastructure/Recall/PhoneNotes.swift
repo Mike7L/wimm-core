@@ -263,7 +263,7 @@ public struct PhoneNotes: Sendable {
         try Self.check()
         let saved: Saved = try core.call(request)
         // The app's next sync pass sends the note if the extension does not.
-        if saved.fresh, !isTest { ShareUploadHandoff.leave(for: saved.file) }
+        if saved.fresh, !isTest { ShareUploadHandoff.leave(for: saved.file, core: core) }
         return saved
     }
 

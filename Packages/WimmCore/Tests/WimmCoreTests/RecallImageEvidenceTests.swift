@@ -18,11 +18,16 @@ final class RecallImageEvidenceTests: XCTestCase {
         return record
     }
 
-    func testNativeRetryKeepsCaptionHistoryAndNamedEvidence() throws {
+    /// A picture described by a model and later read once more without one.
+    private func readTwice(_ source: URL) throws -> [String:Any] {
+        ["imageAnalysis":try record(source).sidecarValue(),
+         "previousImageAnalyses":[try record(source,caption:"A receipt beside a cup.").sidecarValue()]]
+    }
+
+    func testEarlierCaptionIsNamedEvidenceBesideTheNativeRetry() throws {
         let source = URL(fileURLWithPath:"/tmp/example.png")
-        var owner: [String:Any] = ["clipboard":"DO_NOT_EXPORT","custom":42]
-        try ImageAnalysisHistory.store(record(source,caption:"A receipt beside a cup."),in:&owner)
-        try ImageAnalysisHistory.store(record(source),in:&owner)
+        var owner = try readTwice(source)
+        owner["clipboard"] = "DO_NOT_EXPORT"
         let evidence = RecallSidecar(["ocr":owner]).imageEvidence
         let text = evidence.map(\.text).joined(separator:"\n")
         XCTAssertTrue(text.contains("A receipt beside a cup."))
@@ -32,9 +37,6 @@ final class RecallImageEvidenceTests: XCTestCase {
         XCTAssertTrue(text.contains("source-hash"))
         XCTAssertFalse(text.contains("DO_NOT_EXPORT"))
         XCTAssertTrue(evidence.contains { $0.label.contains("earlier run") && $0.label.contains("MLX description") })
-        XCTAssertEqual((owner["previousImageAnalyses"] as? [[String:Any]])?.count,1)
-        try ImageAnalysisHistory.store(record(source),in:&owner)
-        XCTAssertEqual((owner["previousImageAnalyses"] as? [[String:Any]])?.count,1)
     }
 
     func testFullMCPReadCoversEveryImageComponentAndHistory() throws {
@@ -43,10 +45,7 @@ final class RecallImageEvidenceTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at:dir) }
         let note = dir.appendingPathComponent("photo.png")
         try Data().write(to:note)
-        var owner: [String:Any] = [:]
-        try ImageAnalysisHistory.store(record(note,caption:"A receipt beside a cup."),in:&owner)
-        try ImageAnalysisHistory.store(record(note),in:&owner)
-        try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:note)) { $0["ocr"] = owner;return true }
+        try putSidecar(["ocr":readTwice(note)],for:note)
         let recall = RecallNote(id:UUID().uuidString,date:Date(),kind:"image",title:nil,summary:nil,text:"",filePath:note.path)
         let result = MCPRecallServer(library:{ RecallLibrary([]) }).readNote(recall,full:true)
         XCTAssertTrue(result.text.contains("MLX description (model draft; not literal text)"))
@@ -68,10 +67,9 @@ final class RecallImageEvidenceTests: XCTestCase {
         plain.completedAt = "2026-10-29T10:00:00Z"
         plain.vision = VisionImageAnalysis(ocrText:"Walkthrough: Wimm Recording",scene:nil,sceneObservation:nil,codes:[],
             detectedData:[],isDenseDocument:true,documentEngine:"test-native",issues:[])
-        var owner: [String:Any] = [:]
-        try ImageAnalysisHistory.store(record(note),in:&owner)   // codes, detected data and an issue: all kept
-        try ImageAnalysisHistory.store(plain,in:&owner)          // defaults only: status blocks dropped
-        try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:note)) { $0["ocr"] = owner;return true }
+        try putSidecar(["ocr":[
+            "previousImageAnalyses":[try record(note).sidecarValue()],   // codes, detected data and an issue: all kept
+            "imageAnalysis":try plain.sidecarValue()]],for:note)         // defaults only: status blocks dropped
         let recall = RecallNote(id:UUID().uuidString,date:Date(),kind:"image",title:nil,summary:nil,text:"",filePath:note.path)
         let server = MCPRecallServer(library:{ RecallLibrary([]) })
         let standard = server.readNote(recall,full:true,format:.secretaryPacketWithMetadata), packet = server.readNote(recall,full:true,format:.secretaryPacket)
@@ -94,13 +92,11 @@ final class RecallImageEvidenceTests: XCTestCase {
         func read(refined: String) throws -> (standard: String, packet: (text: String, receipt: SecretaryReadReceipt?)) {
             let note = dir.appendingPathComponent("voice-\(UUID().uuidString).m4a")
             try Data().write(to:note)
-            try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:note)) {
-                $0["transcription"] = ["provider":"gemini","speechStatus":"speech",
-                                       "transcript":"Нужно свести все материалы по Finanzamt.",
-                                       "localTranscript":"нужно свести все материалы по finanzamt"]
-                $0["noteCard"] = ["title":"Нужно свести","summary":"Нужно свести все материалы","refined_text":refined]
-                return true
-            }
+            try putSidecar([
+                "transcription":["provider":"gemini","speechStatus":"speech",
+                                 "transcript":"Нужно свести все материалы по Finanzamt.",
+                                 "localTranscript":"нужно свести все материалы по finanzamt"],
+                "noteCard":["title":"Нужно свести","summary":"Нужно свести все материалы","refined_text":refined]],for:note)
             let recall = RecallNote(id:UUID().uuidString,date:Date(),kind:"audio",title:"Нужно свести",summary:"Нужно свести все материалы",
                                     text:"Нужно свести все материалы по Finanzamt.",filePath:note.path,speech:"speech")
             let server = MCPRecallServer(library:{ RecallLibrary([]) })
@@ -128,11 +124,7 @@ final class RecallImageEvidenceTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at:dir) }
         let note = dir.appendingPathComponent("photo.jpg")
         try Data().write(to:note)
-        try FileStore.mutateSidecar(at:FileStore.metadataURL(forRecordingURL:note)) {
-            $0["ocr"] = ["text":"Счёт 4711","provider":"vision"]
-            $0["noteCard"] = ["refined_text":"Счёт 4711"]
-            return true
-        }
+        try putSidecar(["ocr":["text":"Счёт 4711","provider":"vision"],"noteCard":["refined_text":"Счёт 4711"]],for:note)
         let recall = RecallNote(id:UUID().uuidString,date:Date(),kind:"image",title:nil,summary:nil,text:"",filePath:note.path)
         let packet = MCPRecallServer(library:{ RecallLibrary([]) }).readNote(recall,full:true,format:.secretaryPacket)
         XCTAssertTrue(packet.text.contains("--- OCR (vision) ---\nСчёт 4711"),packet.text)
@@ -140,11 +132,9 @@ final class RecallImageEvidenceTests: XCTestCase {
     }
 
     func testStructuredVisualChangeCountsAsSourceTextChange() throws {
-        var first: [String:Any] = [:], second: [String:Any] = [:]
         let source = URL(fileURLWithPath:"/tmp/example.png")
-        try ImageAnalysisHistory.store(record(source),in:&first)
-        try ImageAnalysisHistory.store(record(source,caption:"A receipt beside a cup."),in:&second)
-        let a = RecallSidecar(["ocr":first]),b = RecallSidecar(["ocr":second])
+        let a = RecallSidecar(["ocr":["imageAnalysis":try record(source).sidecarValue()]])
+        let b = RecallSidecar(["ocr":["imageAnalysis":try record(source,caption:"A receipt beside a cup.").sidecarValue()]])
         XCTAssertNotEqual(NoteFingerprint.make(a,typed:nil).text,NoteFingerprint.make(b,typed:nil).text)
         XCTAssertTrue(NoteChangeKind.kinds(b,since:Date(timeIntervalSince1970:0)).contains(.transcript))
     }

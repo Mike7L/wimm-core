@@ -15,6 +15,7 @@ struct PhotoExtract: AsyncParsableCommand {
         let targets = LibraryImageInventory.targets(for:parent).filter { target in source == nil || target.image == source!.standardizedFileURL.resolvingSymlinksInPath().path }
         guard !targets.isEmpty else { throw ValidationError("No matching original images in this note") }
         guard apply else { print("Would process \(targets.count) image(s) using \(engine). Use --apply to extract and save; no inference performed.");return }
+        try RustCoreLibrary.openToWrite([parent])
         let count = try await ImageUnderstanding.run(note:parent,image:source,engine:selected)
         print("Saved \(count) image result(s), including provenance, native observations and run history. No note-card analysis requested.")
     }

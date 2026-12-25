@@ -7,13 +7,11 @@ final class VoiceMemosImportTests: XCTestCase {
     var source: URL!
     var dest: URL!
 
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
+        dest = try openTestLibrary()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("vm-import-\(UUID().uuidString)")
         source = root.appendingPathComponent("VM")
-        dest = root.appendingPathComponent("Recordings")
-        try? FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
     }
 
     override func tearDown() {
@@ -54,6 +52,15 @@ final class VoiceMemosImportTests: XCTestCase {
         // Source untouched, no leftovers.
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent("a.m4a").path))
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: dest.path).contains { $0.hasSuffix(".part") })
+    }
+
+    /// A copy without its date and source would pass for an ordinary note, and the next import would skip it.
+    func testACopyWhoseSidecarIsNotWrittenIsTakenBack() throws {
+        try Data("12345".utf8).write(to: source.appendingPathComponent("a.m4a"))
+        RustCore.current = nil
+        let rows = VoiceMemosImport.run(plan: plan([item()]), destination: dest, apply: true)
+        guard case .failed? = rows.first?.outcome else { return XCTFail("\(rows)") }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dest.path), [])
     }
 
     func testNeverOverwritesAndRejectsBadItems() throws {

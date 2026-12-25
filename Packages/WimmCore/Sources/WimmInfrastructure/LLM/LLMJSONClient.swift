@@ -57,17 +57,6 @@ public actor LLMJSONClient {
         let metadata: [String: String]
     }
 
-    public func makeNoteCard(
-        noteId: String, transcript: String, lang: String?, fileName: String,
-        localTranscript: String? = nil,
-        origin: String = "LLMJSONClient.makeNoteCard", reason: String? = nil
-    ) async -> NoteCard? {
-        await makeNoteCardResult(
-            noteId: noteId, transcript: transcript, lang: lang, fileName: fileName,
-            localTranscript: localTranscript, origin: origin, reason: reason)?.card
-    }
-
-    /// `makeNoteCard` as a result value.
     public func makeNoteCardResult(
         noteId: String, transcript: String, lang: String?, fileName: String,
         localTranscript: String? = nil,
