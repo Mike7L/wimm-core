@@ -3,6 +3,8 @@
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod apply;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod archive;
 #[cfg(target_os = "macos")]
 pub mod audio;
 #[cfg(windows)]
@@ -11,6 +13,8 @@ pub mod audio;
 pub mod changes;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod citation_links;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod comments;
 pub mod document;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod earlier_passes;
@@ -25,6 +29,8 @@ pub mod library;
 pub mod markdown;
 pub mod marking;
 pub mod marks;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod masking;
 pub mod mcp;
 pub mod model;
 #[cfg(target_os = "macos")]
@@ -37,6 +43,8 @@ pub mod open_items;
 pub mod outbox;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod packet;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod packet_page;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod phone;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -69,7 +77,11 @@ pub mod section_round;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod sent_packet;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod session;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod session_read;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod session_store;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod share_import;
 pub mod sidecar;

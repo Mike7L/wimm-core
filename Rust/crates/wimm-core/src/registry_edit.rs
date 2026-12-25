@@ -2,7 +2,6 @@
 //! is written anew has the layout of Apple's `JSONSerialization`, which wrote the rest.
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::ffi::c_void;
 use std::fmt;
 use std::io;
 use std::ops::Range;
@@ -13,6 +12,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 use serde_json::{json, Map, Value};
 
+use crate::archive::compressed;
 use crate::letters::without_bom;
 use crate::registry::Registry;
 use crate::sidecar::write_atomically;
@@ -214,44 +214,5 @@ fn laid_out(value: &Value, indent: usize) -> String {
 
 /// The registry as it was before a run, beside the run's other files.
 pub(crate) fn snapshot(registry: &[u8], run: &Path) -> io::Result<()> {
-    write_atomically(&run.join("registry-before-agent.json.lzfse"), &compressed(registry)?, None)
-}
-
-#[link(name = "compression")]
-extern "C" {
-    fn compression_encode_buffer(to: *mut u8, room: usize, from: *const u8, size: usize, scratch: *mut c_void, algorithm: u32) -> usize;
-}
-
-fn compressed(bytes: &[u8]) -> io::Result<Vec<u8>> {
-    const LZFSE: u32 = 0x801;
-    let mut out = vec![0; bytes.len() + 4096];
-    // SAFETY: both buffers are as long as said, and without a scratch buffer the function makes its own.
-    let size = unsafe { compression_encode_buffer(out.as_mut_ptr(), out.len(), bytes.as_ptr(), bytes.len(), std::ptr::null_mut(), LZFSE) };
-    if size == 0 {
-        return Err(io::Error::other("the registry could not be compressed"));
-    }
-    out.truncate(size);
-    Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[link(name = "compression")]
-    extern "C" {
-        fn compression_decode_buffer(to: *mut u8, room: usize, from: *const u8, size: usize, scratch: *mut c_void, algorithm: u32) -> usize;
-    }
-
-    #[test]
-    fn a_snapshot_opens_again() {
-        let noise: Vec<u8> = (0..100_000u64).map(|n| (n.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8).collect();
-        for bytes in ["{}".as_bytes(), "строка\n".repeat(20_000).as_bytes(), &noise] {
-            let packed = compressed(bytes).unwrap();
-            let mut out = vec![0; bytes.len() + 1];
-            // SAFETY: both buffers are as long as said.
-            let size = unsafe { compression_decode_buffer(out.as_mut_ptr(), out.len(), packed.as_ptr(), packed.len(), std::ptr::null_mut(), 0x801) };
-            assert_eq!(&out[..size], bytes);
-        }
-    }
+    write_atomically(&run.join("registry-before-agent.json.lzfse"), &compressed(registry).map_err(io::Error::other)?, None)
 }

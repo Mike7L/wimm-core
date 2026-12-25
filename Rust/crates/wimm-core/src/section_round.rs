@@ -20,13 +20,13 @@ const SECTION_BYTES: usize = 24_000;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    packet: Given,
-    want: Want,
+    pub(crate) packet: Given,
+    pub(crate) want: Want,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Want {
+pub(crate) enum Want {
     /// What this reply asks for or could not reach.
     Reply(String),
     Sections(Vec<String>),

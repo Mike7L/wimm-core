@@ -21,29 +21,29 @@ use crate::workspace::Workspace;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Given {
-    document: PathBuf,
-    sha256: Digests,
+    pub(crate) document: PathBuf,
+    pub(crate) sha256: Digests,
     /// What the model was shown: a JSON object.
-    input: String,
+    pub(crate) input: String,
     /// The registry's rows for the notes this pass adds, as JSON.
-    new_sources: String,
+    pub(crate) new_sources: String,
     /// In the packet's order.
-    sources: Vec<Version>,
+    pub(crate) sources: Vec<Version>,
     /// Of these the model saw only the beginning and the end.
-    previews: Vec<Version>,
+    pub(crate) previews: Vec<Version>,
     /// Milliseconds since 1970.
-    created: i64,
+    pub(crate) created: i64,
     /// Seconds, at that moment.
-    utc_offset: i32,
+    pub(crate) utc_offset: i32,
 }
 
 /// Of the files that the packet was made from.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Digests {
-    document: String,
-    registry: String,
-    queue: String,
+pub(crate) struct Digests {
+    pub(crate) document: String,
+    pub(crate) registry: String,
+    pub(crate) queue: String,
 }
 
 /// A note as it was when the model got it.

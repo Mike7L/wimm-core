@@ -176,7 +176,6 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let summary = try block(packet, "Сводка")
         // A fresh recording's file run lands while the model is working.
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: files[0])) { $0["late"] = "run"; return true }
-        XCTAssertEqual(packet.changedSources(), ["S1"])
         let resolution = try packet.check(reply(["edits": [
             edit("insert_after", block: summary, text: "Новое о запуске [S1].\n\n", sources: ["S1"]),
             edit("insert_after", block: summary, text: "Экспорт пока план [S2].\n\n", sources: ["S2"])]]), input: prompt, core: core)
@@ -755,14 +754,12 @@ final class SecretaryPacketEditsTests: XCTestCase {
         try note.write(to: files[0], atomically: true, encoding: .utf8)
         let cli = URL(fileURLWithPath: "/unused-cli")
         do {
-            _ = try await SecretaryPacketFiles.prepare(document: document, cli: cli, sourceKB: 64,
-                                                        core: core, marks: store)
+            _ = try SecretaryPacketFiles.prepare(document: document, cli: cli, core: core, sourceKB: 64)
             XCTFail("Ordinary preparation should require resolving open comments")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("Open comment threads"))
         }
-        let data = try await SecretaryPacketFiles.prepare(document: document, cli: cli, sourceKB: 64,
-                                                           core: core, marks: store, packetOnly: true)
+        let data = try SecretaryPacketFiles.prepare(document: document, cli: cli, core: core, sourceKB: 64, packetOnly: true)
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(manifest["dry_run_only"] as? Bool, true)
         let id = try XCTUnwrap(manifest["run_id"] as? String)
@@ -772,13 +769,13 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertGreaterThan(packet.utf8.count, 24_000)
         XCTAssertTrue(packet.contains(note.trimmingCharacters(in: .whitespaces)))
         let body = Data(#"{"done_no_additions":[{"source":"S1","reason":"повтор"}]}"#.utf8)
-        let preview = try await SecretaryPacketFiles.apply(runID: id, response: body, dryRun: true,
-                                                            core: core, marks: store)
+        let preview = try SecretaryPacketFiles.apply(runID: id, response: body, dryRun: true,
+                                                            core: core)
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: preview) as? [String: Any])
         XCTAssertEqual(report["accepted"] as? Bool, true)
         XCTAssertEqual(report["committed"] as? Bool, false)
         do {
-            _ = try await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: store)
+            _ = try SecretaryPacketFiles.apply(runID: id, response: body, core: core)
             XCTFail("Packet-only runs must never commit")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("apply --dry-run"))
@@ -789,31 +786,17 @@ final class SecretaryPacketEditsTests: XCTestCase {
     }
 
     func testUnreadableMarksStopThePaidRequest() async throws {
-        let data = try await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, core: core, marks: store)
+        let data = try SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
+            core: core, sourceKB: 64)
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let id = try XCTUnwrap(manifest["run_id"] as? String)
         try Data("{\"marks\":".utf8).write(to: store.directory.appendingPathComponent("marks.json"), options: .atomic)
         let fake = EditsFakeExecutor(bodies: [#"{"done_no_additions":[]}"#])
         do {
             _ = try await SecretaryPacketFiles.executePacket(runID: id, executor: fake, commit: false,
-                model: "haiku", effort: "high", core: core, marks: store)
+                model: "haiku", effort: "high", core: core)
             XCTFail("expected a refusal")
-        } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
-        let requests = await fake.requests
-        XCTAssertEqual(requests.count, 0)
-    }
-
-    func testAMissingCoreStopsThePaidRequest() async throws {
-        let data = try await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, core: core, marks: store)
-        let id = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["run_id"] as? String)
-        let fake = EditsFakeExecutor(bodies: [#"{"done_no_additions":[]}"#])
-        do {
-            _ = try await SecretaryPacketFiles.executePacket(runID: id, executor: fake, commit: false, model: "haiku", effort: "high",
-                core: { () throws -> RustCore in throw SecretaryCore.Failure.missing }(), marks: store)
-            XCTFail("expected a refusal")
-        } catch { XCTAssertTrue(error is SecretaryCore.Failure, "\(error)") }
+        } catch { XCTAssertTrue(error.localizedDescription.contains("marks.json cannot be read"), "\(error)") }
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 0)
     }
@@ -821,8 +804,8 @@ final class SecretaryPacketEditsTests: XCTestCase {
     func testFilePacketReadsAnUnsuppliedSectionOnceThenAsksAgain() async throws {
         // «Сад» shares no word with the notes and sits past the document start: not in the first request.
         try text.replacingOccurrences(of: "[S1]: ", with: "## Сад\n\nЯблони цветут.\n\n[S1]: ").write(to: document, atomically: true, encoding: .utf8)
-        let data = try await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 64, core: core, marks: store)
+        let data = try SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
+            core: core, sourceKB: 64)
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let id = try XCTUnwrap(manifest["run_id"] as? String)
         let input = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(manifest["input"] as? String)))) as? [String: Any])
@@ -837,7 +820,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
             "done_no_additions": [["source": "S1", "reason": "повтор"]]]), as: UTF8.self)
         let fake = EditsFakeExecutor(bodies: [first, second])
         let result = try await SecretaryPacketFiles.executePacket(runID: id, executor: fake, commit: false,
-            model: "haiku", effort: "high", core: core, marks: store)
+            model: "haiku", effort: "high", core: core)
         let requests = await fake.requests
         guard requests.count == 2 else { return XCTFail("expected two requests, got \(requests.count): \(String(decoding: result, as: UTF8.self).prefix(3000))") }
         XCTAssertFalse(requests[0].prompt.contains("Яблони цветут."))
@@ -859,12 +842,12 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let key = "sk-proj-abc123456789012345678901"
         let note = String(repeating: "План Маяк. ", count: 6_000)
         try (note + "\nOPENAI_API_KEY=" + key).write(to: files[0], atomically: true, encoding: .utf8)
-        let data = try await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-            sourceKB: 128, core: core, marks: store, packetOnly: true)
+        let data = try SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
+            core: core, sourceKB: 128, packetOnly: true)
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let id = try XCTUnwrap(manifest["run_id"] as? String)
         _ = try SecretaryPacketFiles.read(runID: id, operation: "section", query: "Семья",
-            core: core, marks: store)
+            core: core)
         let binary = root.appendingPathComponent("fake-codex")
         try #"""
         #!/bin/sh
@@ -880,14 +863,14 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let executor = CodexExecutor(binary: binary)
         do {
             _ = try await SecretaryPacketFiles.codex(runID: id, executor: executor, commit: true,
-                model: "fixture", effort: "medium", core: core, marks: store)
+                model: "fixture", effort: "medium", core: core)
             XCTFail("Packet-only sessions must refuse apply before sending")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("without --packet-only"))
         }
         let registryBefore = try Data(contentsOf: registry)
         let result = try await SecretaryPacketFiles.codex(runID: id, executor: executor,
-            model: "fixture", effort: "medium", core: core, marks: store)
+            model: "fixture", effort: "medium", core: core)
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: result) as? [String: Any])
         let validation = try XCTUnwrap(report["validation"] as? [String: Any])
         XCTAssertEqual(validation["accepted"] as? Bool, true)
@@ -911,8 +894,8 @@ final class SecretaryPacketEditsTests: XCTestCase {
     #endif
 
     func testFileWorkflowAppliesFormatTwoAndDryRunWritesNothing() async throws {
-        let manifest = try JSONSerialization.jsonObject(with: await SecretaryPacketFiles.prepare(document: document,
-            cli: URL(fileURLWithPath: "/unused-cli"), sourceKB: 64, core: core, marks: store)) as! [String: Any]
+        let manifest = try JSONSerialization.jsonObject(with: SecretaryPacketFiles.prepare(document: document,
+            cli: URL(fileURLWithPath: "/unused-cli"), core: core, sourceKB: 64)) as! [String: Any]
         let id = manifest["run_id"] as! String
         XCTAssertEqual(manifest["response_format"] as? Int, 2)
         XCTAssertNotNil(manifest["host_queues"])
@@ -955,8 +938,8 @@ final class SecretaryPacketEditsTests: XCTestCase {
             edit("insert_under_heading", section: family, text: "Новый эпизод [S2].", sources: ["S2"]),
             edit("replace_text", block: fact, match: "Фразы нет в блоке.", text: "Новый факт [S1].", sources: ["S1"])
         ]])
-        let mixedData = try await SecretaryPacketFiles.apply(
-            runID: id, response: mixed, dryRun: true, core: core, marks: store)
+        let mixedData = try SecretaryPacketFiles.apply(
+            runID: id, response: mixed, dryRun: true, core: core)
         let mixedPreview = try XCTUnwrap(JSONSerialization.jsonObject(with: mixedData) as? [String: Any])
         XCTAssertEqual(mixedPreview["accepted"] as? Bool, true)
         XCTAssertEqual(mixedPreview["used_sources"] as? [String], ["S2"])
@@ -965,19 +948,19 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let rejected = try XCTUnwrap(mixedPreview["rejected_edits"] as? [[String: Any]])
         XCTAssertEqual(rejected.map { $0["index"] as? Int }, [1])
         XCTAssertTrue((rejected.first?["reason"] as? String)?.contains("match is absent") == true)
-        let preview = try JSONSerialization.jsonObject(with: await SecretaryPacketFiles.apply(runID: id, response: body, dryRun: true,
-            core: core, marks: store)) as! [String: Any]
+        let preview = try JSONSerialization.jsonObject(with: SecretaryPacketFiles.apply(runID: id, response: body, dryRun: true,
+            core: core)) as! [String: Any]
         XCTAssertEqual(preview["used_sources"] as? [String], ["S2"])
         XCTAssertEqual(try Data(contentsOf: document), before)
-        let applied = try await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: store)
+        let applied = try SecretaryPacketFiles.apply(runID: id, response: body, core: core)
         let report = try JSONSerialization.jsonObject(with: applied) as! [String: Any]
         XCTAssertEqual(report["findings"] as? [String], [], String(decoding: applied, as: UTF8.self))
         XCTAssertEqual(Set(report["stored_sources"] as? [String] ?? []), ["S1", "S2"])
         let timings = try XCTUnwrap(report["timings_ms"] as? [String: Double])
         XCTAssertNotNil(timings["apply"])
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("Семейный маяк.\n\nНовый эпизод [S2].\n\n"))
-        let replay = try await SecretaryPacketFiles.apply(runID: id, response: body,
-            core: { () throws -> RustCore in throw SecretaryCore.Failure.missing }(), marks: store)
+        let replay = try SecretaryPacketFiles.apply(runID: id, response: body,
+            core: core)
         // The stored report cannot time the save that stores it; everything else is replayed as is.
         var replayed = try JSONSerialization.jsonObject(with: replay) as! [String: Any], first = report
         XCTAssertNil((replayed["timings_ms"] as? [String: Double])?["session_save"])
@@ -1246,7 +1229,5 @@ extension SecretaryPacketEditsTests {
         let codex = try JSONSerialization.jsonObject(with: SecretaryPacket.codexJSONSchema()) as! [String: Any]
         XCTAssertTrue((codex["required"] as! [String]).contains("closed_items"), "strict mode: every key is required")
         XCTAssertNotNil((codex["properties"] as! [String: Any])["closed_items"])
-        let exported = try JSONSerialization.jsonObject(with: Data(SecretaryPacketFiles.editsResponseSchema.utf8)) as! [String: Any]
-        XCTAssertNotNil((exported["properties"] as! [String: Any])["closed_items"])
     }
 }

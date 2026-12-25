@@ -43,22 +43,22 @@ const QUESTIONS: &str = "review queue";
 const LOG: &str = "change log";
 const DECISIONS: &str = "registry's decisions";
 /// Coverage of a text that the model had, itself or as a copy of another.
-const SUPPLIED: [&str; 4] = ["full", "duplicate", "default_status", "fallback_copy"];
+pub(crate) const SUPPLIED: [&str; 4] = ["full", "duplicate", "default_status", "fallback_copy"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     /// The reply as it was checked before.
-    reply: reply_check::Request,
+    pub(crate) reply: reply_check::Request,
     /// The run whose lock the caller holds.
-    run: String,
+    pub(crate) run: String,
     /// By source: what the model was given of each note, as it goes into the run's log.
-    receipts: BTreeMap<String, Map<String, Value>>,
+    pub(crate) receipts: BTreeMap<String, Map<String, Value>>,
     /// What changed in the workspace meanwhile and is not Wimm's. The reply is written and its notes are marked,
     /// but the boundary stays.
-    findings: Vec<String>,
+    pub(crate) findings: Vec<String>,
     /// Why the boundary moves, for whoever reads the marks.
-    comment: String,
+    pub(crate) comment: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -85,7 +85,7 @@ pub struct Applied {
 pub struct Outcome {
     summary: String,
     reviewed_sources: [String; 0],
-    source_decisions: Vec<Decision>,
+    pub(crate) source_decisions: Vec<Decision>,
     changed_files: Vec<String>,
     questions: Vec<String>,
 }

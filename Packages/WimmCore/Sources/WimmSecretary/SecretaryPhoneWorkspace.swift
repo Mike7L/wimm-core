@@ -272,7 +272,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
     /// sections), validated and applied by the host code. Started only by the user.
     public func runPass(model: String = ClaudeAPIExecutor.defaultModel, effort: String? = nil, budgetUSD: Double = 1,
                         sourceKB: Int = SecretaryPhoneWorkspace.defaultSourceKB,
-                        executor: ClaudeAPIExecutor = ClaudeAPIExecutor(), core: RustCore?, now: Date = Date()) async throws -> PassReport {
+                        executor: ClaudeAPIExecutor = ClaudeAPIExecutor(), core: RustCore?) async throws -> PassReport {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
         guard var state = loadState(), let workspace = workspace(state) else { throw Failure.noWorkspace }
         guard state.openThreads == 0 else { throw Failure.openThreads(state.openThreads) }
@@ -280,16 +280,16 @@ public struct SecretaryPhoneWorkspace: Sendable {
         _ = try baseMarks() // Without them the finished pass could not be sent to the Mac.
         try Self.activity.begin(root)
         defer { Self.activity.end(root) }
-        let prepared = try await SecretaryPacketFiles.prepare(document: workspace.document, cli: URL(fileURLWithPath: "/dev/null"),
-            sourceKB: sourceKB, core: core, marks: marks, now: now)
+        let prepared = try SecretaryPacketFiles.prepare(document: workspace.document, cli: URL(fileURLWithPath: "/dev/null"),
+            core: core, sourceKB: sourceKB)
         guard let manifest = try JSONSerialization.jsonObject(with: prepared) as? [String: Any],
               let id = manifest["run_id"] as? String else { throw SecretaryPacket.Failure("The packet was prepared without a run id.") }
-        defer { cleanUp(workspace: workspace) }
+        defer { cleanUp(workspace: workspace, core: core) }
         guard (manifest["source_count"] as? Int ?? 0) > 0 || !((manifest["oversize_previews"] as? [Any]) ?? []).isEmpty else {
             throw SecretaryError.nothingToDo
         }
         let data = try await SecretaryPacketFiles.claudeAPI(runID: id, executor: executor, commit: true, model: model,
-            effort: effort, budgetUSD: budgetUSD, core: core, marks: marks, priceTable: ModelPricing.loadTable(at: priceTable))
+            effort: effort, budgetUSD: budgetUSD, core: core, priceTable: ModelPricing.loadTable(at: priceTable))
         let validation = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["validation"] as? [String: Any] ?? [:]
         let usage = validation["usage"] as? [String: Any] ?? [:]
         let report = PassReport(
@@ -326,7 +326,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
 
     /// The packet pages and old sessions are heavy and of no use after their pass; the
     /// reports that go to the Mac stay.
-    private func cleanUp(workspace: SecretaryWorkspace) {
+    private func cleanUp(workspace: SecretaryWorkspace, core: RustCore) {
         let fm = FileManager.default
         let runs = SecretaryRunLog.runIDs(in: workspace)
         for id in runs.dropLast(2) {
@@ -344,7 +344,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
             .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard manifests.count > 3 else { return }
         for old in manifests.dropLast(3) { try? fm.removeItem(at: old) }
-        if let kept = manifests.last { try? SecretarySessionStorage.collectUnreferenced(at: kept) }
+        try? SecretaryPacketFiles.collect(core: core)
     }
 
     // MARK: - To the Mac

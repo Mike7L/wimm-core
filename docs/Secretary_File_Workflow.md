@@ -224,7 +224,7 @@ file sessions use the compact, lossless storage described below.
 
 `AgentState/SecretaryFileSessions/<id>.json` is now a small manifest with a
 readable diagnostic summary, not necessarily a standalone `State` JSON. Binary
-fields are reconstructed through `SecretarySessionStorage` from shared,
+fields are reconstructed by the Rust core (`src/session_store.rs`) from shared,
 SHA-256-addressed LZFSE chunks in
 `AgentState/SecretarySessionArchive/objects.sqlite3`. Registry chunks follow
 source-object boundaries; document chunks follow paragraphs. A changed source

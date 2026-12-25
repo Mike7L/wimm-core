@@ -30,7 +30,7 @@ struct Secretary: AsyncParsableCommand {
             guard packetOnly || sourceIDs.isEmpty else { throw ValidationError("--source-id needs --packet-only.") }
             if admitImages { setenv("WIMM_SECRETARY_ADMIT_IMAGES", "1", 1) }
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            let data = try await SecretaryPacketFiles.prepare(document: url, cli: cli, core: RustCoreLibrary.open(), sourceKB: packetKB,
+            let data = try SecretaryPacketFiles.prepare(document: url, cli: cli, core: RustCoreLibrary.open(), sourceKB: packetKB,
                                                               packetOnly: packetOnly, sampleSourceIDs: Set(sourceIDs), unreadPending: unreadPending, retryUnfinished: retryUnfinished, maxSources: maxSources ?? (unreadPending ? 32 : nil), excludedSourceIDs: Set(excludedSourceIDs), contextKB: contextKB)
             print(String(decoding: data, as: UTF8.self))
         }
@@ -46,8 +46,8 @@ struct Secretary: AsyncParsableCommand {
             let destination = URL(fileURLWithPath: (output as NSString).expandingTildeInPath)
             let data: Data
             if let checkpoint {
-                data = try SecretaryPacketFiles.checkpointSnapshot(file: URL(fileURLWithPath: (checkpoint as NSString).expandingTildeInPath))
-            } else { data = try SecretaryPacketFiles.sessionSnapshot(runID: runID!) }
+                data = try SecretaryPacketFiles.checkpointSnapshot(file: URL(fileURLWithPath: (checkpoint as NSString).expandingTildeInPath), core: RustCoreLibrary.open())
+            } else { data = try SecretaryPacketFiles.sessionSnapshot(runID: runID!, core: RustCoreLibrary.open()) }
             try data.write(to: destination, options: .withoutOverwriting)
             let result = try JSONSerialization.data(withJSONObject: ["output": destination.path, "bytes": data.count], options: .sortedKeys)
             print(String(decoding: result, as: UTF8.self))
@@ -85,7 +85,7 @@ struct Secretary: AsyncParsableCommand {
         @Flag(name: .long) var dryRun = false
         func run() async throws {
             let body = try response == "-" ? FileHandle.standardInput.readToEnd() ?? Data() : Data(contentsOf: URL(fileURLWithPath: (response as NSString).expandingTildeInPath))
-            let data = try await SecretaryPacketFiles.apply(runID: runID, response: body, dryRun: dryRun, core: RustCoreLibrary.open())
+            let data = try SecretaryPacketFiles.apply(runID: runID, response: body, dryRun: dryRun, core: RustCoreLibrary.open())
             print(String(decoding: data, as: UTF8.self))
             let report = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             if let findings = report?["findings"] as? [String], !findings.isEmpty { throw ExitCode(1) }

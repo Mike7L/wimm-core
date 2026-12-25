@@ -12,8 +12,11 @@
 - Wimm owns `prepare` → `read` → `apply`. Fix bookkeeping in Wimm. The
   secretary reads `read_order` pages (`export/packet-NNN.md`), never parses
   `input.json`. Conversational preparation defaults to 64 KB.
-- Session JSON may be a manifest. Use `SecretarySessionStorage` or
-  `SecretaryPacketFiles.sessionSnapshot`. Keep `SecretaryFileSessions` with
+- Only Rust prepares, reads, applies and stores a file session (`src/session.rs`,
+  `src/session/`, `src/session_store.rs`). `SecretaryPacketFiles` asks it and calls
+  the models. Sessions of older builds must still open: a field that this version
+  does not know is kept.
+- Session JSON may be a manifest. Use `SecretaryPacketFiles.sessionSnapshot`. Keep `SecretaryFileSessions` with
   `SecretarySessionArchive/objects.sqlite3`. Use `wimm-cli secretary snapshot`
   for standalone audits.
 

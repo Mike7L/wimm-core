@@ -42,13 +42,13 @@ final class SecretaryPacketPreviewTests: XCTestCase {
 
     private func object(_ data: Data) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]) }
     private func prepare() async throws -> (id: String, manifest: [String: Any], input: [String: Any]) {
-        let m = try object(await SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
-                                                              sourceKB: 64, core: core, marks: marks))
-        return (m["run_id"] as! String, m, try object(Data(contentsOf: URL(fileURLWithPath: m["input"] as! String))))
+        let m = try object(SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"),
+                                                              core: core, sourceKB: 64))
+        return (m["run_id"] as! String, try object(Data(contentsOf: URL(fileURLWithPath: m["manifest"] as! String))), try object(Data(contentsOf: URL(fileURLWithPath: m["input"] as! String))))
     }
     private func apply(_ id: String, _ reply: [String: Any], dryRun: Bool = false) async throws -> [String: Any] {
-        try object(await SecretaryPacketFiles.apply(runID: id, response: JSONSerialization.data(withJSONObject: reply),
-                                                    dryRun: dryRun, core: core, marks: marks))
+        try object(SecretaryPacketFiles.apply(runID: id, response: JSONSerialization.data(withJSONObject: reply),
+                                                    dryRun: dryRun, core: core))
     }
     private func ids(_ input: [String: Any]) -> (preview: String, source: String) {
         ((input["oversize_previews"] as! [[String: Any]])[0]["source"] as! String,
@@ -79,7 +79,7 @@ final class SecretaryPacketPreviewTests: XCTestCase {
         XCTAssertEqual(blocked.first?["source"], id)
         XCTAssertTrue(blocked.first?["reason"]?.contains("partial preview") == true)
         XCTAssertEqual(manifest["oversize_previews"] as? [String], [id])
-        let compact = try object(SecretaryPacketFiles.compactPrepareOutput(JSONSerialization.data(withJSONObject: manifest)))
+        let compact = try object(SecretaryPacketFiles.prepare(document: document, cli: URL(fileURLWithPath: "/unused-cli"), core: core, sourceKB: 64))
         XCTAssertNil(compact["blocked_sources"])
         XCTAssertNil(compact["no_text_sources"])
         XCTAssertNotNil(compact["host_queues"])
@@ -150,13 +150,16 @@ final class SecretaryPacketPreviewTests: XCTestCase {
             XCTAssertEqual((report["previews"] as? [[String: String]])?.first?["outcome"], "left_blocked")
         }
         // Registry revision and bookkeeping accept nothing but noise from a partial view.
-        let state = try SecretaryPacketFiles.load(run, marks: marks)
-        let receipt = try XCTUnwrap(state.previewReceipts?[id])
+        struct Session: Decodable { let previewReceipts: [String: SecretaryReadReceipt] }
+        let session = try JSONDecoder().decode(Session.self, from: SecretaryPacketFiles.sessionSnapshot(runID: run, core: core))
+        let receipt = try XCTUnwrap(session.previewReceipts[id])
+        let task = SecretaryTask(id: run, kind: .pass, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)), threads: [],
+                                 wimmCLI: "/unused-cli", createdAt: Date(), packetMode: true)
         XCTAssertNotNil(receipt.partialView); XCTAssertFalse(receipt.wholeTextSupplied)
         for status in ["applied", "pending", "duplicate", "failed"] {
             XCTAssertThrowsError(try SecretaryRegistryRevision.revised(["source_id": id, "status": "pending"],
                 decision: .init(source: id, status: status, reason: "x", mergedWith: status == "duplicate" ? [source] : nil),
-                receipt: receipt, task: state.packet().task, known: [id, source]))
+                receipt: receipt, task: task, known: [id, source]))
         }
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), originalDocument)
         XCTAssertTrue(try marks.marks().isEmpty)

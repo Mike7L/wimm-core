@@ -337,6 +337,12 @@ fn lock_key(sidecar: &Path) -> String {
     file_system_spelling(format!("{}/{name}", foundation_spelling(&parent.to_string_lossy()).trim_end_matches('/')))
 }
 
+/// `path` as Foundation spells it, for a file that need not be there.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn foundation_path(path: &Path) -> String {
+    file_system_spelling(foundation_spelling(&path.to_string_lossy()))
+}
+
 /// `й` as two characters, as Apple's file systems spell it. Swift hashes that spelling.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 fn file_system_spelling(path: String) -> String {

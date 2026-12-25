@@ -13,7 +13,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, TimeDelta, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Map, Value};
 
 use crate::document::{Snapshot, LINE_ENDS};
@@ -44,26 +44,26 @@ pub(crate) const QUESTION_BYTES: usize = 24_000;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    document: PathBuf,
+    pub(crate) document: PathBuf,
     /// The document's name in the workspace, as the packet shows it.
-    name: String,
-    run: String,
+    pub(crate) name: String,
+    pub(crate) run: String,
     /// Milliseconds since 1970.
-    now: i64,
-    source_bytes: usize,
-    document_bytes: usize,
-    offer: Offer,
+    pub(crate) now: i64,
+    pub(crate) source_bytes: usize,
+    pub(crate) document_bytes: usize,
+    pub(crate) offer: Offer,
     /// Also the notes that earlier passes skipped or left unfinished.
-    retry: bool,
-    max_sources: Option<usize>,
+    pub(crate) retry: bool,
+    pub(crate) max_sources: Option<usize>,
     /// The reader can look at a picture itself, so one without words is offered too.
-    admit_images: bool,
+    pub(crate) admit_images: bool,
 }
 
 /// Which notes are offered.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Offer {
+pub(crate) enum Offer {
     /// What changed since the last pass.
     Changed,
     /// These rows of the registry. All must get in.
@@ -85,10 +85,13 @@ pub struct Packet {
     /// Only for the comparison with what Swift listed.
     #[serde(skip)]
     pub waiting: Vec<WaitingNote>,
-    /// The files the packet was made from, in base64: an answer is applied only to these versions.
-    pub document: String,
-    pub registry: String,
-    pub queue: String,
+    /// The files the packet was made from: an answer is applied only to these versions.
+    #[serde(serialize_with = "in_base64")]
+    pub document: Vec<u8>,
+    #[serde(serialize_with = "in_base64")]
+    pub registry: Vec<u8>,
+    #[serde(serialize_with = "in_base64")]
+    pub queue: Vec<u8>,
 }
 
 /// What waited for a pass.
@@ -230,9 +233,9 @@ pub fn prepare(store: &Store, asked: &Request) -> Result<Packet, Refusal> {
         previews: chosen.preview_receipts,
         new_sources: Value::Array(chosen.new_sources).to_string(),
         waiting,
-        document: base64(&document_bytes),
-        registry: base64(&registry_bytes),
-        queue: base64(&queue),
+        document: document_bytes,
+        registry: registry_bytes,
+        queue,
     })
 }
 
@@ -727,7 +730,11 @@ fn unreadable(path: &Path, error: &io::Error) -> String {
     format!("{} could not be read ({error}).", path.file_name().unwrap_or_default().to_string_lossy())
 }
 
-fn base64(bytes: &[u8]) -> String {
+fn in_base64<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&base64(bytes))
+}
+
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for group in bytes.chunks(3) {

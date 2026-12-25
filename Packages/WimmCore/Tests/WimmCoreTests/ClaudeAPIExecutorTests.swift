@@ -115,8 +115,8 @@ final class ClaudeAPIExecutorTests: XCTestCase {
         }
         try JSONSerialization.data(withJSONObject: ["sources": rows, "source_count": rows.count, "counts": ["pending": rows.count], "batches": []])
             .write(to: document.deletingPathExtension().appendingPathExtension("sources.json"))
-        let prepared = try await SecretaryPacketFiles.prepare(document: document,
-            cli: URL(fileURLWithPath: "/unused-cli"), sourceKB: 64, core: core, marks: store)
+        let prepared = try SecretaryPacketFiles.prepare(document: document,
+            cli: URL(fileURLWithPath: "/unused-cli"), core: core, sourceKB: 64)
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: prepared) as? [String: Any])
         let id = try XCTUnwrap(manifest["run_id"] as? String)
         let input = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(manifest["input"] as? String)))) as? [String: Any])
@@ -127,7 +127,7 @@ final class ClaudeAPIExecutorTests: XCTestCase {
         ClaudeFixtureProtocol.set(reply: String(decoding: reply, as: UTF8.self), stop: "end_turn")
 
         let result = try await SecretaryPacketFiles.claudeAPI(runID: id, executor: executor(), commit: true,
-            model: "claude-haiku-5-5", effort: nil, budgetUSD: 1, core: core, marks: store, priceTable: table)
+            model: "claude-haiku-5-5", effort: nil, budgetUSD: 1, core: core, priceTable: table)
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: result) as? [String: Any])
         let validation = try XCTUnwrap(report["validation"] as? [String: Any])
         XCTAssertEqual(validation["committed"] as? Bool, true, String(decoding: result, as: UTF8.self))
@@ -161,14 +161,14 @@ final class ClaudeAPIExecutorTests: XCTestCase {
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: file)) { $0["recordingId"] = "n0"; return true }
         try JSONSerialization.data(withJSONObject: ["sources": [["source_id": "S1", "path": "../recordings/n0.meta.json", "note_file": "n0.txt", "status": "pending", "reason": "unread"]],
             "source_count": 1, "counts": ["pending": 1], "batches": []]).write(to: document.deletingPathExtension().appendingPathExtension("sources.json"))
-        let prepared = try await SecretaryPacketFiles.prepare(document: document,
-            cli: URL(fileURLWithPath: "/unused-cli"), sourceKB: 64, core: core, marks: store)
+        let prepared = try SecretaryPacketFiles.prepare(document: document,
+            cli: URL(fileURLWithPath: "/unused-cli"), core: core, sourceKB: 64)
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: prepared) as? [String: Any])
         let id = try XCTUnwrap(manifest["run_id"] as? String)
         do {
             // 64 000 output tokens at $5/M alone are $0.32.
             _ = try await SecretaryPacketFiles.claudeAPI(runID: id, executor: executor(), commit: true,
-                model: "claude-haiku-5-5", effort: nil, budgetUSD: 0.05, core: core, marks: store, priceTable: table)
+                model: "claude-haiku-5-5", effort: nil, budgetUSD: 0.05, core: core, priceTable: table)
             XCTFail("expected a refusal")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("not sent"), error.localizedDescription)

@@ -415,15 +415,4 @@ struct SecretaryPacket {
         for key in ["blocked_sources", "held_sources", "no_text_sources", "viewing_sources", "skipped_sources", "unfinished_sources", "session_journals_waiting"] { input.removeValue(forKey: key) }
         return String(decoding: try JSONSerialization.data(withJSONObject: input, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
     }
-
-    /// Packet sources whose sidecar, text or analysis no longer match their receipt, in packet order.
-    func changedSources() -> [String] {
-        zip(selected, receipts).compactMap { sourceID, receipt in
-            let media = URL(fileURLWithPath: receipt.file)
-            let fingerprint = NoteFingerprint.read(forRecordingURL: media)
-            guard let current = RecallSidecar.load(forRecordingURL: media), SecretaryBookkeeping.digest(current.data) == receipt.sha256,
-                  fingerprint.text == receipt.text, fingerprint.analysis == receipt.analysis else { return sourceID }
-            return nil
-        }
-    }
 }

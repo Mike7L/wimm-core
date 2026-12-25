@@ -93,8 +93,8 @@ final class SecretaryPrepareBenchmarkTests: XCTestCase {
         let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: root))
         for run in 1...(Int(ProcessInfo.processInfo.environment["WIMM_PREPARE_BENCH_RUNS"] ?? "") ?? 3) {
             let t = Date()
-            let data = try await SecretaryPacketFiles.prepare(document: documentURL, cli: URL(fileURLWithPath: "/unused-cli"),
-                                                              sourceKB: 64, core: core, marks: marks)
+            let data = try SecretaryPacketFiles.prepare(document: documentURL, cli: URL(fileURLWithPath: "/unused-cli"),
+                                                              core: core, sourceKB: 64)
             let result = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             let timings = (result["timings_ms"] as? [String: Double] ?? [:]).mapValues { Int($0) }
             print("BENCH run \(run): prepare \(Int(Date().timeIntervalSince(t) * 1000)) ms, sources \(result["source_count"] ?? 0), stages \(timings.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))"); fflush(stdout)

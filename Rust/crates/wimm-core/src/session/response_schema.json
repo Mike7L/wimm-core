@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "summary": {"type": "string"},
+    "edits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["operation", "text"],
+        "properties": {
+          "operation": {"enum": ["insert_under_heading", "insert_after", "insert_before", "replace_text"]},
+          "section": {"type": ["string", "null"]},
+          "block": {"type": ["string", "null"]},
+          "match": {"type": ["string", "null"], "minLength": 1},
+          "text": {"type": "string"},
+          "sources": {"type": "array", "items": {"type": "string"}}
+        },
+        "oneOf": [
+          {"properties": {"operation": {"const": "insert_under_heading"}, "section": {"type": "string", "minLength": 1}}, "required": ["section", "sources"]},
+          {"properties": {"operation": {"enum": ["insert_after", "insert_before"]}, "block": {"type": "string", "minLength": 1}}, "required": ["block", "sources"]},
+          {"properties": {"operation": {"const": "replace_text"}, "block": {"type": "string", "minLength": 1}, "match": {"type": "string", "minLength": 1}}, "required": ["block", "match"]}
+        ]
+      }
+    },
+    "done_no_additions": {"type": "array", "items": {"$ref": "#/$defs/review"}},
+    "not_a_note": {"type": "array", "items": {"$ref": "#/$defs/review"}},
+    "unfinished": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "obstacle"],
+        "properties": {"source": {"type": "string"}, "obstacle": {"type": "string"}, "section": {"type": ["string", "null"]}}
+      }
+    },
+    "questions": {"type": "array", "items": {"type": "string"}},
+    "closed_items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["item", "source"],
+        "properties": {"item": {"type": "string", "pattern": "^D[0-9]+$"}, "source": {"type": "string"}}
+      }
+    },
+    "status_updates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["block", "text"],
+        "properties": {"block": {"type": "string"}, "text": {"type": "string", "minLength": 1}}
+      }
+    }
+  },
+  "$defs": {
+    "review": {
+      "type": "object",
+      "required": ["source", "reason"],
+      "properties": {"source": {"type": "string"}, "reason": {"type": "string"}}
+    }
+  }
+}

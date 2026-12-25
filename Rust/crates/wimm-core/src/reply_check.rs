@@ -37,19 +37,19 @@ const NO_REASON: &str = "причина не указана";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    packet: Given,
-    reply: String,
+    pub(crate) packet: Given,
+    pub(crate) reply: String,
     /// What the model answered about the notes it had left undecided.
-    completion: Option<Completion>,
+    pub(crate) completion: Option<Completion>,
     /// Its answer with the status lines.
-    status: Option<String>,
+    pub(crate) status: Option<String>,
     /// Do not trust long lists without reasons.
-    lazy_check: bool,
+    pub(crate) lazy_check: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Completion {
+pub(crate) struct Completion {
     reply: String,
     /// The sources it was asked about.
     undecided: HashSet<String>,

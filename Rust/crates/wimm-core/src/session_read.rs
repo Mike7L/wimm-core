@@ -29,18 +29,18 @@ use crate::Store;
 
 /// Of an outline, at a time.
 const HEADINGS: usize = 40;
-const CHANGED: &str = "Prepared workspace/policy changed; prepare a new packet. No edits applied.";
+pub(crate) const CHANGED: &str = "Prepared workspace/policy changed; prepare a new packet. No edits applied.";
 
 /// What every read is told of its session.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
-    document: PathBuf,
+    pub(crate) document: PathBuf,
     /// SHA-256 of the files the session was made from.
-    document_sha256: String,
-    registry_sha256: String,
+    pub(crate) document_sha256: String,
+    pub(crate) registry_sha256: String,
     /// The notes it has, by source.
-    sources: Vec<String>,
+    pub(crate) sources: Vec<String>,
 }
 
 // MARK: - The document
@@ -48,24 +48,24 @@ pub struct Session {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocumentRead {
-    session: Session,
-    operation: Operation,
-    query: String,
+    pub(crate) session: Session,
+    pub(crate) operation: Operation,
+    pub(crate) query: String,
     /// Headings of an outline, blocks of a section.
-    offset: usize,
+    pub(crate) offset: usize,
     /// Of a section: its heading and the last blocks that fit.
-    tail: bool,
+    pub(crate) tail: bool,
     /// The blocks the session has. They are shown again and cost nothing.
-    supplied: HashSet<String>,
+    pub(crate) supplied: HashSet<String>,
     /// Bytes of blocks in one answer.
-    limit: usize,
+    pub(crate) limit: usize,
     /// Bytes of new blocks the session may still get.
-    budget: usize,
+    pub(crate) budget: usize,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Operation {
+pub(crate) enum Operation {
     Outline,
     Section,
     Find,
@@ -236,20 +236,20 @@ impl Page<'_> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceRead {
-    session: Session,
+    pub(crate) session: Session,
     /// `S12`
-    source: String,
+    pub(crate) source: String,
     /// Bytes the session still has for this text. Below zero after a note that was too large for any packet.
-    room: i64,
+    pub(crate) room: i64,
     /// What the session's receipt says of the note, to read it once more.
-    again: Option<Known>,
+    pub(crate) again: Option<Known>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Known {
-    file: PathBuf,
-    sidecar: PathBuf,
+pub(crate) struct Known {
+    pub(crate) file: PathBuf,
+    pub(crate) sidecar: PathBuf,
 }
 
 #[derive(Debug, Serialize)]
@@ -377,4 +377,52 @@ fn reply(session: &Session, id: &str, query: &str, mut result: Value, blocks: Va
         "read_results":[result], "document_blocks":blocks, "admitted_source_ids":session.sources,
         "document_sha256":session.document_sha256,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn a_session_reads_only_the_files_it_was_made_from() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["recordings", "secretary", "docs"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        for (name, content) in [("a.md", "Маяк покрасили."), ("b.txt", "Смета маяка."), ("b.pdf", "not a real one"),
+            ("a.meta.json", r#"{"recordingId":"a"}"#), ("b.meta.json", r#"{"recordingId":"b"}"#)] {
+            fs::write(dir.path().join("recordings").join(name), content).unwrap();
+        }
+        let store = Store::at(dir.path());
+        let (file, registry) = (dir.path().join("docs/me.md"), dir.path().join("docs/me.sources.json"));
+        let row = r#"{"sources":[{"source_id":"S1","status":"pending","path":"../recordings/a.meta.json","note_file":"a.md"},
+            {"source_id":"S2","status":"pending","path":"../recordings/b.meta.json","note_file":"b.txt"}]}"#;
+        fs::write(&file, "# Документ\n\n## Маяк\n\nСтоит.\n").unwrap();
+        fs::write(&registry, row).unwrap();
+        let sha256 = |path| crate::receipts::digest(&fs::read(path).unwrap());
+        let session = json!({"document":file, "document_sha256":sha256(&file), "registry_sha256":sha256(&registry), "sources":[]});
+        let section = || {
+            document(&serde_json::from_value(json!({"session":session, "operation":"section", "query":"Маяк", "offset":0, "tail":false,
+                "supplied":["b1"], "limit":8000, "budget":96_000})).unwrap())
+        };
+        let note = |id: &str, room: i64| {
+            let asked = json!({"session":session, "source":id, "room":room, "again":null});
+            source(&store, &serde_json::from_value(asked).unwrap()).map(|answer| json!(answer))
+        };
+        let read = section().unwrap();
+        assert_eq!((read.added, read.added_bytes), (json!([{"id":"b2", "section":"## Маяк", "text":"Стоит.\n"}]), 12));
+        // The library shows the PDF with its text beside it as one note. The row is about the text.
+        for (id, name, words) in [("S1", "a.md", "Маяк покрасили."), ("S2", "b.txt", "Смета маяка.")] {
+            let given = note(id, 64_000).unwrap()["read"].take();
+            assert!(given["receipt"]["file"].as_str().unwrap().ends_with(name) && given["text"].as_str().unwrap().ends_with(words), "{given}");
+        }
+        assert!(note("S1", -1).unwrap()["not"].as_str().unwrap().contains("source_budget_exceeded"));
+        fs::write(&file, "# Другой\n").unwrap();
+        fs::write(&registry, row.replace("pending", "applied")).unwrap();
+        assert!(section().unwrap_err().contains("prepare a new packet"));
+        assert!(matches!(note("S1", 64_000), Err(Refusal::Because(reason)) if reason.contains("prepare a new packet")));
+    }
 }

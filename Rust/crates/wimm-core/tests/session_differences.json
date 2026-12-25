@@ -1,0 +1,35 @@
+[
+ {
+  "name": "prepare no source",
+  "why": "What is wrong with the request itself is refused before anything is looked at or timed.",
+  "rust": {
+   "prepare no source #0 prepare / changed / AgentState/SecretaryFileSessions/{run}.timings/{uuid}.json": null
+  }
+ },
+ {
+  "name": "prepare without a policy",
+  "why": "A file that is missing is named in our own words; Foundation says it in the language of the computer.",
+  "rust": {
+   "prepare without a policy #0 prepare / refused": "packet.md could not be read (No such file or directory (os error 2))."
+  }
+ },
+ {
+  "name": "parts",
+  "why": "The same.",
+  "rust": {
+   "parts #15 read / refused": "The secretary session cannot be read (No such file or directory (os error 2))."
+  }
+ },
+ {
+  "name": "prepare with a BOM",
+  "why": "The document keeps its byte order mark in the first block. Swift left it out of the packet, and an answer that touched the block was then compared with another text.",
+  "rust": {
+   "prepare with a BOM #0 prepare / answer / input_bytes": 2059,
+   "prepare with a BOM #0 prepare / changed / secretary/runs/{run}/export/input.json": "locks\":[{\"id\":\"b0\",\"section\":\"\",\"text\":\"﻿# Документ\\n\\n\"},{\"id\":\"b1\",\"text\":\"**Редакция: 20 декабря.** Правка описана.\\n\\n\"},{\"id\":\"b2\",\"text\":\"## Работа\\n\\n\"},",
+   "prepare with a BOM #0 prepare / changed / secretary/runs/{run}/export/manifest.json": "xport/input.json\",\n  \"input_bytes\" : 2059,\n  \"manifest\" : \"{root}/secretary/runs/{run}/export/manifest.json\",\n  \"no_text_sources\" : [\n\n  ],\n  \"oversize_previews",
+   "prepare with a BOM #0 prepare / changed / secretary/runs/{run}/export/packet-001.md": "n`. Строка `〔b…〕` открывает блок.\n\n〔b0〕\n﻿# Документ\n\n\n〔b1〕\n**Редакция: 20 декабря.** Правка описана.\n\n\nРаздел `b2` · Работа\n\n〔b2〕\n## Работа\n\n\nРаздел `b3` · Рабо",
+   "prepare with a BOM #0 prepare / session / documentData": "﻿# Документ\n\n**Редакция: 20 декабря.** Правка описана.\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1]. **[D3]**\n\nВторой абзац про порт.\n\n## Семья\n\nСе",
+   "prepare with a BOM #0 prepare / session / input": "locks\":[{\"id\":\"b0\",\"section\":\"\",\"text\":\"﻿# Документ\\n\\n\"},{\"id\":\"b1\",\"text\":\"**Редакция: 20 декабря.** Правка описана.\\n\\n\"},{\"id\":\"b2\",\"text\":\"## Работа\\n\\n\"},"
+  }
+ }
+]

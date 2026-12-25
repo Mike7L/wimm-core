@@ -57,6 +57,13 @@ impl RunLock {
     }
 }
 
+impl RunLock {
+    /// The lock stays; whoever gets its path deletes it.
+    pub(crate) fn hand_over(self) -> PathBuf {
+        std::mem::take(&mut std::mem::ManuallyDrop::new(self).0)
+    }
+}
+
 /// Whether this process holds the lock for `run`: Swift takes it before it asks a model.
 pub(crate) fn is_locked_for(runs: &Path, run: &str) -> bool {
     let holder = fs::read(runs.join(".lock")).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());

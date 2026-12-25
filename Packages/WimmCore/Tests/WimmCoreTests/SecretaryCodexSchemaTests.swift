@@ -43,11 +43,4 @@ final class SecretaryCodexSchemaTests: XCTestCase {
         }
     }
 
-    func testTheFileSchemaLeavesTheUnusedTargetNullable() throws {
-        let exported = try JSONSerialization.jsonObject(with: Data(SecretaryPacketFiles.editsResponseSchema.utf8)) as! [String: Any]
-        let props = exported["properties"] as! [String: Any]
-        let items = (props["edits"] as! [String: Any])["items"] as! [String: Any]
-        let fields = items["properties"] as! [String: Any]
-        XCTAssertEqual((fields["section"] as! [String: Any])["type"] as? [String], ["string", "null"])
-    }
 }

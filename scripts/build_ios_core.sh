@@ -57,7 +57,7 @@ sdk=(env -u SDKROOT xcrun --sdk iphoneos)
     echo "int main(void) { return used[0] == 0; }"
 } > "$tmp/probe.c"
 "${sdk[@]}" clang -target arm64-apple-ios17.0 -Wl,-dead_strip \
-    "$tmp/probe.c" "$tmp/libwimm_core_ios.a" -framework CoreFoundation -lcompression -o "$tmp/probe" >&2
+    "$tmp/probe.c" "$tmp/libwimm_core_ios.a" -framework CoreFoundation -lcompression -lsqlite3 -o "$tmp/probe" >&2
 mv "$tmp/libwimm_core_ios.a" "$lib"
 echo "linked for iPhone, $(stat -f %z "$tmp/probe") bytes with the library" >&2
 echo "$lib"
