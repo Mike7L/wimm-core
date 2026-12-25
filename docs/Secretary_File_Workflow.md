@@ -344,6 +344,9 @@ included in these smoke measurements.
 > **2026-12-24:** `secretary brief` (a two-call bundle), `replay-gemini` and
 > `benchmark-gemini` were removed. `brief` asked for the first response format,
 > which `apply` refuses. Use `prepare` and `apply`.
+>
+> **2026-12-25:** `secretary replay` was removed: it prepared a new packet under the old
+> run id and answered it with the old reply. `apply` no longer writes `document.diff`.
 
 ## Rebuildable local cache
 

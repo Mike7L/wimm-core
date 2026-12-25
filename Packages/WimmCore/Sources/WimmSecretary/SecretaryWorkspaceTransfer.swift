@@ -48,7 +48,7 @@ enum SecretaryWorkspaceFiles {
     static let runsPrefix = "runs/"
     /// The small files of a run that say what it did; the packet and its export stay on the phone.
     static let runFiles = ["run.json", "apply-report.json", SecretaryPacket.editsReportName, "response.json",
-                           "result.json", "document.diff"]
+                           "result.json"]
 
     static func queueURL(_ workspace: SecretaryWorkspace) -> URL {
         workspace.root.appendingPathComponent("secretary/review_queue.md")

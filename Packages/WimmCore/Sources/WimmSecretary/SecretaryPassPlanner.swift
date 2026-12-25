@@ -53,12 +53,6 @@ public enum SecretaryPassPlanner {
         return scan
     }
 
-    /// What the packet header promises: the saved queue without the notes of this portion.
-    /// It is what `remaining(of:marks:)` answers after an apply that settles every one of them.
-    static func remaining(of waiting: [SecretaryWaitingNote], afterPortion files: Set<String>) -> Int {
-        waiting.count { !files.contains($0.file) }
-    }
-
     private struct Question: RustCoreRequest {
         let op = "secretary_waiting"
         let document: String

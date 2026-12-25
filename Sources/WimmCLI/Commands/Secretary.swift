@@ -9,7 +9,7 @@ struct Secretary: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "secretary",
         abstract: "Run the secretary (an outside agent) on a workspace document",
-        subcommands: [PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, ClaudePacket.self, TerraAPI.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, CoreCheck.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, ReplayRun.self, RunLog.self, RunCheck.self]
+        subcommands: [PrepareFiles.self, ReadFiles.self, ApplyFiles.self, SessionSnapshot.self, CodexPacket.self, GeminiPacket.self, ClaudePacket.self, TerraAPI.self, ClaudeAPI.self, CommentsRun.self, PassRun.self, Registry.self, CoreCheck.self, Items.self, Hold.self, Reconcile.self, PendingMarks.self, RunLog.self, RunCheck.self]
     )
 
     struct PrepareFiles: AsyncParsableCommand {
@@ -137,66 +137,6 @@ struct Secretary: AsyncParsableCommand {
             if let validation = report?["validation"] as? [String: Any],
                validation["accepted"] as? Bool != true || !(validation["findings"] as? [String] ?? []).isEmpty {
                 throw ExitCode(1)
-            }
-        }
-    }
-
-    struct ReplayRun: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(commandName: "replay", abstract: "Replay and apply the model output of an earlier packet run without re-running the model")
-        @Argument(help: "Path to document") var document: String
-        @Option(name: .long, help: "Run ID to replay (default: newest packet run)") var runID: String?
-        @Flag(name: .long, help: "Apply changes; without it, performs a dry run") var apply = false
-
-        struct StoredExecutionAgent: SecretaryExecutor {
-            let name = "claude-code"
-            let execution: SecretaryExecution
-            func run(_ request: SecretaryExecutionRequest,
-                     onEvent: @escaping @Sendable (SecretaryEvent) -> Void) async throws -> SecretaryExecution {
-                execution
-            }
-        }
-
-        func run() async throws {
-            let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            guard let wimmCLI = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
-            guard let workspace = SecretaryWorkspace(document: url) else { throw SecretaryError.notAWorkspace(url.path) }
-            let id: String
-            if let runID { id = runID }
-            else {
-                let runs = (try FileManager.default.contentsOfDirectory(atPath: workspace.runsDirectory.path))
-                    .filter { $0.range(of: #"^\d{8}-\d{6}-[a-f0-9]{4}$"#, options: .regularExpression) != nil }
-                    .sorted()
-                guard let last = runs.last else { throw ValidationError("No runs found in \(workspace.runsDirectory.path)") }
-                id = last
-            }
-            let runDir = workspace.runDirectory(id)
-            let execFile = runDir.appendingPathComponent("packet-execution.json")
-            guard let execData = try? Data(contentsOf: execFile),
-                  let execution = try? JSONDecoder().decode(SecretaryExecution.self, from: execData),
-                  let _ = execution.finalText else {
-                throw ValidationError("No packet-execution.json with final text in \(runDir.path)")
-            }
-            print("Run \(id) has packet execution (\(execution.tokensIn.map(String.init) ?? "unknown") tokens in, \(execution.tokensOut.map(String.init) ?? "unknown") out, cost \(execution.costUSD.map { String(format: "$%.4f", $0) } ?? "unknown")).")
-            guard apply else {
-                print("Dry run only. Use --apply to replay and apply edits, update registry, and advance boundary.")
-                return
-            }
-            var dispatcher = SecretaryDispatcher(executor: StoredExecutionAgent(execution: execution),
-                                                 wimmCLI: wimmCLI, budgetUSD: 10)
-            dispatcher.packetMode = true
-            dispatcher.core = try RustCoreLibrary.open()
-            let task = SecretaryTask(id: id, kind: .pass, workspace: workspace, threads: [], wimmCLI: wimmCLI.path, createdAt: Date(), packetMode: true)
-            let record = try await dispatcher.run(task)
-            print("Replay finished! Outcome: \(record.outcome?.rawValue ?? "unknown")")
-            if let error = record.error {
-                print("  Error: \(error)")
-            }
-            if let result = record.result {
-                print("  Summary: \(result.summary ?? "none")")
-                print("  Changed files: \(result.changedFiles?.joined(separator: ", ") ?? "none")")
-            }
-            if let bookkeeping = record.bookkeeping {
-                print("  Registry updated: \(bookkeeping.registryUpdated), remaining: \(record.remainingNotes ?? 0)")
             }
         }
     }

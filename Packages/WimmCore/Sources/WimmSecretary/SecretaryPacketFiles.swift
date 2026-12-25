@@ -584,7 +584,6 @@ extension SecretaryPacketFiles {
                           "cost_usd": codexExecution?.costUSD.map { $0 as Any } ?? NSNull(),
                           "status": codexExecution == nil ? "external secretary usage not measured" : codexExecution?.costUSD != nil ? "provider reported cost" : "provider cost unknown; see execution and raw usage"]] as [String: Any])
         }
-        let base = String(decoding: state.documentData, as: UTF8.self), name = task.workspace.document.lastPathComponent
         if dryRun {
             return try timing.finish(report(committed: false, bookkeeping: nil, findings: []))
         }
@@ -631,14 +630,6 @@ extension SecretaryPacketFiles {
                     }
                 } else { record.findings.append("Cannot determine remaining queue coverage.") }
                 timing.checkpoint("queue_scan", subtotal: "bookkeeping")
-            }
-            if resolution.report.accepted {
-                let url = directory.appendingPathComponent("document.diff")
-                let after = String(decoding: try Data(contentsOf: task.workspace.document), as: UTF8.self)
-                let diff = SecretaryPacket.unifiedDiff(base, after, name: name)
-                if !diff.isEmpty {
-                    try Data(diff.utf8).write(to: url, options: .atomic)
-                }
             }
             let queued = resolution.report.sources.contains { $0.outcome != "used" && $0.outcome != "reviewed" }
             record.outcome = record.findings.isEmpty ? ((queued || (record.remainingNotes ?? 0) > 0) ? .incomplete : .succeeded) : .failed

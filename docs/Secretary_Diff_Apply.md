@@ -5,7 +5,8 @@ One paid Sonnet pass per mode on copies:
 [Secretary_Diff_Apply_Sonnet_AB_2026-11-03.md](Secretary_Diff_Apply_Sonnet_AB_2026-11-03.md)
 showed no quality gain over format 2. CLI flags (`--edit-copy`, `--whole-document`,
 `--edited`) and diff apply logic were removed; format 2 explicit edits remain the
-sole supported workflow.
+sole supported workflow. The last trace, `document.diff` in a run folder, went on 2026-12-25:
+nothing read it.
 
 ## Idea
 

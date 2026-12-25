@@ -273,7 +273,7 @@ enum SecretarySessionStorage {
             let files = [workspace.document, workspace.document.deletingPathExtension().appendingPathExtension("sources.json"),
                          workspace.root.appendingPathComponent("secretary/review_queue.md"), workspace.threadsFile]
                 + ["run.json", "response.json", "result.json", "apply-report.json", "packet-edit-report.json",
-                   "packet-task-report.json", "document.diff", "registry-before-host.json"].map { run.appendingPathComponent($0) }
+                   "packet-task-report.json", "registry-before-host.json"].map { run.appendingPathComponent($0) }
             for file in files where FileManager.default.fileExists(atPath: file.path) {
                 evidence[workspace.relative(file)] = try Data(contentsOf: file).base64EncodedString()
             }
