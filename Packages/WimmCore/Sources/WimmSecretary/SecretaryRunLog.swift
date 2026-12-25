@@ -12,6 +12,12 @@ public struct SecretaryRunLog: Sendable, Equatable {
         public var problems: [String]
     }
 
+    /// What a pass keeps of its last request.
+    struct Execution: Codable {
+        let exitStatus: Int32
+        var finalText: String?, costUSD: Double?, tokensIn: Int?, tokensOut: Int?
+    }
+
     public static let idPattern = #"^\d{8}-\d{6}-[a-f0-9]{4}$"#
 
     /// Run ids of a workspace, oldest first.
@@ -52,7 +58,7 @@ public struct SecretaryRunLog: Sendable, Equatable {
             if record.workflow == "packet" {
                 if !has("packet-execution.json") { problems.append("packet run without packet-execution.json") }
                 else if let data = try? Data(contentsOf: dir.appendingPathComponent("packet-execution.json")) {
-                    if let exec = try? JSONDecoder().decode(SecretaryExecution.self, from: data) {
+                    if let exec = try? JSONDecoder().decode(Execution.self, from: data) {
                         if exec.finalText == nil { problems.append("packet-execution.json has no final text") }
                         if exec.costUSD == nil && exec.tokensIn == nil { problems.append("usage unknown (not zero)") }
                     } else {

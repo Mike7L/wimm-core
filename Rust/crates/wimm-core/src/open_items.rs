@@ -29,7 +29,7 @@ pub(crate) fn number(item: &str) -> Option<i64> {
 }
 
 /// Without the spaces around it. Line ends stay, unlike in `swift_trim`.
-fn trimmed(text: &str) -> &str {
+pub(crate) fn trimmed(text: &str) -> &str {
     text.trim_matches(|c: char| c == '\t' || c == '\u{200B}' || c.is_whitespace() && !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
 }
 
@@ -63,6 +63,14 @@ pub struct Request {
     /// The run whose lock the caller holds, and which has copied the document. Without one both are done here.
     run: Option<String>,
     pub(crate) utc_offset: i32,
+}
+
+#[cfg(target_os = "macos")]
+impl Request {
+    /// After `run`, whose lock is held.
+    pub(crate) fn after(document: PathBuf, previous: String, run: String) -> Request {
+        Request { document, previous: Some(previous), run: Some(run), utc_offset: 0 }
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]

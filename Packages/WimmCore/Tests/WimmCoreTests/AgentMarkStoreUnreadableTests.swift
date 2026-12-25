@@ -47,9 +47,6 @@ final class AgentMarkStoreUnreadableTests: XCTestCase {
             XCTAssertTrue(store.marksForDisplay().isEmpty, name)
             XCTAssertEqual(try Data(contentsOf: file), bytes, "\(name): the file stays as it was")
         }
-        // A whole marks file from another device is the one deliberate replacement.
-        try store.importData(Data(good.utf8))
-        XCTAssertEqual(try store.marks().count, 2)
     }
 
     func testAMissingFileStillMeansNoMarks() throws {

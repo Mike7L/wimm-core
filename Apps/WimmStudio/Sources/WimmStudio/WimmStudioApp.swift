@@ -710,7 +710,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         if sync.isAvailable {
             // A phone that runs secretary passes itself works on a copy of this Mac's
             // workspace and hands its result back (docs/Secretary_On_iPhone.md).
-            if let secretarySync = SecretaryWorkspaceSync.live(role: .mac(document: { PersonalDocumentLocation.current() })) {
+            if let secretarySync = SecretaryWorkspaceSync.live(role: .mac(document: { PersonalDocumentLocation.current() }), core: StudioNoteWriter.core) {
                 CloudRecordingSyncService.addSyncCompanion { await secretarySync.syncNow() }
             }
             sync.start()

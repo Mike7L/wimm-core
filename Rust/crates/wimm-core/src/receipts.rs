@@ -7,7 +7,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::evidence::{is_shown, object, text, trimmed, Source, TranscriptKind};
@@ -104,7 +104,7 @@ pub struct QueueReceipt {
 }
 
 /// One page of the document's edits (`review`).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ReviewReceipt {
     pub before: String,
     pub after: String,

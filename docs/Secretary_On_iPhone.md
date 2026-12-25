@@ -27,7 +27,7 @@ registry, the question queue, the packet policy and the marks. So the same
 packet code runs on the phone over a copy of those files.
 
 1. **Mac → phone.** Studio packs the workspace into one archive
-   (`SecretaryWorkspaceExport`) and publishes it as the CloudKit record
+   (`src/workspace_transfer.rs`) and publishes it as the CloudKit record
    `wimm-secretary-workspace` whenever one of the files changed. The archive
    holds the document, `<document>.sources.json`, `people.json`,
    `secretary/review_queue.md`, `secretary/protocol/packet.md` and
@@ -35,7 +35,7 @@ packet code runs on the phone over a copy of those files.
    and the count of open comment threads. Nothing is published while a run
    holds the workspace lock.
 2. **The copy.** The phone unpacks it into `<library>/SecretaryWorkspace/`
-   (`SecretaryPhoneWorkspace.adopt`), with `recordings` linked to the phone's
+   (`src/phone_copy.rs`), with `recordings` linked to the phone's
    own notes folder, and replaces its marks with the Mac's.
 3. **The pass.** `SecretaryPhoneWorkspace.runPass` prepares a packet from the
    phone's library (128 KB of sources by default), sends it once to the Messages
@@ -45,13 +45,13 @@ packet code runs on the phone over a copy of those files.
    registry, marks.
 4. **Phone → Mac.** The phone publishes `wimm-secretary-result`: the final
    document, registry and queue, the marks it set, and the small report files
-   of each run. Studio installs it (`SecretaryPhoneResult.install`) under the
+   of each run. Studio installs it (`src/workspace_transfer.rs`) under the
    run lock, after a backup of the document and a snapshot of the registry in
    `secretary/runs/phone-install-<id>/`.
 
 ## Versions instead of a lease
 
-A workspace version (`SecretaryWorkspaceVersion`) is the hashes of the
+A workspace version (`Texts::version`) is the hashes of the
 document, the registry and the queue. The phone remembers the Mac version it
 started from (`base`) and the version after each of its own passes (`chain`).
 
@@ -85,6 +85,11 @@ started from (`base`) and the version after each of its own passes (`chain`).
 - A `state.json` on the phone that cannot be read may hide unsent passes. The
   phone backs its document up, sets the file aside, takes the Mac's copy and
   says so on the card.
+- An install that was cut off is finished or taken back at the next sync: its record in
+  `phone-install-<id>/` says how far it came. A pass on the phone that was cut off is
+  taken back from the files kept before it, and counts as dropped.
+- A copy that does not match its last pass is never sent. The Mac's next archive
+  replaces it, after a backup.
 - The price of a pass comes from the Mac's price table. A model without a row
   has an unknown cost, and an unknown estimate never refuses a request.
 - The workspace is unpacked only while the app is in front.
@@ -114,7 +119,10 @@ executor. Without `--send` it only previews.
 
 - `src/conversation/session.rs`, `reader.rs`: the request body, the stream, the cost.
 - `WimmSecretary/SecretaryAsk.swift`: the connection, the key and the stop button.
-- `WimmSecretary/SecretaryArchive.swift`, `SecretaryWorkspaceTransfer.swift`,
-  `SecretaryPhoneWorkspace.swift`, `SecretaryWorkspaceSync.swift`.
+- `src/workspace_archive.rs`: the archive. `src/workspace_transfer.rs`: what the Mac
+  sends and installs. `src/phone_copy.rs`: the phone's copy, its passes and its result.
+- `WimmSecretary/SecretaryWorkspaceSync.swift`: CloudKit and the timing.
+  `SecretaryPhoneWorkspace.swift`: the screen's questions.
 - `Sources/WimmiOS/IOSSecretary.swift`: settings, the card, the model.
-- Tests: `SecretaryAskTests`, `SecretaryPhoneWorkspaceTests`.
+- Tests: `SecretaryAskTests`, `SecretaryPhoneWorkspaceTests` (the whole way between two
+  libraries), and the unit tests of the three Rust files.

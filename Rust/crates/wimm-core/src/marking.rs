@@ -122,6 +122,17 @@ pub(crate) fn set_marks(store: &Store, marks: Vec<(String, Value)>) -> Result<()
     mutate(store, |file| apply(file, changes))
 }
 
+/// Puts a whole marks file in the place of this library's, byte for byte: an iPhone works with the Mac's.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn replace_marks(store: &Store, bytes: &[u8]) -> Result<(), String> {
+    marks::parse(bytes)?;
+    let dir = marks::directory(store);
+    let failed = |error: io::Error| format!("The marks were not stored ({error}).");
+    fs::create_dir_all(&dir).map_err(failed)?;
+    let _lock = lock(&dir, "marks").map_err(failed)?;
+    write_atomically(&dir.join("marks.json"), bytes, None).map_err(failed)
+}
+
 /// Moves the boundary on to `to`, never back: another pass may have ended meanwhile.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn move_pass_on(store: &Store, to: DateTime<Local>, comment: &str, now: DateTime<Local>) -> Result<(), String> {

@@ -26,7 +26,7 @@ struct Secretary: AsyncParsableCommand {
         @Flag(name: .long, help: "Admit low-text images instead of parking them as waiting for viewing; only for a secretary that views the image itself") var admitImages = false
         @Flag(name: .long, help: .hidden) var admitSilent = false // No-op: no-speech notes are admitted by default (2026-11-18).
         func run() async throws {
-            guard let cli = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
+            guard let cli = SecretaryCLICheck.locate() else { throw SecretaryError.wimmCLIMissing }
             guard packetOnly || sourceIDs.isEmpty else { throw ValidationError("--source-id needs --packet-only.") }
             if admitImages { setenv("WIMM_SECRETARY_ADMIT_IMAGES", "1", 1) }
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
@@ -182,7 +182,7 @@ struct Secretary: AsyncParsableCommand {
         @Option(name: .customLong("relink-source-id"), help: "Rebind this removed/unindexed source to the one visible note that owns its sidecar and lift the flag; repeatable, never held sources") var relinkSourceIDs: [String] = []
         func run() throws {
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            let report = try SecretaryDispatcher.reconcile(document: url, apply: apply, relink: relinkSourceIDs, core: RustCoreLibrary.open())
+            let report = try SecretaryBookkeepingReport.reconcile(document: url, apply: apply, relink: relinkSourceIDs, core: RustCoreLibrary.open())
             let data = try SecretaryJSON.encode(report)
             print(String(decoding: data, as: UTF8.self))
             if !apply { print("Dry run: no changes. Use --apply for the reported local repairs.") }
@@ -378,32 +378,27 @@ struct Secretary: AsyncParsableCommand {
 
         func run() async throws {
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            guard let wimmCLI = SecretaryDispatcher.locateWimmCLI() else { throw SecretaryError.wimmCLIMissing }
+            guard let wimmCLI = SecretaryCLICheck.locate() else { throw SecretaryError.wimmCLIMissing }
             let (agent, environment) = try options.chosen()
-            let executor = try agent.executor(environment: environment)
-            var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: wimmCLI, budgetUSD: options.budget,
-                                                 model: agent.cliModel(override: options.model), maxTurns: maxTurns, effort: options.effort)
-            dispatcher.core = try RustCoreLibrary.open()
-            let task: SecretaryTask
-            do { task = try await dispatcher.prepareComments(document: url) }
-            catch SecretaryError.nothingToDo { print(SecretaryError.nothingToDo.errorDescription ?? ""); return }
-            guard apply else {
-                print(task.markdown())
-                print("---")
-                print("Would run in \(task.workspace.root.path) with \(agent.displayName):")
-                let preview = executor.previewCommand(for: .init(
-                    workspaceRoot: task.workspace.root, runDirectory: task.workspace.runDirectory(task.id), prompt: task.prompt,
-                    wimmCLI: wimmCLI.path, budgetUSD: options.budget, model: dispatcher.model, timeout: dispatcher.timeout,
-                    maxTurns: maxTurns, effort: options.effort))
-                let missing = await dispatcher.cliCheck(wimmCLI)
-                print("  Wimm CLI: \(wimmCLI.path)" + (missing.isEmpty ? "" : " — too old, missing: \(missing.joined(separator: ", "))"))
-                print("  " + preview.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "))
-                print("  stdin: \(task.prompt)")
-                print("Dry run — pass --apply to start the agent.")
-                return
+            let model = try agent.model(agent.cliModel(override: options.model), effort: options.effort, budgetUSD: options.budget, environment: environment)
+            let ask = SecretaryAsk(core: try RustCoreLibrary.open(), model: model)
+            do {
+                guard apply else {
+                    let preview = try await ask.commentsPreview(document: url, cli: wimmCLI, maxTurns: maxTurns)
+                    print(preview.task)
+                    print("---")
+                    print("Would run in \(preview.root) with \(agent.displayName):")
+                    let missing = await SecretaryCLICheck.missing(cli: wimmCLI, environment: SecretaryCLICheck.environment())
+                    print("  Wimm CLI: \(wimmCLI.path)" + (missing.isEmpty ? "" : " — too old, missing: \(missing.joined(separator: ", "))"))
+                    print("  " + preview.command.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "))
+                    print("Dry run — pass --apply to start the agent.")
+                    return
+                }
+                let record = try await ask.comments(document: url, cli: wimmCLI, maxTurns: maxTurns, onEvent: { Secretary.show($0) })
+                try Secretary.finish(record, folder: SecretaryWorkspace(document: url)?.runDirectory(record.id))
+            } catch SecretaryError.nothingToDo {
+                print("No comment waits for the secretary.")
             }
-            let record = try await dispatcher.run(task) { Secretary.show($0) }
-            try Secretary.finish(record, folder: task.workspace.runDirectory(task.id))
         }
     }
 

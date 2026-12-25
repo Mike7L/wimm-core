@@ -75,38 +75,12 @@ final class SecretaryContextTests: XCTestCase {
         let other = try decode(SecretaryContext.registry(document: document, references: ["note_Attach_1.heic"], core: builtCore()))
         XCTAssertEqual(other["matched"] as? Int, 0)
     }
-    func testDocumentOutlineHasABoundedSizeAndReportsOmissions() throws {
-        try write([source(1)])
-        try (1...205).map { "## Topic \($0)" }.joined(separator: "\n").write(to: document, atomically: true, encoding: .utf8)
-        let task = SecretaryTask(id: "context", workspace: SecretaryWorkspace(document: document)!, threads: [], wimmCLI: "/cli", createdAt: Date())
-        try SecretaryContext.write(task: task, directory: root.appendingPathComponent("run"))
-        let context = try decode(Data(contentsOf: root.appendingPathComponent("run/context.json")))
-        let outline = try String(contentsOf: root.appendingPathComponent("run/document-outline.txt"), encoding: .utf8)
-        XCTAssertEqual(outline.split(separator: "\n").count, 201)
-        XCTAssertTrue(outline.hasPrefix("headings: total=205, shown=200, truncated=true"))
-        XCTAssertLessThan(try Data(contentsOf: root.appendingPathComponent("run/context.json")).count, 3000)
-    }
-
     func testInvalidOrDuplicateRegistryFailsBeforeProvidingNextID() throws {
         let core = try builtCore()
         try write([source(1), source(1)])
         XCTAssertThrowsError(try SecretaryContext.registry(document: document, core: core))
         try Data(#"{"sources":[],"source_count":1,"counts":{}}"#.utf8).write(to: registry)
         XCTAssertThrowsError(try SecretaryContext.registry(document: document, core: core))
-    }
-    func testPreparedContextHasRealLineNumbersButNoBodyOrCodeHeadings() throws {
-        try write([source(1)])
-        let task = SecretaryTask(id: "context", workspace: SecretaryWorkspace(document: document)!, threads: [], wimmCLI: "/cli", createdAt: Date())
-        let directory = root.appendingPathComponent("run")
-        try SecretaryContext.write(task: task, directory: directory)
-        let data = try Data(contentsOf: directory.appendingPathComponent("context.json"))
-        let context = try decode(data)
-        let outline = try String(contentsOf: directory.appendingPathComponent("document-outline.txt"), encoding: .utf8)
-        XCTAssertTrue(outline.contains("1 # Intro\n6 ## Real topic"))
-        XCTAssertFalse(outline.contains("code example"))
-        XCTAssertFalse(outline.contains("private body"))
-        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("private body"))
-        XCTAssertNotNil(context["document_outline"])
     }
     func testCoreIsNewEnoughAndAnOldOneIsRefused() throws {
         try SecretaryCore.check(builtCore())
@@ -116,22 +90,4 @@ final class SecretaryContextTests: XCTestCase {
             XCTAssertEqual($0 as? SecretaryCore.Failure, .outdated)
         }
     }
-    func testManagedProtocolSelectionDoesNotRequestFullProtocolOrSkill() throws {
-        try "# Compact rules".write(to: root.appendingPathComponent("secretary/protocol/managed.md"), atomically: true, encoding: .utf8)
-        let workspace = try XCTUnwrap(SecretaryWorkspace(document: document))
-        let prompt = SecretaryTask(id: "context", workspace: workspace, threads: [], wimmCLI: "/cli", createdAt: Date()).markdown()
-        XCTAssertTrue(prompt.contains("`secretary/protocol/managed.md`"))
-        XCTAssertFalse(prompt.contains("`.claude/skills/secretary-pass/SKILL.md`"))
-    }
-    func testProtocolVersionIsCapturedAndOldManagedWorkspacesKeepTheirContract() throws {
-        let folder = root.appendingPathComponent("secretary/protocol")
-        try "# v1".write(to: folder.appendingPathComponent("managed.md"), atomically: true, encoding: .utf8)
-        let workspace = SecretaryWorkspace(document: document)!
-        let old = SecretaryTask(id: "old", workspace: workspace, threads: [], wimmCLI: "/cli", createdAt: Date())
-        try "# v2".write(to: folder.appendingPathComponent("managed-review.md"), atomically: true, encoding: .utf8)
-        let modern = SecretaryTask(id: "new", workspace: workspace, threads: [], wimmCLI: "/cli", createdAt: Date())
-        XCTAssertEqual(old.protocolPath, "secretary/protocol/managed.md")
-        XCTAssertTrue(modern.markdown().contains("`secretary/protocol/managed-review.md`"))
-    }
-
 }

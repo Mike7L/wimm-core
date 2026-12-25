@@ -25,9 +25,8 @@
   carries it out (`SecretaryAsk`, `SecretaryAttempt`, `SecretaryProgram`): URL
   session, API key, process, stop button. Never add a second reader or price in Swift.
 - A pass is always a packet, by Claude Code or Codex on the Mac and `claude-api` on the
-  iPhone. Only comments are answered by an agent with tools, which Swift still starts
-  (`SecretaryDispatcher`, `ClaudeCodeExecutor`, `CodexExecutor`).
-- What Swift did is recorded in `tests/swift_passes.json` and
+  iPhone. Only comments are answered by an agent with tools (`src/conversation/comments.rs`).
+- What Swift did is recorded in `tests/swift_passes.json`, `tests/swift_comments.json` and
   `tests/swift_session.json`; `tests/pass_checks.rs` holds what no recording reaches.
 
 ## Evidence and receipts
@@ -98,7 +97,9 @@ the owner's paid `AnthropicKey`, never a Claude Code subscription.
 
 Work on `SecretaryPhoneWorkspace` (`wimm-secretary-workspace`). Return
 `wimm-secretary-result` with only the marks the phone set, never its boundary.
-The Mac backs up before installing. `SecretaryPhoneResult` requires document,
+Only Rust packs, installs and keeps the copy (`src/workspace_transfer.rs`,
+`src/phone_copy.rs`); Swift carries the archives (`SecretaryWorkspaceSync`).
+The Mac backs up before installing. An install requires document,
 registry and queue to match the phone's base or its own chain. On divergence
 write nothing, refresh from Mac and never merge the two texts. See
 [feed snapshots](AGENTS-SYNC.MD).

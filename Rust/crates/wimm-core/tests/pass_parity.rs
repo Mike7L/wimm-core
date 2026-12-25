@@ -13,7 +13,7 @@ use wimm_core::prepare::Refusal;
 use wimm_core::Store;
 
 mod support;
-use support::{check, file, files, replaced, side_by_side, text, texts};
+use support::{check, file, files, masked_in, replaced, side_by_side, text, texts};
 
 #[test]
 fn what_a_pass_asks_and_leaves_matches_swift() {
@@ -169,15 +169,6 @@ fn write(root: &Path, files: &Value) {
                 fs::write(path, text(content).replace("{pid}", &std::process::id().to_string())).unwrap();
             }
         }
-    }
-}
-
-fn masked_in(value: Value, mask: &impl Fn(&str) -> String) -> Value {
-    match value {
-        Value::String(text) => json!(mask(&text)),
-        Value::Array(items) => items.into_iter().map(|item| masked_in(item, mask)).collect(),
-        Value::Object(fields) => fields.into_iter().map(|(name, value)| (mask(&name), masked_in(value, mask))).collect::<Map<_, _>>().into(),
-        other => other,
     }
 }
 

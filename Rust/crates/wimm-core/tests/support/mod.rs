@@ -1,6 +1,6 @@
 //! What the comparisons with recorded Swift answers share.
 #![allow(dead_code)]
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -102,6 +102,15 @@ pub fn replaced(text: &str, pattern: &str, mask: &str) -> String {
         }
     }
     out + &text[done..]
+}
+
+pub fn masked_in(value: Value, mask: &impl Fn(&str) -> String) -> Value {
+    match value {
+        Value::String(text) => json!(mask(&text)),
+        Value::Array(items) => items.into_iter().map(|item| masked_in(item, mask)).collect(),
+        Value::Object(fields) => fields.into_iter().map(|(name, value)| (mask(&name), masked_in(value, mask))).collect::<Map<_, _>>().into(),
+        other => other,
+    }
 }
 
 pub fn file(name: &str) -> Value {

@@ -22,12 +22,12 @@ const SECONDS: u64 = 600;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
-    pub(super) run: String,
+    pub(crate) run: String,
     /// `false`: only what would be sent.
-    pub(super) send: bool,
+    pub(crate) send: bool,
     /// Otherwise the answer is only checked.
-    pub(super) commit: bool,
-    pub(super) model: Model,
+    pub(crate) commit: bool,
+    pub(crate) model: Model,
 }
 
 /// Returns the report for the caller, and the run's record when a pass was made.

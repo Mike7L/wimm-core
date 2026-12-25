@@ -57,6 +57,13 @@ impl RunLock {
     }
 }
 
+/// Whether some run holds the workspace. The lock of a process that is gone holds nothing.
+pub(crate) fn is_busy(runs: &Path) -> bool {
+    let Ok(bytes) = fs::read(runs.join(".lock")) else { return false };
+    let holder = serde_json::from_slice::<Value>(&bytes).ok().and_then(|holder| i32::try_from(holder["pid"].as_i64()?).ok());
+    !holder.is_some_and(is_gone)
+}
+
 /// Whether this process holds the lock for `run`: Swift takes it before it asks a model.
 pub(crate) fn is_locked_for(runs: &Path, run: &str) -> bool {
     let holder = fs::read(runs.join(".lock")).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
@@ -114,6 +121,14 @@ pub(crate) fn replace(path: &Path, text: &[u8]) -> io::Result<()> {
 /// `20261025-183012-3fa9` by the clock on the wall: sortable, and `tag` tells two of one second apart.
 pub(crate) fn run_id(now: DateTime<FixedOffset>, tag: &str) -> String {
     format!("{}-{tag}", now.format("%Y%m%d-%H%M%S"))
+}
+
+/// Whether a folder of `runs` has such a name.
+pub(crate) fn is_run_id(name: &str) -> bool {
+    let is = |part: Option<&str>, size: usize, fits: fn(&u8) -> bool| part.is_some_and(|part| part.len() == size && part.bytes().all(|byte| fits(&byte)));
+    let mut parts = name.split('-');
+    let is_hex = |byte: &u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte);
+    is(parts.next(), 8, u8::is_ascii_digit) && is(parts.next(), 6, u8::is_ascii_digit) && is(parts.next(), 4, is_hex) && parts.next().is_none()
 }
 
 pub(crate) fn stamp(now: DateTime<FixedOffset>) -> String {

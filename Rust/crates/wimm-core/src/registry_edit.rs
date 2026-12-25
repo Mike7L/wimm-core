@@ -212,7 +212,9 @@ fn laid_out(value: &Value, indent: usize) -> String {
     }
 }
 
+pub(crate) const SNAPSHOT: &str = "registry-before-agent.json.lzfse";
+
 /// The registry as it was before a run, beside the run's other files.
 pub(crate) fn snapshot(registry: &[u8], run: &Path) -> io::Result<()> {
-    write_atomically(&run.join("registry-before-agent.json.lzfse"), &compressed(registry).map_err(io::Error::other)?, None)
+    write_atomically(&run.join(SNAPSHOT), &compressed(registry).map_err(io::Error::other)?, None)
 }

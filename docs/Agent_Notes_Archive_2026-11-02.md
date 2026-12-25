@@ -315,7 +315,7 @@ and the prompt on **stdin** — `--allowedTools` is variadic and would swallow a
 trailing prompt. Verification is read-only: threads file append-only, every
 listed thread answered or `skipped`, nothing changed outside the allowed
 folders. The CLI the agent calls must never be the copy inside `Wimm.app`
-(`SecretaryDispatcher.locateWimmCLI`). See `docs/Secretary_Dispatcher.md`.
+(`SecretaryCLICheck.locate`). See `docs/Secretary_Dispatcher.md`.
 The shared infrastructure also compiles for iOS, which has no `Process`: CLI
 probes and the external-agent runner are macOS-only and fail closed on iOS.
 Private-mode secretary (design only, 2026-10-25): the agent works on a masked

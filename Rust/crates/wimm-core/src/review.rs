@@ -44,7 +44,7 @@ fn file_url<'de, D: Deserializer<'de>>(from: D) -> Result<PathBuf, D::Error> {
     path.map(PathBuf::from).ok_or_else(|| D::Error::custom("not a file address"))
 }
 
-pub(crate) fn review(context: &Context, page: i64) -> Result<String, String> {
+pub fn review(context: &Context, page: i64) -> Result<String, String> {
     let read = |path: &PathBuf| fs::read(path).map_err(|error| format!("The document cannot be reviewed ({error})."));
     let (before, after) = (read(&context.backup)?, read(&context.document)?);
     let pages = pages(&before, &after);
@@ -61,7 +61,7 @@ pub(crate) fn review(context: &Context, page: i64) -> Result<String, String> {
 }
 
 /// Removed and new lines with two lines around each. None when nothing changed.
-fn pages(before: &[u8], after: &[u8]) -> Vec<String> {
+pub(crate) fn pages(before: &[u8], after: &[u8]) -> Vec<String> {
     if before == after {
         return Vec::new();
     }

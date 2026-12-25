@@ -317,6 +317,14 @@ pub struct Prepare {
 }
 
 impl Prepare {
+    /// What changed since the last pass, for a model that is asked by Wimm itself.
+    pub(crate) fn packet(document: PathBuf, source_kb: usize) -> Prepare {
+        Prepare {
+            document, cli: "/dev/null".into(), source_kb, context_kb: CONTEXT_BYTES / 1000, packet_only: false, samples: HashSet::new(),
+            unread_pending: false, excluded: HashSet::new(), retry_unfinished: false, max_sources: None, admit_images: false,
+        }
+    }
+
     fn check(&self) -> Result<(), String> {
         let refusals = [
             (!self.samples.is_empty() && !self.packet_only, "Explicit source samples require --packet-only."),

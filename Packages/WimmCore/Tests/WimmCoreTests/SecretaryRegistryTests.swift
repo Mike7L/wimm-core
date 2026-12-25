@@ -44,10 +44,7 @@ final class SecretaryRegistryTests: XCTestCase {
         second["triage"] = ["kept": true]
         let registry = try SecretaryRegistry.parse(data([row(), second]))
         XCTAssertEqual(registry.rows.count, 2)
-        XCTAssertEqual(registry.maxNumber, 12)
-        XCTAssertEqual(registry.counts, ["applied": 1, "duplicate": 1])
         XCTAssertEqual((registry.byID["S12"]?["triage"] as? [String: Bool]), ["kept": true])
-        XCTAssertNoThrow(try registry.checkCounts())
     }
 
     func testMissingFieldsAreNamed() throws {

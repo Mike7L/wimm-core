@@ -45,7 +45,8 @@ public enum LocalPhotoBatch {
             child.environment = ["HOME":NSHomeDirectory(),"PATH":"/usr/bin:/bin","TMPDIR":folder.path,
                 "HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","TOKENIZERS_PARALLELISM":"false","PYTHONDONTWRITEBYTECODE":"1"]
             child.standardOutput = output; child.standardError = FileHandle.nullDevice; child.standardInput = FileHandle.nullDevice
-            try Task.checkCancellation(); try child.run()
+            try Task.checkCancellation()
+            let end = try ProcessEnd(starting: child)
             // Only the child owns the writer. Keeping the parent's copy open can
             // leave AsyncBytes waiting forever after the worker has exited.
             try output.fileHandleForWriting.close()
@@ -67,7 +68,7 @@ public enum LocalPhotoBatch {
                     } else { try await receive(id,nil,"Local caption rejected: " + (value["error"] as? String ?? "unknown")) }
                     if pending.isEmpty { break }
                 }
-                await Task.detached { child.waitUntilExit() }.value
+                await end.wait()
                 try Task.checkCancellation()
             } onCancel: { if child.isRunning { kill(child.processIdentifier,SIGKILL) } }
             guard child.terminationStatus == 0, pending.isEmpty else { throw LocalPhotoModel.Failure.inferenceFailed }

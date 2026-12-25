@@ -814,7 +814,7 @@ replies with lists only; Wimm turns the block diff into format-2 operations —
   commands (`secretary claude|codex|claude-api RUN --send`) resend the whole packet in
   their second request, so they do not ask: there it would cost a full request.
 - **Effort:** format-2 packet passes on a Haiku model run at `effort: high`
-  unless an effort is set explicitly (`SecretaryDispatcher.packetEffort`). At
+  unless an effort is set explicitly. At
   the default effort, 4 of 6 replies did not reason; at `high`, 6 of 6 did.
   The cost per reply was about 30% higher.
 - **Contract:** a transcript is the text of its recording; not having listened

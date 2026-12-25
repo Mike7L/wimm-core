@@ -9,13 +9,9 @@ import Foundation
 struct SecretaryRegistry {
     static let statuses = ["applied", "duplicate", "noise", "pending", "failed"]
 
-    let root: [String: Any]
     /// Every row has a unique `S<n>` `source_id`, a known `status` and a string `path`.
     let rows: [[String: Any]]
     let byID: [String: [String: Any]]
-    let counts: [String: Int]
-    /// Highest `S<n>` number in use (0 for an empty registry).
-    let maxNumber: Int
 
     static func url(document: URL) -> URL {
         document.deletingPathExtension().appendingPathExtension("sources.json")
@@ -23,11 +19,6 @@ struct SecretaryRegistry {
 
     /// The registry before a run, in the run's folder.
     static let snapshotName = "registry-before-agent.json.lzfse"
-
-    static func snapshot(_ data: Data, directory: URL) throws {
-        let compressed = try (data as NSData).compressed(using: .lzfse)
-        try (compressed as Data).write(to: directory.appendingPathComponent(snapshotName), options: .atomic)
-    }
 
     /// Whether a row's field says yes; anything but `false` and nothing does.
     static func flag(_ value: Any?) -> Bool { value is NSNull || value == nil ? false : (value as? Bool ?? true) }
@@ -39,14 +30,14 @@ struct SecretaryRegistry {
         guard let root = object as? [String: Any] else { throw Failure("registry: top level is not an object") }
         guard let value = root["sources"] else { throw Failure("registry: no sources array") }
         guard let list = value as? [Any] else { throw Failure("registry: sources is not an array") }
-        var rows: [[String: Any]] = [], byID: [String: [String: Any]] = [:], counts: [String: Int] = [:], maximum = 0
+        var rows: [[String: Any]] = [], byID: [String: [String: Any]] = [:]
         rows.reserveCapacity(list.count)
         for (index, element) in list.enumerated() {
             let at = "registry: sources[\(index)]"
             guard let row = element as? [String: Any] else { throw Failure("\(at) is not an object") }
             guard let rawID = row["source_id"] else { throw Failure("\(at): missing source_id") }
             guard let id = rawID as? String else { throw Failure("\(at): source_id is not a string") }
-            guard let number = number(id) else { throw Failure("\(at): source_id \(quoted(id)) is not S<number>") }
+            guard number(id) != nil else { throw Failure("\(at): source_id \(quoted(id)) is not S<number>") }
             guard byID[id] == nil else { throw Failure("\(at): duplicate source_id \(id)") }
             guard let rawStatus = row["status"] else { throw Failure("\(at) (\(id)): missing status") }
             guard let status = rawStatus as? String else { throw Failure("\(at) (\(id)): status is not a string") }
@@ -56,17 +47,8 @@ struct SecretaryRegistry {
             guard let path = row["path"] else { throw Failure("\(at) (\(id)): missing path") }
             guard path is String else { throw Failure("\(at) (\(id)): path is not a string") }
             rows.append(row); byID[id] = row
-            counts[status, default: 0] += 1
-            maximum = max(maximum, number)
         }
-        return SecretaryRegistry(root: root, rows: rows, byID: byID, counts: counts, maxNumber: maximum)
-    }
-
-    /// `source_count` and `counts` must agree with the rows.
-    func checkCounts() throws {
-        guard root["source_count"] as? Int == rows.count, root["counts"] as? [String: Int] == counts else {
-            throw Failure("Registry source_count/counts disagree with sources.")
-        }
+        return SecretaryRegistry(rows: rows, byID: byID)
     }
 
     /// `S<n>` → n, within `Int` and below `Int.max` so the next id still fits.

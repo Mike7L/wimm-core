@@ -48,7 +48,7 @@ struct SecretaryProgram: Sendable {
         try Task.checkCancellation()
         // The mode may have changed while the request was made.
         try PrivateMode.checkCloudEgress(provider: program.lastPathComponent)
-        try process.run()
+        let end = try ProcessEnd(starting: process)
 
         let stderr = Task.detached { String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }
         let deadline = Task.detached { [seconds] in
@@ -69,7 +69,7 @@ struct SecretaryProgram: Sendable {
             broken = error is CancellationError ? nil : error.localizedDescription
             Self.stop(process)
         }
-        process.waitUntilExit()
+        await end.wait()
         deadline.cancel()
         return Outcome(status: process.terminationStatus, isSignaled: process.terminationReason == .uncaughtSignal,
                        isTimedOut: (try? await deadline.value) ?? false,

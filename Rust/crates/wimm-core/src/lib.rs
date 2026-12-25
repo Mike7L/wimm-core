@@ -14,6 +14,7 @@ pub mod changes;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod citation_links;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 mod comments;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod conversation;
@@ -49,6 +50,8 @@ mod packet;
 mod packet_page;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod phone;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod phone_copy;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod phone_create;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -102,6 +105,10 @@ pub mod waiting;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[cfg_attr(target_os = "ios", allow(dead_code))]
 mod workspace;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod workspace_archive;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod workspace_transfer;
 
 pub use identity::RecordingIdentity;
 pub use library::{awaits_transcript, load_note, Index, Library, Note, NoteHead, NoteKind};

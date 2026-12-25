@@ -211,9 +211,11 @@ fn find(bytes: &[u8], what: &[u8]) -> Option<usize> {
     bytes.windows(what.len()).position(|window| window == what)
 }
 
-// MARK: - LZFSE
+// MARK: - Compression
 
 const LZFSE: u32 = 0x801;
+/// DEFLATE without a header.
+const ZLIB: u32 = 0x205;
 
 #[link(name = "compression")]
 extern "C" {
@@ -222,9 +224,17 @@ extern "C" {
 }
 
 pub(crate) fn compressed(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let mut out = vec![0; bytes.len() + 4096];
+    encoded(bytes, LZFSE)
+}
+
+pub(crate) fn deflated(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    encoded(bytes, ZLIB)
+}
+
+fn encoded(bytes: &[u8], algorithm: u32) -> Result<Vec<u8>, String> {
+    let mut out = vec![0; bytes.len() + bytes.len() / 1000 + 4096];
     // SAFETY: both buffers are as long as said, and without a scratch buffer the function makes its own.
-    let size = unsafe { compression_encode_buffer(out.as_mut_ptr(), out.len(), bytes.as_ptr(), bytes.len(), ptr::null_mut(), LZFSE) };
+    let size = unsafe { compression_encode_buffer(out.as_mut_ptr(), out.len(), bytes.as_ptr(), bytes.len(), ptr::null_mut(), algorithm) };
     if size == 0 {
         return Err("The data could not be compressed.".into());
     }
@@ -234,20 +244,30 @@ pub(crate) fn compressed(bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 /// `size` is that of the data where it is known. Empty data is never kept compressed.
 pub(crate) fn decompressed(bytes: &[u8], size: Option<usize>) -> Result<Vec<u8>, String> {
-    let mut room = size.unwrap_or(bytes.len() * 4).max(64) + 1;
+    let found = decoded(bytes, LZFSE, size.unwrap_or(bytes.len() * 4), size.unwrap_or(usize::MAX - 1));
+    found.filter(|found| size.is_none_or(|size| size == found.len())).ok_or_else(|| "Compressed secretary archive data is damaged.".into())
+}
+
+/// `None` when it is damaged or longer than `most`.
+pub(crate) fn inflated(bytes: &[u8], most: usize) -> Option<Vec<u8>> {
+    decoded(bytes, ZLIB, bytes.len() * 8, most)
+}
+
+fn decoded(bytes: &[u8], algorithm: u32, likely: usize, most: usize) -> Option<Vec<u8>> {
+    let mut room = likely.max(64).min(most) + 1;
     loop {
         let mut out = vec![0; room];
         // SAFETY: both buffers are as long as said, and without a scratch buffer the function makes its own.
-        let written = unsafe { compression_decode_buffer(out.as_mut_ptr(), room, bytes.as_ptr(), bytes.len(), ptr::null_mut(), LZFSE) };
-        if written == 0 || size.is_some_and(|size| size != written) {
-            return Err("Compressed secretary archive data is damaged.".into());
-        }
+        let written = unsafe { compression_decode_buffer(out.as_mut_ptr(), room, bytes.as_ptr(), bytes.len(), ptr::null_mut(), algorithm) };
         // A full buffer may have cut the rest off.
         if written < room {
             out.truncate(written);
-            return Ok(out);
+            return (written > 0).then_some(out);
         }
-        room *= 4;
+        if room > most {
+            return None;
+        }
+        room = room.saturating_mul(4).min(most + 1);
     }
 }
 

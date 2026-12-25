@@ -4,7 +4,7 @@ import WimmInfrastructure
 
 /// What the secretary was asked to do (`docs/Secretary_Dispatcher.md`).
 public enum SecretaryRunKind: String, Codable, Sendable {
-    /// Pending comment threads only (`SecretaryDispatcher`).
+    /// Pending comment threads only (`SecretaryAsk.comments`).
     case comments
     /// New and changed Wimm notes into the document, registry and marks (`SecretaryAsk.pass`).
     case pass
@@ -33,156 +33,11 @@ public struct SecretaryWorkspace: Sendable, Equatable {
 
     public var runsDirectory: URL { root.appendingPathComponent("secretary/runs", isDirectory: true) }
     public func runDirectory(_ id: String) -> URL { runsDirectory.appendingPathComponent(id, isDirectory: true) }
-    /// The protocol is split into a core (`secretary/README.md`) and parts
-    /// under `secretary/protocol/`; a task names only the parts it needs.
-    public var hasProtocolParts: Bool {
-        FileManager.default.fileExists(atPath: root.appendingPathComponent("secretary/protocol/comments.md").path)
-    }
-    public var managedProtocolPath: String? {
-        ["secretary/protocol/managed-review.md", "secretary/protocol/managed.md"].first { path in
-            (try? root.appendingPathComponent(path).resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
-        }
-    }
-    public var hasManagedProtocol: Bool { managedProtocolPath != nil }
     /// Path of a file inside the workspace, relative to the root.
     public func relative(_ url: URL) -> String {
         let base = root.path.hasSuffix("/") ? root.path : root.path + "/"
         let path = url.standardizedFileURL.path
         return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path
-    }
-}
-
-/// Open comments for an agent with tools to answer.
-///
-/// The contract is files, not stream parsing: Wimm writes `task.md` into
-/// `<workspace>/secretary/runs/<id>/`, the agent writes `result.json` there,
-/// and Wimm records `run.json` with what it verified itself.
-public struct SecretaryTask: Sendable {
-    /// Wimm note tools the agent may call. Bookkeeping writes belong to Wimm.
-    public static let wimmTools = ["search_notes", "get_note", "recent_notes", "secretary_review_document"]
-
-    /// Page cap for the `wimm` listings: every page stays in the context of every later turn.
-    public static let mcpPageLimit = 20
-
-    /// Environment of the `wimm` MCP server a run starts.
-    public static let mcpEnvironment = [MCPRecallServer.pageLimitEnvironmentKey: String(mcpPageLimit),
-                                        MCPRecallServer.toolsEnvironmentKey: wimmTools.joined(separator: ",")]
-
-    /// Ceiling on agent turns (Claude counts one per tool call): a stuck loop, not a budget.
-    public static let maxTurns = 100
-
-    public let id: String
-    public let workspace: SecretaryWorkspace
-    public let threads: [DocumentCommentThread]
-    /// Absolute path of the Wimm CLI the agent calls for `comments`.
-    public let wimmCLI: String
-    public let createdAt: Date
-    public let protocolPath: String?
-
-    public init(id: String, workspace: SecretaryWorkspace, threads: [DocumentCommentThread], wimmCLI: String, createdAt: Date) {
-        self.id = id; self.workspace = workspace
-        self.threads = threads; self.wimmCLI = wimmCLI; self.createdAt = createdAt
-        self.protocolPath = workspace.managedProtocolPath
-    }
-
-    public var runDirectory: String { "secretary/runs/\(id)" }
-    public var resultPath: String { "\(runDirectory)/result.json" }
-
-    /// The whole prompt an agent gets; the rules themselves stay in the workspace.
-    public var prompt: String {
-        "Выполни задачу секретаря из файла \(runDirectory)/task.md по правилам AGENTS.md этого каталога. "
-            + "Итог запиши в \(resultPath) в формате, описанном в задаче, и закончи одной-двумя фразами по-русски."
-    }
-
-    public func markdown() -> String {
-        let document = workspace.document.path
-        var lines: [String] = [
-            "# Задача секретаря: комментарии в документе",
-            "",
-            "- Прогон: `\(id)`, создан \(SecretaryClock.stamp(createdAt)). Запустил Wimm, Михаил сейчас не в разговоре — вопросы задавать только ответом в треде.",
-            "- Документ: `\(workspace.doc)`",
-            "- Тредов ждут секретаря: \(threads.count)",
-            "",
-            "## Что сделать",
-            "",
-        ]
-        lines.append("Каждый разбираемый источник читать через get_note с full: true: усечённый вывод и наличие вариантов на диске не доказывают прочтение. ASR quality — эвристические предупреждения; отсутствие флагов и высокий confidence не гарантируют правильности. Облачную перерасшифровку автоматически не запускать.")
-        lines.append("Markdown OCR — непроверенная реконструкция, а не достоверная вёрстка. Сопоставляй его с raw OCR и геометрией; не принимай автоматически связи ячеек, денежные суммы в поле числа платежей или даты в поле суммы. Состояния флажков неизвестны, если явно не извлечены. Оригиналы изображений не запрашивать, не читать через файлы и не передавать модели: они могут быть приватными и дорогими. Если существенный ответ требует просмотра таблицы, рукописи или отметки, оставь источник pending с краткой причиной и продолжай с остальными. Просмотр оригинала требует отдельного явного указания пользователя вне этого прохода. Текстовая квитанция не доказывает просмотра картинки. Поданная картинка тоже не доказывает правильности её понимания.")
-        lines.append("Изображения читать по всем блокам evidence и доступной истории, как варианты транскрипций: literal OCR, native scene/observations, barcodes, detected data, MLX description и диагностика относятся к указанному файлу и запуску. MLX description — черновая интерпретация модели, не слова пользователя и не буквальный текст изображения; native observations и detected data тоже могут ошибаться. Отсутствие подписи или проверки означает неизвестность. Не выводить из подписей личность, место, дату или намерение без отдельного источника. Подписи преимущественно английские: для поиска использовать также английские формулировки. get_note не запускает MLX автоматически.")
-        if let protocolPath {
-            lines += ["Прочитать только `\(protocolPath)` и `\(runDirectory)/context.json`. Это оперативный протокол для запуска Wimm; "
-                + "полные README/скилл/части протокола читать только при конкретной неясности. В context.json — только сводка реестра и следующий S-номер. Оглавление с номерами строк лежит отдельно в document-outline.txt; искать в нём нужную тему, целиком не читать."]
-            lines += ["Разобрать только перечисленные треды; заметки читать лишь для ответа на них. Новые заметки, отметки и границу не трогать. Одна строка в change_log.md."]
-        } else {
-            lines.append("Разобрать только перечисленные ниже треды по разделу «Комментарии Михаила в документе» протокола `secretary/README.md` "
-                + "(скилл `.claude/skills/secretary-pass/SKILL.md`, шаг 2а, затем шаги 9–10: одна строка в `secretary/change_log.md`). Новые заметки не разбирать, границу прохода и отметки Wimm не трогать.")
-            if workspace.hasProtocolParts {
-                lines += ["", "Прочитать только ядро `secretary/README.md`, `secretary/protocol/comments.md` и `secretary/protocol/document.md`; "
-                    + "остальные части протокола и скилл для этой задачи не нужны."]
-            }
-        }
-        lines += [
-            "",
-            "Команды — абсолютным путём, без переменных оболочки и без `&&`/`;` (иначе их не пропустят ограничения прогона):",
-            "",
-            "```bash",
-            "\(wimmCLI) comments list \(document) --pending",
-            "\(wimmCLI) comments reply \(document) <id> --text \"…\" --status applied",
-            "\(wimmCLI) comments status \(document) <id> resolved",
-        ]
-
-        if protocolPath != nil {
-            lines += ["\(wimmCLI) secretary registry \(document) --source S123",
-                      "\(wimmCLI) secretary registry \(document) --file <имя-файла> --limit 20"]
-        }
-        lines += [
-            "```",
-            "",
-            "## Треды",
-            "",
-        ]
-        if threads.isEmpty { lines.append("Нет.") }
-        for thread in threads {
-            let what = thread.root.reaction.map { reaction in
-                "\(reaction) \(thread.root.intent.flatMap(DocumentReaction.init(rawValue:))?.instruction ?? "")"
-            } ?? "комментарий"
-            lines.append("- `\(thread.id)` · \(what) · \(thread.root.heading ?? thread.root.section ?? "—")")
-            lines.append("  - цитата: «\(Self.oneLine(thread.root.quote ?? "", limit: 240))»")
-            if let text = thread.root.text, !text.isEmpty { lines.append("  - Михаил: \(Self.oneLine(text, limit: 600))") }
-            for reply in thread.replies where reply.kind == .reply {
-                let instruction = reply.intent.flatMap(DocumentReaction.init(rawValue:)).map { " (\($0.emoji) \($0.instruction))" } ?? ""
-                lines.append("  - \(reply.author): \(Self.oneLine(reply.text ?? "", limit: 600))\(instruction)")
-            }
-        }
-        lines += [
-            "",
-            "## Ограничения",
-            "",
-            "- Менять можно только файлы в `docs/` и `secretary/`; `recordings/`, `wiki/` и файлы Wimm не трогать.",
-            "- Строки `secretary/threads.jsonl` не править руками — только командами выше.",
-            "- Не коммитить. Перед прогоном Wimm сохранил копию документа в `docs/.backups/`.",
-            "",
-            "## Итог: `\(resultPath)`",
-            "",
-            "```json",
-            "{\"summary\": \"что сделано, по-русски, 1–3 фразы\",",
-            " \"threads\": [{\"id\": \"c-…\", \"action\": \"applied | answered | resolved | dropped | skipped\", \"note\": \"коротко\"}],",
-            " \"reviewed_sources\": [],",
-            " \"source_decisions\": [],",
-            " \"changed_files\": [\"docs/…\"],",
-            " \"checks\": [{\"name\": \"перечитал изменённые абзацы\", \"ok\": true}],",
-            " \"questions\": [\"вопрос Михаилу, если остался\"]}",
-            "```",
-            "",
-            "Каждый тред из списка — в `threads`; `skipped` — только с причиной в `note`.",
-        ]
-        lines += ["", "## Проверка окончательных правок", "После последней правки документа вызови MCP secretary_review_document с page: 0 и прочитай все страницы (page — с нуля). Он показывает удалённый и новый текст с контекстом. Любая следующая правка требует повторного чтения всех страниц. Wimm проверяет покрытие окончательной версии; checks в result.json — только твой отчёт, не доказательство проверки."]
-        return lines.joined(separator: "\n") + "\n"
-    }
-
-    static func oneLine(_ text: String, limit: Int) -> String {
-        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-        return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
     }
 }
 
@@ -293,6 +148,10 @@ public struct SecretaryRunRecord: Codable, Sendable, Equatable {
 }
 
 extension SecretaryRunRecord {
+    public static func read(_ directory: URL) -> SecretaryRunRecord? {
+        (try? Data(contentsOf: directory.appendingPathComponent("run.json"))).flatMap { try? JSONDecoder().decode(SecretaryRunRecord.self, from: $0) }
+    }
+
     /// The last lines for whoever watches a run.
     func tellEnd(_ tell: (SecretaryEvent) -> Void) {
         findings.forEach { tell(.init(.error, $0)) }
@@ -312,29 +171,6 @@ extension SecretaryRunRecord {
         UnifiedEventLogger.shared.logAppEvent(kind: "secretary", phase: record.outcome?.rawValue, origin: record.doc,
                                               message: record.result?.summary ?? record.finalText,
                                               attributes: attributes, error: record.error, source: "SecretaryDispatcher")
-    }
-}
-
-/// Stage stopwatch of one run. Holds stage names and durations only, never evidence or usage.
-final class SecretaryStageClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private let started = DispatchTime.now().uptimeNanoseconds
-    private var previous = DispatchTime.now().uptimeNanoseconds
-    private var stages: [String: Double] = [:]
-
-    /// Books the time since the previous mark to `name` (added up when a stage repeats).
-    func mark(_ name: String) {
-        lock.lock(); defer { lock.unlock() }
-        let now = DispatchTime.now().uptimeNanoseconds
-        stages[name, default: 0] += Double(now - previous) / 1_000_000
-        previous = now
-    }
-
-    func durations() -> [String: Double] {
-        lock.lock(); defer { lock.unlock() }
-        var result = stages
-        result["total"] = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
-        return result
     }
 }
 
@@ -416,95 +252,5 @@ public struct SecretaryRunLock: Sendable {
         guard let data = try? Data(contentsOf: url),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (nil, nil) }
         return ((object["pid"] as? NSNumber).map { pid_t($0.int32Value) }, object["run"] as? String)
-    }
-}
-
-/// What the workspace looked like before the run, for the checks after it.
-struct SecretarySnapshot: Sendable {
-    let threads: Data
-    /// Dirty paths (git status) and their modification dates; `nil` outside git.
-    let dirty: [String: Date]?
-
-    static func take(_ workspace: SecretaryWorkspace) -> SecretarySnapshot {
-        SecretarySnapshot(threads: (try? Data(contentsOf: workspace.threadsFile)) ?? Data(),
-                          dirty: SecretaryGit.dirtyPaths(in: workspace.root))
-    }
-}
-
-enum SecretaryGit {
-    /// Paths `git status` reports as changed or untracked, with their dates.
-    static func dirtyPaths(in root: URL) -> [String: Date]? {
-        #if os(macOS)
-        guard FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path) else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["-C", root.path, "status", "--porcelain=v1", "-z", "--untracked-files=all"]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        var paths: [String: Date] = [:]
-        var entries = data.split(separator: 0, omittingEmptySubsequences: true).map { String(decoding: $0, as: UTF8.self) }[...]
-        while let entry = entries.popFirst() {
-            guard entry.count > 3 else { continue }
-            let status = entry.prefix(2)
-            let path = String(entry.dropFirst(3))
-            // A rename carries its old path as the next entry.
-            if status.contains("R") || status.contains("C") { _ = entries.popFirst() }
-            let date = (try? root.appendingPathComponent(path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            paths[path] = date ?? .distantPast
-        }
-        return paths
-        #else
-        return nil
-        #endif
-    }
-}
-
-/// Deterministic checks after a run. They never change anything.
-enum SecretaryVerification {
-    static let allowedPrefixes = ["docs/", "secretary/"]
-
-    static func findings(task: SecretaryTask, before: SecretarySnapshot, after: SecretarySnapshot,
-                         result: SecretaryResult?, resultError: String?) -> [String] {
-        var findings: [String] = []
-        if let resultError { findings.append(resultError) }
-
-        // The threads file is append-only: what was there must still be its start.
-        if after.threads.count < before.threads.count || after.threads.prefix(before.threads.count) != before.threads {
-            findings.append("secretary/threads.jsonl was rewritten, not appended to.")
-        } else {
-            let handled = repliedThreadIDs(in: after.threads.suffix(from: before.threads.count))
-            let skipped = Set((result?.threads ?? []).filter { $0.action == "skipped" }.map(\.id))
-            let unhandled = task.threads.map(\.id).filter { !handled.contains($0) && !skipped.contains($0) }
-            if !unhandled.isEmpty { findings.append("Threads left without a reply or status: \(unhandled.joined(separator: ", ")).") }
-        }
-
-        if let old = before.dirty, let new = after.dirty {
-            let touched = Set(new.filter { old[$0.key] != $0.value }.map(\.key))
-                .union(old.keys.filter { new[$0] == nil })
-            let outside = touched.filter { path in !allowedPrefixes.contains { path.hasPrefix($0) } }.sorted()
-            if !outside.isEmpty { findings.append("Changed outside docs/ and secretary/: \(outside.joined(separator: ", ")).") }
-        }
-
-        for check in result?.checks ?? [] where check.ok == false {
-            findings.append("Agent check failed: \(check.name)\(check.detail.map { " — \($0)" } ?? "").")
-        }
-        return findings
-    }
-
-    static func repliedThreadIDs(in appended: Data) -> Set<String> {
-        let decoder = JSONDecoder()
-        var ids = Set<String>()
-        for line in appended.split(separator: UInt8(ascii: "\n")) {
-            if let record = try? decoder.decode(DocumentCommentRecord.self, from: Data(line)),
-               record.kind == .reply || record.kind == .status, let target = record.replyTo {
-                ids.insert(target)
-            }
-        }
-        return ids
     }
 }

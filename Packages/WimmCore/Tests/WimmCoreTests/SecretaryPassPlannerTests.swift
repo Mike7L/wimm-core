@@ -36,7 +36,7 @@ final class SecretaryPassPlannerTests: XCTestCase {
             try FileManager.default.createDirectory(at: directory.appendingPathComponent(name), withIntermediateDirectories: true)
         }
         try "# Документ\n\nСводка [S1].\n\n[S1]: ../Recordings/new.meta.json\n".write(to: document, atomically: true, encoding: .utf8)
-        for path in ["secretary/protocol/packet.md", SecretaryWorkspaceFiles.editsPolicyPath] {
+        for path in ["secretary/protocol/packet.md", "secretary/protocol/packet-edits.md"] {
             try "Пиши только сказанное.".write(to: directory.appendingPathComponent(path), atomically: true, encoding: .utf8)
         }
         try "## Открытые вопросы\n\nНет.\n".write(to: directory.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)

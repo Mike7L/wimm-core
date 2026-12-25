@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::document::Snapshot;
 use crate::letters::nfc;
 use crate::receipts::digest;
-use crate::workspace::Workspace;
+use crate::workspace::{is_run_id, Workspace};
 
 /// This many passes in a row without a word about a note, or with a refused reply.
 pub(crate) const SKIP_AFTER: usize = 2;
@@ -100,7 +100,9 @@ impl EarlierPasses {
 
 /// The newest first. One that cannot be read says nothing.
 fn reports(runs: &Path) -> Vec<Report> {
-    let mut runs: Vec<_> = fs::read_dir(runs).into_iter().flatten().flatten().map(|run| run.path()).collect();
+    // `phone-install-…` stands there too.
+    let is_run = |run: &std::path::PathBuf| run.file_name().and_then(|name| name.to_str()).is_some_and(is_run_id);
+    let mut runs: Vec<_> = fs::read_dir(runs).into_iter().flatten().flatten().map(|run| run.path()).filter(is_run).collect();
     runs.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
     let report = |run: &std::path::PathBuf| {
         let file = run.join("packet-edit-report.json");

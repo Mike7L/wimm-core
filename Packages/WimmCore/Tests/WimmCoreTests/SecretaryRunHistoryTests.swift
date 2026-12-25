@@ -23,7 +23,7 @@ final class SecretaryRunHistoryTests: XCTestCase {
         var record = SecretaryRunRecord(id: id, kind: .pass, doc: "me", executor: "claude", threadIDs: [], startedAt: "2026-10-31T20:00:00Z")
         record.outcome = .succeeded; record.costUSD = cost
         record.hostQueues = SecretaryHostQueues(waitingForText: 3, waitingForViewing: 1, skipped: 2, unfinished: 4)
-        try SecretaryDispatcher.write(record, to: directory)
+        try JSONEncoder().encode(record).write(to: directory.appendingPathComponent("run.json"))
         if let report {
             try JSONSerialization.data(withJSONObject: report).write(to: directory.appendingPathComponent(SecretaryEditsReport.fileName))
         }
@@ -95,10 +95,10 @@ final class SecretaryRunHistoryTests: XCTestCase {
                                    ["block": "b10", "heading": "Деньги", "accepted": false, "reason": "без даты"]] as [[String: Any]]
         let id = "20261121-231206-aaaa"
         try run(id, cost: 0.1, report: report)
-        var record = try XCTUnwrap(SecretaryDispatcher.readRecord(workspace.runDirectory(id)))
+        var record = try XCTUnwrap(SecretaryRunRecord.read(workspace.runDirectory(id)))
         record.result = SecretaryResult(summary: "Итог", reviewedSources: [], sourceDecisions: [], changedFiles: [],
                                         questions: ["Договор подписан?", "Залог или оплата?"])
-        try SecretaryDispatcher.write(record, to: workspace.runDirectory(id))
+        try JSONEncoder().encode(record).write(to: workspace.runDirectory(id).appendingPathComponent("run.json"))
         try "## Открытые вопросы\n\n- **Q41.** Старый вопрос?\n\n## Разрешено\n\n- Q57. Закрытый.\n"
             .write(to: workspace.runDirectory(id).appendingPathComponent(SecretaryEditsReport.queueBeforeName), atomically: true, encoding: .utf8)
 

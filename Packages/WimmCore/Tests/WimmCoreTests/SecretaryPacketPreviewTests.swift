@@ -26,7 +26,7 @@ final class SecretaryPacketPreviewTests: XCTestCase {
         (marks, core) = try makeLinkedLibrary(in: root)
         try originalDocument.write(to: document, atomically: true, encoding: .utf8)
         try "Старый протокол.".write(to: root.appendingPathComponent("secretary/protocol/packet.md"), atomically: true, encoding: .utf8)
-        try "Пиши только сказанное.".write(to: root.appendingPathComponent(SecretaryWorkspaceFiles.editsPolicyPath), atomically: true, encoding: .utf8)
+        try "Пиши только сказанное.".write(to: root.appendingPathComponent("secretary/protocol/packet-edits.md"), atomically: true, encoding: .utf8)
         try "## Открытые вопросы\n\nНет.\n".write(to: root.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
         try JSONSerialization.data(withJSONObject: ["sources": [], "source_count": 0, "counts": [String: Int](), "batches": []]).write(to: registry)
         // About 216 KB of log lines: above the 128 KB solo limit of a 64 KB packet.

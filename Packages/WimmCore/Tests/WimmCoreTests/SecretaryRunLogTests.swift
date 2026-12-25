@@ -17,7 +17,7 @@ final class SecretaryRunLogTests: XCTestCase {
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
 
     private func makeRun(_ id: String, outcome: SecretaryRunRecord.Outcome?, workflow: String = "packet",
-                         findings: [String] = [], error: String? = nil, execution: SecretaryExecution? = nil,
+                         findings: [String] = [], error: String? = nil, execution: SecretaryRunLog.Execution? = nil,
                          task: Bool = true) throws {
         let dir = workspace.runDirectory(id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

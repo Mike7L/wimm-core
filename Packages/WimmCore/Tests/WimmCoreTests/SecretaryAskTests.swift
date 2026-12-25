@@ -5,7 +5,7 @@ import XCTest
 @testable import WimmSecretary
 
 /// What Swift does in a conversation that the core leads: the connection, the program, the key and the stop button.
-/// What is asked and what is done with the answers is tested in Rust (`pass_parity`, `session_parity`).
+/// What is asked and what is done with the answers is tested in Rust (`pass_parity`, `session_parity`, `comments_parity`).
 final class SecretaryAskTests: XCTestCase {
     private var root: URL!
     private var store: AgentMarkStore!
@@ -24,7 +24,7 @@ final class SecretaryAskTests: XCTestCase {
         ClaudeFixtureProtocol.reset()
         try "# Документ\n\nСводка [S1].\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1].\n\n[S1]: ../recordings/n0.meta.json\n"
             .write(to: document, atomically: true, encoding: .utf8)
-        for path in ["secretary/protocol/packet.md", SecretaryWorkspaceFiles.editsPolicyPath] {
+        for path in ["secretary/protocol/packet.md", "secretary/protocol/packet-edits.md"] {
             try "Пиши только сказанное.".write(to: root.appendingPathComponent(path), atomically: true, encoding: .utf8)
         }
         try "## Открытые вопросы\n\nНет.\n".write(to: root.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
@@ -158,7 +158,7 @@ final class SecretaryAskTests: XCTestCase {
         XCTAssertEqual(record.kind, .pass)
         XCTAssertEqual(record.costUSD, 0.03)
         XCTAssertEqual(started.all.map(\.lastPathComponent), [record.id])
-        XCTAssertEqual(SecretaryDispatcher.readRecord(started.all[0]), record)
+        XCTAssertEqual(SecretaryRunRecord.read(started.all[0]), record)
         XCTAssertTrue(events.all.contains { $0.message.hasPrefix("run \(record.id)") })
         XCTAssertTrue(events.all.contains { $0.message == "auth subscription" })
         XCTAssertTrue(events.all.contains { $0.message == "succeeded · $0.03" })
@@ -189,6 +189,64 @@ final class SecretaryAskTests: XCTestCase {
         XCTAssertEqual(record.outcome, .cancelled, "\(record)")
         XCTAssertLessThan(Date().timeIntervalSince(start), 20)
         XCTAssertEqual(try store.marks(), [:])
+    }
+
+    private func comment() throws {
+        try #"{"id":"c-1","kind":"comment","doc":"docs/me.md","author":"owner","at":"2026-12-20T10:00:00Z","text":"Когда?","quote":"Старый факт","heading":"Маяк"}"#
+            .appending("\n").write(to: root.appendingPathComponent("secretary/threads.jsonl"), atomically: true, encoding: .utf8)
+    }
+
+    private static let cli = URL(fileURLWithPath: "/unused-cli")
+
+    func testAnAgentAnswersTheCommentsInTheWorkspace() async throws {
+        try comment()
+        try result("Ответил.").write(to: root.appendingPathComponent("answer"), atomically: true, encoding: .utf8)
+        var ask = try claude("""
+            for last in "$@"; do :; done
+            echo "$last" > '\(root.path)/last'
+            run=$(sed -n 's|.*\\(secretary/runs/[^/]*\\)/task.md.*|\\1|p')
+            cp "$run/mcp.json" '\(root.path)/servers'
+            echo '{"id":"r-1","kind":"reply","doc":"docs/me.md","author":"secretary","at":"2026-12-20T11:00:00Z","reply_to":"c-1","text":"12 октября.","status":"answered"}' >> secretary/threads.jsonl
+            echo '{"summary":"Ответил","threads":[{"id":"c-1","action":"answered"}]}' > "$run/result.json"
+            cat '\(root.path)/answer'
+
+            """)
+        ask.cliCheck = { _ in [] }
+        let events = Heard<SecretaryEvent>(), started = Heard<URL>()
+        let record = try await ask.comments(document: document, cli: Self.cli, onStart: { started.add($1) }, onEvent: { events.add($0) })
+        XCTAssertEqual(record.outcome, .succeeded, "\(record)")
+        XCTAssertEqual(record.kind, .comments)
+        XCTAssertEqual(record.threadIDs, ["c-1"])
+        XCTAssertEqual(record.result?.summary, "Ответил")
+        XCTAssertEqual(started.all.map { SecretaryRunRecord.read($0) }, [record])
+        XCTAssertTrue(events.all.contains { $0.message == "succeeded · $0.03" })
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("last"), encoding: .utf8), "mcp__wimm__secretary_review_document\n", "the allow list stands last")
+        let servers = try object(Data(contentsOf: root.appendingPathComponent("servers")))
+        let wimm = try XCTUnwrap((servers["mcpServers"] as? [String: Any])?["wimm"] as? [String: Any])
+        XCTAssertEqual(wimm["command"] as? String, Self.cli.path)
+        XCTAssertEqual((wimm["env"] as? [String: String])?["WIMM_MCP_TOOLS"], SecretaryCLICheck.tools.joined(separator: ","))
+        let workspace = try XCTUnwrap(SecretaryWorkspace(document: document))
+        XCTAssertEqual(SecretaryRunLog.entry(id: record.id, in: workspace).problems, [])
+        do { _ = try await ask.comments(document: document, cli: Self.cli); XCTFail("expected nothing to do") }
+        catch { XCTAssertEqual(error as? SecretaryError, .nothingToDo) }
+    }
+
+    func testCommentsStartNobodyForAPreviewWithAnOldCLIOrInPrivateMode() async throws {
+        try comment()
+        var ask = try claude("echo ran > '\(root.path)/asked'\n")
+        ask.cliCheck = { _ in ["get_note.full"] }
+        let preview = try await ask.commentsPreview(document: document, cli: Self.cli, maxTurns: 7)
+        XCTAssertTrue(preview.task.contains("`c-1`"), preview.task)
+        XCTAssertTrue(preview.task.contains("/unused-cli comments list"))
+        XCTAssertTrue(preview.command.contains("7"))
+        do { _ = try await ask.comments(document: document, cli: Self.cli); XCTFail("expected a refusal") }
+        catch { XCTAssertEqual(error as? SecretaryError, .wimmCLIStale(Self.cli.path, ["get_note.full"])) }
+        setenv("WIMM_PRIVATE_MODE", "1", 1)
+        defer { unsetenv("WIMM_PRIVATE_MODE") }
+        do { _ = try await ask.comments(document: document, cli: Self.cli); XCTFail("expected a refusal") }
+        catch { XCTAssertEqual(error as? SecretaryError, .privateMode) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("asked").path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("secretary/runs").path), [])
     }
 
     // MARK: - The program itself

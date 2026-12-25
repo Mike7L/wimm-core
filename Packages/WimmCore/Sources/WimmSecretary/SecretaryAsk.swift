@@ -42,7 +42,7 @@ public struct SecretaryModel: Sendable, Encodable {
     }
 }
 
-/// A conversation with a model without tools. The Rust core (`src/conversation.rs`) decides what is asked, reads the
+/// A conversation with a model, or with an agent that has tools (`comments`). The Rust core (`src/conversation.rs`) decides what is asked, reads the
 /// answers, counts the money and writes what follows. Here are the connection, the program, the key and the stop button.
 public struct SecretaryAsk: Sendable {
     /// What goes out, once.
@@ -106,12 +106,19 @@ public struct SecretaryAsk: Sendable {
     let core: RustCore
     public let model: SecretaryModel
     var send: Send = { await SecretaryAttempt.carryOut($0, $1, tell: $2, line: $3) }
+    /// What a Wimm CLI lacks for a run with tools.
+    var cliCheck: @Sendable (URL) async -> [String] = { await SecretaryCLICheck.missing(cli: $0, environment: SecretaryCLICheck.environment()) }
 
     public init(core: RustCore, model: SecretaryModel) {
         self.core = core; self.model = model
     }
 
     // MARK: - What is asked
+
+    /// The task and the command of a run that would answer the comments.
+    public struct CommentsPreview: Decodable, Sendable {
+        public let task: String, root: String, command: [String]
+    }
 
     #if os(macOS)
     /// An answer of a program may take this long.
@@ -142,6 +149,35 @@ public struct SecretaryAsk: Sendable {
             + "\(preview.input_bytes) input bytes (text) + \(preview.policy_bytes) policy bytes; \(preview.remaining.map(String.init) ?? "?") left."
             + (preview.solo_large_source ? " Solo packet for a complete long source." : "") + " No model call or workspace changes."
     }
+
+    /// An agent with tools may take this long over all comments.
+    private static let agentSeconds = 20 * 60
+
+    /// An agent with tools answers the open comments of a document, in its workspace. Throws when it was not started;
+    /// everything after that is in the record.
+    /// - Parameter cli: The Wimm CLI that the agent calls (`SecretaryCLICheck.locate`).
+    public func comments(document: URL, cli: URL, maxTurns: Int? = nil,
+                         onStart: @escaping @Sendable (_ run: String, _ folder: URL) -> Void = { _, _ in },
+                         onEvent: @escaping @Sendable (SecretaryEvent) -> Void = { _ in }) async throws -> SecretaryRunRecord {
+        guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
+        let missing = await cliCheck(cli)
+        guard missing.isEmpty else { throw SecretaryError.wimmCLIStale(cli.path, missing) }
+        guard let record = try await talk(comments(document, cli, maxTurns, send: true), onStart: onStart, tell: onEvent).record else { throw NoteReadError(code: "bad_reply") }
+        SecretaryRunRecord.log(record)
+        record.tellEnd(onEvent)
+        return record
+    }
+
+    /// Starts nobody and writes nothing.
+    public func commentsPreview(document: URL, cli: URL, maxTurns: Int? = nil) async throws -> CommentsPreview {
+        guard let preview = try await talk(comments(document, cli, maxTurns, send: false)).comments else { throw NoteReadError(code: "bad_reply") }
+        return preview
+    }
+
+    private func comments(_ document: URL, _ cli: URL, _ turns: Int?, send: Bool) -> About {
+        About(comments: .init(document: document.path, cli: cli.path, environment: SecretaryCLICheck.environment(), seconds: Self.agentSeconds,
+                              turns: turns, send: send, model: model))
+    }
     #endif
 
     /// The model answers the packet of a file session (`SecretaryPacketFiles.prepare`).
@@ -151,6 +187,15 @@ public struct SecretaryAsk: Sendable {
     /// - Returns: a report as JSON.
     public func session(_ run: String, send: Bool, commit: Bool) async throws -> Data {
         let done = try await talk(About(session: .init(run: run, send: send, commit: commit, model: model)))
+        if let record = done.record { SecretaryRunRecord.log(record) }
+        guard let report = done.report else { throw NoteReadError(code: "bad_reply") }
+        return Data(report.utf8)
+    }
+
+    /// The model answers one packet from this library, which is written into the phone's copy of the workspace
+    /// (`SecretaryPhoneWorkspace`). Returns a report as JSON.
+    func copy(sourceKB: Int) async throws -> Data {
+        let done = try await talk(About(copy: .init(source_kb: sourceKB, model: model)))
         if let record = done.record { SecretaryRunRecord.log(record) }
         guard let report = done.report else { throw NoteReadError(code: "bad_reply") }
         return Data(report.utf8)
@@ -203,9 +248,15 @@ public struct SecretaryAsk: Sendable {
     private struct About: Encodable {
         struct Session: Encodable { let run: String, send, commit: Bool, model: SecretaryModel }
         struct Pass: Encodable { let document: String, source_kb, seconds: Int, send: Bool, model: SecretaryModel }
+        struct Comments: Encodable {
+            let document, cli: String, environment: [String: String], seconds: Int, turns: Int?, send: Bool, model: SecretaryModel
+        }
+        struct Copy: Encodable { let source_kb: Int, model: SecretaryModel }
         // Exactly one.
         var session: Session?
         var pass: Pass?
+        var comments: Comments?
+        var copy: Copy?
     }
 
     private struct Start: RustCoreRequest {
@@ -251,7 +302,7 @@ public struct SecretaryAsk: Sendable {
         struct Run: Decodable { let id, folder: String }
         struct Done: Decodable {
             struct Preview: Decodable { let sources: [String], input_bytes, policy_bytes: Int, remaining: Int?, solo_large_source: Bool }
-            let report: String?, record: SecretaryRunRecord?, preview: Preview?
+            let report: String?, record: SecretaryRunRecord?, preview: Preview?, comments: CommentsPreview?
         }
         let events: [Told]
         /// Only while it is open, and only from the start.

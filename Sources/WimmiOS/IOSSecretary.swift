@@ -52,8 +52,8 @@ enum IOSDocumentCopy {
 final class IOSSecretaryModel: ObservableObject {
     static let shared = IOSSecretaryModel()
 
-    nonisolated static let workspace = SecretaryPhoneWorkspace()
-    nonisolated static let sync = SecretaryWorkspaceSync.live(role: .phone(workspace))
+    nonisolated static let workspace = SecretaryPhoneWorkspace(core: RustCore.shared)
+    nonisolated static let sync = SecretaryWorkspaceSync.live(role: .phone(workspace), core: RustCore.shared)
 
     @Published private(set) var status: SecretaryPhoneWorkspace.Status?
     @Published private(set) var pending: SecretaryPassScan?
@@ -106,11 +106,11 @@ final class IOSSecretaryModel: ObservableObject {
             let status = workspace.status()
             var pending: SecretaryPassScan?, problem: String?
             if status != nil {
-                do { pending = try workspace.pending(core: RustCore.shared) } catch is AgentMarkStore.Unreadable {
+                do { pending = try workspace.pending() } catch is AgentMarkStore.Unreadable {
                     problem = L10n.iOS.Secretary.marksUnreadable
                 } catch { problem = L10n.iOS.Secretary.waitingUnknown }
             }
-            let estimate = pending.flatMap { $0.pending > 0 ? workspace.estimate(pendingBytes: $0.pendingBytes, model: model, core: RustCore.shared) : nil }
+            let estimate = pending.flatMap { $0.pending > 0 ? workspace.estimate(pendingBytes: $0.pendingBytes, model: model) : nil }
             return (status, pending, problem, estimate, AnthropicKey.current() != nil)
         }.value
         (status, pending, pendingProblem, estimateUSD, hasKey) = read
@@ -137,7 +137,7 @@ final class IOSSecretaryModel: ObservableObject {
             // A shortcut can start recording while the workspace is syncing.
             guard canStartPass(isRecording: isRecording()) else { return }
             let report = try await Task.detached(priority: .utility) {
-                try await workspace.runPass(model: model, budgetUSD: budget, core: RustCore.shared)
+                try await workspace.runPass(model: model, budgetUSD: budget)
             }.value
             lastReport = report
             if report.committed { documentRevision += 1 }
@@ -158,8 +158,7 @@ final class IOSSecretaryModel: ObservableObject {
 
     func acknowledgeDroppedPasses() {
         Self.workspace.acknowledgeDroppedPasses()
-        status?.droppedPasses = 0
-        status?.stateLost = false
+        status?.acknowledge()
     }
 
     private static func describe(_ error: Error) -> String {
@@ -173,9 +172,7 @@ final class IOSSecretaryModel: ObservableObject {
         if let failure = error as? SecretaryPhoneWorkspace.Failure {
             switch failure {
             case .noWorkspace: return L10n.iOS.Secretary.noWorkspace
-            case .busy: return L10n.iOS.Secretary.running
             case .openThreads(let count): return L10n.iOS.Secretary.openThreads(count)
-            case .damaged: break
             }
         }
         if error is AgentMarkStore.Unreadable { return L10n.iOS.Secretary.marksUnreadable }

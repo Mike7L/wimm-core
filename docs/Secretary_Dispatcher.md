@@ -138,9 +138,10 @@ advancement afterwards (§10). A pass with no open threads simply lists none.
 ## 7. Where the code is
 
 - `WimmInfrastructure/Secretary/` — `SecretaryRun` (task/result/run
-  records, run directory, lock, backup, verification), `SecretaryExecutor`
-  (protocol) and `ClaudeCodeExecutor` (process, stream-json, allow list),
-  `SecretaryDispatcher` (one run end to end).
+  records, run directory, lock), `ClaudeCodeExecutor`, `CodexExecutor` (where the
+  program is, its environment), `SecretaryAsk` (one run). Since 2026-12-25 the Rust core
+  leads the run (`src/conversation/comments.rs`): task, arguments, allow list, stream,
+  backup, verification, records.
 - `wimm-cli secretary comments <doc> [--apply]` — dry run prints the task.
 - `wimm-cli secretary log <doc> [--run-id ID | --list [--last N]]` — read-only: outcome, cost, tokens, findings, files of a run (newest by default). `wimm-cli secretary check <doc> [--run-id ID | --all]` — read-only consistency check of the run trail (run.json, task.md, packet-execution.json with final text and known usage); exit 1 on problems. No model, no marks (`SecretaryRunLog`, tests `SecretaryRunLogTests`).
 - Personal document window: toolbar button with the pending count, run sheet
@@ -515,7 +516,7 @@ was run for this maintenance.
 ## 13. Tool-free packet workflow
 
 > Since 2026-12-25 every pass is a packet, led by the Rust core
-> (`src/conversation/pass.rs`). `SecretaryDispatcher` answers comments only;
+> (`src/conversation/pass.rs`). Only comments go to an agent with tools;
 > `--workflow` and `--force` are gone. Current rules: `Secretary_Packet_Mode.md`.
 
 Claude full passes with no open threads can opt in through the workspace's

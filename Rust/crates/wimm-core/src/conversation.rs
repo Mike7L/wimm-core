@@ -11,7 +11,7 @@
 //! asked of an executor that is paid by the token. Nothing is repeated by itself.
 //!
 //! What Swift did, recorded before this replaced it, is in `tests/swift_passes.json`, `tests/swift_session.json` and
-//! `tests/swift_conversation_parts.json`.
+//! `tests/swift_conversation_parts.json`, `tests/swift_comments.json`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,14 +23,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::document::sorted;
+use crate::phone_copy;
 use crate::prepare::Refusal;
 use crate::sidecar::write_atomically;
 use crate::Store;
 
 #[cfg(target_os = "macos")]
-mod packet_text;
+mod comments;
+#[cfg(target_os = "macos")]
+mod coverage;
 #[cfg(target_os = "macos")]
 mod others;
+#[cfg(target_os = "macos")]
+mod packet_text;
 #[cfg(target_os = "macos")]
 mod pass;
 mod pricing;
@@ -39,6 +44,8 @@ mod session;
 #[cfg(test)]
 mod tests;
 
+#[cfg(target_os = "macos")]
+pub use comments::{comments, Comments};
 #[cfg(target_os = "macos")]
 pub use pass::{pass, Pass};
 use pricing::Prices;
@@ -107,6 +114,10 @@ impl Model {
             }
         }
         Ok(())
+    }
+
+    fn program(&self) -> Result<PathBuf, String> {
+        self.program.clone().ok_or_else(|| format!("{} was not found.", self.executor.name()))
     }
 
     fn prices(&self, store: &Store) -> Prices {
@@ -238,8 +249,7 @@ impl Model {
         Execution::failed(self.executor, model, unanswered.into()).save(&at(question.record))?;
         let text = |path: PathBuf| path.to_string_lossy().into_owned();
         let process = |cwd: &Path, arguments: Vec<String>| -> Result<Wire, String> {
-            let program = self.program.clone().ok_or_else(|| format!("{} was not found.", self.executor.name()))?;
-            Ok(Wire::Process { program, cwd: cwd.into(), arguments, stdin: question.prompt.into(), seconds: question.seconds })
+            Ok(Wire::Process { program: self.program()?, cwd: cwd.into(), arguments, stdin: question.prompt.into(), seconds: question.seconds })
         };
         let list = |arguments: &[&str]| arguments.iter().map(|argument| argument.to_string()).collect::<Vec<_>>();
         let wire = match self.executor {
@@ -472,8 +482,12 @@ struct Open {
 pub enum About {
     /// One answer to a file session's packet.
     Session(Session),
+    /// A pass on the iPhone's copy of the workspace.
+    Copy(phone_copy::Pass),
     #[cfg(target_os = "macos")]
     Pass(Pass),
+    #[cfg(target_os = "macos")]
+    Comments(Comments),
 }
 
 /// Exactly one of `line` and `end`.
@@ -517,21 +531,25 @@ impl Conversations {
         let news = Arc::new(Mutex::new(News::default()));
         let executor = match &about {
             About::Session(asked) => asked.model.executor,
+            About::Copy(asked) => asked.model.executor,
             #[cfg(target_os = "macos")]
             About::Pass(asked) => asked.model.executor,
+            #[cfg(target_os = "macos")]
+            About::Comments(asked) => asked.model.executor,
         };
         let mut asker = Channel { executor, out: out.clone(), back, news: news.clone(), is_private: false, is_cancelled: false };
         let store = store.clone();
         let talk = move || {
             let done = match about {
                 About::Session(asked) => session(&store, &asked, now, &mut asker).map_err(Refusal::Because),
+                About::Copy(asked) => phone_copy::pass(&store, asked, now, &tag, &mut asker),
                 #[cfg(target_os = "macos")]
                 About::Pass(asked) => pass(&store, &asked, now, &tag, &mut asker),
+                #[cfg(target_os = "macos")]
+                About::Comments(asked) => comments(&store, &asked, now, &tag, &mut asker),
             };
             let _ = out.send(Message::Done(done));
         };
-        #[cfg(not(target_os = "macos"))]
-        let _ = &tag;
         let thread = thread::Builder::new().name("secretary".into()).stack_size(8 << 20).spawn(talk).map_err(|_| Fault::Broken)?;
         let mut open = Some(Open { reader: None, messages, answers, news, thread });
         let mut answer = next(&mut open)?;

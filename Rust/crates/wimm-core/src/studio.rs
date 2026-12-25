@@ -14,6 +14,7 @@ use crate::model::{self, ModelError, Models};
 use crate::note_edit;
 use crate::open_items;
 use crate::phone::{self, PhoneError};
+use crate::phone_copy;
 use crate::phone_create::{self, Moment};
 use crate::phone_document;
 use crate::prepare;
@@ -24,6 +25,7 @@ use crate::session;
 use crate::share_import;
 use crate::sidecar::Refusal;
 use crate::waiting;
+use crate::workspace_transfer;
 use crate::Store;
 use chrono::{DateTime, FixedOffset, Local, Utc};
 use serde::Deserialize;
@@ -37,7 +39,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Grows with every change that a caller of the secretary's operations must have:
 /// `SecretaryCore.interface` in Swift says what that program needs.
-const SECRETARY_INTERFACE: u32 = 9;
+const SECRETARY_INTERFACE: u32 = 10;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -395,6 +397,37 @@ impl Core {
                models: Models::default(), conversations: Conversations::default() }
     }
 
+    fn exchange(&self, op: &str, mut request: Map<String, Value>) -> Result<Value, Failure> {
+        let store = &self.store;
+        let mut at = || {
+            let offset = request.remove("utc_offset").and_then(|offset| i32::try_from(offset.as_i64()?).ok()).ok_or(Failure::InvalidRequest)?;
+            let Moment { now, zone } = moment(offset)?;
+            Ok::<_, Failure>(now.with_timezone(&zone))
+        };
+        let done = |done: Result<(), String>| done.map(|()| json!({}));
+        let answer = match op {
+            "workspace_export" => workspace_transfer::export(store, &fields(request)?),
+            "workspace_published" => done(workspace_transfer::published(store, fields(request)?)),
+            "workspace_offered" => workspace_transfer::offered(store, &fields(request)?),
+            "workspace_install" => {
+                let now = at()?;
+                workspace_transfer::install(store, &fields(request)?, now, &tag())
+            }
+            "copy_state" => Ok(json!({"state":phone_copy::state(store)})),
+            "copy_texts" => Ok(json!({"texts":phone_copy::texts(store)})),
+            "copy_acknowledge" => done(phone_copy::acknowledge(store)),
+            "copy_offered" => phone_copy::offered(store, &fields(request)?),
+            "copy_adopt" => {
+                let now = at()?;
+                phone_copy::adopt(store, &fields(request)?, now)
+            }
+            "copy_result" => phone_copy::result(store, &fields(request)?),
+            "copy_sent" => done(phone_copy::sent(store, fields(request)?)),
+            _ => return Err(Failure::InvalidRequest),
+        };
+        Ok(answer.unwrap_or_else(|reason| json!({"refused":reason})))
+    }
+
     fn answer(&self, request: &[u8]) -> Result<Value, Failure> {
         let mut request: Map<String, Value> =
             serde_json::from_slice(request).map_err(|_| Failure::InvalidRequest)?;
@@ -465,6 +498,11 @@ impl Core {
         // Bytes and prices, no note.
         if op == "secretary_estimate" {
             return Ok(json!({"usd":conversation::estimate(&self.store, &fields(request)?)}));
+        }
+        // The secretary's workspace between the Mac and the iPhone: files that the user's own devices hold, in the user's
+        // own cloud, and no model. Refusals are in words.
+        if op.starts_with("workspace_") || op.starts_with("copy_") {
+            return self.exchange(&op, request);
         }
         // Before the library is touched: only a stated `false` lets a read through.
         if request.remove("private") != Some(Value::Bool(false)) {

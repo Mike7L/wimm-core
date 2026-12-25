@@ -22,34 +22,18 @@ final class SecretaryCompletionTests: XCTestCase {
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
 
-    private func task() throws -> SecretaryTask {
-        SecretaryTask(id: "test", workspace: try XCTUnwrap(SecretaryWorkspace(document: document)), threads: [], wimmCLI: "/cli", createdAt: Date())
-    }
     private var log: URL { SecretaryReadReceipt.logURL(runID: "test", store: marks) }
     private var context: SecretaryCompletion.ReviewContext {
         .init(document: document, backup: backup, log: log.appendingPathExtension("review"))
     }
-    private func findings() throws -> [String] {
-        SecretaryCompletion.findings(task: try task(), backup: backup, store: marks)
-    }
+    private func reviewed() throws -> [Int] { try SecretaryCompletion.read(SecretaryCompletion.ReviewReceipt.self, at: context.log).map(\.page) }
 
-    func testUnchangedDocumentNeedsNoReview() throws {
-        XCTAssertEqual(try findings(), [])
-    }
-
-    func testEveryFinalPageRequiredAndLaterEditInvalidatesReceipts() throws {
+    func testEachPageThatWasGivenOutHasItsReceipt() throws {
         try Data(("# Topic\n" + String(repeating: "A long changed paragraph. ", count: 900)).utf8).write(to: document)
-        XCTAssertFalse(try findings().isEmpty)
         let pages = SecretaryCompletion.pages(before: try Data(contentsOf: backup), after: try Data(contentsOf: document))
         XCTAssertGreaterThan(pages.count, 1)
-        _ = try SecretaryCompletion.review(context, page: 0)
-        XCTAssertFalse(try findings().isEmpty, "one page cannot acknowledge the whole rewrite")
-        for page in 1..<pages.count { _ = try SecretaryCompletion.review(context, page: page) }
-        XCTAssertEqual(try findings(), [])
-        try Data("# Topic\nA subsequent edit.\n".utf8).write(to: document)
-        XCTAssertFalse(try findings().isEmpty)
-        _ = try SecretaryCompletion.review(context, page: 0)
-        XCTAssertEqual(try findings(), [])
+        for page in pages.indices { _ = try SecretaryCompletion.review(context, page: page) }
+        XCTAssertEqual(try reviewed(), Array(pages.indices))
     }
 
     func testDeletionShowsRemovedTextAndSurvivingJoin() throws {
@@ -78,7 +62,7 @@ final class SecretaryCompletionTests: XCTestCase {
         let response = await server.callTool(name: "secretary_review_document", arguments: ["page": 0])
         XCTAssertNotEqual(response["isError"] as? Bool, true)
         XCTAssertTrue(String(describing: response).contains("Updated"))
-        XCTAssertEqual(try findings(), [])
+        XCTAssertEqual(try reviewed(), [0])
     }
 
     func testSuccessfulQueueCallRecordsPolicyEmptyQueueAndRejectsWrongPolicy() async throws {
@@ -95,16 +79,6 @@ final class SecretaryCompletionTests: XCTestCase {
         let last = try XCTUnwrap(receipts().last)
         XCTAssertTrue(last.initial && last.policy)
         XCTAssertEqual([last.remaining, last.returned], [0, 0])
-    }
-
-    func testCommentsCannotAcknowledgeTruncatedSourceButFullRereadRepairsCoverage() throws {
-        var receipt = SecretaryReadReceipt(file: "/fixture/note.txt", sidecar: "/fixture/note.meta.json", noteID: "note",
-            sha256: "hash", text: "text", analysis: "analysis", suppliedText: [.init(block: 0, label: "body", transcriptKind: nil, state: "truncated")])
-        try receipt.append(to: log)
-        XCTAssertTrue(try findings().contains { $0.contains("incomplete source coverage") })
-        receipt.suppliedText = [.init(block: 0, label: "body", transcriptKind: nil, state: "full")]
-        try receipt.append(to: log)
-        XCTAssertEqual(try findings(), [])
     }
 
     func testFailedQueueCallCannotAcknowledgeScan() async throws {

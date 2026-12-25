@@ -19,6 +19,12 @@ impl Before {
         Before { comments: fs::read(root.join("secretary/threads.jsonl")).unwrap_or_default(), changed: changed(root) }
     }
 
+    /// What was added to the comments since. `None` when they were rewritten.
+    pub(super) fn added_comments(&self, root: &Path) -> Option<Vec<u8>> {
+        let now = fs::read(root.join("secretary/threads.jsonl")).unwrap_or_default();
+        now.strip_prefix(self.comments.as_slice()).map(<[u8]>::to_vec)
+    }
+
     pub(super) fn findings(&self, root: &Path) -> Vec<String> {
         let now = Before::of(root);
         let mut findings = Vec::new();

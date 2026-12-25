@@ -98,7 +98,7 @@ public enum SecretaryRunHistory {
     }
 
     public static func load(_ directory: URL) -> SecretaryRunSummary {
-        let record = SecretaryDispatcher.readRecord(directory)
+        let record = SecretaryRunRecord.read(directory)
         let report = (try? Data(contentsOf: directory.appendingPathComponent(SecretaryEditsReport.fileName)))
             .flatMap { try? JSONDecoder().decode(SecretaryEditsReport.self, from: $0) }
         return SecretaryRunSummary(id: directory.lastPathComponent, directory: directory, record: record,

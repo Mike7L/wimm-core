@@ -9,6 +9,42 @@ import WimmInfrastructure
 /// such a copy before the agent spends anything. Capabilities, not versions:
 /// a build from any branch passes as long as it has what the task asks for.
 public enum SecretaryCLICheck {
+    /// Wimm's tools that an agent gets: it only reads. `src/conversation/comments.rs` in the Rust core allows the same ones.
+    static let tools = ["search_notes", "get_note", "recent_notes", "secretary_review_document"]
+    /// Every page stays in the context of every later turn.
+    static let pageLimit = 20
+
+    /// Of the MCP server that an agent starts. Without the library and the profile of this program it would read the default one.
+    public static func environment(_ inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        let kept = ["WIMM_BASE_DIR", "WIMM_DEFAULTS_SUITE", "WIMM_APP_DEFAULTS_DOMAIN", "WIMM_PRIVATE_MODE", "WIMM_MCP_RUST"]
+        return inherited.filter { kept.contains($0.key) }
+            .merging([MCPRecallServer.pageLimitEnvironmentKey: String(pageLimit), MCPRecallServer.toolsEnvironmentKey: tools.joined(separator: ",")]) { $1 }
+    }
+
+    /// The Wimm CLI an agent may run: `WIMM_CLI_PATH`, `WimmCLI.app` beside
+    /// the app, the running CLI itself, then the MCP install. Never the copy
+    /// inside `Wimm.app` — its iCloud entitlements get it killed outside the app.
+    public static func locate(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                     appBundle: URL? = Bundle.main.bundleURL,
+                                     runningExecutable: URL? = Bundle.main.executableURL,
+                                     home: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)) -> URL? {
+        var candidates: [URL] = []
+        if let explicit = environment["WIMM_CLI_PATH"], !explicit.isEmpty { candidates.append(URL(fileURLWithPath: explicit)) }
+        // A CLI hands out itself. An app takes the one installed copy
+        // (`make_cli.sh`), the same one MCP is registered with: a `WimmCLI.app`
+        // beside an app installed outside the checkout is whatever was left
+        // there, and was once two days older than the code Studio ran.
+        if let runningExecutable, runningExecutable.lastPathComponent == "WimmCLI",
+           !runningExecutable.path.contains("/Wimm.app/") {
+            candidates.append(runningExecutable)
+        }
+        candidates.append(home.appendingPathComponent(".local/share/wimm/WimmCLI"))
+        if let appBundle, appBundle.pathExtension == "app" {
+            candidates.append(appBundle.deletingLastPathComponent().appendingPathComponent("WimmCLI.app/Contents/MacOS/WimmCLI"))
+        }
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }?.standardizedFileURL
+    }
+
     /// The MCP tools and arguments a task relies on.
     static let required = ["search_notes": ["query", "limit"], "get_note": ["id", "full"], "recent_notes": ["since", "limit"], "secretary_review_document": ["page"]]
 
@@ -68,10 +104,10 @@ public enum SecretaryCLICheck {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return false }
+        guard let end = try? ProcessEnd(starting: process) else { return false }
         let deadline = stopAfterDeadline(process, timeout: timeout)
         defer { deadline.cancel() }
-        process.waitUntilExit()
+        end.waitHere()
         return process.terminationStatus == 0
     }
 

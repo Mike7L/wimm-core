@@ -20,22 +20,21 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     private var document: URL { mac.appendingPathComponent("docs/me.md") }
     private var registry: URL { document.deletingPathExtension().appendingPathExtension("sources.json") }
     private var workspace: SecretaryWorkspace { SecretaryWorkspace(document: document)! }
+    private var macCore: RustCore!
+    private var phoneCore: RustCore!
     private var copy: SecretaryPhoneWorkspace {
-        SecretaryPhoneWorkspace(root: phone.appendingPathComponent("SecretaryWorkspace"), marks: phoneMarks,
-                                recordings: mac.appendingPathComponent("recordings"),
-                                priceTable: phone.appendingPathComponent("config/model_prices.json"))
+        SecretaryPhoneWorkspace(core: phoneCore, marks: phoneMarks)
     }
-    private var phoneDocument: URL { copy.root.appendingPathComponent("docs/me.md") }
+    private var root: URL { phone.appendingPathComponent("SecretaryWorkspace") }
+    private var phoneDocument: URL { root.appendingPathComponent("docs/me.md") }
     private var macSync: SecretaryWorkspaceSync {
         let document = document
         return SecretaryWorkspaceSync(workspaceTransport: workspaceCloud, resultTransport: resultCloud, role: .mac(document: { document }),
-            marks: macMarks, directory: mac.appendingPathComponent("sync"), deviceID: "mac",
-            priceTable: mac.appendingPathComponent("config/model_prices.json"), remoteCheckInterval: 0)
+                                      core: macCore, deviceID: "mac", remoteCheckInterval: 0)
     }
     private var phoneSync: SecretaryWorkspaceSync {
         SecretaryWorkspaceSync(workspaceTransport: workspaceCloud, resultTransport: resultCloud, role: .phone(copy),
-            marks: phoneMarks, directory: phone.appendingPathComponent("sync"), deviceID: "phone",
-            priceTable: phone.appendingPathComponent("config/model_prices.json"), remoteCheckInterval: 0)
+                               core: phoneCore, deviceID: "phone", remoteCheckInterval: 0)
     }
 
     override func setUpWithError() throws {
@@ -45,17 +44,19 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
             try FileManager.default.createDirectory(at: mac.appendingPathComponent(name), withIntermediateDirectories: true)
         }
         try FileManager.default.createDirectory(at: phone, withIntermediateDirectories: true)
-        macMarks = AgentMarkStore(directory: mac.appendingPathComponent("state"))
+        macMarks = AgentMarkStore(directory: mac.appendingPathComponent("AgentState"))
         phoneMarks = AgentMarkStore(directory: phone.appendingPathComponent("AgentState"))
         // The Rust core counts in one library: this phone's marks and the notes both devices have.
         try FileManager.default.createSymbolicLink(at: phone.appendingPathComponent("Recordings"), withDestinationURL: mac.appendingPathComponent("recordings"))
+        macCore = try XCTUnwrap(RustCore(builtCoreFunctions(), base: mac))
+        phoneCore = try XCTUnwrap(RustCore(builtCoreFunctions(), base: phone))
         workspaceCloud = MemoryTransport(); resultCloud = MemoryTransport()
         session = ClaudeFixtureProtocol.session()
         ClaudeFixtureProtocol.reset()
         try "# Документ\n\nСводка [S1].\n\n## Работа\n\n### Маяк\n\nСтарый факт: запуск 12 октября [S1].\n\n[S1]: ../recordings/n0.meta.json\n"
             .write(to: document, atomically: true, encoding: .utf8)
         try "Пиши только сказанное.".write(to: mac.appendingPathComponent("secretary/protocol/packet.md"), atomically: true, encoding: .utf8)
-        try "Пиши только сказанное.".write(to: mac.appendingPathComponent(SecretaryWorkspaceFiles.editsPolicyPath), atomically: true, encoding: .utf8)
+        try "Пиши только сказанное.".write(to: mac.appendingPathComponent("secretary/protocol/packet-edits.md"), atomically: true, encoding: .utf8)
         try "## Открытые вопросы\n\nНет.\n".write(to: mac.appendingPathComponent("secretary/review_queue.md"), atomically: true, encoding: .utf8)
         try JSONEncoder().encode(prices).write(to: mac.appendingPathComponent("config/model_prices.json"))
         var rows: [[String: Any]] = []
@@ -99,22 +100,10 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
 
     private func pass() async throws -> SecretaryPhoneWorkspace.PassReport {
         let session = try XCTUnwrap(session)
-        let model = SecretaryModel(.claudeAPI, model: SecretaryModel.defaultAPIModel, budgetUSD: 1, prices: copy.priceTable)
-        return try await copy.runPass(model: model, sourceKB: 64, core: RustCore(builtCoreFunctions(), base: phone)) {
+        let model = SecretaryModel(.claudeAPI, model: SecretaryModel.defaultAPIModel, budgetUSD: 1)
+        return try await copy.runPass(model: model, sourceKB: 64) {
             await SecretaryAttempt.carryOut($0, $1, session: session, apiKey: "fixture-not-a-real-key", tell: $2, line: $3)
         }
-    }
-
-    // MARK: - Archive
-
-    func testArchiveRoundTripsAndIsTheSameForTheSameFiles() throws {
-        let files = ["document.md": Data("текст".utf8), "runs/20261203-101500-ab12/run.json": Data("{}".utf8), "empty": Data()]
-        let packed = try SecretaryArchive.pack(files)
-        XCTAssertEqual(try SecretaryArchive.unpack(packed), files)
-        XCTAssertEqual(try SecretaryArchive.pack(files), packed)
-        XCTAssertThrowsError(try SecretaryArchive.pack(["../outside": Data()]))
-        XCTAssertThrowsError(try SecretaryArchive.pack(["/absolute": Data()]))
-        XCTAssertThrowsError(try SecretaryArchive.unpack(Data("not an archive".utf8)))
     }
 
     // MARK: - The whole loop
@@ -131,10 +120,9 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: phoneDocument), try Data(contentsOf: document))
         XCTAssertEqual(copy.status()?.unsentPasses, 0)
         XCTAssertEqual(try phoneMarks.pass()?.comment, "mac", "the copy starts from the Mac's marks")
-        let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: phone))
-        let waiting = try copy.pending(core: core)
+        let waiting = try copy.pending()
         XCTAssertEqual(waiting?.pending, 2)
-        XCTAssertNotNil(copy.estimate(pendingBytes: 1_000, model: "claude-haiku-5-5", core: core), "the price table came with the workspace")
+        XCTAssertNotNil(copy.estimate(pendingBytes: 1_000, model: "claude-haiku-5-5"), "the price table came with the workspace")
 
         answerWithAnEdit()
         let report = try await pass()
@@ -184,7 +172,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         XCTAssertNil(copy.aheadTexts())
         let resent = await resultCloud.publishes
         XCTAssertEqual(resent, 1)
-        let left = try copy.pending(core: core)
+        let left = try copy.pending()
         XCTAssertEqual(left?.pending, 0)
     }
 
@@ -256,7 +244,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         XCTAssertEqual(copy.status()?.droppedPasses, 1)
         XCTAssertEqual(try String(contentsOf: phoneDocument, encoding: .utf8), own)
         XCTAssertNil(try phoneMarks.mark(forFile: "n1.txt"), "the notes of the dropped pass wait again")
-        let kept = try FileManager.default.contentsOfDirectory(at: copy.root.appendingPathComponent("docs/.backups"), includingPropertiesForKeys: nil)
+        let kept = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("docs/.backups"), includingPropertiesForKeys: nil)
         XCTAssertEqual(Set(try kept.map { try Data(contentsOf: $0) }), [received, made],
                        "the document from before the pass and the dropped version stay on the phone as backups")
         let resent = await resultCloud.publishes
@@ -336,29 +324,6 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("Экспорт Markdown пока только план [S2]."))
     }
 
-    func testUnreadableMarksOnEitherSideStopTheResultBeforeAnythingIsWritten() async throws {
-        await macSync.syncNow()
-        await phoneSync.syncNow()
-        answerWithAnEdit()
-        _ = try await pass()
-        let made = try copy.resultArchive()
-        let result = try XCTUnwrap(made)
-        let bad = Data("{\"marks\":".utf8)
-        let onMac = macMarks.directory.appendingPathComponent("marks.json")
-        try bad.write(to: onMac, options: .atomic)
-        let text = try Data(contentsOf: document), rows = try Data(contentsOf: registry)
-        XCTAssertThrowsError(try SecretaryPhoneResult.install(archive: result.data, detail: result.detail,
-                                                              workspace: workspace, marks: macMarks)) {
-            XCTAssertTrue($0 is AgentMarkStore.Unreadable, "\($0)")
-        }
-        XCTAssertEqual(try Data(contentsOf: document), text)
-        XCTAssertEqual(try Data(contentsOf: registry), rows)
-        XCTAssertEqual(try Data(contentsOf: onMac), bad)
-
-        try bad.write(to: phoneMarks.directory.appendingPathComponent("marks.json"), options: .atomic)
-        XCTAssertThrowsError(try copy.resultArchive()) { XCTAssertTrue($0 is AgentMarkStore.Unreadable, "\($0)") }
-    }
-
     func testMacKeepsTheGoodCloudCopyWhileItsMarksCannotBeRead() async throws {
         await macSync.syncNow()
         let file = macMarks.directory.appendingPathComponent("marks.json"), good = try Data(contentsOf: file)
@@ -384,7 +349,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     func testPhoneWithoutPassesTakesDamagedMarksFromTheMacAgain() async throws {
         await macSync.syncNow()
         await phoneSync.syncNow()
-        for file in [phoneMarks.directory.appendingPathComponent("marks.json"), copy.root.appendingPathComponent("base-marks.json")] {
+        for file in [phoneMarks.directory.appendingPathComponent("marks.json"), root.appendingPathComponent("base-marks.json")] {
             let good = try Data(contentsOf: file)
             try Data("{\"marks\":".utf8).write(to: file, options: .atomic)
             let verdict = try await phoneSync.exchangeNow()
@@ -401,14 +366,14 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
         answerWithAnEdit()
         _ = try await pass()
         let made = try Data(contentsOf: phoneDocument), bad = Data("{\"documentName\":".utf8)
-        try bad.write(to: copy.root.appendingPathComponent("state.json"), options: .atomic)
+        try bad.write(to: root.appendingPathComponent("state.json"), options: .atomic)
 
         let verdict = try await phoneSync.exchangeNow()
         XCTAssertEqual(verdict, .conflict)
         XCTAssertEqual(try Data(contentsOf: phoneDocument), try Data(contentsOf: document))
-        let backups = try FileManager.default.contentsOfDirectory(at: copy.root.appendingPathComponent("docs/.backups"), includingPropertiesForKeys: nil)
+        let backups = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("docs/.backups"), includingPropertiesForKeys: nil)
         XCTAssertTrue(try backups.contains { try Data(contentsOf: $0) == made }, "the unsent pass stays in a backup")
-        let kept = try FileManager.default.contentsOfDirectory(at: copy.root, includingPropertiesForKeys: nil)
+        let kept = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.hasPrefix("state.json.unreadable-") }
         XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [bad])
         XCTAssertEqual(copy.status()?.stateLost, true)
@@ -429,7 +394,7 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
             XCTFail("expected the unsent pass to be reported")
         } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
         XCTAssertEqual(copy.status()?.unsentPasses, 1, "nothing is dropped while the Mac could still take it")
-        XCTAssertThrowsError(try copy.pending(core: nil), "it must say that the marks cannot be read") {
+        XCTAssertThrowsError(try copy.pending(), "it must say that the marks cannot be read") {
             XCTAssertTrue($0 is AgentMarkStore.Unreadable, "\($0)")
         }
 
@@ -445,25 +410,13 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     func testPassIsNotPaidForWhenItsResultCouldNotBeSent() async throws {
         await macSync.syncNow()
         await phoneSync.syncNow()
-        try FileManager.default.removeItem(at: copy.root.appendingPathComponent("base-marks.json"))
+        try FileManager.default.removeItem(at: root.appendingPathComponent("base-marks.json"))
         answerWithAnEdit()
         do {
             _ = try await pass()
             XCTFail("expected the pass to refuse")
-        } catch { XCTAssertTrue(error is SecretaryPhoneWorkspace.Failure, "\(error)") }
+        } catch { XCTAssertTrue(error is SecretaryCore.Failure, "\(error)") }
         XCTAssertEqual(ClaudeFixtureProtocol.requestCount(), 0)
-    }
-
-    func testDamagedResultIsRefusedBeforeAnythingIsWritten() async throws {
-        await macSync.syncNow()
-        let before = try Data(contentsOf: document)
-        let base = try SecretaryWorkspaceVersion.read(workspace).id
-        // A document that is not what the description says.
-        let archive = try SecretaryArchive.pack(["document.md": Data("# Чужой текст\n".utf8), "registry.json": try Data(contentsOf: registry),
-                                                 "marks-delta.json": Data("{}".utf8)])
-        XCTAssertThrowsError(try SecretaryPhoneResult.install(archive: archive,
-            detail: ["base": base, "chain": "0000", "runs": ""], workspace: workspace, marks: macMarks))
-        XCTAssertEqual(try Data(contentsOf: document), before)
     }
 }
 

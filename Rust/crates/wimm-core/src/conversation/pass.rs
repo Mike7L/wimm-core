@@ -131,6 +131,16 @@ pub fn pass(store: &Store, asked: &Pass, now: DateTime<FixedOffset>, tag: &str, 
         Err(_) if is_cancelled => (outcome, error) = ("cancelled", Some("Cancelled".into())),
         Err(_) => {}
     }
+    finished(&mut record, &told, outcome, error, &stages, now);
+    // The pass is made; that its record could not be saved must not look like a pass that was not.
+    if let Err(reason) = save(&mut record, &place) {
+        record["findings"].as_array_mut().into_iter().for_each(|findings| findings.push(json!(reason)));
+    }
+    Ok(json!({"record":record}))
+}
+
+/// How a run ended, in its record.
+pub(super) fn finished(record: &mut Value, told: &Execution, outcome: &str, error: Option<String>, stages: &Stages, now: DateTime<FixedOffset>) {
     let mut times = stages.so_far();
     if let Some(times) = times.as_object_mut() {
         times.retain(|name, time| name == "total" || time.as_f64() >= Some(0.5));
@@ -146,14 +156,9 @@ pub fn pass(store: &Store, asked: &Pass, now: DateTime<FixedOffset>, tag: &str, 
     if told.model.is_some() {
         record["model"] = json!(told.model);
     }
-    // The pass is made; that its record could not be saved must not look like a pass that was not.
-    if let Err(reason) = save(&mut record, &place) {
-        record["findings"].as_array_mut().into_iter().for_each(|findings| findings.push(json!(reason)));
-    }
-    Ok(json!({"record":record}))
 }
 
-fn save(record: &mut Value, folder: &Path) -> Result<(), String> {
+pub(super) fn save(record: &mut Value, folder: &Path) -> Result<(), String> {
     if let Some(record) = record.as_object_mut() {
         record.retain(|_, value| !value.is_null());
     }

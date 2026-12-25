@@ -134,7 +134,7 @@ public enum LocalPhotoModel {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         try Task.checkCancellation()
-        try process.run()
+        let end = try ProcessEnd(starting: process)
         let deadline = Task.detached {
             do { try await Task.sleep(for: .seconds(90)) } catch { return }
             if process.isRunning { process.terminate() }
@@ -143,7 +143,7 @@ public enum LocalPhotoModel {
         }
         defer { deadline.cancel() }
         try await withTaskCancellationHandler {
-            await Task.detached { process.waitUntilExit() }.value
+            await end.wait()
             try Task.checkCancellation()
         } onCancel: {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }

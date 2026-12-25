@@ -15,7 +15,7 @@ actor VikLibrary {
     private let idleSeconds: TimeInterval
     private var sweeper: Task<Void, Never>?
 
-    init(cli: URL? = StoragePaths.isTestProcess ? nil : SecretaryDispatcher.locateWimmCLI(),
+    init(cli: URL? = StoragePaths.isTestProcess ? nil : SecretaryCLICheck.locate(),
          idleSeconds: TimeInterval = 15 * 60) {
         self.idleSeconds = idleSeconds
         source = cli.map {

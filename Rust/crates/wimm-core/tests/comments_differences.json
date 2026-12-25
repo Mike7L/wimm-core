@@ -1,0 +1,10 @@
+[
+ {
+  "why": "What is wrong with a file is told with the place in it.",
+  "rust": {
+   "a log that cannot be read / record / findings": ["Cannot verify secretary completion: {root}/AgentState/SecretaryReads/{id}.jsonl cannot be read (EOF while parsing an object at line 1 column 1)."],
+   "an account that is no JSON / record / findings": ["result.json is not valid: expected value at line 1 column 1"],
+   "an account of another form / record / findings": ["result.json is not valid: invalid type: string \"c-1\", expected a sequence at line 1 column 16"]
+  }
+ }
+]
