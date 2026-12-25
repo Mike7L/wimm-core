@@ -124,7 +124,18 @@ def main():
         assert "[S1] **[D1]**" in document.read_text()
         again = call("items", str(document), "--settle", "--json")
         assert again["settled"] == {"opened": [], "closed": [], "vanished": []} and again["total"] == 1, again
-        print("PASS: prepare → paged reads → dry-run → apply → replay → compact/full snapshots → items; temporary library only")
+        # Repairs without a model: a dry run writes nothing, --apply adds the missing link.
+        linked = document.read_text()
+        document.write_text(linked.replace(f"[S1]: ../recordings/{name}.meta.json\n", ""))
+        def reconcile(*arguments):
+            result = subprocess.run([str(cli), "secretary", "reconcile", str(document), *arguments], env=env,
+                                    capture_output=True, text=True, timeout=60)
+            assert result.returncode == 0, result
+            return json.loads(result.stdout[:result.stdout.rindex("}") + 1])["referencesAdded"]
+        assert reconcile() == 1 and "[S1]: " not in document.read_text()
+        assert reconcile("--apply") == 1 and f"[S1]: ../recordings/{name}.meta.json\n" in document.read_text()
+        assert reconcile("--apply") == 0
+        print("PASS: prepare → paged reads → dry-run → apply → replay → compact/full snapshots → items → reconcile; temporary library only")
         print(json.dumps({"prepare_ms": manifest["timings_ms"], "refresh_ms": refreshed["timings_ms"],
             "refresh_work": refreshed["work_counts"], "apply_ms": applied["timings_ms"],
             "cli_wall_ms": wall_times}, indent=2))

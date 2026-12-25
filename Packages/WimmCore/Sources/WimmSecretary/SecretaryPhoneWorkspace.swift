@@ -272,8 +272,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
     /// sections), validated and applied by the host code. Started only by the user.
     public func runPass(model: String = ClaudeAPIExecutor.defaultModel, effort: String? = nil, budgetUSD: Double = 1,
                         sourceKB: Int = SecretaryPhoneWorkspace.defaultSourceKB,
-                        executor: ClaudeAPIExecutor = ClaudeAPIExecutor(), core: RustCore?,
-                        recordings listing: (() async -> [URL])? = nil, now: Date = Date()) async throws -> PassReport {
+                        executor: ClaudeAPIExecutor = ClaudeAPIExecutor(), core: RustCore?, now: Date = Date()) async throws -> PassReport {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
         guard var state = loadState(), let workspace = workspace(state) else { throw Failure.noWorkspace }
         guard state.openThreads == 0 else { throw Failure.openThreads(state.openThreads) }
@@ -290,8 +289,7 @@ public struct SecretaryPhoneWorkspace: Sendable {
             throw SecretaryError.nothingToDo
         }
         let data = try await SecretaryPacketFiles.claudeAPI(runID: id, executor: executor, commit: true, model: model,
-            effort: effort, budgetUSD: budgetUSD, core: core, marks: marks, priceTable: ModelPricing.loadTable(at: priceTable),
-            recordings: listing)
+            effort: effort, budgetUSD: budgetUSD, core: core, marks: marks, priceTable: ModelPricing.loadTable(at: priceTable))
         let validation = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["validation"] as? [String: Any] ?? [:]
         let usage = validation["usage"] as? [String: Any] ?? [:]
         let report = PassReport(

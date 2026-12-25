@@ -24,35 +24,7 @@ public struct SecretaryPassScan: Sendable, Equatable {
     public var pendingBytes = 0
 }
 
-/// One note of the queue as `prepare` saw it: saved with the file session so `apply`
-/// can tell what is left without listing the library again.
-public struct SecretaryWaitingNote: Codable, Sendable, Equatable {
-    public var file: String
-    /// The note's last change when the queue was built.
-    public var changed: Date
-    /// Fingerprints of the mark it had then; nil when it was unmarked.
-    public var markText: String?
-    public var markAnalysis: String?
-}
-
 public enum SecretaryPassPlanner {
-    /// What is left of the queue `prepare` saved, read from the marks alone: a note is
-    /// settled once it has a mark it did not have then. A note that appeared or changed
-    /// after `prepare` changed after the pass started, and the boundary never moves past
-    /// the start, so the next `prepare` still finds it.
-    static func remaining(of waiting: [SecretaryWaitingNote], marks: AgentMarkStore) throws -> SecretaryPassScan {
-        let known = try marks.marks()
-        var scan = SecretaryPassScan(boundary: try marks.pass()?.asOf ?? .distantPast, pending: 0)
-        for note in waiting {
-            let mark = known[note.file]
-            if let mark, note.markText == nil || mark.text != note.markText || mark.analysis != note.markAnalysis { continue }
-            scan.pending += 1
-            if mark == nil { scan.unmarked += 1 }
-            scan.oldestPending = min(scan.oldestPending ?? note.changed, note.changed)
-        }
-        return scan
-    }
-
     private struct Question: RustCoreRequest {
         let op = "secretary_waiting"
         let document: String

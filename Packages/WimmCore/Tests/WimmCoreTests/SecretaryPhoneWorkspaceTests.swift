@@ -98,11 +98,10 @@ final class SecretaryPhoneWorkspaceTests: XCTestCase {
     }
 
     private func pass() async throws -> SecretaryPhoneWorkspace.PassReport {
-        // The phone's own library lists them by its own folder.
-        let files = files.map { phone.appendingPathComponent("Recordings").appendingPathComponent($0.lastPathComponent) }, prices = prices
+        let prices = prices
         return try await copy.runPass(sourceKB: 64,
             executor: ClaudeAPIExecutor(session: session, apiKey: "fixture-not-a-real-key", priceTable: { prices }),
-            core: XCTUnwrap(RustCore(builtCoreFunctions(), base: phone)), recordings: { files })
+            core: XCTUnwrap(RustCore(builtCoreFunctions(), base: phone)))
     }
 
     // MARK: - Archive

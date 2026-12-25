@@ -27,33 +27,89 @@ pub(crate) struct Author<'a> {
     pub(crate) method: &'a str,
 }
 
-/// The registry's text with `updates` in place of their rows, new counts and one more entry in
-/// `batches`. `registry` is `text` parsed.
-pub(crate) fn patched(text: &str, registry: &Registry, updates: &Updates, author: &Author) -> Result<String, String> {
-    let file = without_bom(text);
-    let Members(members) = serde_json::from_str(file).map_err(|error| format!("registry: not valid JSON ({error})"))?;
-    // Which of two equal keys counts is up to the reader.
-    let member = |key: &str| -> Result<Option<&RawValue>, String> {
-        let mut found = members.iter().filter(|(name, _)| name == key).map(|(_, value)| *value);
+/// The registry's text, with the place of each member.
+struct Text<'a> {
+    file: &'a str,
+    members: Vec<(String, &'a RawValue)>,
+    edits: Vec<(Range<usize>, String)>,
+    /// Members that are not there yet.
+    missing: Vec<String>,
+}
+
+impl<'a> Text<'a> {
+    fn of(text: &'a str) -> Result<Text<'a>, String> {
+        let file = without_bom(text);
+        let Members(members) = serde_json::from_str(file).map_err(|error| format!("registry: not valid JSON ({error})"))?;
+        Ok(Text { file, members, edits: Vec::new(), missing: Vec::new() })
+    }
+
+    fn member(&self, key: &str) -> Result<Option<&'a RawValue>, String> {
+        // Which of two equal keys counts is up to the reader.
+        let mut found = self.members.iter().filter(|(name, _)| name == key).map(|(_, value)| *value);
         let first = found.next();
         found.next().map_or(Ok(first), |_| Err(format!("registry: {key} stands there twice")))
-    };
-    let span = |value: &RawValue| {
-        let start = value.get().as_ptr() as usize - file.as_ptr() as usize;
-        start..start + value.get().len()
-    };
-    let sources = member("sources")?.ok_or("registry: no sources array")?;
-    let sources: Vec<&RawValue> = serde_json::from_str(sources.get()).map_err(|error| format!("registry: sources is not an array ({error})"))?;
+    }
 
-    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    fn sources(&self) -> Result<&'a RawValue, String> {
+        self.member("sources")?.ok_or_else(|| "registry: no sources array".into())
+    }
+
+    fn span(&self, value: &RawValue) -> Range<usize> {
+        let start = value.get().as_ptr() as usize - self.file.as_ptr() as usize;
+        start..start + value.get().len()
+    }
+
+    fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        match self.member(key)? {
+            Some(raw) => self.edits.push((self.span(raw), pretty(value, 2))),
+            None => self.missing.push(format!("\"{key}\": {}", pretty(value, 2))),
+        }
+        Ok(())
+    }
+
+    /// More elements at the end of an array.
+    fn extend(&mut self, array: &RawValue, items: &[String]) {
+        let kept = array.get().strip_suffix(']').unwrap_or_default().trim_end_matches(SPACES);
+        let comma = if kept.trim_end_matches(SPACES).ends_with('[') { "" } else { "," };
+        self.edits.push((self.span(array), format!("{kept}{comma}\n    {}\n  ]", items.join(",\n    "))));
+    }
+
+    fn finish(mut self) -> Result<String, String> {
+        if !self.missing.is_empty() {
+            let end = self.file.rfind('}').ok_or("Registry JSON has no closing brace.")?;
+            self.edits.push((end..end, format!(",\n  {}\n", self.missing.join(",\n  "))));
+        }
+        let mut next = self.file.to_string();
+        self.edits.sort_by_key(|(at, _)| Reverse(at.start));
+        for (at, new) in self.edits {
+            next.replace_range(at, &new);
+        }
+        Registry::parse(next.as_bytes())?.check_counts()?;
+        Ok(next)
+    }
+}
+
+const SPACES: [char; 4] = [' ', '\t', '\r', '\n'];
+
+/// The registry's text with `updates` in place of their rows, new counts and one more entry in
+/// `batches`. `registry` is `text` parsed. Without updates the text stays as it is.
+pub(crate) fn patched(text: &str, registry: &Registry, updates: &Updates, author: &Author) -> Result<String, String> {
+    if updates.is_empty() {
+        return Ok(text.to_string());
+    }
+    let mut next = Text::of(text)?;
+    let sources: Vec<&RawValue> =
+        serde_json::from_str(next.sources()?.get()).map_err(|error| format!("registry: sources is not an array ({error})"))?;
+
     let mut revised = Vec::new();
     let mut counts: BTreeMap<&str, i64> = BTreeMap::new();
     for (raw, before) in sources.iter().zip(&registry.rows) {
         let after = before["source_id"].as_str().and_then(|id| updates.get(id));
         *counts.entry(after.unwrap_or(before)["status"].as_str().unwrap_or_default()).or_default() += 1;
         let Some(after) = after else { continue };
-        let at = span(raw);
-        edits.push((at.clone(), pretty(&Value::Object(after.clone()), indentation(file, at.start))));
+        let at = next.span(raw);
+        let row = pretty(&Value::Object(after.clone()), indentation(next.file, at.start));
+        next.edits.push((at, row));
         let field = |row: &Map<String, Value>, key: &str| row.get(key).cloned().unwrap_or_default();
         revised.push(json!({
             "source_id":before["source_id"],
@@ -63,39 +119,38 @@ pub(crate) fn patched(text: &str, registry: &Registry, updates: &Updates, author
             "previous_removed_from_wimm":field(before, "removed_from_wimm"), "removed_from_wimm":field(after, "removed_from_wimm"),
         }));
     }
-        let batch = json!({
+    let batch = json!({
         "kind":"host_review", "run_id":author.run, "date":author.day, "method":author.method,
         "count":revised.len(), "revised_sources":revised, "last_scan_changed":false,
     });
-
-    let mut missing = Vec::new();
-    match (member("batches")?, registry.root.get("batches")) {
-        (Some(raw), Some(Value::Array(batches))) => {
-            let kept = raw.get().strip_suffix(']').unwrap_or_default().trim_end_matches([' ', '\t', '\r', '\n']);
-            let comma = if batches.is_empty() { "" } else { "," };
-            edits.push((span(raw), format!("{kept}{comma}\n    {}\n  ]", pretty(&batch, 4))));
+    match next.member("batches")? {
+        Some(raw) => {
+            registry.check_batches()?;
+            next.extend(raw, &[pretty(&batch, 4)]);
         }
-        (Some(_), _) => return Err("Registry batches must be an array.".into()),
-        (None, _) => missing.push(format!("\"batches\": {}", pretty(&json!([batch]), 2))),
+        None => next.set("batches", &json!([batch]))?,
     }
-    for (key, value) in [("counts", json!(counts)), ("source_count", json!(registry.rows.len())), ("updated_on", json!(author.day))] {
-        match member(key)? {
-            Some(raw) => edits.push((span(raw), pretty(&value, 2))),
-            None => missing.push(format!("\"{key}\": {}", pretty(&value, 2))),
-        }
-    }
-    if !missing.is_empty() {
-        let end = file.rfind('}').ok_or("Registry JSON has no closing brace.")?;
-        edits.push((end..end, format!(",\n  {}\n", missing.join(",\n  "))));
-    }
+    next.set("counts", &json!(counts))?;
+    next.set("source_count", &json!(registry.rows.len()))?;
+    next.set("updated_on", &json!(author.day))?;
+    next.finish()
+}
 
-    let mut next = file.to_string();
-    edits.sort_by_key(|(at, _)| Reverse(at.start));
-    for (at, new) in edits {
-        next.replace_range(at, &new);
+/// The registry's text with new rows at its end. `registry` is `text` parsed.
+pub(crate) fn with_rows(text: &str, registry: &Registry, rows: &[Map<String, Value>]) -> Result<String, String> {
+    if rows.is_empty() {
+        return Ok(text.to_string());
     }
-    Registry::parse(next.as_bytes())?.check_counts()?;
-    Ok(next)
+    let mut counts: BTreeMap<&str, i64> = BTreeMap::new();
+    for row in registry.rows.iter().chain(rows) {
+        *counts.entry(row.get("status").and_then(Value::as_str).unwrap_or_default()).or_default() += 1;
+    }
+    let mut next = Text::of(text)?;
+    let rows: Vec<String> = rows.iter().map(|row| pretty(&Value::Object(row.clone()), 4)).collect();
+    next.extend(next.sources()?, &rows);
+    next.set("counts", &json!(counts))?;
+    next.set("source_count", &json!(registry.rows.len() + rows.len()))?;
+    next.finish()
 }
 
 /// The members of an object in their order, with the text of each value.

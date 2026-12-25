@@ -20,7 +20,7 @@ public struct SecretaryDispatcher: Sendable {
     /// What a packet request sends (`SecretaryPacketFormat`); validation always uses the JSON packet.
     public var packetFormat: SecretaryPacketFormat = SecretaryPacketFormat.preferred()
     private var packetSourceBytes: Int { SecretaryPacketSettings.normalize(packetSourceKB) * 1000 }
-    /// The Rust core. A pass does not start without it.
+    /// The Rust core. No run starts without it.
     public var core: RustCore? = nil
     /// What waits for a pass over a document, `true` for counting without a boundary too; tests replace it.
     var waiting: @Sendable (URL, Bool, RustCore?) throws -> SecretaryPassScan? = { document, fromStart, core in
@@ -118,6 +118,7 @@ public struct SecretaryDispatcher: Sendable {
     public func run(_ task: SecretaryTask,
                     onEvent: @escaping @Sendable (SecretaryEvent) -> Void = { _ in }) async throws -> SecretaryRunRecord {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
+        guard core != nil else { throw SecretaryCore.Failure.missing }
         // A pass ends in marks and a new boundary: what makes either impossible is refused before
         // the agent costs anything.
         if task.kind == .pass { _ = try waiting(task.workspace.document, true, core) }
@@ -133,15 +134,16 @@ public struct SecretaryDispatcher: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if workspace.hasManagedProtocol || task.packetMode { try SecretaryContext.write(task: task, directory: directory, core: core) }
         try task.markdown().write(to: directory.appendingPathComponent("task.md"), atomically: true, encoding: .utf8)
-        let backup = try Self.backUp(workspace.document, at: task.createdAt)
+        // A packet is applied by the core, which copies the document right before it.
+        let backup = task.packetMode ? nil : try Self.backUp(workspace.document, at: task.createdAt)
 
         var record = SecretaryRunRecord(id: task.id, kind: task.kind, doc: workspace.doc, executor: executor.name,
                                         model: model, threadIDs: task.threads.map(\.id),
-                                        startedAt: SecretaryClock.stamp(Date()), backup: workspace.relative(backup))
+                                        startedAt: SecretaryClock.stamp(Date()), backup: backup.map(workspace.relative))
         record.workflow = task.packetMode ? "packet" : "agent"
         try Self.write(record, to: directory)
         let before = SecretarySnapshot.take(workspace)
-        onEvent(.init(.info, "run \(task.id): \(task.threads.count) thread(s), backup \(workspace.relative(backup))"))
+        onEvent(.init(.info, "run \(task.id): \(task.threads.count) thread(s)\(record.backup.map { ", backup \($0)" } ?? "")"))
 
         var request = SecretaryExecutionRequest(workspaceRoot: workspace.root, runDirectory: directory, prompt: task.prompt,
                                                 kind: task.kind, wimmCLI: wimmCLI.path, budgetUSD: budgetUSD,
@@ -149,6 +151,7 @@ public struct SecretaryDispatcher: Sendable {
         request.reviewBackup = backup
         request.reviewDocument = workspace.doc
         clock.mark("setup")
+        var applied: SecretaryPacket.Applied?
         do {
             if !task.packetMode {
                 let receipts = SecretaryReadReceipt.logURL(runID: task.id)
@@ -158,7 +161,7 @@ public struct SecretaryDispatcher: Sendable {
             }
             let execution: SecretaryExecution
             if task.packetMode {
-                execution = try await runPacket(task: task, clock: clock, onEvent: onEvent)
+                execution = try await runPacket(task: task, before: before, clock: clock, applied: &applied, onEvent: onEvent)
             } else {
                 execution = try await executor.run(request, onEvent: onEvent)
                 clock.mark("model_agent")
@@ -184,17 +187,33 @@ public struct SecretaryDispatcher: Sendable {
 
         let (result, resultError) = Self.readResult(directory.appendingPathComponent("result.json"))
         record.result = result
-        record.findings = SecretaryVerification.findings(task: task, before: before, after: .take(workspace),
-                                                         result: result, resultError: resultError)
-        record.findings += SecretaryCompletion.findings(task: task, backup: backup)
+        if let applied {
+            record.backup = applied.backup; record.findings = applied.findings; record.remainingNotes = applied.remaining
+            if let result = applied.result {
+                let report = applied.bookkeeping
+                record.result = result; record.bookkeeping = report
+                onEvent(.init(.info, "Wimm bookkeeping: \(report.stored)/\(report.requested) sources marked; registry \(report.registryUpdated ?? 0), references \(report.referencesAdded ?? 0)"))
+            }
+            if let stopped = applied.stopped {
+                record.outcome = .failed; record.error = stopped
+            } else if record.outcome == .succeeded, record.findings.isEmpty, let remaining = applied.remaining, remaining > 0 {
+                record.outcome = .incomplete
+                onEvent(.init(.info, "Pass applied a batch; \(remaining) notes remain pending."))
+            }
+        } else {
+            record.findings = SecretaryVerification.findings(task: task, before: before, after: .take(workspace),
+                                                             result: result, resultError: resultError)
+            if let backup { record.findings += SecretaryCompletion.findings(task: task, backup: backup) }
+        }
         clock.mark("verification")
         // An agent that edits the file itself opens a matter with a `**[D]**` placeholder and may
         // erase a marker; Wimm numbers the placeholders and journals erased markers «без источника».
-        // A packet run settles in `SecretaryPacket.apply`, with the closings its reply named.
-        if !task.packetMode, record.outcome == .succeeded, record.findings.isEmpty {
+        // After a packet the core has done all of this and what follows (`src/apply.rs`).
+        if let backup, record.outcome == .succeeded, record.findings.isEmpty {
             do {
-                let items = try SecretaryOpenItems.settle(workspace: workspace, previous: try? String(contentsOf: backup, encoding: .utf8),
-                                                          date: task.createdAt)
+                guard let core else { throw SecretaryCore.Failure.missing }
+                let items = try SecretaryOpenItems.number(document: workspace.document, previous: try? String(contentsOf: backup, encoding: .utf8),
+                                                          run: task.id, core: core)
                 if !items.opened.isEmpty || !items.vanished.isEmpty {
                     onEvent(.init(.info, "open items: numbered \(items.opened.map { "D\($0)" }.joined(separator: ", ")); "
                         + "erased without a source \(items.vanished.map { "D\($0)" }.joined(separator: ", "))"))
@@ -203,21 +222,22 @@ public struct SecretaryDispatcher: Sendable {
                 record.findings.append("Open-item markers were not settled: \(error.localizedDescription)")
             }
         }
-        if task.kind == .pass, record.outcome == .succeeded, record.findings.isEmpty, let result {
+        if task.kind == .pass, !task.packetMode, record.outcome == .succeeded, record.findings.isEmpty, let result {
             let report = await SecretaryBookkeeping.finish(task: task, result: result)
             record.bookkeeping = report
             record.findings += report.findings
             clock.mark("bookkeeping")
             onEvent(.init(.info, "Wimm bookkeeping: \(report.stored)/\(report.requested) reviewed sources marked; registry \(report.registryUpdated ?? 0), references \(report.referencesAdded ?? 0)"))
         }
-        if Task.isCancelled {
+        // What was written stays the run's result, however late the cancel came.
+        if Task.isCancelled, applied?.result == nil {
             record.outcome = .cancelled
             record.error = "Cancelled"
         }
         if let data = try? Data(contentsOf: directory.appendingPathComponent(SecretaryHostQueues.fileName)) {
             record.hostQueues = try? JSONDecoder().decode(SecretaryHostQueues.self, from: data)
         }
-        if task.kind == .pass, record.outcome == .succeeded, record.findings.isEmpty {
+        if task.kind == .pass, !task.packetMode, record.outcome == .succeeded, record.findings.isEmpty {
             do {
                 let remaining = try advanceBoundary(startedAt: task.createdAt, document: workspace.document)
                 record.remainingNotes = remaining
@@ -242,12 +262,13 @@ public struct SecretaryDispatcher: Sendable {
         return record
     }
 
-    /// `core` stands on the library that `marks` belongs to.
-    func runPacket(task: SecretaryTask, marks: AgentMarkStore = AgentMarkStore(),
-                   clock: SecretaryStageClock = SecretaryStageClock(),
+    /// The caller holds the run's lock. `before`: the workspace at the start, to see what others change meanwhile.
+    /// `applied` is set as soon as the reply is written, whatever happens after that.
+    func runPacket(task: SecretaryTask, before: SecretarySnapshot?, clock: SecretaryStageClock = SecretaryStageClock(),
+                   applied: inout SecretaryPacket.Applied?,
                    onEvent: @escaping @Sendable (SecretaryEvent) -> Void) async throws -> SecretaryExecution {
         defer { clock.mark("packet_apply") } // Whatever follows the last model reply: decode, validate, apply.
-        var packet = try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: packetSourceBytes)
+        let packet = try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: packetSourceBytes)
         var prompt = try packet.prompt(), aggregate = SecretaryExecution(exitStatus: 0, costUSD: 0)
         let system = packetFormat.system(packet.system)
         clock.mark("packet_prepare")
@@ -436,14 +457,18 @@ public struct SecretaryDispatcher: Sendable {
                     onEvent(.init(.info, "edit dropped with its sources: \(rejected.reason)"))
                 }
                 guard !Task.isCancelled else { throw CancellationError() }
-                let result: SecretaryResult
-                if resolution.plan.sourceDecisions.isEmpty, resolution.plan.edits.isEmpty, resolution.plan.questions.isEmpty {
-                    result = SecretaryResult(summary: resolution.plan.summary, reviewedSources: [], sourceDecisions: [], changedFiles: [], questions: [])
-                } else {
-                    result = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: marks)
+                let changes = before.map {
+                    SecretaryVerification.findings(task: task, before: $0, after: .take(task.workspace), result: nil, resultError: nil)
+                } ?? []
+                let written = try packet.apply(resolution, findings: changes, comment: "advanced by Wimm after a verified secretary batch", core: core)
+                // A note changed since the check, and nothing of the reply is left to write.
+                if let rejection = written.report.rejection { throw SecretaryPacket.Failure(rejection) }
+                applied = written
+                if written.result == nil {
+                    let result = SecretaryResult(summary: written.report.summary, reviewedSources: [], sourceDecisions: [], changedFiles: [], questions: [])
+                    try SecretaryJSON.encode(result).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
                 }
-                try packetAudit(directory, stage: "applied", detail: resolution.plan.summary)
-                try SecretaryJSON.encode(result).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
+                try? packetAudit(directory, stage: "applied", detail: written.report.summary)
                 return aggregate
             } catch {
                 try packetAudit(directory, stage: "blocked", detail: error.localizedDescription)
@@ -556,16 +581,21 @@ public struct SecretaryDispatcher: Sendable {
         try data.write(to: url, options: .atomic)
     }
 
-    /// Local deterministic maintenance: no secretary, no review/mark inference, no boundary advance.
-    public static func reconcile(document: URL, apply: Bool = false) async throws -> SecretaryBookkeepingReport {
+    private struct Reconcile: RustCoreRequest {
+        let op = "secretary_reconcile", `private` = PrivateMode.isEnabled
+        let document: String, apply: Bool, relink: [String], utcOffset = TimeZone.current.secondsFromGMT()
+        enum CodingKeys: String, CodingKey { case op, `private`, document, apply, relink, utcOffset = "utc_offset" }
+    }
+
+    private struct Reconciled: Decodable { let bookkeeping: SecretaryBookkeepingReport?, refused: String? }
+
+    /// Repairs that need no model: notes proven deleted, renamed media files, missing links (`src/reconcile.rs` in the Rust core).
+    /// `relink` names hidden sources to bind to the visible note that owns their sidecar. Dry run unless `apply`.
+    public static func reconcile(document: URL, apply: Bool = false, relink: [String] = [], core: RustCore) throws -> SecretaryBookkeepingReport {
         guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
-        guard let workspace = SecretaryWorkspace(document: document) else { throw SecretaryError.notAWorkspace(document.path) }
-        let id = SecretaryClock.runID(Date()) + "-reconcile"
-        let lock: SecretaryRunLock?
-        if apply { lock = try SecretaryRunLock.acquire(in: workspace.runsDirectory, runID: id) } else { lock = nil }
-        defer { lock?.release() }
-        let task = SecretaryTask(id: id, kind: .pass, workspace: workspace, threads: [], wimmCLI: "", createdAt: Date())
-        return await SecretaryBookkeeping.finish(task: task, result: SecretaryResult(reviewedSources: []), applyChanges: apply, reconcileMediaAliases: true)
+        let answer: Reconciled = try core.call(Reconcile(document: document.path, apply: apply, relink: relink))
+        guard let report = answer.bookkeeping else { throw SecretaryCore.Failure.refused(answer.refused ?? "The core gave no report.") }
+        return report
     }
 
     /// After a clean pass the boundary moves up to where the pass started, but

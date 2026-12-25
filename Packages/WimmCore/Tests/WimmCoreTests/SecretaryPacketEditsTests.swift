@@ -127,14 +127,17 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertEqual(outcomes(resolution.report), ["S1": "reviewed", "S2": "used"])
         XCTAssertEqual(statuses(resolution.plan), ["S1": "applied", "S2": "applied"], "S1 is already cited in the document")
         XCTAssertTrue(resolution.plan.sourceDecisions.first { $0.source == "S1" }!.reason.contains("повтор старого факта"))
-        _ = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+        _ = try packet.applyLocked(resolution, core: core)
         let written = try String(contentsOf: document, encoding: .utf8)
         XCTAssertTrue(written.contains("Старый факт: запуск 12 октября [S1].\n\nЭкспорт Markdown — только план [S2].\n\nВторой абзац [S2].\n\n### Другое"), written)
-        XCTAssertTrue(written.hasSuffix("[S1]: ../recordings/n0.meta.json\n"), "definitions untouched")
+        XCTAssertTrue(written.hasSuffix("[S1]: ../recordings/n0.meta.json\n\n[S2]: ../recordings/n1.meta.json\n"), "the new citation gets its link")
     }
 
     func testRepeatedPlainInsertionsKeepParagraphBoundariesAndReplyOrder() throws {
         for operation in ["insert_before", "insert_after"] {
+            try makeSources(2)
+            try text.write(to: document, atomically: true, encoding: .utf8)
+            try? FileManager.default.removeItem(at: store.directory.appendingPathComponent("marks.json"))
             let packet = try prepare(), prompt = try packet.prompt()
             let anchor = try block(packet, "Старый факт")
             let response = try reply(["edits": [
@@ -142,10 +145,11 @@ final class SecretaryPacketEditsTests: XCTestCase {
                 edit(operation, block: anchor, text: "Второй абзац [S2].", sources: ["S2"])]] )
             let resolved = try packet.check(response, input: prompt, core: core)
             XCTAssertTrue(resolved.report.accepted, resolved.report.rejection ?? "")
-            let edits = try resolved.packet.materializedEdits(resolved.plan.edits, allowed: [anchor])
+            _ = try packet.applyLocked(resolved, core: core)
+            let written = try String(contentsOf: document, encoding: .utf8)
             let expected = "Первый абзац [S2].\n\nВторой абзац [S2].\n\n"
-            XCTAssertTrue(edits[0].text.contains(expected), edits[0].text)
-            XCTAssertTrue(edits[0].text.contains("Старый факт: запуск 12 октября [S1]."))
+            XCTAssertTrue(written.contains(expected), written)
+            XCTAssertTrue(written.contains("Старый факт: запуск 12 октября [S1]."))
         }
     }
 
@@ -186,7 +190,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertNil(lists.report.rejection)
         XCTAssertEqual(outcomes(lists.report)["S1"], "rejected", "a changed source is never marked from its old text")
 
-        _ = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+        _ = try packet.applyLocked(resolution, core: core)
         let written = try String(contentsOf: document, encoding: .utf8)
         XCTAssertTrue(written.contains("Экспорт пока план [S2]."))
         XCTAssertFalse(written.contains("Новое о запуске"))
@@ -220,7 +224,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertTrue(resolution.report.rejectedEdits?[1].reason.contains("tidy pass") == true)
         XCTAssertTrue(resolution.report.sources.first { $0.id == "S2" }?.reason?.contains("Edit") == true)
         XCTAssertEqual(statuses(resolution.plan), ["S1": "applied"])
-        _ = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+        _ = try packet.applyLocked(resolution, core: core)
         let written = try String(contentsOf: document, encoding: .utf8)
         XCTAssertTrue(written.contains("Уточнение к запуску [S1]."))
         XCTAssertFalse(written.contains("Сводка дополнена"))
@@ -343,7 +347,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let fake = SessionEditsExecutor(bodies: [main, completion])
         var dispatcher = SecretaryDispatcher(executor: fake, wimmCLI: URL(fileURLWithPath: "/cli"))
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertFalse(execution.isError, execution.error ?? "")
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 2)
@@ -373,7 +377,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let fake = SessionEditsExecutor(bodies: [main, completion])
         var dispatcher = SecretaryDispatcher(executor: fake, wimmCLI: URL(fileURLWithPath: "/cli"))
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertFalse(execution.isError, execution.error ?? "")
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 2)
@@ -395,7 +399,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let fake = EditsFakeExecutor(bodies: [main])
         var dispatcher = SecretaryDispatcher(executor: fake, wimmCLI: URL(fileURLWithPath: "/cli"))
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertFalse(execution.isError, execution.error ?? "")
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 1, "no session to continue cheaply: the source simply stays queued")
@@ -484,7 +488,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let fake = EditsFakeExecutor(bodies: [first, second])
         var dispatcher = SecretaryDispatcher(executor: fake, wimmCLI: URL(fileURLWithPath: "/cli"))
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertFalse(execution.isError, execution.error ?? "")
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 2)
@@ -497,7 +501,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(SecretaryHostQueues.self, from: Data(contentsOf: directory.appendingPathComponent(SecretaryHostQueues.fileName))),
                        SecretaryHostQueues(waitingForText: 0, waitingForViewing: 0, skipped: 0))
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("Семейный маяк.\n\nЭпизод экспорта [S2]."))
-        XCTAssertTrue(try store.marks().isEmpty, "only the outer verified run finalizes marks")
+        XCTAssertEqual(try store.marks().values.compactMap(\.source).sorted(), ["S1", "S2"], "written and marked at once")
     }
 
     // MARK: Status lines
@@ -538,7 +542,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertTrue(done.report.statusUpdates?.first?.deleted?.contains("Запуск назначен") == true, "the replaced line is kept verbatim")
         XCTAssertTrue(done.plan.summary.contains("строк состояния обновлено 1"), done.plan.summary)
         XCTAssertEqual(outcomes(done.report), ["S1": "reviewed", "S2": "used"])
-        _ = try done.packet.apply(done.plan, prompt: prompt, marks: store)
+        _ = try packet.applyLocked(done, core: core)
         let written = try String(contentsOf: document, encoding: .utf8)
         XCTAssertTrue(written.contains("### Маяк\n\n**Состояние на \(november10):** Экспорт Markdown остаётся планом [S2] [W1].\n\nСтарый факт: запуск 12 октября [S1].\n\n10 ноября экспорт остаётся планом [S2] [W1]."), written)
     }
@@ -593,7 +597,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
             "status_updates": [["block": status, "text": "Экспорт остаётся планом [S2] [W1]."]]]
         let result = try packet.check(reply(job), input: prompt, core: core)
         XCTAssertNil(result.report.rejection)
-        _ = try result.packet.apply(result.plan, prompt: prompt, marks: store)
+        _ = try packet.applyLocked(result, core: core)
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8)
             .contains("**Состояние на \(november10):** Экспорт остаётся планом [S2] [W1].\n\nСразу после строки [S2] [W1].\n\nСтарый факт"))
     }
@@ -618,7 +622,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let fake = EditsFakeExecutor(bodies: [main, refresh])
         var dispatcher = SecretaryDispatcher(executor: fake, wimmCLI: URL(fileURLWithPath: "/cli"))
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertFalse(execution.isError, execution.error ?? "")
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 2)
@@ -640,11 +644,33 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let fake = EditsFakeExecutor(bodies: [main, "не JSON"])
         var dispatcher = SecretaryDispatcher(executor: fake, wimmCLI: URL(fileURLWithPath: "/cli"))
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertFalse(execution.isError, execution.error ?? "")
         let written = try String(contentsOf: document, encoding: .utf8)
         XCTAssertTrue(written.contains("**Состояние на 12 октября:** Запуск назначен, экспорта нет [S1] [W1]."), "the old line stays")
         XCTAssertTrue(written.contains("10 ноября экспорт остаётся планом [S2] [W1]."), "the edit is applied")
+    }
+
+    /// The only good edit loses its note during the second request, and with it the whole reply.
+    func testANoteChangedDuringTheStatusRequestEndsTheRunAsFailed() async throws {
+        try addStatusLine()
+        let probe = try prepare(), before = try String(contentsOf: document, encoding: .utf8)
+        var job = try statusJob(probe, updates: [], extra: [
+            edit("insert_after", block: try block(probe, "Сводка"), text: "Чужое [S7].\n\n", sources: ["S1"])])
+        job["done_no_additions"] = [[String: Any]]()
+        let sidecar = FileStore.metadataURL(forRecordingURL: files[1])
+        let fake = EditsFakeExecutor(bodies: [try reply(job), "не JSON"]) { request in
+            guard request == 2 else { return }
+            try FileStore.mutateSidecar(at: sidecar) { $0["title"] = "Новое"; return true }
+        }
+        var dispatcher = SecretaryDispatcher(executor: fake, wimmCLI: URL(fileURLWithPath: "/cli"))
+        dispatcher.core = core
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
+        let requests = await fake.requests
+        XCTAssertEqual(requests.count, 2, "precondition: a status request was made")
+        XCTAssertTrue(execution.isError)
+        XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), before)
+        XCTAssertTrue(try store.marks().isEmpty)
     }
 
     func testMissingSectionsNameTheTargetsSectionOnce() throws {
@@ -686,7 +712,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         var dispatcher = SecretaryDispatcher(executor: fake, wimmCLI: URL(fileURLWithPath: "/cli"))
         dispatcher.core = core
         dispatcher.model = "claude-haiku-5-5"
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertFalse(execution.isError, execution.error ?? "")
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 2)
@@ -713,7 +739,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
         let before = try Data(contentsOf: document)
         var dispatcher = SecretaryDispatcher(executor: EditsFakeExecutor(bodies: [body]), wimmCLI: URL(fileURLWithPath: "/cli"))
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertTrue(execution.isError)
         XCTAssertEqual(try Data(contentsOf: document), before)
         let report = try JSONDecoder().decode(SecretaryPacket.EditsReport.self, from: Data(contentsOf: task.workspace.runDirectory(task.id).appendingPathComponent(SecretaryPacket.editsReportName)))
@@ -747,12 +773,12 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertTrue(packet.contains(note.trimmingCharacters(in: .whitespaces)))
         let body = Data(#"{"done_no_additions":[{"source":"S1","reason":"повтор"}]}"#.utf8)
         let preview = try await SecretaryPacketFiles.apply(runID: id, response: body, dryRun: true,
-                                                            core: core, marks: store, recordings: { self.files })
+                                                            core: core, marks: store)
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: preview) as? [String: Any])
         XCTAssertEqual(report["accepted"] as? Bool, true)
         XCTAssertEqual(report["committed"] as? Bool, false)
         do {
-            _ = try await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: store, recordings: { self.files })
+            _ = try await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: store)
             XCTFail("Packet-only runs must never commit")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("apply --dry-run"))
@@ -790,83 +816,6 @@ final class SecretaryPacketEditsTests: XCTestCase {
         } catch { XCTAssertTrue(error is SecretaryCore.Failure, "\(error)") }
         let requests = await fake.requests
         XCTAssertEqual(requests.count, 0)
-    }
-
-    /// `apply` works the document out again, in Swift: a difference from what was checked stops it before any write.
-    func testApplyWritesOnlyTheDocumentThatWasChecked() throws {
-        let packet = try prepare(), prompt = try packet.prompt()
-        let resolution = try packet.check(reply(["edits": [
-            edit("insert_after", block: block(packet, "Сводка"), text: "План [S2].\n\n", sources: ["S2"])]]), input: prompt, core: core)
-        var plan = resolution.plan
-        XCTAssertNotNil(plan.documentSHA)
-        plan.documentSHA = String(repeating: "0", count: 64)
-        let run = task.workspace.runDirectory(task.id), before = try FileManager.default.contentsOfDirectory(atPath: run.path)
-        XCTAssertThrowsError(try resolution.packet.apply(plan, prompt: prompt, marks: store)) {
-            XCTAssertTrue($0.localizedDescription.contains("nothing applied"), $0.localizedDescription)
-        }
-        XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), text)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: run.path), before)
-        _ = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
-        XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("План [S2]."))
-    }
-
-    /// Until Rust writes the document too, both must join every text to every document in one way: otherwise a
-    /// good reply that was paid for is refused.
-    func testApplyMakesTheCheckedDocumentHoweverTextsAndBlocksEnd() throws {
-        try markDocument()
-        let marked = try String(contentsOf: document, encoding: .utf8)
-        let queue = root.appendingPathComponent("secretary/review_queue.md"), asked = try Data(contentsOf: queue)
-        let documents = [
-            marked, String(marked.dropLast()), marked + "\n\n",
-            // One block: it must hold no definition, or nothing in it can be edited.
-            marked.replacingOccurrences(of: "\n[S1]: ../recordings/n0.meta.json\n", with: "").replacingOccurrences(of: "\n", with: "\r\n"),
-            marked.replacingOccurrences(of: "\n[S1]: ../recordings/n0.meta.json\n", with: ""),
-            marked.replacingOccurrences(of: "\n[S1]: ../recordings/n0.meta.json\n", with: "").trimmingCharacters(in: .newlines),
-            marked.replacingOccurrences(of: ".\n\n", with: ".  \n \t\n\n"),
-            marked.replacingOccurrences(of: "### Маяк\n\n", with: "### Маяк\n"),
-            marked.replacingOccurrences(of: "Старый факт", with: "Стары\u{0438}\u{0306} факт 👩‍👩‍👧 e\u{301}")]
-        let ends = ["", "\n", "\n\n", "\n\n\n", "  ", "  \n", "\n \t\n", "\r\n", "\r\n\r\n", "\u{2028}"]
-        var applied = 0, sectioned = 0, failures: [String] = [], refused = ""
-        for (number, text) in documents.enumerated() {
-            try Data(text.utf8).write(to: document)
-            let packet = try prepare(), prompt = try packet.prompt()
-            let fact = try block(packet, "октября"), last = try block(packet, "Семейный")
-            // With CR LF, or spaces on an empty line before it, a heading is not a block of its own.
-            let family = try? section(packet, "### Маяк", under: "## Семья"), before = applied
-            if family != nil { sectioned += 1 }
-            var replies: [[String: Any]] = []
-            for (index, end) in ends.enumerated() {
-                let start = ends[(index * 3 + 1) % ends.count], other = ends[(index * 7 + 2) % ends.count]
-                let one = start + "Первый й é 👩‍👩‍👧 [S2]." + end, two = other + "Второй [S2] **[D]**" + end
-                for target in [fact, last] {
-                    for operation in ["insert_after", "insert_before"] {
-                        replies.append(["edits": [edit(operation, block: target, text: one, sources: ["S2"])]])
-                        replies.append(["edits": [edit(operation, block: target, text: one, sources: ["S2"]), edit(operation, block: target, text: two, sources: ["S2"])]])
-                    }
-                }
-                guard let family else { continue }
-                replies.append(["edits": [edit("insert_under_heading", section: family, text: one, sources: ["S2"])]])
-                replies.append(["edits": [edit("insert_under_heading", section: family, text: one, sources: ["S2"]),
-                                          edit("insert_after", block: last, text: two, sources: ["S2"]),
-                                          edit("insert_before", block: last, text: one, sources: ["S2"]),
-                                          edit("replace_text", block: last, match: "Семейный", text: "Семейный [S2]" + end + "и", sources: ["S2"])],
-                                "closed_items": [["item": "D2", "source": "S2"]], "questions": ["Что дальше?"]])
-            }
-            for (index, object) in replies.enumerated() {
-                let resolution = try packet.check(reply(object), input: prompt, core: core)
-                guard resolution.report.accepted, !resolution.plan.edits.isEmpty else { refused = resolution.report.rejection ?? "no edits"; continue }
-                do {
-                    _ = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
-                    applied += 1
-                } catch { failures.append("document \(number), reply \(index): \(error.localizedDescription) \(object)") }
-                try Data(text.utf8).write(to: document)
-                try asked.write(to: queue)
-            }
-            XCTAssertGreaterThan(applied - before, 50, "document \(number), last refused: \(refused)")
-        }
-        XCTAssertGreaterThanOrEqual(sectioned, 6)
-        XCTAssertGreaterThan(applied, 700)
-        XCTAssertTrue(failures.isEmpty, "\(failures.count) of \(applied + failures.count)\n" + failures.prefix(12).joined(separator: "\n"))
     }
 
     func testFilePacketReadsAnUnsuppliedSectionOnceThenAsksAgain() async throws {
@@ -1007,7 +956,7 @@ final class SecretaryPacketEditsTests: XCTestCase {
             edit("replace_text", block: fact, match: "Фразы нет в блоке.", text: "Новый факт [S1].", sources: ["S1"])
         ]])
         let mixedData = try await SecretaryPacketFiles.apply(
-            runID: id, response: mixed, dryRun: true, core: core, marks: store, recordings: { self.files })
+            runID: id, response: mixed, dryRun: true, core: core, marks: store)
         let mixedPreview = try XCTUnwrap(JSONSerialization.jsonObject(with: mixedData) as? [String: Any])
         XCTAssertEqual(mixedPreview["accepted"] as? Bool, true)
         XCTAssertEqual(mixedPreview["used_sources"] as? [String], ["S2"])
@@ -1017,22 +966,18 @@ final class SecretaryPacketEditsTests: XCTestCase {
         XCTAssertEqual(rejected.map { $0["index"] as? Int }, [1])
         XCTAssertTrue((rejected.first?["reason"] as? String)?.contains("match is absent") == true)
         let preview = try JSONSerialization.jsonObject(with: await SecretaryPacketFiles.apply(runID: id, response: body, dryRun: true,
-            core: core, marks: store, recordings: { self.files })) as! [String: Any]
+            core: core, marks: store)) as! [String: Any]
         XCTAssertEqual(preview["used_sources"] as? [String], ["S2"])
         XCTAssertEqual(try Data(contentsOf: document), before)
-        let applied = try await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: store, recordings: { self.files })
+        let applied = try await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: store)
         let report = try JSONSerialization.jsonObject(with: applied) as! [String: Any]
         XCTAssertEqual(report["findings"] as? [String], [], String(decoding: applied, as: UTF8.self))
         XCTAssertEqual(Set(report["stored_sources"] as? [String] ?? []), ["S1", "S2"])
         let timings = try XCTUnwrap(report["timings_ms"] as? [String: Double])
-        let stages = ["verification", "registry_validation", "receipt_validation", "registry_update_plan",
-                      "citation_repair_plan", "registry_and_document_write", "mark_write",
-                      "final_document_check", "bookkeeping_finalize", "queue_scan"]
-        let subtotal = try stages.map { try XCTUnwrap(timings[$0], $0) }.reduce(0, +)
-        XCTAssertEqual(try XCTUnwrap(timings["bookkeeping"]), subtotal, accuracy: 0.001)
+        XCTAssertNotNil(timings["apply"])
         XCTAssertTrue(try String(contentsOf: document, encoding: .utf8).contains("Семейный маяк.\n\nНовый эпизод [S2].\n\n"))
         let replay = try await SecretaryPacketFiles.apply(runID: id, response: body,
-            core: { () throws -> RustCore in throw SecretaryCore.Failure.missing }(), marks: store, recordings: { self.files })
+            core: { () throws -> RustCore in throw SecretaryCore.Failure.missing }(), marks: store)
         // The stored report cannot time the save that stores it; everything else is replayed as is.
         var replayed = try JSONSerialization.jsonObject(with: replay) as! [String: Any], first = report
         XCTAssertNil((replayed["timings_ms"] as? [String: Double])?["session_save"])
@@ -1062,9 +1007,12 @@ private actor EditsFakeExecutor: SecretaryExecutor {
     nonisolated let name = "claude-code"
     let bodies: [String]
     var requests: [SecretaryExecutionRequest] = []
-    init(bodies: [String]) { self.bodies = bodies }
+    /// Called with the number of each request before its answer.
+    let during: @Sendable (Int) throws -> Void
+    init(bodies: [String], during: @escaping @Sendable (Int) throws -> Void = { _ in }) { self.bodies = bodies; self.during = during }
     func run(_ request: SecretaryExecutionRequest, onEvent: @escaping @Sendable (SecretaryEvent) -> Void) async throws -> SecretaryExecution {
         requests.append(request)
+        try during(requests.count)
         return SecretaryExecution(exitStatus: 0, finalText: bodies[min(requests.count - 1, bodies.count - 1)], costUSD: 0.01,
                                   tokensIn: 100, tokensOut: 10, turns: 1)
     }
@@ -1089,7 +1037,7 @@ extension SecretaryPacketEditsTests {
 
     func testInsertedPlaceholderGetsTheNextNumber() throws {
         try markDocument()
-        let packet = try prepare(), prompt = try packet.prompt()
+        let packet = try prepare()
         let lighthouse = try section(packet, "### Маяк", under: "## Работа")
         let resolution = try resolve(packet, ["edits": [
             edit("insert_under_heading", section: lighthouse, text: "Нужно подписать договор аренды [S2] **[D]**", sources: ["S2"])],
@@ -1098,7 +1046,7 @@ extension SecretaryPacketEditsTests {
         XCTAssertEqual(resolution.report.itemsOpened, [3])
         XCTAssertNil(resolution.report.itemsClosed); XCTAssertNil(resolution.report.itemsRejected); XCTAssertNil(resolution.report.itemsVanished)
         XCTAssertTrue(resolution.plan.summary.contains("дел открыто 1, закрыто 0"), resolution.plan.summary)
-        let result = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+        let result = try packet.applyLocked(resolution, core: core)
         XCTAssertTrue(written.contains("Нужно подписать договор аренды [S2] **[D3]**\n"), written)
         XCTAssertFalse(written.contains("**[D]**"))
         XCTAssertEqual(queueWritten, "## Открытые вопросы\n\nНет.\n", "opening a matter writes nothing to the queue file")
@@ -1107,7 +1055,7 @@ extension SecretaryPacketEditsTests {
 
     func testClosingRemovesTheMarkerAndJournalsItWithItsSource() throws {
         try markDocument()
-        let packet = try prepare(), prompt = try packet.prompt()
+        let packet = try prepare()
         let lighthouse = try section(packet, "### Маяк", under: "## Работа")
         let resolution = try resolve(packet, ["edits": [
             edit("insert_under_heading", section: lighthouse, text: "Запуск состоялся 14 октября [S2].", sources: ["S2"])],
@@ -1122,10 +1070,10 @@ extension SecretaryPacketEditsTests {
         XCTAssertTrue(refused[1].reason.contains("source of this packet"))
         XCTAssertTrue(refused[2].reason.contains("not an item number"))
         XCTAssertEqual(outcomes(resolution.report), ["S1": "reviewed", "S2": "used"], "a refused closing costs no source")
-        let result = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+        let result = try packet.applyLocked(resolution, core: core)
         XCTAssertTrue(written.contains("Старый факт: запуск 12 октября [S1]\n\nЗапуск состоялся 14 октября [S2].\n"), written)
         XCTAssertTrue(written.contains("Семейный маяк. **[D1]**"), "the other matter stays open")
-        let day = SecretaryOpenItems.day(packet.task.createdAt)
+        let day = String(SecretaryClock.stamp(packet.task.createdAt).prefix(10))
         XCTAssertEqual(queueWritten, "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D2 · \(day) · S2 · Работа › Маяк\n")
         XCTAssertEqual(result.changedFiles?.contains("secretary/review_queue.md"), true)
         XCTAssertEqual(SecretaryReviewQueue.lastNumber(in: queueWritten), 0)
@@ -1133,11 +1081,11 @@ extension SecretaryPacketEditsTests {
 
     func testClosingAndANewQuestionShareTheQueueFile() throws {
         try markDocument()
-        let packet = try prepare(), prompt = try packet.prompt()
+        let packet = try prepare()
         let resolution = try resolve(packet, ["edits": [], "done_no_additions": done("S1", "S2"),
             "questions": ["Куда записать запуск?"], "closed_items": [["item": 1, "source": "S2"]]])
         XCTAssertEqual(resolution.report.itemsClosed, [1], "a source with nothing to add may still close a matter")
-        _ = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+        _ = try packet.applyLocked(resolution, core: core)
         XCTAssertFalse(written.contains("[D1]")); XCTAssertTrue(written.contains("Семейный маяк.\n"))
         XCTAssertTrue(queueWritten.hasPrefix("## Открытые вопросы\n\n- Q1. Куда записать запуск?\n"), queueWritten)
         XCTAssertTrue(queueWritten.contains("## Закрытые дела\n\n- D1 · "))
@@ -1157,16 +1105,16 @@ extension SecretaryPacketEditsTests {
         XCTAssertNil(resolution.report.itemsClosed)
         XCTAssertEqual(resolution.report.itemsRejected?.map(\.item), ["D1"])
         XCTAssertTrue(resolution.report.itemsRejected?[0].reason.contains("not a marker in a supplied block") == true)
-        XCTAssertNil(resolution.plan.closedItems)
+        XCTAssertEqual(resolution.plan.closings, [])
         XCTAssertEqual(outcomes(resolution.report), ["S1": "reviewed", "S2": "reviewed"], "the rest of the reply applies")
-        _ = try resolution.packet.apply(resolution.plan, prompt: narrowed, marks: store)
+        _ = try packet.applyLocked(resolution, core: core)
         XCTAssertTrue(written.contains("Семейный маяк. **[D1]**"))
         XCTAssertFalse(queueWritten.contains("Закрытые дела"))
     }
 
     func testClosingStandsOnlyOnAnAcknowledgedSource() throws {
         try markDocument()
-        let packet = try prepare(), prompt = try packet.prompt()
+        let packet = try prepare()
         let fact = try block(packet, "Старый факт"), summary = try block(packet, "Сводка")
         // S2 falls with its rejected edit; S1 is named in an edit but left unfinished.
         let resolution = try resolve(packet, ["edits": [
@@ -1180,15 +1128,15 @@ extension SecretaryPacketEditsTests {
         XCTAssertEqual(resolution.report.itemsRejected?.map(\.item), ["D2", "D1"])
         XCTAssertTrue(resolution.report.itemsRejected?[0].reason.contains("S2 is rejected") == true)
         XCTAssertTrue(resolution.report.itemsRejected?[1].reason.contains("S1 is unfinished") == true)
-        XCTAssertNil(resolution.plan.closedItems)
-        _ = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+        XCTAssertEqual(resolution.plan.closings, [])
+        _ = try packet.applyLocked(resolution, core: core)
         XCTAssertTrue(written.contains("**[D2]**")); XCTAssertTrue(written.contains("**[D1]**"))
         XCTAssertFalse(queueWritten.contains("Закрытые дела"))
     }
 
     func testReplaceTextMayNotLoseAMarkerUnlessItsSourceClosesIt() throws {
         try markDocument()
-        let packet = try prepare(), prompt = try packet.prompt()
+        let packet = try prepare()
         let fact = try block(packet, "Старый факт")
         let drop = edit("replace_text", block: fact, match: "12 октября [S1] **[D2]**", text: "12 октября [S1], состоялся [S2]", sources: ["S2"])
         let lost = try resolve(packet, ["edits": [drop], "done_no_additions": done("S1")])
@@ -1208,9 +1156,9 @@ extension SecretaryPacketEditsTests {
         let closed = try resolve(packet, ["edits": [drop], "done_no_additions": done("S1"), "closed_items": [["item": "D2", "source": "S2"]]])
         XCTAssertNil(closed.report.rejection)
         XCTAssertEqual(closed.report.itemsClosed, [2]); XCTAssertNil(closed.report.itemsVanished)
-        _ = try closed.packet.apply(closed.plan, prompt: prompt, marks: store)
+        _ = try packet.applyLocked(closed, core: core)
         XCTAssertTrue(written.contains("Старый факт: запуск 12 октября [S1], состоялся [S2]\n"), written)
-        XCTAssertTrue(queueWritten.contains("- D2 · \(SecretaryOpenItems.day(packet.task.createdAt)) · S2 · Работа › Маяк"), queueWritten)
+        XCTAssertTrue(queueWritten.contains("- D2 · \(String(SecretaryClock.stamp(packet.task.createdAt).prefix(10))) · S2 · Работа › Маяк"), queueWritten)
     }
 
     func testTheSecretaryNeverWritesAnItemNumber() throws {
@@ -1237,7 +1185,7 @@ extension SecretaryPacketEditsTests {
     }
 
     func testReplyWithoutClosedItemsAndDocumentWithoutMarkersBehaveAsBefore() throws {
-        let packet = try prepare(), prompt = try packet.prompt()
+        let packet = try prepare()
         let lighthouse = try section(packet, "### Маяк", under: "## Работа")
         let resolution = try resolve(packet, ["edits": [
             edit("insert_under_heading", section: lighthouse, text: "Экспорт Markdown — только план [S2].", sources: ["S2"])],
@@ -1248,11 +1196,12 @@ extension SecretaryPacketEditsTests {
         XCTAssertFalse(resolution.plan.summary.contains("дел "))
         let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(resolution.report)) as? [String: Any])
         XCTAssertNil(encoded["itemsOpened"]); XCTAssertNil(encoded["itemsRejected"])
-        let result = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+        let result = try packet.applyLocked(resolution, core: core)
         XCTAssertEqual(queueWritten, "## Открытые вопросы\n\nНет.\n")
         XCTAssertEqual(result.changedFiles, ["docs/me.md", "secretary/change_log.md"])
         XCTAssertEqual(written, text.replacingOccurrences(of: "Старый факт: запуск 12 октября [S1].\n\n",
-                                                          with: "Старый факт: запуск 12 октября [S1].\n\nЭкспорт Markdown — только план [S2].\n\n"))
+                                                          with: "Старый факт: запуск 12 октября [S1].\n\nЭкспорт Markdown — только план [S2].\n\n")
+            + "\n[S2]: ../recordings/n1.meta.json\n")
         // A report written before this field existed still decodes.
         let old = #"{"format":2,"accepted":true,"edits":[],"sources":[],"ignoredSources":[],"lazyReply":false,"summary":""}"#
         XCTAssertNil(try JSONDecoder().decode(SecretaryPacket.EditsReport.self, from: Data(old.utf8)).itemsClosed)
@@ -1286,7 +1235,7 @@ extension SecretaryPacketEditsTests {
         XCTAssertNil(resolution.report.rejection)
         XCTAssertEqual(resolution.report.statusUpdates?.map(\.accepted), [true])
         XCTAssertNil(resolution.report.itemsVanished)
-        _ = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: store)
+        _ = try packet.applyLocked(resolution, core: core)
         XCTAssertTrue(written.contains("Экспорт Markdown остаётся планом [S2] [W1]. **[D1]**\n"), written)
         XCTAssertFalse(queueWritten.contains("Закрытые дела"))
     }

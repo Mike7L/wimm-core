@@ -3,7 +3,7 @@ import WimmDomain
 @testable import WimmInfrastructure
 @testable import WimmSecretary
 
-/// What is left of a saved queue and where the boundary goes. The scan of the library is Rust's
+/// Where the boundary goes. The scan of the library is Rust's
 /// (`src/waiting.rs`, `tests/waiting_parity.rs`); here only that its answer arrives whole and that
 /// it counts the notes a packet queues.
 final class SecretaryPassPlannerTests: XCTestCase {
@@ -18,33 +18,9 @@ final class SecretaryPassPlannerTests: XCTestCase {
 
     override func tearDown() { try? FileManager.default.removeItem(at: directory) }
 
-    private func mark(_ name: String, text: String = "t", analysis: String = "a") -> (String, AgentMarkStore.Mark?) {
-        (name + ".m4a", AgentMarkStore.Mark(status: .applied, source: nil, comment: nil, markedAt: boundary,
-                                            noteId: name, sidecarSHA256: nil, text: text, analysis: analysis))
-    }
-
-    /// `apply` reads what is left from the queue `prepare` saved and the marks, with no library listing.
-    func testRemainingOfSavedQueueCountsOnlyNotesWithoutANewMark() throws {
-        try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
-        func waiting(_ name: String, _ at: TimeInterval, marked: Bool = false) -> SecretaryWaitingNote {
-            .init(file: name + ".m4a", changed: Date(timeIntervalSince1970: at), markText: marked ? "old" : nil, markAnalysis: marked ? "a" : nil)
-        }
-        let queue = [waiting("read", 1_100_000), waiting("left", 1_300_000), waiting("reread", 1_200_000, marked: true),
-                     waiting("stale", 1_400_000, marked: true)]
-        try store.update(Dictionary(uniqueKeysWithValues: [mark("read"), mark("reread", text: "new"), mark("stale", text: "old")]))
-        let scan = try SecretaryPassPlanner.remaining(of: queue, marks: store)
-        XCTAssertEqual(scan.pending, 2, "left was never marked; stale still carries the mark it had at prepare")
-        XCTAssertEqual(scan.unmarked, 1)
-        XCTAssertEqual(scan.oldestPending, Date(timeIntervalSince1970: 1_300_000))
-        XCTAssertEqual(SecretaryPassPlanner.advancedBoundary(after: scan, started: Date(timeIntervalSince1970: 2_000_000)),
-                       Date(timeIntervalSince1970: 1_300_000))
-        XCTAssertEqual(try SecretaryPassPlanner.remaining(of: [], marks: store).pending, 0)
-    }
-
     func testUnreadableMarksAreNoEmptyQueue() throws {
         try store.setPass(.init(asOf: boundary, cursor: nil, comment: nil, setAt: boundary))
         try Data("{\"marks\":".utf8).write(to: store.directory.appendingPathComponent("marks.json"), options: .atomic)
-        XCTAssertThrowsError(try SecretaryPassPlanner.remaining(of: [], marks: store))
         let core = try XCTUnwrap(RustCore(builtCoreFunctions(), base: directory))
         XCTAssertThrowsError(try SecretaryPassPlanner.scan(document: directory.appendingPathComponent("docs/me.md"), fromStart: true, core: core)) {
             guard case SecretaryCore.Failure.refused(let reason)? = $0 as? SecretaryCore.Failure else { return XCTFail("\($0)") }
@@ -110,9 +86,8 @@ final class SecretaryPassPlannerTests: XCTestCase {
         let task = SecretaryTask(id: UUID().uuidString, kind: .pass, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)),
                                  threads: [], wimmCLI: "", createdAt: Date())
         let packet = try SecretaryPacket.prepare(task: task, core: core)
-        let queued = try XCTUnwrap(packet.waiting)
-        XCTAssertEqual(Set(queued.map(\.file)), Set(expected.map { $0 + ".md" }))
-        XCTAssertEqual(queued.map(\.changed).min(), scan.oldestPending)
+        XCTAssertEqual(Set(packet.receipts.map { URL(fileURLWithPath: $0.file).lastPathComponent }), Set(expected.map { $0 + ".md" }))
+        XCTAssertEqual(packet.payload["remaining"] as? Int, 0)
     }
 
     func testBoundaryAdvancesToStartButNeverPastAPendingNote() {

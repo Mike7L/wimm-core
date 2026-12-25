@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, SecondsFormat, TimeDelta, Weekday};
 use serde_json::{json, Value};
 
+use crate::sidecar::write_atomically;
+
 pub(crate) struct Workspace {
     pub(crate) root: PathBuf,
 }
@@ -55,6 +57,12 @@ impl RunLock {
     }
 }
 
+/// Whether this process holds the lock for `run`: Swift takes it before it asks a model.
+pub(crate) fn is_locked_for(runs: &Path, run: &str) -> bool {
+    let holder = fs::read(runs.join(".lock")).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    holder.is_some_and(|holder| holder["pid"] == std::process::id() && holder["run"] == run)
+}
+
 impl Drop for RunLock {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
@@ -68,6 +76,39 @@ fn busy(run: &str) -> String {
 fn is_gone(process: i32) -> bool {
     // SAFETY: signal 0 only asks whether the process is there.
     unsafe { libc::kill(process, 0) != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) }
+}
+
+/// A copy of the document before it changes, `.backups/me.2026-12-25-101500-before-secretary.md` beside it: Studio
+/// reads the time from the name. A second one in the same second gets a number. Nobody may read the copy who may
+/// not read the document. Returns its path from `root` on.
+pub(crate) fn back_up(document: &Path, text: &[u8], root: &Path, now: DateTime<FixedOffset>) -> io::Result<String> {
+    let folder = document.parent().unwrap_or(Path::new("/")).join(".backups");
+    fs::create_dir_all(&folder)?;
+    let mode = fs::metadata(document)?.permissions();
+    let part = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let name = format!("{}.{}-before-secretary", part(document.file_stem()), now.format("%Y-%m-%d-%H%M%S"));
+    let ending = part(document.extension());
+    let mut number = 1;
+    loop {
+        let copy = folder.join(if number == 1 { format!("{name}.{ending}") } else { format!("{name}_{number}.{ending}") });
+        match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&copy) {
+            Ok(mut file) => {
+                file.set_permissions(mode)?;
+                file.write_all(text)?;
+                file.sync_all()?;
+                return Ok(copy.strip_prefix(root).unwrap_or(&copy).to_string_lossy().into_owned());
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Keeps the file's mode, and a link stays a link.
+pub(crate) fn replace(path: &Path, text: &[u8]) -> io::Result<()> {
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.into());
+    let mode = fs::metadata(&path).ok().map(|now| now.permissions());
+    write_atomically(&path, text, mode)
 }
 
 /// `20261025-183012-3fa9` by the clock on the wall: sortable, and `tag` tells two of one second apart.

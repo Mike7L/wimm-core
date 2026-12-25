@@ -40,13 +40,8 @@ extension SecretaryPacket {
         struct Packet: Decodable {
             let payload: String, newSources: String
             let receipts: [SecretaryReadReceipt], previews: [String: SecretaryReadReceipt]
-            let waiting: [Waiting]
             let document: Data, registry: Data, queue: Data
-            enum CodingKeys: String, CodingKey { case payload, newSources = "new_sources", receipts, previews, waiting, document, registry, queue }
-        }
-        struct Waiting: Decodable {
-            let file: String, changed: Double, markText: String?, markAnalysis: String?
-            enum CodingKeys: String, CodingKey { case file, changed, markText = "mark_text", markAnalysis = "mark_analysis" }
+            enum CodingKeys: String, CodingKey { case payload, newSources = "new_sources", receipts, previews, document, registry, queue }
         }
         let packet: Packet?, nothing: Bool?, refused: String?
     }
@@ -79,10 +74,7 @@ extension SecretaryPacket {
         return SecretaryPacket(task: task, documentData: made.document, registryData: made.registry, queueData: made.queue,
             blocks: blocks(String(decoding: made.document, as: UTF8.self)), selected: texts.map(\.0), receipts: made.receipts,
             newSources: newSources, fullSourcesByID: Dictionary(uniqueKeysWithValues: texts), payload: payload,
-            system: editsContract + "\n" + policy, previewReceipts: made.previews,
-            waiting: made.waiting.map {
-                SecretaryWaitingNote(file: $0.file, changed: Date(timeIntervalSince1970: $0.changed / 1000), markText: $0.markText, markAnalysis: $0.markAnalysis)
-            })
+            system: editsContract + "\n" + policy, previewReceipts: made.previews)
     }
 
     private static func semanticPolicy(root: URL) throws -> String {

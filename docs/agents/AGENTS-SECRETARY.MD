@@ -42,6 +42,12 @@
   `blocked_sources`, named on every pass.
 - `SecretaryPacket.prepare` only passes the question and the answer on. A pass
   needs a `RustCore` on the library its marks belong to. There is no fallback.
+- Only Rust writes a packet's reply (`src/apply.rs`) and repairs without a pass
+  (`src/reconcile.rs`, `number_document`). The caller holds the run lock and names
+  its run. Everything is made in memory first: a refusal has written nothing, and
+  what a disk error stopped half way is in `stopped` and `written`. The boundary
+  moves only without findings, to the start of the pass or the oldest note that
+  still waits. Passes with tools still use `SecretaryBookkeeping` in Swift.
 - Only Rust sets, releases and undoes holds (`src/holds.rs`). The run lock is one
   file for both languages (`SecretaryRunLock`, `src/workspace.rs`), and both write
   registry rows in one layout (`SecretaryJSONPatch`, `src/registry_edit.rs`).
@@ -65,8 +71,8 @@
   Keep `SecretaryReviewQueue` and web `parseQuestions` aligned on option
   sublists. A tap creates a «По Q… — …» note without queue edits or model calls.
 - Open matters with `**[D]**` in secretary edits. Close via `closed_items`
-  with a source. `SecretaryOpenItems` assigns, lists and removes `**[D12]**`
-  markers and keeps closed numbers under «Закрытые дела» in the queue.
+  with a source. `src/open_items.rs` assigns and removes `**[D12]**` markers and
+  keeps closed numbers under «Закрытые дела» in the queue.
   Never infer matters, deadlines or closure by text, date or age.
 - Keep `StudioInbox.comparable` and web `comparable` aligned. Neither Q nor D
   placement counts as text change. Strip D markers in

@@ -160,7 +160,12 @@ impl Holds {
 
 /// The file a row's `path` names, to compare with `spelled`.
 pub(crate) fn place(folder: &Path, path: &str) -> Option<String> {
-    Some(spelled(&without_dots(&folder.join(percent_decoded(path)?.trim_start_matches('/')))))
+    Some(spelled(&target(folder, &percent_decoded(path)?)))
+}
+
+/// Where a relative path of the registry or of a citation leads from the document's `folder`.
+pub(crate) fn target(folder: &Path, path: &str) -> PathBuf {
+    without_dots(&folder.join(path.trim_start_matches('/')))
 }
 
 /// Only what the user asked for in so many words, as `SecretaryUserHold` writes it.

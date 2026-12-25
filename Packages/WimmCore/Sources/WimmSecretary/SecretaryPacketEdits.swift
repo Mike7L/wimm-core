@@ -135,32 +135,6 @@ extension SecretaryPacket {
         let reason: String
     }
 
-    func selectingSources(_ ids: Set<String>, keepingNewSources: Set<String> = []) -> SecretaryPacket {
-        let pairs = zip(selected, receipts).filter { ids.contains($0.0) }
-        return SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queueData,
-            blocks: blocks, selected: pairs.map(\.0), receipts: pairs.map(\.1),
-            newSources: newSources.filter { ids.contains($0["source_id"] as? String ?? "") || keepingNewSources.contains($0["source_id"] as? String ?? "") },
-            fullSourcesByID: fullSourcesByID.filter { ids.contains($0.key) }, payload: payload, system: system, hostAnchors: hostAnchors)
-    }
-
-    func withHostAnchors(_ anchors: Set<String>) -> SecretaryPacket {
-        var copy = self; copy.hostAnchors = anchors; return copy
-    }
-
-    /// Admits previews the reply called "not a note" for the noise decision only: their partial-view
-    /// receipt (which bookkeeping accepts only with noise) and, for a new source, its registry row.
-    func addingPreviews(_ ids: Set<String>, from original: SecretaryPacket) -> SecretaryPacket {
-        let added = ids.sorted().filter { original.previewReceipts[$0] != nil && !selected.contains($0) }
-        guard !added.isEmpty else { return self }
-        return SecretaryPacket(task: task, documentData: documentData, registryData: registryData, queueData: queueData,
-            blocks: blocks, selected: selected + added, receipts: receipts + added.map { original.previewReceipts[$0]! },
-            newSources: newSources + original.newSources.filter { row in
-                let id = row["source_id"] as? String ?? ""
-                return added.contains(id) && !newSources.contains { $0["source_id"] as? String == id }
-            },
-            fullSourcesByID: fullSourcesByID, payload: payload, system: system, hostAnchors: hostAnchors)
-    }
-
     /// A note that is a picture with almost no words waits for viewing, unless the secretary can look at it itself.
     /// Set by `wimm-cli secretary prepare --admit-images` (environment, so a child packet builder inherits it).
     static var admitImagesForViewing: Bool {

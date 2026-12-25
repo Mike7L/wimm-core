@@ -194,15 +194,14 @@ struct Secretary: AsyncParsableCommand {
         }
     }
 
-    struct Reconcile: AsyncParsableCommand {
+    struct Reconcile: ParsableCommand {
         static let configuration = CommandConfiguration(commandName: "reconcile", abstract: "Locally reconcile confirmed Trash entries, proven media aliases and missing S definitions; no model (dry run unless --apply)")
         @Argument var document: String
         @Flag(name: .long) var apply = false
         @Option(name: .customLong("relink-source-id"), help: "Rebind this removed/unindexed source to the one visible note that owns its sidecar and lift the flag; repeatable, never held sources") var relinkSourceIDs: [String] = []
-        func run() async throws {
+        func run() throws {
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            if !relinkSourceIDs.isEmpty { setenv("WIMM_SECRETARY_RELINK_SOURCES", relinkSourceIDs.joined(separator: ","), 1) }
-            let report = try await SecretaryDispatcher.reconcile(document: url, apply: apply)
+            let report = try SecretaryDispatcher.reconcile(document: url, apply: apply, relink: relinkSourceIDs, core: RustCoreLibrary.open())
             let data = try SecretaryJSON.encode(report)
             print(String(decoding: data, as: UTF8.self))
             if !apply { print("Dry run: no changes. Use --apply for the reported local repairs.") }
@@ -341,12 +340,12 @@ struct Secretary: AsyncParsableCommand {
         func run() throws {
             guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
             let url = URL(fileURLWithPath: (document as NSString).expandingTildeInPath).standardizedFileURL
-            let settled = settle ? try SecretaryOpenItems.settleLocked(document: url) : nil
+            let settled = settle ? try SecretaryOpenItems.number(document: url, core: RustCoreLibrary.open()) : nil
             let items = SecretaryOpenItems.items(in: try String(contentsOf: url, encoding: .utf8))
             if json {
                 var object: [String: Any] = ["total": items.count,
                     "items": try JSONSerialization.jsonObject(with: JSONEncoder().encode(items))]
-                if let settled { object["settled"] = ["opened": settled.opened, "closed": settled.closed, "vanished": settled.vanished] }
+                if let settled { object["settled"] = ["opened": settled.opened, "closed": [], "vanished": settled.vanished] }
                 let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
                 print(String(decoding: data, as: UTF8.self))
                 return
@@ -448,7 +447,7 @@ struct Secretary: AsyncParsableCommand {
             }
             dispatcher.packetSourceKB = packetKB
         }
-        if kind == .pass { dispatcher.core = try RustCoreLibrary.open() }
+        dispatcher.core = try RustCoreLibrary.open()
         let task: SecretaryTask
         do { task = kind == .pass ? try await dispatcher.preparePass(document: url, force: force) : try await dispatcher.prepareComments(document: url) }
         catch SecretaryError.nothingToDo { print(SecretaryError.nothingToDo.errorDescription ?? ""); return }

@@ -124,7 +124,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertTrue(try marks.marks().isEmpty)
         let body = try JSONSerialization.data(withJSONObject: ["done_no_additions": ["S1", "S2", "S3"].map { ["source": $0, "reason": "Повтор."] }])
         let applied = try object(await SecretaryPacketFiles.apply(runID: result["run_id"] as! String, response: body,
-            core: core, marks: marks, recordings: { self.files }))
+            core: core, marks: marks))
         XCTAssertEqual(Set(applied["stored_sources"] as! [String]), ["S1", "S2", "S3"])
         XCTAssertEqual(try marks.marks()[attachment.lastPathComponent]?.source, "S3")
         XCTAssertEqual(try marks.marks()[files[0].lastPathComponent]?.source, "S1")
@@ -135,7 +135,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let manifest = try await prepare(), id = manifest["run_id"] as! String
         let before = try Data(contentsOf: document)
         let body = try JSONSerialization.data(withJSONObject: ["edits": [["operation": "insert_after", "block": "b0", "match": "invalid extra field", "text": "Новый факт [S1].", "sources": ["S1"]]]])
-        let result = try object(await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: marks, recordings: { self.files }))
+        let result = try object(await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: marks))
         XCTAssertEqual(result["accepted"] as? Bool, false)
         let directory = root.appendingPathComponent("secretary/runs/" + id)
         let feedback = SecretaryPacketFiles.priorValidationFeedback(directory: directory, sourceIDs: ["S1", "S2"])
@@ -226,9 +226,9 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let file = marks.directory.appendingPathComponent("marks.json"), bad = Data("{\"marks\":".utf8)
         try bad.write(to: file, options: .atomic)
         do {
-            _ = try await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: marks, recordings: { self.files })
+            _ = try await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: marks)
             XCTFail("expected apply to refuse")
-        } catch { XCTAssertTrue(error is AgentMarkStore.Unreadable, "\(error)") }
+        } catch { XCTAssertTrue(error.localizedDescription.contains("marks.json cannot be read"), "\(error)") }
         do {
             _ = try await prepare()
             XCTFail("expected prepare to refuse")
@@ -256,9 +256,8 @@ final class SecretaryPacketFilesTests: XCTestCase {
         ])
     }
 
-    /// The queue is computed once, by `prepare`, from the library; `apply` only subtracts what it marked.
     /// A canceled recording is in no library, so it is neither offered nor left waiting.
-    func testApplyTakesTheQueueFromPrepareAndACanceledRecordingDoesNotPinTheBoundary() async throws {
+    func testACanceledRecordingDoesNotPinTheBoundary() async throws {
         let canceled = root.appendingPathComponent("library/Recordings/canceled.m4a")
         try Data([0]).write(to: canceled)
         try FileStore.mutateSidecar(at: FileStore.metadataURL(forRecordingURL: canceled)) { $0["isCanceled"] = true; return true }
@@ -270,16 +269,14 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let m = try await prepare(), id = m["run_id"] as! String
         let state = try SecretaryPacketFiles.loadTracked(id, marks: marks).state
         XCTAssertEqual(try state.packet().receipts.map { URL(fileURLWithPath: $0.file).lastPathComponent }.sorted(), ["one.txt", "two.txt"])
-        XCTAssertEqual(state.waiting?.map(\.file).sorted(), ["one.txt", "two.txt"], "the saved queue is exactly what the packet offers")
-        let applied = try object(await SecretaryPacketFiles.apply(runID: id, response: try response(m), core: core, marks: marks,
-                                                                  recordings: { self.files + [canceled] }))
+        let applied = try object(await SecretaryPacketFiles.apply(runID: id, response: try response(m), core: core, marks: marks))
         XCTAssertEqual(applied["findings"] as? [String], [])
         XCTAssertEqual(applied["remaining_notes"] as? Int, 0)
         XCTAssertEqual(Set(try marks.marks().keys), ["one.txt", "two.txt"])
         XCTAssertGreaterThan(try XCTUnwrap(marks.pass()?.asOf), canceledAt, "the boundary reached the start of the pass")
     }
 
-    /// A note that did not fit the packet stays in the saved queue and holds the boundary at its change.
+    /// A note that did not fit the packet still waits and holds the boundary at its change.
     func testNoteLeftOutOfThePacketHoldsTheBoundary() async throws {
         // Only S1 is registered and cited; two.txt is an older new note that the one-source packet leaves out.
         try "# Личный документ\n\n## Маяк\n\nСтарый факт [S1].\n\n[S1]: ../recordings/one.meta.json\n".write(to: document, atomically: true, encoding: .utf8)
@@ -291,7 +288,6 @@ final class SecretaryPacketFilesTests: XCTestCase {
             sourceKB: 64, core: core, marks: marks, maxSources: 1)), id = m["run_id"] as! String
         let state = try SecretaryPacketFiles.loadTracked(id, marks: marks).state
         XCTAssertEqual(try state.packet().selected, ["S1"])
-        XCTAssertEqual(state.waiting?.map(\.file).sorted(), ["one.txt", "two.txt"])
         let input = try object(Data(contentsOf: URL(fileURLWithPath: m["input"] as! String)))
         let block = try XCTUnwrap((input["document_blocks"] as! [[String: String]]).first { $0["text"] == "Старый факт [S1].\n\n" }?["id"])
         let body = try JSONSerialization.data(withJSONObject: [
@@ -299,7 +295,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
             "edits": [["operation": "replace_text", "block": block, "match": "Старый факт", "text": "Новый план [S1].", "sources": ["S1"]]],
             "done_no_additions": [], "unfinished": [], "not_a_note": [], "questions": []
         ])
-        let applied = try object(await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: marks, recordings: { self.files }))
+        let applied = try object(await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: marks))
         XCTAssertEqual(applied["findings"] as? [String], [])
         XCTAssertEqual(applied["remaining_notes"] as? Int, 1)
         XCTAssertEqual(Array(try marks.marks().keys), ["one.txt"])
@@ -309,7 +305,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertLessThan(older.timeIntervalSince(boundary), 1)
     }
 
-    /// The header's "ждут после этой порции" is the saved queue without this portion, the number
+    /// The header's "ждут после этой порции" is what waits without this portion, the number
     /// `apply` reports next. A held note is in neither (2026-11-17: the header said 52, apply 50).
     func testPacketHeaderPromisesWhatApplyReportsAndAHeldNoteDoesNotCount() async throws {
         let heldFile = root.appendingPathComponent("library/Recordings/held.txt")
@@ -330,7 +326,6 @@ final class SecretaryPacketFilesTests: XCTestCase {
             sourceKB: 64, core: core, marks: marks, maxSources: 1)), id = m["run_id"] as! String
         let state = try SecretaryPacketFiles.loadTracked(id, marks: marks).state
         XCTAssertEqual(try state.packet().selected, ["S1"])
-        XCTAssertEqual(state.waiting?.map(\.file).sorted(), ["one.txt", "two.txt"])
         let input = try object(Data(contentsOf: URL(fileURLWithPath: m["input"] as! String)))
         let unadmitted = try object(try XCTUnwrap(state.unadmitted))
         XCTAssertEqual((unadmitted["held_sources"] as? [[String: String]])?.map { $0["source"] }, ["S3"], "the held note was met and set aside")
@@ -342,7 +337,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
             "edits": [["operation": "replace_text", "block": block, "match": "Старый факт", "text": "Новый план [S1].", "sources": ["S1"]]],
             "done_no_additions": [], "unfinished": [], "not_a_note": [], "questions": []
         ])
-        let applied = try object(await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: marks, recordings: { self.files + [heldFile] }))
+        let applied = try object(await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: marks))
         XCTAssertEqual(applied["findings"] as? [String], [])
         XCTAssertEqual(applied["remaining_notes"] as? Int, input["remaining"] as? Int)
     }
@@ -351,7 +346,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
     /// apply-report.json and in the timing file (2026-11-17: 10.2 s printed, 14.1 s on file).
     func testApplyReportsTheSameFullTotalItWritesToTheTimingFile() async throws {
         let m = try await prepare(), id = m["run_id"] as! String
-        let applied = try object(await SecretaryPacketFiles.apply(runID: id, response: try response(m), core: core, marks: marks, recordings: { self.files }))
+        let applied = try object(await SecretaryPacketFiles.apply(runID: id, response: try response(m), core: core, marks: marks))
         XCTAssertEqual(applied["findings"] as? [String], [])
         let printed = try XCTUnwrap(applied["timings_ms"] as? [String: Double])
         XCTAssertNotNil(printed["session_save"])
@@ -364,7 +359,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         let report = try object(Data(contentsOf: workspace.runsDirectory.appendingPathComponent("\(id)/apply-report.json")))
         XCTAssertEqual(report["timings_ms"] as? [String: Double], printed)
         // A replay returns the report stored with the session; the new timing record is its own.
-        let replayed = try object(await SecretaryPacketFiles.apply(runID: id, response: try response(m), core: core, marks: marks, recordings: { self.files }))
+        let replayed = try object(await SecretaryPacketFiles.apply(runID: id, response: try response(m), core: core, marks: marks))
         XCTAssertEqual(replayed["remaining_notes"] as? Int, applied["remaining_notes"] as? Int)
     }
 
@@ -460,7 +455,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         XCTAssertEqual(texts(first), texts(second)); XCTAssertFalse(texts(first)?.isEmpty ?? true)
         try "new user edit".write(to: document, atomically: true, encoding: .utf8)
         XCTAssertThrowsError(try read(id, "section", "Маяк"))
-        do { _ = try await SecretaryPacketFiles.apply(runID: id, response: response(m), core: core, marks: marks, recordings: { self.files }); XCTFail("stale workspace accepted") }
+        do { _ = try await SecretaryPacketFiles.apply(runID: id, response: response(m), core: core, marks: marks); XCTFail("stale workspace accepted") }
         catch { XCTAssertTrue(error.localizedDescription.contains("workspace/policy changed")) }
         XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), "new user edit")
         XCTAssertTrue(try marks.marks().isEmpty)
@@ -491,7 +486,7 @@ final class SecretaryPacketFilesTests: XCTestCase {
         try "FAKE".write(to: URL(fileURLWithPath: m["sources"] as! String).appendingPathComponent("S1.txt"), atomically: true, encoding: .utf8)
         let page = try read(id, "source", "S1")
         XCTAssertTrue((page["text"] as! String).contains("Источник")); XCTAssertFalse((page["text"] as! String).contains("FAKE"))
-        let result = try object(await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: marks, recordings: { self.files }))
+        let result = try object(await SecretaryPacketFiles.apply(runID: id, response: body, core: core, marks: marks))
         XCTAssertEqual(result["stored_sources"] as? [String], ["S1", "S2"])
         XCTAssertEqual(try marks.marks().count, 2)
     }

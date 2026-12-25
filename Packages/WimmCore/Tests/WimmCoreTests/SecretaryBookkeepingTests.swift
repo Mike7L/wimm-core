@@ -375,23 +375,6 @@ final class SecretaryBookkeepingTests: XCTestCase {
     }
 
 
-    func testDryFinalizationPreviewsRegistryAndReferencesWithoutWrites() async throws {
-        try "Fact [S1].\n".write(to: document, atomically: true, encoding: .utf8)
-        try await read()
-        let beforeRegistry = try Data(contentsOf: registryURL), beforeDoc = try Data(contentsOf: document)
-        let media = media
-        let report = await SecretaryBookkeeping.finish(task: task,
-            result: SecretaryResult(sourceDecisions: [.init(source: "S1", status: "noise", reason: "test")]),
-            store: store, recordings: { [media] }, applyChanges: false)
-        XCTAssertEqual(report.findings, [])
-        XCTAssertEqual(report.registryUpdated, 1)
-        XCTAssertEqual(report.referencesAdded, 1)
-        XCTAssertEqual(try Data(contentsOf: registryURL), beforeRegistry)
-        XCTAssertEqual(try Data(contentsOf: document), beforeDoc)
-        XCTAssertTrue(try store.marks().isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("registry-before-host.json").path))
-    }
-
     func testDeletionReconciliationNeedsPositiveTrashEvidenceAndNoActivePrimary() throws {
         let active = root.appendingPathComponent("recordings"), trash = root.appendingPathComponent("Trash")
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)

@@ -15,7 +15,8 @@ use sha2::{Digest, Sha256};
 
 use crate::letters::{nfc, swift_trim};
 use crate::marking::move_pass_back;
-use crate::registry::{path, percent_decoded, stem, whole, Registry};
+use crate::prepare::{add, is_active};
+use crate::registry::{path, percent_decoded, stem, Registry};
 use crate::registry_edit::{patched, pretty, snapshot, Author, Updates};
 use crate::sidecar::{same_value, write_atomically};
 use crate::store::sidecar_path;
@@ -346,18 +347,4 @@ fn is_named(row: &Row, name: &str) -> bool {
 fn one<'r>(rows: &[&'r Row]) -> Option<(&'r Row, &'r str)> {
     let [row] = rows else { return None };
     Some((row, id(row)?))
-}
-
-/// Anything but a clear no: a hold with an odd `active` is never taken for a free row.
-fn is_active(row: &Row) -> bool {
-    let active = row.get("user_exclusion").and_then(Value::as_object).and_then(|hold| hold.get("active"));
-    active.is_some_and(|active| !active.is_null() && whole(active) != Some(0))
-}
-
-/// Appends to a list in the row, which is made if there is none.
-fn add(row: &mut Row, key: &str, entry: Value) {
-    match row.get_mut(key) {
-        Some(Value::Array(list)) => list.push(entry),
-        _ => drop(row.insert(key.into(), json!([entry]))),
-    }
 }

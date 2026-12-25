@@ -115,6 +115,24 @@ fn store_pass(file: &mut Object, pass: &Pass) -> bool {
     file.insert("pass".into(), stored.clone()) != Some(stored)
 }
 
+/// Sets marks by the note's file name, in one write.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn set_marks(store: &Store, marks: Vec<(String, Value)>) -> Result<(), String> {
+    let changes = marks.into_iter().map(|(name, mark)| (nfc(&name).into_owned(), (name, Some(mark)))).collect();
+    mutate(store, |file| apply(file, changes))
+}
+
+/// Moves the boundary on to `to`, never back: another pass may have ended meanwhile.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn move_pass_on(store: &Store, to: DateTime<Local>, comment: &str, now: DateTime<Local>) -> Result<(), String> {
+    // Cut, not rounded: the boundary must not pass a note changed in the rest of the second.
+    let pass = Pass { as_of: to.trunc_subsecs(0), comment: Some(comment.into()), cursor: None, set_at: now.trunc_subsecs(0) };
+    mutate(store, |file| {
+        let now = file.get("pass").and_then(|pass| Pass::deserialize(pass).ok());
+        now.is_none_or(|now| now.as_of < pass.as_of) && store_pass(file, &pass)
+    })
+}
+
 /// Moves a boundary that is later than `to` back to it. Without a boundary there is nothing to move.
 #[cfg(target_os = "macos")]
 pub(crate) fn move_pass_back(store: &Store, to: DateTime<Local>, comment: &str, now: DateTime<Local>) -> Result<(), String> {

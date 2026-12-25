@@ -28,6 +28,17 @@ final class SecretarySessionStorageTests: XCTestCase {
             input: Data("{\"sources\":[]}".utf8), newSources: Data("[]".utf8), receipts: [], phase: phase)
     }
 
+    /// A field that is dropped on reading changes the checksum, and the session no longer opens.
+    func testASessionOfAnEarlierBuildKeepsEveryField() throws {
+        var object = try JSONSerialization.jsonObject(with: SecretarySessionStorage.canonical(state("old"))) as! [String: Any]
+        object["waiting"] = [["file": "n0.txt", "changed": 812_345_678.25, "markText": "t", "markAnalysis": "a"], ["file": "n1.txt", "changed": 812_345_679]]
+        let old = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+        XCTAssertTrue(String(decoding: old, as: UTF8.self).contains(#"{"changed":812345678.25,"file":"n0.txt","markAnalysis":"a","markText":"t"}"#))
+        let session = url("old")
+        try SecretarySessionStorage.save(try JSONDecoder().decode(SecretaryPacketFiles.State.self, from: old), to: session)
+        XCTAssertEqual(try SecretarySessionStorage.canonical(SecretarySessionStorage.load(from: session)), old)
+    }
+
     private func sql(_ statement: String, at session: URL) throws -> Int64 {
         var handle: OpaquePointer?
         let path = SecretarySessionStorage.directory(for: session).appendingPathComponent("objects.sqlite3").path

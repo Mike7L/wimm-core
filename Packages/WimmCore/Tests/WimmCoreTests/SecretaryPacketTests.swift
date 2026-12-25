@@ -45,9 +45,6 @@ final class SecretaryPacketTests: XCTestCase {
     private func prepare(sourceLimit: Int = 64_000, docLimit: Int = 24_000) throws -> SecretaryPacket {
         try SecretaryPacket.prepare(task: task, core: core, sourceByteLimit: sourceLimit, documentByteLimit: docLimit)
     }
-    private func plan(_ packet: SecretaryPacket, edit: SecretaryPacket.Edit? = nil, status: String = "pending", questions: [String] = []) -> SecretaryPacket.Plan {
-        .init(summary: "Проверил источник", sourceDecisions: packet.selected.map { .init(source: $0, status: status, reason: "План, ещё не исполнено") }, edits: edit.map { [$0] } ?? [], questions: questions)
-    }
 
     func testPacketHasFreshFullTextRegistryAndBoundedDocumentWithoutWritingMarks() throws {
         let before = try Data(contentsOf: registry)
@@ -209,15 +206,15 @@ final class SecretaryPacketTests: XCTestCase {
                                              wimmCLI: URL(fileURLWithPath: "/cli"))
         dispatcher.core = core
         dispatcher.packetSourceKB = 64
-        let blocked = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let blocked = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertTrue(blocked.isError, "A 400 KB source cannot fit the 64 KB budget or its solo exception")
         XCTAssertTrue(try store.marks().isEmpty)
         dispatcher.packetSourceKB = 512
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertFalse(execution.isError)
         XCTAssertNil(execution.costUSD)
         XCTAssertTrue(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("result.json").path))
-        XCTAssertTrue(try store.marks().isEmpty, "Only the outer verified run finalizes marks")
+        XCTAssertEqual(try store.mark(forFile: "note.txt")?.source, "S1", "written and marked at once")
     }
     func testOldResolvedQuestionHistoryDoesNotInflatePacket() throws {
         let queue = "## Открытые вопросы\n\nQ1. Сейчас?\n\n## Разрешено\n\n" + String(repeating: "Старый вопрос. ", count: 5000)
@@ -236,62 +233,6 @@ final class SecretaryPacketTests: XCTestCase {
         let input = try prepare().prompt()
         XCTAssertTrue(input.contains("FULL TAIL")); XCTAssertTrue(input.contains("Нет, надо.")); XCTAssertTrue(input.contains("Нет надо."))
         XCTAssertFalse(input.contains("[truncated,"))
-    }
-    func testPacketAppliesExactUnicodeBlockAndUsesExistingVersionChecks() async throws {
-        let packet = try prepare()
-        try SecretaryRegistryRevision.snapshot(packet.registryData, directory: task.workspace.runDirectory(task.id))
-        let block = try XCTUnwrap(packet.blocks.first { $0.text.contains("Старый факт") })
-        let edit = SecretaryPacket.Edit(block: block.id, text: block.text + "Экспорт Markdown — план; проверка 30 октября в 15:00 [S1].\n\n")
-        let result = try packet.apply(plan(packet, edit: edit, status: "applied", questions: ["Каков результат проверки?"]), prompt: packet.prompt(), marks: store)
-        let text = try String(contentsOf: document, encoding: .utf8)
-        XCTAssertTrue(text.contains("Старый факт: запуск 12 октября")); XCTAssertTrue(text.contains("Markdown"))
-        XCTAssertTrue(try String(contentsOf: root.appendingPathComponent("secretary/review_queue.md"), encoding: .utf8).contains("Q10."))
-        let media = media
-        let report = await SecretaryBookkeeping.finish(task: task, result: result, store: store, recordings: { [media] })
-        XCTAssertEqual(report.findings, []); XCTAssertEqual(report.stored, 1)
-        let value = try JSONSerialization.jsonObject(with: Data(contentsOf: registry)) as! [String: Any]
-        XCTAssertNotNil((value["sources"] as! [[String: Any]])[0]["opaque"])
-    }
-    func testChangedSourceOrWorkspaceCannotBeAcknowledged() throws {
-        let packet = try prepare(), prompt = try packet.prompt()
-        let before = try Data(contentsOf: document)
-        try "human edit after packet".write(to: media, atomically: true, encoding: .utf8)
-        XCTAssertThrowsError(try packet.apply(plan(packet), prompt: prompt, marks: store))
-        XCTAssertEqual(try Data(contentsOf: document), before); XCTAssertTrue(try store.marks().isEmpty)
-        let next = try prepare()
-        try "new document".write(to: document, atomically: true, encoding: .utf8)
-        XCTAssertThrowsError(try next.apply(plan(next), prompt: next.prompt(), marks: store))
-        XCTAssertEqual(try String(contentsOf: document, encoding: .utf8), "new document")
-    }
-    /// A folder in the file's place: it exists and cannot be read.
-    func testUnreadableQueueOrChangeLogStopsPrepareAndApplyBeforeAnyWrite() throws {
-        let fm = FileManager.default, text = try Data(contentsOf: document), rows = try Data(contentsOf: registry)
-        let queue = root.appendingPathComponent("secretary/review_queue.md")
-        try fm.removeItem(at: queue) // Prepared with no queue: an unreadable one must not pass for it.
-        for name in ["review_queue.md", "change_log.md"] {
-            let file = root.appendingPathComponent("secretary/\(name)")
-            let packet = try prepare(), prompt = try packet.prompt()
-            let block = try XCTUnwrap(packet.blocks.first { $0.text.contains("Старый факт") })
-            let edit = SecretaryPacket.Edit(block: block.id, text: block.text + "Экспорт пока план [S1].\n\n")
-            try fm.createDirectory(at: file, withIntermediateDirectories: false)
-            XCTAssertThrowsError(try packet.apply(plan(packet, edit: edit, status: "applied"), prompt: prompt, marks: store), name) {
-                XCTAssertTrue($0 is CocoaError, "\(name): \($0)")
-            }
-            XCTAssertThrowsError(try prepare(), name) { XCTAssertTrue($0.localizedDescription.contains(name), "\(name): \($0)") }
-            XCTAssertEqual(try Data(contentsOf: document), text, name)
-            XCTAssertEqual(try Data(contentsOf: registry), rows, name)
-            XCTAssertEqual(try fm.contentsOfDirectory(atPath: task.workspace.runDirectory(task.id).path), [], name)
-            try fm.removeItem(at: file)
-        }
-    }
-    func testUnknownBlocksCitationsAndMissingDecisionsFailBeforeWrites() throws {
-        let packet = try prepare(), prompt = try packet.prompt(), before = try Data(contentsOf: document)
-        XCTAssertThrowsError(try packet.apply(plan(packet, edit: .init(block: "b999", text: "oops")), prompt: prompt, marks: store))
-        let block = packet.blocks[0]
-        XCTAssertThrowsError(try packet.apply(plan(packet, edit: .init(block: block.id, text: "Unknown [S999].")), prompt: prompt, marks: store))
-        let missing = SecretaryPacket.Plan(summary: "empty", sourceDecisions: [], edits: [], questions: [])
-        XCTAssertThrowsError(try packet.apply(missing, prompt: prompt, marks: store))
-        XCTAssertEqual(try Data(contentsOf: document), before)
     }
     func testContextExpansionFindsShortNamesOutsideInitialSelection() throws {
         let original = try String(contentsOf: document, encoding: .utf8)
@@ -365,23 +306,6 @@ final class SecretaryPacketTests: XCTestCase {
         XCTAssertEqual(result.reports[0].omittedForBudget.count, 2)
     }
 
-    func testNewSourceGetsStableIDAndHostMarksOnlyAfterDecision() async throws {
-        try writeRegistry(sources: [])
-        let packet = try prepare()
-        XCTAssertEqual(packet.selected, ["S1"]); XCTAssertEqual(packet.newSources.count, 1)
-        let result = try packet.apply(plan(packet), prompt: packet.prompt(), marks: store)
-        let media = media
-        let report = await SecretaryBookkeeping.finish(task: task, result: result, store: store, recordings: { [media] })
-        XCTAssertEqual(report.findings, []); XCTAssertEqual(report.stored, 1)
-        XCTAssertEqual(try store.mark(forFile: "note.txt")?.status, .pending)
-    }
-    func testInvalidDuplicateAndDefinitionEditFailBeforeAnyMutation() throws {
-        let packet = try prepare(), before = try Data(contentsOf: registry)
-        XCTAssertThrowsError(try packet.apply(plan(packet, status: "duplicate"), prompt: packet.prompt(), marks: store))
-        let block = packet.blocks[0]
-        XCTAssertThrowsError(try packet.apply(plan(packet, edit: .init(block: block.id, text: "[S1]: /other\n")), prompt: packet.prompt(), marks: store))
-        XCTAssertEqual(try Data(contentsOf: registry), before)
-    }
     func testAlreadyMarkedUnchangedSourceIsNotPacketWork() throws {
         let fp = NoteFingerprint.read(forRecordingURL: media)
         try store.update([media.lastPathComponent: .init(status: .pending, source: "S1", markedAt: Date(), noteId: "note", text: fp.text, analysis: fp.analysis)])
@@ -391,15 +315,6 @@ final class SecretaryPacketTests: XCTestCase {
         let text = "# Test\n\n" + (0..<300).map { "## Section \($0)\n\n" + String(repeating: "old background ", count: 100) + "\n\n" }.joined()
         let blocks = SecretaryPacket.blocks(text)
         XCTAssertEqual(blocks.map(\.text).joined(), text)
-    }
-    func testFirstQuestionRemovesEmptyQueuePlaceholderWithoutChangingResolvedHistory() throws {
-        let queueURL = root.appendingPathComponent("secretary/review_queue.md")
-        try "## Открытые вопросы\n\nНет.\n\n## Разрешено\n\nQ7. Старая история.\n".write(to: queueURL, atomically: true, encoding: .utf8)
-        let packet = try prepare()
-        _ = try packet.apply(plan(packet, questions: ["Когда проверка?"]), prompt: packet.prompt(), marks: store)
-        let queue = try String(contentsOf: queueURL, encoding: .utf8)
-        XCTAssertTrue(queue.contains("Q8.")); XCTAssertTrue(queue.contains("Q7. Старая история."))
-        XCTAssertFalse(queue.contains("Нет."))
     }
     func testPacketExecutorHasNoToolsOrMCPAndRetainsSubscriptionAuthentication() {
         var request = SecretaryExecutionRequest(workspaceRoot: root, runDirectory: root, prompt: "P", kind: .pass,
@@ -464,7 +379,7 @@ final class SecretaryPacketTests: XCTestCase {
         dispatcher.core = core
         dispatcher.priceTable = { Self.haikuPrices }
         let log = PacketEventLog()
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { log.append($0) })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { log.append($0) })
         let events = log.events
         let requests = await executor.requests
         XCTAssertTrue(requests.isEmpty)
@@ -482,7 +397,7 @@ final class SecretaryPacketTests: XCTestCase {
         var dispatcher = SecretaryDispatcher(executor: fits, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2, model: "haiku")
         dispatcher.core = core
         dispatcher.priceTable = { Self.haikuPrices }
-        _ = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        _ = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         let sent = await fits.requests
         XCTAssertEqual(sent.count, 1)
 
@@ -490,7 +405,7 @@ final class SecretaryPacketTests: XCTestCase {
         var unpriced = SecretaryDispatcher(executor: unknown, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 0.10, model: "sonnet")
         unpriced.core = core
         unpriced.priceTable = { Self.haikuPrices }
-        _ = try await unpriced.runPacket(task: task, marks: store, onEvent: { _ in })
+        _ = try await unpriced.runPacket(task: task, onEvent: { _ in })
         let unpricedRequests = await unknown.requests
         XCTAssertEqual(unpricedRequests.count, 1, "an unknown price is not a reason to refuse")
     }
@@ -501,7 +416,7 @@ final class SecretaryPacketTests: XCTestCase {
         dispatcher.core = core
         let before = try Data(contentsOf: document)
         let clock = SecretaryStageClock()
-        let execution = try await dispatcher.runPacket(task: task, marks: store, clock: clock, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, clock: clock, onEvent: { _ in })
         XCTAssertTrue(execution.isError); XCTAssertEqual(execution.costUSD, 0.06)
         XCTAssertEqual(Set(clock.durations().keys), ["total", "packet_prepare", "packet_apply", "model_round_1", "model_round_2"])
         XCTAssertEqual(try Data(contentsOf: document), before); XCTAssertTrue(try store.marks().isEmpty)
@@ -513,7 +428,7 @@ final class SecretaryPacketTests: XCTestCase {
         let executor = PacketContinuationExecutor(bodies: [read, "not JSON"])
         var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         let sent = await executor.requests
         XCTAssertEqual(sent.count, 2)
         let run = task.workspace.runDirectory(task.id)
@@ -543,7 +458,7 @@ final class SecretaryPacketTests: XCTestCase {
         var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
         dispatcher.core = core
         dispatcher.packetFormat = .text
-        _ = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        _ = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         let sent = await executor.requests
         XCTAssertEqual(sent.count, 2)
         XCTAssertNil(try? JSONSerialization.jsonObject(with: Data(sent[0].prompt.utf8)), "the wire form is text")
@@ -563,7 +478,7 @@ final class SecretaryPacketTests: XCTestCase {
         let executor = PacketContinuationExecutor(bodies: [read, "not JSON"], failResume: true)
         var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         let sent = await executor.requests
         XCTAssertEqual(sent.count, 3)
         XCTAssertNotNil(sent[1].resumeSessionID)
@@ -577,7 +492,7 @@ final class SecretaryPacketTests: XCTestCase {
         let executor = PacketContinuationExecutor(bodies: [read, "not JSON"], failResume: true, failedResumeCost: nil)
         var dispatcher = SecretaryDispatcher(executor: executor, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), budgetUSD: 2)
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         let sent = await executor.requests
         XCTAssertEqual(sent.count, 2, "unknown cost is not zero")
         XCTAssertTrue(execution.isError)
@@ -586,7 +501,7 @@ final class SecretaryPacketTests: XCTestCase {
         var dispatcher = SecretaryDispatcher(executor: PacketFakeExecutor(body: "not JSON", cost: 0.04), wimmCLI: URL(fileURLWithPath: "/usr/bin/true"))
         dispatcher.core = core
         let before = try Data(contentsOf: registry)
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertTrue(execution.isError); XCTAssertEqual(execution.costUSD, 0.04)
         XCTAssertEqual(try Data(contentsOf: registry), before)
     }
@@ -594,7 +509,7 @@ final class SecretaryPacketTests: XCTestCase {
         let body = "{\"summary\":\"Нужен контекст\",\"source_decisions\":[],\"edits\":[],\"questions\":[],\"needs_context\":[\"Маяк\"]}"
         var dispatcher = SecretaryDispatcher(executor: PacketFakeExecutor(body: body, cost: nil), wimmCLI: URL(fileURLWithPath: "/usr/bin/true"))
         dispatcher.core = core
-        let execution = try await dispatcher.runPacket(task: task, marks: store, onEvent: { _ in })
+        let execution = try await dispatcher.runPacket(task: task, onEvent: { _ in })
         XCTAssertTrue(execution.isError); XCTAssertNil(execution.costUSD)
         XCTAssertFalse(FileManager.default.fileExists(atPath: task.workspace.runDirectory(task.id).appendingPathComponent("packet-2").path))
     }
@@ -728,16 +643,6 @@ final class SecretaryPacketTests: XCTestCase {
             ["source_id": "S1", "path": "../recordings/note.meta.json", "note_file": "note.txt", "status": "pending"],
             ["source_id": "S2", "path": "../recordings/task-second.meta.json", "note_file": "task-second.txt", "status": "pending"]
         ])
-    }
-
-    func testBlockReplacementKeepsTheParagraphSeparator() throws {
-        let packet = try prepare()
-        let block = try XCTUnwrap(packet.blocks.first { $0.text.contains("Сводка") })
-        XCTAssertTrue(block.text.hasSuffix("\n\n"))
-        let edits = try packet.materializedEdits([.init(block: block.id, text: "Сводка: проект Маяк, обновлено [S1].")], allowed: [block.id])
-        XCTAssertEqual(edits.first?.text, "Сводка: проект Маяк, обновлено [S1].\n\n")
-        let removed = try packet.materializedEdits([.init(block: block.id, text: "")], allowed: [block.id])
-        XCTAssertEqual(removed.first?.text, "", "an emptied block stays empty")
     }
 
     func testDecisionsAboutListedButUnadmittedSourcesAreDroppedNotFatal() throws {

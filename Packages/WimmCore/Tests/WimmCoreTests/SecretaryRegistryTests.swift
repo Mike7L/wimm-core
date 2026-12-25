@@ -108,13 +108,7 @@ final class SecretaryRegistryTests: XCTestCase {
         }
     }
 
-    func testAddingSourcesAndCitationRepairThrowOnDuplicate() throws {
-        XCTAssertThrowsError(try SecretaryPacket.addingSources([row("S2")], data: data([row(), row()])))
+    func testCitationRepairThrowsOnDuplicate() throws {
         XCTAssertThrowsError(try SecretaryCitationDefinitions.repair(document: Data("x [S1]\n".utf8), sources: [row(), row()]))
-        // Valid input still patches as before.
-        let added = try SecretaryPacket.addingSources([row("S2", status: "pending")], data: data([row()]))
-        let parsed = try SecretaryRegistry.parse(added)
-        XCTAssertEqual(parsed.rows.map { $0["source_id"] as? String }, ["S1", "S2"])
-        XCTAssertNoThrow(try parsed.checkCounts())
     }
 }

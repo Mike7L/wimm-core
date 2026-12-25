@@ -7,22 +7,6 @@ import WimmInfrastructure
 public enum SecretaryPacketFiles {
     static let packetOnlyDocumentBudget = 30_000
 
-    static func bookkeepingFiles(_ packet: SecretaryPacket, recordings: (() async -> [URL])?) async -> [URL] {
-        var files = await (recordings ?? { await FileRepository().recordings() })()
-        var known = Set(files.map { $0.standardizedFileURL.path })
-        let owned = packet.task.workspace.root.appendingPathComponent("recordings").resolvingSymlinksInPath()
-        for receipt in packet.receipts {
-            let file = URL(fileURLWithPath: receipt.file).standardizedFileURL
-            guard !known.contains(file.path),
-                  SecretaryLibraryReconciliation.sameDirectory(file.resolvingSymlinksInPath().deletingLastPathComponent(), owned),
-                  (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                  FileStore.metadataURL(forRecordingURL: file).resolvingSymlinksInPath() == URL(fileURLWithPath: receipt.sidecar).resolvingSymlinksInPath(),
-                  !FileStore.isDerivedAudioFile(file) else { continue }
-            files.append(file); known.insert(file.path)
-        }
-        return files
-    }
-
     struct State: Codable {
         var version = 1
         let id: String
@@ -50,8 +34,13 @@ public enum SecretaryPacketFiles {
         /// Format-2 triage previews (source id → partial-view receipt); never admitted as read.
         var previewReceipts: [String: SecretaryReadReceipt]? = nil
         var packetOnly: Bool? = nil
-        /// The pass queue as `prepare` computed it; nil in sessions of older builds, which `apply` refuses.
-        var waiting: [SecretaryWaitingNote]? = nil
+        /// What waited for the pass, in sessions of builds before 25 December 2026. Nothing reads it, but the
+        /// checksum of such a session covers it.
+        var waiting: [Waiting]? = nil
+
+        struct Waiting: Codable {
+            let file: String, changed: Date, markText: String?, markAnalysis: String?
+        }
 
         func packet() throws -> SecretaryPacket {
             guard version == 1, let workspace = SecretaryWorkspace(document: document),
@@ -153,7 +142,6 @@ public enum SecretaryPacketFiles {
         state.documentReadBudget = contextKB * 1000
         state.wallStartedAt = startedAt ?? now
         if packetOnly { state.packetOnly = true }
-        state.waiting = packet.waiting
         if !packet.previewReceipts.isEmpty { state.previewReceipts = packet.previewReceipts }
         state.unadmitted = try encodeObject(["blocked_sources": packet.payload["blocked_sources"] ?? [],
                                              "held_sources": packet.payload["held_sources"] ?? [],
@@ -245,8 +233,7 @@ public enum SecretaryPacketFiles {
     }
 
     /// A response that was applied before is answered from the session, without `core`.
-    static func apply(runID: String, response: Data, dryRun: Bool = false, core: @autoclosure () throws -> RustCore, marks: AgentMarkStore,
-                      recordings: (() async -> [URL])? = nil, expectedInput: Data? = nil, codexExecution: SecretaryExecution? = nil) async throws -> Data {
+    static func apply(runID: String, response: Data, dryRun: Bool = false, core: @autoclosure () throws -> RustCore, marks: AgentMarkStore, expectedInput: Data? = nil, codexExecution: SecretaryExecution? = nil) async throws -> Data {
         let timing = SecretaryFileTiming(dryRun ? "apply.dry_run" : "apply")
         try requirePublicAccess()
         defer { timing.write(runID: runID, marks: marks) }
@@ -267,7 +254,6 @@ public enum SecretaryPacketFiles {
             timing.replayed(); return report
         }
         guard state.phase == "prepared" else { throw SecretaryPacket.Failure("Session is \(state.phase); cannot replay a different or interrupted apply.") }
-        try requireQueue(state)
         try validateWorkspace(state, packet: packet)
         timing.checkpoint("workspace_validation")
         if let expectedInput {
@@ -277,7 +263,7 @@ public enum SecretaryPacketFiles {
             try requireCurrentCodexSources(packet)
         }
         return try await applyEdits(state: state, packet: packet, response: response, digest: digest, dryRun: dryRun, core: core(),
-                                    marks: marks, recordings: recordings, timing: timing, codexExecution: codexExecution)
+                                    marks: marks, timing: timing, codexExecution: codexExecution)
     }
 
     private static func requirePublicAccess() throws { guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode } }
@@ -517,7 +503,7 @@ public enum SecretaryPacketFiles {
 extension SecretaryPacketFiles {
     /// Format 2: every edit checked on its own, source outcomes inferred from accepted citations.
     static func applyEdits(state original: State, packet: SecretaryPacket, response: Data, digest: String, dryRun: Bool, core: RustCore,
-                           marks: AgentMarkStore, recordings: (() async -> [URL])?, timing: SecretaryFileTiming, codexExecution: SecretaryExecution?) async throws -> Data {
+                           marks: AgentMarkStore, timing: SecretaryFileTiming, codexExecution: SecretaryExecution?) async throws -> Data {
         var state = original
         let task = packet.task, directory = task.workspace.runDirectory(state.id), prompt = String(decoding: state.input, as: UTF8.self)
         let resolution = try packet.check(String(decoding: response, as: UTF8.self), lazy: false, input: prompt, core: core)
@@ -525,7 +511,6 @@ extension SecretaryPacketFiles {
             throw SecretaryPacket.Failure("Read sections with secretary read RUN --section before applying; nothing applied.")
         }
         timing.checkpoint("edit_validation")
-        let boundaryBefore = try marks.pass()?.asOf
         // The file transport has no host round, so a check hands the missing sections over at once:
         // their blocks join the packet (within the document read budget) and come back in this report.
         var sectionsNeeded = resolution.sectionsNeeded, supplied: SecretaryPacket.MoreSections?
@@ -538,15 +523,19 @@ extension SecretaryPacketFiles {
             supplied = more; sectionsNeeded = more.notSupplied
             timing.checkpoint("sections_supplied")
         }
-        func report(committed: Bool, bookkeeping: SecretaryBookkeepingReport?, findings: [String], remaining: Int? = nil) throws -> Data {
-            let outcomes = Dictionary(grouping: resolution.report.sources, by: \.outcome).mapValues { $0.map(\.id) }
-            return try encodeObject(["committed": committed, "response_format": 2,
+        /// nil `applied`: only checked.
+        func report(_ applied: SecretaryPacket.Applied?) throws -> Data {
+            let check = applied?.report ?? resolution.report
+            let boundaries = try applied?.boundaries ?? { let pass = try marks.pass()?.asOf; return (before: pass, after: pass) }()
+            let bookkeeping = applied?.result == nil ? nil : applied?.bookkeeping
+            let outcomes = Dictionary(grouping: check.sources, by: \.outcome).mapValues { $0.map(\.id) }
+            return try encodeObject(["committed": applied?.result != nil, "response_format": 2,
                 // Where the pass boundary stood before this apply and where it stands now (unchanged on a dry run).
-                "pass_boundary": ["before": boundaryBefore.map { SecretaryClock.stamp($0) as Any } ?? NSNull(),
-                                  "after": (try? marks.pass()).map { SecretaryClock.stamp($0.asOf) as Any } ?? NSNull()],
+                "pass_boundary": ["before": boundaries.before.map { SecretaryClock.stamp($0) as Any } ?? NSNull(),
+                                  "after": boundaries.after.map { SecretaryClock.stamp($0) as Any } ?? NSNull()],
                 // Notes still waiting after this apply (unfinished and newly changed ones included); null on a dry run.
-                "remaining_notes": remaining ?? NSNull(),
-                "accepted": resolution.report.accepted, "rejection": resolution.report.rejection ?? NSNull(),
+                "remaining_notes": applied?.remaining ?? NSNull(),
+                "accepted": check.accepted, "rejection": check.rejection ?? NSNull(),
                 // Sections a refused edit needed. A dry run supplies them at once (sections_supplied, with the
                 // new blocks in supplied_blocks); read_sections_needed keeps only what did not fit the budget.
                 // Of a section in sections_partial only the heading and the last blocks fit.
@@ -554,46 +543,39 @@ extension SecretaryPacketFiles {
                 "supplied_blocks": supplied?.blocks ?? [],
                 "read_sections_needed": sectionsNeeded,
                 // Edits dropped with their source group; their sources are in queued_sources.
-                "rejected_edits": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(resolution.report.rejectedEdits ?? [])),
+                "rejected_edits": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(check.rejectedEdits ?? [])),
                 // Status lines («Состояние на …») of the topics the accepted edits touched and that this
                 // response did not rewrite: answer with status_updates for them, or leave them as they are.
-                "status_refresh_needed": (resolution.report.statusNeeded ?? []).map { id in
+                "status_refresh_needed": (check.statusNeeded ?? []).map { id in
                     ["block": id, "current": packet.blocks.first { $0.id == id }?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""] },
-                "status_updates": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(resolution.report.statusUpdates ?? [])),
+                "status_updates": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(check.statusUpdates ?? [])),
                 // Open matters (`**[D12]**` markers): numbers the placeholders get, markers closed with a source,
                 // markers found erased without one, and closed_items entries that were not applied, with the reason.
-                "items_opened": resolution.report.itemsOpened ?? [], "items_closed": resolution.report.itemsClosed ?? [],
-                "items_vanished": resolution.report.itemsVanished ?? [],
-                "items_rejected": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(resolution.report.itemsRejected ?? [])),
+                "items_opened": check.itemsOpened ?? [], "items_closed": check.itemsClosed ?? [],
+                "items_vanished": check.itemsVanished ?? [],
+                "items_rejected": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(check.itemsRejected ?? [])),
                 "used_sources": outcomes["used"] ?? [], "reviewed_sources": outcomes["reviewed"] ?? [],
                 // Partial previews: "not_a_note" (marked noise) or "left_blocked" (unacknowledged, back next pass).
-                "previews": (resolution.report.previews ?? []).map { ["source": $0.id, "file": $0.file, "outcome": $0.outcome, "reason": $0.reason ?? ""] },
-                "unfinished_sources": resolution.report.sources.filter { $0.outcome == "unfinished" }.map { ["source": $0.id, "obstacle": $0.reason ?? "", "section": $0.section ?? ""] },
+                "previews": (check.previews ?? []).map { ["source": $0.id, "file": $0.file, "outcome": $0.outcome, "reason": $0.reason ?? ""] },
+                "unfinished_sources": check.sources.filter { $0.outcome == "unfinished" }.map { ["source": $0.id, "obstacle": $0.reason ?? "", "section": $0.section ?? ""] },
                 "queued_sources": (outcomes["unmentioned"] ?? []) + (outcomes["rejected"] ?? []),
                 // Sources the response named in no edit and no list: decide them before applying.
                 "undecided_sources": outcomes["unmentioned"] ?? [],
-                "lazy_reply": resolution.report.lazyReply, "ignored_sources": resolution.report.ignoredSources,
-                "edits": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(resolution.report.edits)),
-                "status_counts": Dictionary(grouping: resolution.plan.sourceDecisions, by: \.status).mapValues(\.count),
+                "lazy_reply": check.lazyReply, "ignored_sources": check.ignoredSources,
+                "edits": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(check.edits)),
+                "status_counts": Dictionary(grouping: applied?.result?.sourceDecisions ?? resolution.plan.sourceDecisions, by: \.status).mapValues(\.count),
                 "host_queues": try JSONSerialization.jsonObject(with: SecretaryJSON.encode(packet.hostQueues)),
-                "stored_sources": bookkeeping?.storedSources ?? [], "summary": resolution.plan.summary,
+                "stored_sources": bookkeeping?.storedSources ?? [], "summary": check.summary,
                 "bookkeeping": try bookkeeping.map { try JSONSerialization.jsonObject(with: SecretaryJSON.encode($0)) } ?? NSNull(),
-                "findings": findings,
+                "findings": applied?.findings ?? [],
                 "usage": ["tokens_in": codexExecution?.tokensIn.map { $0 as Any } ?? NSNull(),
                           "tokens_out": codexExecution?.tokensOut.map { $0 as Any } ?? NSNull(),
                           "cost_usd": codexExecution?.costUSD.map { $0 as Any } ?? NSNull(),
                           "status": codexExecution == nil ? "external secretary usage not measured" : codexExecution?.costUSD != nil ? "provider reported cost" : "provider cost unknown; see execution and raw usage"]] as [String: Any])
         }
-        if dryRun {
-            return try timing.finish(report(committed: false, bookkeeping: nil, findings: []))
-        }
-        // The outcome log counts toward the skipped list even when nothing was accepted.
-        try SecretaryJSON.encode(resolution.report).write(to: directory.appendingPathComponent(SecretaryPacket.editsReportName), options: .atomic)
-        guard !(resolution.plan.sourceDecisions.isEmpty && resolution.plan.edits.isEmpty && resolution.plan.questions.isEmpty) else {
-            return try timing.finish(report(committed: false, bookkeeping: nil, findings: []))
-        }
+        if dryRun { return try timing.finish(report(nil)) }
         state.phase = "applying"; state.responseHash = digest
-        try save(state, marks: marks) // A killed/partial apply must not be blindly replayed.
+        try save(state, marks: marks) // A killed or partial apply must not be blindly replayed.
         let executionName = codexExecution == nil ? "external-file" : codexExecution?.executor ?? (codexExecution?.model?.hasPrefix("gemini-") == true ? "gemini" : codexExecution?.model?.hasPrefix("claude-") == true ? "claude-code" : codexExecution?.model?.hasPrefix("openai/") == true ? "openrouter" : "codex")
         var record = SecretaryRunRecord(id: state.id, kind: .pass, doc: task.workspace.doc, executor: executionName,
             threadIDs: [], startedAt: SecretaryClock.stamp(Date()))
@@ -604,41 +586,24 @@ extension SecretaryPacketFiles {
         record.tokensIn = codexExecution?.tokensIn
         record.tokensOut = codexExecution?.tokensOut
         do {
-            let backup = try SecretaryDispatcher.backUp(task.workspace.document, at: Date())
-            record.backup = task.workspace.relative(backup)
-            try SecretaryRegistryRevision.snapshot(state.registryData, directory: directory)
-            let before = SecretarySnapshot.take(task.workspace)
             try response.write(to: directory.appendingPathComponent("response.json"), options: .atomic)
-            let result = try resolution.packet.apply(resolution.plan, prompt: prompt, marks: marks)
-            timing.checkpoint("document_apply")
-            record.result = result
-            record.findings = SecretaryVerification.findings(task: task, before: before, after: .take(task.workspace), result: result, resultError: nil)
-            timing.checkpoint("verification", subtotal: "bookkeeping")
-            if record.findings.isEmpty {
-                let permittedFiles = await bookkeepingFiles(resolution.packet, recordings: recordings)
-                let book = await SecretaryBookkeeping.finish(task: task, result: result, store: marks, recordings: { permittedFiles }, timing: timing)
-                record.bookkeeping = book; record.findings += book.findings
-                timing.checkpoint("bookkeeping_finalize", subtotal: "bookkeeping")
+            let applied = try packet.apply(resolution, comment: "verified secretary file packet", core: core)
+            timing.checkpoint("apply")
+            guard let result = applied.result else {
+                state.phase = "prepared"; state.responseHash = nil
+                try save(state, marks: marks)
+                return try timing.finish(report(applied))
             }
-            if record.findings.isEmpty {
-                // The queue was computed by `prepare`. A note captured since changed after this pass
-                // started, so the boundary (never past the start) leaves it for the next one.
-                if let waiting = state.waiting, let scan = try? SecretaryPassPlanner.remaining(of: waiting, marks: marks) {
-                    record.remainingNotes = scan.pending
-                    if let boundary = SecretaryPassPlanner.advancedBoundary(after: scan, started: task.createdAt) {
-                        try marks.setPass(.init(asOf: boundary, cursor: nil, comment: "verified secretary file packet", setAt: Date()))
-                    }
-                } else { record.findings.append("Cannot determine remaining queue coverage.") }
-                timing.checkpoint("queue_scan", subtotal: "bookkeeping")
-            }
-            let queued = resolution.report.sources.contains { $0.outcome != "used" && $0.outcome != "reviewed" }
-            record.outcome = record.findings.isEmpty ? ((queued || (record.remainingNotes ?? 0) > 0) ? .incomplete : .succeeded) : .failed
+            record.backup = applied.backup; record.result = result; record.bookkeeping = applied.bookkeeping
+            record.findings = applied.findings; record.remainingNotes = applied.remaining; record.error = applied.stopped
+            let queued = applied.report.sources.contains { $0.outcome != "used" && $0.outcome != "reviewed" }
+            record.outcome = !record.findings.isEmpty || applied.stopped != nil ? .failed
+                : queued || (record.remainingNotes ?? 0) > 0 ? .incomplete : .succeeded
             record.finishedAt = SecretaryClock.stamp(Date())
-            try SecretaryJSON.encode(result).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
             try SecretaryDispatcher.write(record, to: directory)
             SecretaryDispatcher.log(record)
-            let data = try timing.finish(report(committed: true, bookkeeping: record.bookkeeping, findings: record.findings, remaining: record.remainingNotes))
-            state.phase = record.findings.isEmpty ? "applied" : "failed"; state.report = data
+            let data = try timing.finish(report(applied))
+            state.phase = record.outcome == .failed ? "failed" : "applied"; state.report = data
             try data.write(to: directory.appendingPathComponent("apply-report.json"), options: .atomic)
             try save(state, marks: marks)
             // The caller and the report file get the time of the whole operation, save included.
@@ -646,7 +611,11 @@ extension SecretaryPacketFiles {
             try? closed.write(to: directory.appendingPathComponent("apply-report.json"), options: .atomic)
             return closed
         } catch {
-            state.phase = "failed"; try? save(state, marks: marks)
+            // After a refusal nothing was written, so the paid reply can be applied once its reason is gone.
+            let isRefusal = error is SecretaryPacket.Failure
+            state.phase = isRefusal ? "prepared" : "failed"
+            if isRefusal { state.responseHash = nil }
+            try? save(state, marks: marks)
             record.outcome = .failed; record.error = error.localizedDescription; record.finishedAt = SecretaryClock.stamp(Date())
             try? SecretaryDispatcher.write(record, to: directory)
             throw error
@@ -699,13 +668,12 @@ extension SecretaryPacketFiles {
 
     static func claudeAPI(runID: String, executor: ClaudeAPIExecutor?, commit: Bool, model: String, effort: String?,
                           budgetUSD: Double, core: @autoclosure () throws -> RustCore, marks: AgentMarkStore,
-                          priceTable: PriceTable? = ModelPricing.loadTable(),
-                          recordings: (() async -> [URL])? = nil) async throws -> Data {
+                          priceTable: PriceTable? = ModelPricing.loadTable()) async throws -> Data {
         guard model.hasPrefix("claude-"), effort.map({ ClaudeAPIExecutor.efforts.contains($0) }) ?? true, budgetUSD > 0 else {
             throw SecretaryPacket.Failure("The Claude API takes a full claude-… model id, effort low, medium or high and a positive budget.")
         }
         return try await executePacket(runID: runID, executor: executor, commit: commit, model: model, effort: effort,
-                                       core: core(), marks: marks, priceTable: priceTable, budgetUSD: budgetUSD, recordings: recordings)
+                                       core: core(), marks: marks, priceTable: priceTable, budgetUSD: budgetUSD)
     }
 
     public static func terraAPI(runID: String, send: Bool = false, commit: Bool = false,
@@ -733,16 +701,10 @@ extension SecretaryPacketFiles {
         """
     }
 
-    private static func requireQueue(_ state: State) throws {
-        guard state.waiting == nil else { return }
-        throw SecretaryPacket.Failure("An older version of Wimm prepared this session and did not save its queue; run prepare again.")
-    }
-
     static func executePacket(runID: String, executor: (any SecretaryExecutor)?, commit: Bool,
                                       model: String?, effort: String?, core: @autoclosure () throws -> RustCore, marks: AgentMarkStore,
                                       priceTable: PriceTable? = ModelPricing.loadTable(),
-                                      budgetUSD: Double? = nil,
-                                      recordings: (() async -> [URL])? = nil) async throws -> Data {
+                                      budgetUSD: Double? = nil) async throws -> Data {
         try requirePublicAccess()
         let workspace = try load(runID, marks: marks).packet().task.workspace
         let lock = try SecretaryRunLock.acquire(in: workspace.runsDirectory, runID: runID)
@@ -770,8 +732,7 @@ extension SecretaryPacketFiles {
             "sent": executor != nil
         ]
         guard let executor else { return try encodeObject(report) }
-        // The reply needs the core, and applying it the queue and the marks: refuse before the model costs anything.
-        try requireQueue(state)
+        // The reply needs the core, and applying it the marks: refuse before the model costs anything.
         _ = try marks.marks()
         let library = try core()
         guard !packet.selected.isEmpty || !packet.previewReceipts.isEmpty else {
@@ -855,7 +816,7 @@ extension SecretaryPacketFiles {
         let validation: Data
         do {
             validation = try await apply(runID: runID, response: body, dryRun: !commit, core: library, marks: marks,
-                                         recordings: recordings, expectedInput: session.input, codexExecution: execution)
+                                         expectedInput: session.input, codexExecution: execution)
         } catch {
             throw SecretaryPacket.Failure("Secretary response saved at \(responseURL.path). Processing failed: \(error.localizedDescription)")
         }

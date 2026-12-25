@@ -79,8 +79,9 @@ final class SecretaryDispatcherTests: XCTestCase {
             let result = #"{"summary":"Уточнил горы","threads":[{"id":"\#(thread.id)","action":"applied"}],"checks":[{"name":"check","ok":true}]}"#
             try result.write(to: request.runDirectory.appendingPathComponent("result.json"), atomically: true, encoding: .utf8)
         }
-        let dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
+        var dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
                                              cliCheck: { _, _ in [] })
+        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         let task = try await dispatcher.prepareComments(document: document)
         XCTAssertEqual(task.threads.count, 1)
         XCTAssertTrue(task.markdown().contains(task.threads[0].id))
@@ -103,8 +104,9 @@ final class SecretaryDispatcherTests: XCTestCase {
 
     func testRunReportsWhatTheAgentLeftUndone() async throws {
         _ = try await addComment("Какие именно?")
-        let dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
+        var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
                                              cliCheck: { _, _ in [] })
+        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         let task = try await dispatcher.prepareComments(document: document)
         let record = try await dispatcher.run(task)
         XCTAssertEqual(record.outcome, .failed)
@@ -120,7 +122,8 @@ final class SecretaryDispatcherTests: XCTestCase {
             try #"{"summary":"Done","threads":[],"checks":[{"name":"перечитал изменённые абзацы","ok":true}]}"#
                 .write(to: request.runDirectory.appendingPathComponent("result.json"), atomically: true, encoding: .utf8)
         }
-        let dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), cliCheck: { _, _ in [] })
+        var dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), cliCheck: { _, _ in [] })
+        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         let task = SecretaryTask(id: UUID().uuidString, kind: .comments, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)),
                                  threads: [], wimmCLI: "/usr/bin/true", createdAt: Date())
         let record = try await dispatcher.run(task)
@@ -136,6 +139,7 @@ final class SecretaryDispatcherTests: XCTestCase {
                 .write(to: request.runDirectory.appendingPathComponent("result.json"), atomically: true, encoding: .utf8)
         }
         var dispatcher = SecretaryDispatcher(executor: agent, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"), cliCheck: { _, _ in [] })
+        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         dispatcher.waiting = { _, _, _ in SecretaryPassScan(boundary: Date(), pending: 1, oldestPending: Date()) }
         let task = SecretaryTask(id: UUID().uuidString, kind: .pass, workspace: try XCTUnwrap(SecretaryWorkspace(document: document)),
                                  threads: [], wimmCLI: "/usr/bin/true", createdAt: Date())
@@ -150,6 +154,7 @@ final class SecretaryDispatcherTests: XCTestCase {
     func testPassSkipsTheAgentWhenNothingIsPending() async throws {
         var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
                                              cliCheck: { _, _ in [] })
+        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         dispatcher.waiting = { _, _, _ in SecretaryPassScan(boundary: Date(), pending: 0, oldestPending: nil) }
         do { _ = try await dispatcher.preparePass(document: document); XCTFail("should skip") }
         catch SecretaryError.nothingToDo {}
@@ -170,6 +175,9 @@ final class SecretaryDispatcherTests: XCTestCase {
         catch { XCTAssertEqual(error as? SecretaryCore.Failure, .missing) }
         dispatcher.waiting = { _, _, _ in throw SecretaryCore.Failure.refused("marks") }
         let task = try await dispatcher.preparePass(document: document, force: true)
+        do { _ = try await dispatcher.run(task); XCTFail("a run needs the Rust core") }
+        catch { XCTAssertEqual(error as? SecretaryCore.Failure, .missing) }
+        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         do { _ = try await dispatcher.run(task); XCTFail("expected a refusal") }
         catch { XCTAssertEqual(error as? SecretaryCore.Failure, .refused("marks")) }
         XCTAssertFalse(started.value)
@@ -179,6 +187,7 @@ final class SecretaryDispatcherTests: XCTestCase {
     func testPassRunsWithoutThreadsAndListsThemWhenOpen() async throws {
         var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
                                              cliCheck: { _, _ in [] })
+        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         // No pass has ended yet.
         dispatcher.waiting = { _, _, _ in nil }
         let empty = try await dispatcher.preparePass(document: document)
@@ -219,8 +228,9 @@ final class SecretaryDispatcherTests: XCTestCase {
     }
 
     func testNothingToDoWithoutOpenThreads() async throws {
-        let dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
+        var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
                                              cliCheck: { _, _ in [] })
+        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         do {
             _ = try await dispatcher.prepareComments(document: document)
             XCTFail("expected nothingToDo")
@@ -368,8 +378,9 @@ final class SecretaryDispatcherTests: XCTestCase {
     func testStaleCLIRefusesBeforeTheAgentStarts() async throws {
         _ = try await addComment("Какие именно?")
         let started = LockedFlag()
-        let dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in started.set() }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
+        var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in started.set() }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
                                              cliCheck: { _, _ in ["changed_notes.marked_changes"] })
+        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         let task = try await dispatcher.prepareComments(document: document)
         do {
             _ = try await dispatcher.run(task)
@@ -383,8 +394,9 @@ final class SecretaryDispatcherTests: XCTestCase {
 
     func testTaskNamesOnlyTheProtocolPartsItNeeds() async throws {
         _ = try await addComment("Какие именно?")
-        let dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
+        var dispatcher = SecretaryDispatcher(executor: FakeExecutor { _ in }, wimmCLI: URL(fileURLWithPath: "/usr/bin/true"),
                                              cliCheck: { _, _ in [] })
+        dispatcher.core = try RustCore(builtCoreFunctions(), base: root)
         let whole = try await dispatcher.prepareComments(document: document).markdown()
         XCTAssertFalse(whole.contains("secretary/protocol/"), "a workspace with one protocol file gets no part list")
         XCTAssertTrue(whole.contains("`.claude/skills/secretary-pass/SKILL.md`"), "the skill is read as a file: no Skill tool")

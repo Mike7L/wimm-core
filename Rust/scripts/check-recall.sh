@@ -57,4 +57,6 @@ cargo test -j 2 --locked -p wimm-core --test hold_parity
 cargo test -j 2 --locked -p wimm-core --test packet_parity
 cargo test -j 2 --locked -p wimm-core --test read_parity
 cargo test -j 2 --locked -p wimm-core --test reply_parity
+cargo test -j 2 --locked -p wimm-core --test apply_parity
+cargo test -j 2 --locked -p wimm-core --test reconcile_parity
 cargo test -j 2 --locked -p wimm-core --lib

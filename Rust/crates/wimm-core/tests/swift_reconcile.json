@@ -1,0 +1,3042 @@
+{
+  "items" : [
+    {
+      "backups" : 0,
+      "document" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n",
+      "document_after" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n",
+      "name" : "nothing to do",
+      "opened" : [
+
+      ],
+      "previous" : null,
+      "queue" : "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D3 · 2026-12-01 · S5 · Дом\n",
+      "queue_after" : "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D3 · 2026-12-01 · S5 · Дом\n",
+      "vanished" : [
+
+      ]
+    },
+    {
+      "backups" : 0,
+      "document" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n",
+      "document_after" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n",
+      "name" : "no queue",
+      "opened" : [
+
+      ],
+      "previous" : null,
+      "queue" : null,
+      "queue_after" : null,
+      "vanished" : [
+
+      ]
+    },
+    {
+      "backups" : 1,
+      "document" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n\nНовое **[D]**\n\nЕщё **[D]**\n",
+      "document_after" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n\nНовое **[D4]**\n\nЕщё **[D5]**\n",
+      "name" : "a new matter",
+      "opened" : [
+        4,
+        5
+      ],
+      "previous" : null,
+      "queue" : "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D3 · 2026-12-01 · S5 · Дом\n",
+      "queue_after" : "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D3 · 2026-12-01 · S5 · Дом\n",
+      "vanished" : [
+
+      ]
+    },
+    {
+      "backups" : 0,
+      "document" : "# Я\n\n## Дом\n\nКрыша [S1].\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n",
+      "document_after" : "# Я\n\n## Дом\n\nКрыша [S1].\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n",
+      "name" : "an erased marker",
+      "opened" : [
+
+      ],
+      "previous" : null,
+      "queue" : "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D3 · 2026-12-01 · S5 · Дом\n",
+      "queue_after" : "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D1 · 2026-12-25 · без источника · —\n- D3 · 2026-12-01 · S5 · Дом\n",
+      "vanished" : [
+        1
+      ]
+    },
+    {
+      "backups" : 0,
+      "document" : "# Я\n\n## Дом\n\nКрыша [S1].\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n",
+      "document_after" : "# Я\n\n## Дом\n\nКрыша [S1].\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n",
+      "name" : "an erased marker, with the document before",
+      "opened" : [
+
+      ],
+      "previous" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n",
+      "queue" : "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D3 · 2026-12-01 · S5 · Дом\n",
+      "queue_after" : "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D1 · 2026-12-25 · без источника · Дом\n- D3 · 2026-12-01 · S5 · Дом\n",
+      "vanished" : [
+        1
+      ]
+    },
+    {
+      "backups" : 1,
+      "document" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2].\n\nНовое **[D]**\n",
+      "document_after" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2].\n\nНовое **[D3]**\n",
+      "name" : "the last one erased",
+      "opened" : [
+        3
+      ],
+      "previous" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2]. **[D2]**\n",
+      "queue" : "",
+      "queue_after" : "## Закрытые дела\n\n- D2 · 2026-12-25 · без источника · Работа\n",
+      "vanished" : [
+        2
+      ]
+    },
+    {
+      "backups" : 1,
+      "document" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2].\n\nНовое **[D]**\n",
+      "document_after" : "# Я\n\n## Дом\n\nКрыша [S1]. **[D1]**\n\n## Работа\n\nОтчёт [S2].\n\nНовое **[D2]**\n",
+      "name" : "the last one erased, unknown",
+      "opened" : [
+        2
+      ],
+      "previous" : null,
+      "queue" : "",
+      "queue_after" : "",
+      "vanished" : [
+
+      ]
+    },
+    {
+      "backups" : 0,
+      "document" : "# Я\n\nТекст.\n",
+      "document_after" : "# Я\n\nТекст.\n",
+      "name" : "no matters",
+      "opened" : [
+
+      ],
+      "previous" : null,
+      "queue" : "",
+      "queue_after" : "",
+      "vanished" : [
+
+      ]
+    },
+    {
+      "backups" : 1,
+      "document" : "# Я\n\nТекст. **[D]**\n",
+      "document_after" : "# Я\n\nТекст. **[D1]**\n",
+      "name" : "a new matter without a queue",
+      "opened" : [
+        1
+      ],
+      "previous" : null,
+      "queue" : null,
+      "queue_after" : null,
+      "vanished" : [
+
+      ]
+    },
+    {
+      "backups" : 1,
+      "document" : "# Я\r\n\r\n## Дом\r\n\r\nКрыша [S1]. **[D1]**\r\n\r\n## Работа\r\n\r\nОтчёт [S2]. **[D2]**\r\nНовое **[D]**\r\n",
+      "document_after" : "# Я\r\n\r\n## Дом\r\n\r\nКрыша [S1]. **[D1]**\r\n\r\n## Работа\r\n\r\nОтчёт [S2]. **[D2]**\r\nНовое **[D4]**\r\n",
+      "name" : "CR LF",
+      "opened" : [
+        4
+      ],
+      "previous" : null,
+      "queue" : "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D3 · 2026-12-01 · S5 · Дом\n",
+      "queue_after" : "## Открытые вопросы\n\nНет.\n\n## Закрытые дела\n\n- D3 · 2026-12-01 · S5 · Дом\n",
+      "vanished" : [
+
+      ]
+    }
+  ],
+  "reconcile" : [
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "nothing to do",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 1,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n    \"S1\"\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 21,\n  \"document_sha256\" : \"abfe0cd8459fbce7dc26b97481124e2cac0782fd6541799f67f329b94c080f91\",\n  \"registry_sha256\" : \"e6b24d5bfa9d9d10dbedafd8fbc99d0d6de04b29ecf4397d0999b9b047426dbd\",\n  \"run_id\" : \"20261225-010520-ed3a-reconcile\",\n  \"sources\" : [\n\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 1,
+            "registryBackup" : "secretary/runs/20261225-010520-ed3a-reconcile/registry-before-host.json",
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010520-ed3a-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "a missing link",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\r\n\r\nФакт [S1].\r\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 1,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n    \"S1\"\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 24,\n  \"document_sha256\" : \"0a80abf9af93e16910b1de9082dd36b805833cbaf3315e0d95b520e40332c179\",\n  \"registry_sha256\" : \"e6b24d5bfa9d9d10dbedafd8fbc99d0d6de04b29ecf4397d0999b9b047426dbd\",\n  \"run_id\" : \"20261225-010520-0de9-reconcile\",\n  \"sources\" : [\n\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\r\n\r\nФакт [S1].\r\n\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 1,
+            "registryBackup" : "secretary/runs/20261225-010520-0de9-reconcile/registry-before-host.json",
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010520-0de9-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\r\n\r\nФакт [S1].\r\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "a missing link after CR LF",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1], [S9].\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "Reference [S9] has no definition."
+            ],
+            "referencesAdded" : 1,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n    \"S1\"\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 27,\n  \"document_sha256\" : \"08d86ac40269d99789203f1e2c3ac36d2d4f065e43dc1c07e691a7005fb00290\",\n  \"registry_sha256\" : \"e6b24d5bfa9d9d10dbedafd8fbc99d0d6de04b29ecf4397d0999b9b047426dbd\",\n  \"run_id\" : \"20261225-010520-2f66-reconcile\",\n  \"sources\" : [\n\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1], [S9].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "Reference [S9] has no definition."
+            ],
+            "referencesAdded" : 1,
+            "registryBackup" : "secretary/runs/20261225-010520-2f66-reconcile/registry-before-host.json",
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010520-2f66-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1], [S9].\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "a citation that no row has",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/x.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "[S1] points to a different registry target.",
+              "[S1] references a missing file."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/x.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "[S1] points to a different registry target.",
+              "[S1] references a missing file."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/x.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "a link to another file",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "a mark of another status",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "Wimm mark has no matching registry source."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "Wimm mark has no matching registry source."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    },\n    \"n7.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S7\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "a mark of no row",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"Я 1.m4a\",\n      \"path\" : \"..\\/recordings\\/%D0%AF%201.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 1,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n    \"S1\"\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 21,\n  \"document_sha256\" : \"abfe0cd8459fbce7dc26b97481124e2cac0782fd6541799f67f329b94c080f91\",\n  \"registry_sha256\" : \"2280ed356342649e866b6c63eb4d901b0256f84ea379d52eaaa9f9bb3ae28714\",\n  \"run_id\" : \"20261225-010520-197a-reconcile\",\n  \"sources\" : [\n\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/%D0%AF%201.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"Я 1.m4a\",\n      \"path\" : \"..\\/recordings\\/%D0%AF%201.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 1,
+            "registryBackup" : "secretary/runs/20261225-010520-197a-reconcile/registry-before-host.json",
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010520-197a-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"Я 1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"Я 1.m4a\",\n      \"path\" : \"..\\/recordings\\/%D0%AF%201.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}",
+        "Recordings/Я 1.m4a" : "a",
+        "Recordings/Я 1.meta.json" : "{}"
+      },
+      "name" : "a name with spaces",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"34ef7e23efedb34493b3579666ca289859344ac6a5ecb4c4e49dff77e8fd6cd4\",\n  \"run_id\" : \"20261225-010520-ade5-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010520-ade5-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"media_file_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"n1_Attach_Text.txt\",\n          \"reason\" : \"Unique existing pending source mark and identical sidecar bind this source to the current journal anchor; no reading or status change.\",\n          \"run_id\" : \"20261225-010520-ade5-reconcile\"\n        }\n      ],\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010520-ade5-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010520-ade5-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "another file of the note",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"684d9290ea7a64c0d8c0dbc5a921c4a76caa8ee821755e3f087ca277d736989a\",\n  \"run_id\" : \"20261225-010520-99a1-reconcile\",\n  \"sources\" : [\n    {\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010520-99a1-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"media_file_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : null,\n          \"reason\" : \"Unique existing pending source mark and identical sidecar bind this source to the current journal anchor; no reading or status change.\",\n          \"run_id\" : \"20261225-010520-99a1-reconcile\"\n        }\n      ],\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010520-99a1-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010520-99a1-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "no file named",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"media_file_history\" : [\n        {\n          \"file\" : \"n1_Attach_Text.txt\"\n        }\n      ],\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"8543786829b5c7d1275bf300d1e8db664a33ec09caeb468ad89837cf597ede56\",\n  \"run_id\" : \"20261225-010520-3dfa-reconcile\",\n  \"sources\" : [\n    {\n      \"media_file_history\" : [\n        {\n          \"file\" : \"n1_Attach_Text.txt\"\n        }\n      ],\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010520-3dfa-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"media_file_history\" : [\n        {\n          \"file\" : \"n1_Attach_Text.txt\"\n        },\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"n1_Attach_Text.txt\",\n          \"reason\" : \"Unique existing pending source mark and identical sidecar bind this source to the current journal anchor; no reading or status change.\",\n          \"run_id\" : \"20261225-010520-3dfa-reconcile\"\n        }\n      ],\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010520-3dfa-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010520-3dfa-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"media_file_history\" : [\n        {\n          \"file\" : \"n1_Attach_Text.txt\"\n        }\n      ],\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "a second rename",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1], [S2].\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n2.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 2,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n    \"S1\",\n    \"S2\"\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"document_bytes\" : 27,\n  \"document_sha256\" : \"c96cf0c1d4418e5b58b5cb61f65a76393ded7005027aa5e31126af9007cf1678\",\n  \"registry_sha256\" : \"4a070dcad109badb963f10d2f75f0d599c3133f3dc55a107f9ae099cb4e7e888\",\n  \"run_id\" : \"20261225-010520-0f81-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1], [S2].\n\n[S1]: ../recordings/n1.meta.json\n[S2]: ../recordings/n2.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010520-0f81-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"media_file_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"n1_Attach_Text.txt\",\n          \"reason\" : \"Unique existing pending source mark and identical sidecar bind this source to the current journal anchor; no reading or status change.\",\n          \"run_id\" : \"20261225-010520-0f81-reconcile\"\n        }\n      ],\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n2.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 2,
+            "registryBackup" : "secretary/runs/20261225-010520-0f81-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010520-0f81-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    },\n    \"n2.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S2\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1], [S2].\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n2.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}",
+        "Recordings/n2.m4a" : "a",
+        "Recordings/n2.meta.json" : "{}"
+      },
+      "name" : "a rename and a missing link",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n2.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n2.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n2.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}",
+        "Recordings/n2.m4a" : "a"
+      },
+      "name" : "the named file is a note",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : true,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : true,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : true,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "the row was read",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"applied\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "the row is settled",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"applied\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "the mark is settled",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "no mark",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    },\n    \"n2.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "two marks of a source",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark points to a different recording."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark points to a different recording."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n2.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}",
+        "Recordings/n2.m4a" : "a",
+        "Recordings/n2.meta.json" : "{}"
+      },
+      "name" : "the mark is on another note",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"user_exclusion\" : {\n        \"active\" : true\n      }\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"user_exclusion\" : {\n        \"active\" : true\n      }\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"user_exclusion\" : {\n        \"active\" : true\n      }\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "a held row",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"user_exclusion\" : {\n        \"active\" : false\n      }\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"a44176cea9e520869a534c5586acaa717474e0988b53f8c04215b4d169c19092\",\n  \"run_id\" : \"20261225-010521-dda1-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"user_exclusion\" : {\n        \"active\" : false\n      }\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-dda1-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"media_file_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"n1_Attach_Text.txt\",\n          \"reason\" : \"Unique existing pending source mark and identical sidecar bind this source to the current journal anchor; no reading or status change.\",\n          \"run_id\" : \"20261225-010521-dda1-reconcile\"\n        }\n      ],\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"user_exclusion\" : {\n        \"active\" : false\n      }\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-dda1-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-dda1-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"user_exclusion\" : {\n        \"active\" : false\n      }\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "a released row",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S2: Wimm mark does not match registry status.",
+              "S2: registry source file is missing."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S2: Wimm mark does not match registry status.",
+              "S2: registry source file is missing."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "another row has the file",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : {\n        \"date\" : \"2026-11-01\"\n      },\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : {\n        \"date\" : \"2026-11-01\"\n      },\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : {\n        \"date\" : \"2026-11-01\"\n      },\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "a removed row has the file",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n5.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark points to a different recording.",
+              "S1: registry source file is missing.",
+              "[S1] points to a different registry target."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n5.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark points to a different recording.",
+              "S1: registry source file is missing.",
+              "[S1] points to a different registry target."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1_Attach_Text.txt\",\n      \"path\" : \"..\\/recordings\\/n5.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "the row's sidecar is gone",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : {\n        \"date\" : \"2026-10-25\",\n        \"reason\" : \"gone\"\n      },\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"28d33addfc3152e7edd7c4b7d832ee56a3be8360676a91aa575f4b2dc8e965a2\",\n  \"run_id\" : \"20261225-010521-0a97-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : {\n        \"date\" : \"2026-10-25\",\n        \"reason\" : \"gone\"\n      },\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : {\n            \"date\" : \"2026-10-25\",\n            \"reason\" : \"gone\"\n          },\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"applied\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"applied\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-0a97-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"visibility_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"old.m4a\",\n          \"reason\" : \"Sidecar belongs to exactly one visible journal note again; source rebound and flag lifted (user decision 2026-11-14). No status or reading change.\",\n          \"removed_from_wimm\" : {\n            \"date\" : \"2026-10-25\",\n            \"reason\" : \"gone\"\n          },\n          \"run_id\" : \"20261225-010521-0a97-reconcile\",\n          \"wimm_unindexed\" : null\n        }\n      ]\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-0a97-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-0a97-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"applied\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : {\n        \"date\" : \"2026-10-25\",\n        \"reason\" : \"gone\"\n      },\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: removed",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"wimm_unindexed\" : \"2026-10-25: no note\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"315657e40d6dac117828d059966702e420c59dd9110b6b38032ec5cb4e7fb931\",\n  \"run_id\" : \"20261225-010521-3817-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"wimm_unindexed\" : \"2026-10-25: no note\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"applied\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"applied\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-3817-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"visibility_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"old.m4a\",\n          \"reason\" : \"Sidecar belongs to exactly one visible journal note again; source rebound and flag lifted (user decision 2026-11-14). No status or reading change.\",\n          \"removed_from_wimm\" : null,\n          \"run_id\" : \"20261225-010521-3817-reconcile\",\n          \"wimm_unindexed\" : \"2026-10-25: no note\"\n        }\n      ]\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-3817-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-3817-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"applied\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"wimm_unindexed\" : \"2026-10-25: no note\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: unindexed",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"476defadcf10a33dc3fe79273bf3a5ceab62e0c4b0793b6d93ae1876b53c2346\",\n  \"run_id\" : \"20261225-010521-984c-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"applied\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"applied\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-984c-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"visibility_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"old.m4a\",\n          \"reason\" : \"Sidecar belongs to exactly one visible journal note again; source rebound and flag lifted (user decision 2026-11-14). No status or reading change.\",\n          \"removed_from_wimm\" : null,\n          \"run_id\" : \"20261225-010521-984c-reconcile\",\n          \"wimm_unindexed\" : true\n        }\n      ]\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-984c-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-984c-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"applied\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: unindexed as true",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : true,\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"43e7a308e1c6594e21c4eb70f45b0c77dfd9e26843481691e9c7c6bd3f2abb93\",\n  \"run_id\" : \"20261225-010521-8093-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : true,\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : true,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"applied\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"applied\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-8093-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"visibility_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"old.m4a\",\n          \"reason\" : \"Sidecar belongs to exactly one visible journal note again; source rebound and flag lifted (user decision 2026-11-14). No status or reading change.\",\n          \"removed_from_wimm\" : true,\n          \"run_id\" : \"20261225-010521-8093-reconcile\",\n          \"wimm_unindexed\" : true\n        }\n      ]\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-8093-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-8093-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"applied\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"applied\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"old.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : true,\n      \"source_id\" : \"S1\",\n      \"status\" : \"applied\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: both",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: not named",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: another named",
+      "relink" : [
+        "S2",
+        " S3 "
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"ee206fe96a0f0853f233f13122b3c319d848952d3f4e6d3496457cdb9b7dc1e0\",\n  \"run_id\" : \"20261225-010521-3c89-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-3c89-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"visibility_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"n1.m4a\",\n          \"reason\" : \"Sidecar belongs to exactly one visible journal note again; source rebound and flag lifted (user decision 2026-11-14). No status or reading change.\",\n          \"removed_from_wimm\" : null,\n          \"run_id\" : \"20261225-010521-3c89-reconcile\",\n          \"wimm_unindexed\" : true\n        }\n      ]\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-3c89-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-3c89-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: named with spaces",
+      "relink" : [
+        " S1 "
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: not hidden",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"user_exclusion\" : {\n        \"active\" : 1\n      },\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"user_exclusion\" : {\n        \"active\" : 1\n      },\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"user_exclusion\" : {\n        \"active\" : 1\n      },\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: held",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"ee206fe96a0f0853f233f13122b3c319d848952d3f4e6d3496457cdb9b7dc1e0\",\n  \"run_id\" : \"20261225-010521-a808-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-a808-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"visibility_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"n1.m4a\",\n          \"reason\" : \"Sidecar belongs to exactly one visible journal note again; source rebound and flag lifted (user decision 2026-11-14). No status or reading change.\",\n          \"removed_from_wimm\" : null,\n          \"run_id\" : \"20261225-010521-a808-reconcile\",\n          \"wimm_unindexed\" : true\n        }\n      ]\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-a808-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-a808-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}",
+        "Recordings/n1.txt" : "a"
+      },
+      "name" : "relink: two notes",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S2: Wimm mark does not match registry status.",
+              "S2: registry source file is missing."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S2: Wimm mark does not match registry status.",
+              "S2: registry source file is missing."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: claimed",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"68de9cce826a8a32a5e8c2ad2432ad74dc5f33d8811ac3c57ed6e4584b58293e\",\n  \"run_id\" : \"20261225-010521-2ce9-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-2ce9-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"visibility_history\" : [\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"n1.m4a\",\n          \"reason\" : \"Sidecar belongs to exactly one visible journal note again; source rebound and flag lifted (user decision 2026-11-14). No status or reading change.\",\n          \"removed_from_wimm\" : null,\n          \"run_id\" : \"20261225-010521-2ce9-reconcile\",\n          \"wimm_unindexed\" : true\n        }\n      ]\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-2ce9-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-2ce9-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 2\n  },\n  \"source_count\" : 2,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    },\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n2.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S2\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: claimed by a hidden row",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: no note",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"visibility_history\" : [\n        {\n          \"file\" : \"x\"\n        }\n      ],\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"0a940c1e984054c026e2fe5ccd6a4097dcd67e27c9d6940f4faf5a3ec68a20bc\",\n  \"run_id\" : \"20261225-010521-8d93-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"visibility_history\" : [\n        {\n          \"file\" : \"x\"\n        }\n      ],\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : null,\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-8d93-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"visibility_history\" : [\n        {\n          \"file\" : \"x\"\n        },\n        {\n          \"date\" : \"2026-12-25\",\n          \"file\" : \"n1.m4a\",\n          \"previous_file\" : \"n1.m4a\",\n          \"reason\" : \"Sidecar belongs to exactly one visible journal note again; source rebound and flag lifted (user decision 2026-11-14). No status or reading change.\",\n          \"removed_from_wimm\" : null,\n          \"run_id\" : \"20261225-010521-8d93-reconcile\",\n          \"wimm_unindexed\" : true\n        }\n      ]\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: Wimm mark does not match registry status."
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-8d93-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+              "S1"
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-8d93-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"visibility_history\" : [\n        {\n          \"file\" : \"x\"\n        }\n      ],\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Recordings/n1.meta.json" : "{\"recordingId\":\"n1\"}"
+      },
+      "name" : "relink: a second time",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+              "S1"
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"e6b24d5bfa9d9d10dbedafd8fbc99d0d6de04b29ecf4397d0999b9b047426dbd\",\n  \"run_id\" : \"20261225-010521-06ac-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : {\n            \"date\" : \"2026-12-25\",\n            \"reason\" : \"Confirmed deleted in Wimm Trash\",\n            \"recording_id\" : \"n1\",\n            \"trashed_at\" : \"2026-12-02T10:00:00Z\"\n          },\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-06ac-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : {\n        \"date\" : \"2026-12-25\",\n        \"reason\" : \"Confirmed deleted in Wimm Trash\",\n        \"recording_id\" : \"n1\",\n        \"trashed_at\" : \"2026-12-02T10:00:00Z\"\n      },\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-06ac-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+              "S1"
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-06ac-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Trash/n1.meta.json" : "{\"recordingId\":\"n1\",\"trashedAt\":\"2026-12-02T10:00:00Z\"}"
+      },
+      "name" : "in the Trash",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 1,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+              "S1"
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n    \"S1\"\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 21,\n  \"document_sha256\" : \"abfe0cd8459fbce7dc26b97481124e2cac0782fd6541799f67f329b94c080f91\",\n  \"registry_sha256\" : \"e6b24d5bfa9d9d10dbedafd8fbc99d0d6de04b29ecf4397d0999b9b047426dbd\",\n  \"run_id\" : \"20261225-010521-cdfc-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : {\n            \"date\" : \"2026-12-25\",\n            \"reason\" : \"Confirmed deleted in Wimm Trash\",\n            \"recording_id\" : \"n1\",\n            \"trashed_at\" : \"2026-12-02T10:00:00Z\"\n          },\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-cdfc-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : {\n        \"date\" : \"2026-12-25\",\n        \"reason\" : \"Confirmed deleted in Wimm Trash\",\n        \"recording_id\" : \"n1\",\n        \"trashed_at\" : \"2026-12-02T10:00:00Z\"\n      },\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 1,
+            "registryBackup" : "secretary/runs/20261225-010521-cdfc-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+              "S1"
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-cdfc-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Trash/n1.meta.json" : "{\"recordingId\":\"n1\",\"trashedAt\":\"2026-12-02T10:00:00Z\"}"
+      },
+      "name" : "in the Trash and cited without a link",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+              "S1"
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"ee206fe96a0f0853f233f13122b3c319d848952d3f4e6d3496457cdb9b7dc1e0\",\n  \"run_id\" : \"20261225-010521-7463-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : null,\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : {\n            \"date\" : \"2026-12-25\",\n            \"reason\" : \"Confirmed deleted in Wimm Trash\",\n            \"recording_id\" : \"n1\",\n            \"trashed_at\" : \"2026-12-02T10:00:00Z\"\n          },\n          \"sha256\" : null,\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-7463-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : {\n        \"date\" : \"2026-12-25\",\n        \"reason\" : \"Confirmed deleted in Wimm Trash\",\n        \"recording_id\" : \"n1\",\n        \"trashed_at\" : \"2026-12-02T10:00:00Z\"\n      },\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-7463-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+              "S1"
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-7463-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\",\n      \"wimm_unindexed\" : true\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Trash/n1.meta.json" : "{\"recordingId\":\"n1\",\"trashedAt\":\"2026-12-02T10:00:00Z\"}"
+      },
+      "name" : "in the Trash and unindexed",
+      "relink" : [
+        "S1"
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: registry source file is missing.",
+              "[S1] references a missing file."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: registry source file is missing.",
+              "[S1] references a missing file."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}"
+      },
+      "name" : "nowhere",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recording_id\" : \"x\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: registry source file is missing.",
+              "[S1] references a missing file."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recording_id\" : \"x\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: registry source file is missing.",
+              "[S1] references a missing file."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"recording_id\" : \"x\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Trash/n1.meta.json" : "{\"recordingId\":\"n1\",\"trashedAt\":\"2026-12-02T10:00:00Z\"}"
+      },
+      "name" : "in the Trash, another note",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"sha256\" : \"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 1,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+              "S1"
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "audit" : "{\n  \"added_definitions\" : [\n\n  ],\n  \"batches_count\" : 0,\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"document_bytes\" : 55,\n  \"document_sha256\" : \"05182ace0999dfb6bd271f4bc629d2a72eb8f887126e0262f27bdeb19ffef923\",\n  \"registry_sha256\" : \"059225bd9fa5b4847c66f2d076345c6638d1e95eab477dea2e35e3ade42a08b0\",\n  \"run_id\" : \"20261225-010521-390d-reconcile\",\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"sha256\" : \"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n    {\n      \"count\" : 1,\n      \"date\" : \"2026-12-25\",\n      \"kind\" : \"host_review\",\n      \"last_scan_changed\" : false,\n      \"method\" : \"Wimm applied version-checked source decisions and verified library state\",\n      \"revised_sources\" : [\n        {\n          \"previous_reason\" : \"unread\",\n          \"previous_removed_from_wimm\" : null,\n          \"previous_sha256\" : \"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\n          \"previous_status\" : \"pending\",\n          \"reason\" : \"unread\",\n          \"removed_from_wimm\" : {\n            \"date\" : \"2026-12-25\",\n            \"reason\" : \"Confirmed deleted in Wimm Trash (sidecar matches registry sha256)\",\n            \"recording_id\" : null,\n            \"trashed_at\" : null\n          },\n          \"sha256\" : \"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\n          \"source_id\" : \"S1\",\n          \"status\" : \"pending\"\n        }\n      ],\n      \"run_id\" : \"20261225-010521-390d-reconcile\"\n    }\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"../recordings/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : {\n        \"date\" : \"2026-12-25\",\n        \"reason\" : \"Confirmed deleted in Wimm Trash (sidecar matches registry sha256)\",\n        \"recording_id\" : null,\n        \"trashed_at\" : null\n      },\n      \"sha256\" : \"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-25\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryBackup" : "secretary/runs/20261225-010521-390d-reconcile/registry-before-host.json",
+            "registryUpdated" : 1,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+              "S1"
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          },
+          "run" : "20261225-010521-390d-reconcile"
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"sha256\" : \"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Trash/n1.meta.json" : "{}"
+      },
+      "name" : "in the Trash, by its digest",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: registry source file is missing.",
+              "[S1] references a missing file."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+              "S1: registry source file is missing.",
+              "[S1] references a missing file."
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n    \"n1.m4a\" : {\n      \"analysis\" : \"a\",\n      \"markedAt\" : \"2026-12-01T10:00:00Z\",\n      \"noteId\" : \"n\",\n      \"source\" : \"S1\",\n      \"status\" : \"pending\",\n      \"text\" : \"t\"\n    }\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Recordings/n1.m4a" : "audio",
+        "Trash/n1.meta.json" : "{\"recordingId\":\"n1\",\"trashedAt\":\"2026-12-02T10:00:00Z\"}"
+      },
+      "name" : "in the Trash, media left",
+      "relink" : [
+
+      ]
+    },
+    {
+      "answers" : [
+        {
+          "apply" : false,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : true,\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        },
+        {
+          "apply" : true,
+          "document" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+          "registry" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : true,\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+          "report" : {
+            "findings" : [
+
+            ],
+            "referencesAdded" : 0,
+            "registryUpdated" : 0,
+            "remappedSources" : [
+
+            ],
+            "removedSources" : [
+
+            ],
+            "requested" : 0,
+            "stored" : 0,
+            "storedSources" : [
+
+            ]
+          }
+        }
+      ],
+      "files" : {
+        "AgentState/marks.json" : "{\n  \"marks\" : {\n\n  },\n  \"schema\" : \"AgentState@v1\"\n}",
+        "docs/me.md" : "# Я\n\nФакт [S1].\n\n[S1]: ../recordings/n1.meta.json\n",
+        "docs/me.sources.json" : "{\n  \"batches\" : [\n\n  ],\n  \"counts\" : {\n    \"pending\" : 1\n  },\n  \"source_count\" : 1,\n  \"sources\" : [\n    {\n      \"note_file\" : \"n1.m4a\",\n      \"path\" : \"..\\/recordings\\/n1.meta.json\",\n      \"primary_text_read\" : false,\n      \"reason\" : \"unread\",\n      \"removed_from_wimm\" : true,\n      \"source_id\" : \"S1\",\n      \"status\" : \"pending\"\n    }\n  ],\n  \"updated_on\" : \"2026-12-01\"\n}",
+        "Trash/n1.meta.json" : "{\"recordingId\":\"n1\",\"trashedAt\":\"2026-12-02T10:00:00Z\"}"
+      },
+      "name" : "removed long ago",
+      "relink" : [
+
+      ]
+    }
+  ]
+}

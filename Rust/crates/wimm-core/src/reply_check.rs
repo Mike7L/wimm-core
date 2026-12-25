@@ -77,6 +77,16 @@ pub struct Check {
     pub status_prompt: Option<String>,
     /// Of the document after the edits.
     pub document_sha256: String,
+    #[serde(skip)]
+    pub(crate) texts: Texts,
+}
+
+/// The document after the edits.
+#[derive(Debug, Default)]
+pub(crate) struct Texts {
+    /// With the closed markers still in it and no numbers for new ones.
+    pub(crate) edited: String,
+    pub(crate) document: String,
 }
 
 /// It stays in the run's folder, and later passes read it (`earlier_passes`).
@@ -104,11 +114,22 @@ pub struct Report {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     items_opened: Vec<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    items_closed: Vec<i64>,
+    pub(crate) items_closed: Vec<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    items_vanished: Vec<i64>,
+    pub(crate) items_vanished: Vec<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     items_rejected: Vec<RejectedItem>,
+}
+
+impl Report {
+    pub(crate) fn is_accepted(&self) -> bool {
+        self.accepted
+    }
+
+    /// The sources that the accepted edits name.
+    pub(crate) fn used(&self) -> impl Iterator<Item = &str> {
+        self.edits.iter().flat_map(|edit| edit.sources.iter().map(String::as_str))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -195,22 +216,22 @@ struct RejectedItem {
 /// What to apply.
 #[derive(Debug, Default, Serialize)]
 pub struct Plan {
-    summary: String,
-    decisions: Vec<Decision>,
-    edits: Vec<PlannedEdit>,
-    questions: Vec<String>,
-    closings: Vec<Closing>,
+    pub(crate) summary: String,
+    pub(crate) decisions: Vec<Decision>,
+    pub(crate) edits: Vec<PlannedEdit>,
+    pub(crate) questions: Vec<String>,
+    pub(crate) closings: Vec<Closing>,
 }
 
 #[derive(Debug, Serialize)]
-struct Decision {
-    source: String,
-    status: &'static str,
-    reason: String,
+pub struct Decision {
+    pub(crate) source: String,
+    pub(crate) status: &'static str,
+    pub(crate) reason: String,
 }
 
 #[derive(Debug, Serialize)]
-struct PlannedEdit {
+pub(crate) struct PlannedEdit {
     block: String,
     operation: &'static str,
     #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
@@ -219,12 +240,16 @@ struct PlannedEdit {
 }
 
 #[derive(Debug, Serialize)]
-struct Closing {
-    number: i64,
-    source: String,
+pub(crate) struct Closing {
+    pub(crate) number: i64,
+    pub(crate) source: String,
 }
 
 pub fn check(asked: Request) -> Result<Check, String> {
+    decide(asked).map(|(_, check)| check)
+}
+
+pub(crate) fn decide(asked: Request) -> Result<(Packet, Check), String> {
     let packet = Packet::open(asked.packet)?;
     let mut reply = Reply::decode(&asked.reply)?;
     if let Some(completion) = &asked.completion {
@@ -248,13 +273,13 @@ pub fn check(asked: Request) -> Result<Check, String> {
             return Err(format!("the completion would change {}, which the first reply had decided", moved.id));
         }
     }
-    Ok(check)
+    Ok((packet, check))
 }
 
 fn checked(packet: &Packet, reply: &Reply, lazy_check: bool) -> Check {
     let mut report = Report { format: 2, ..Report::default() };
     let done = resolve(packet, reply, lazy_check, &mut report);
-    let Resolved { plan, anchors, accepted, document } = done.unwrap_or_else(|reason| {
+    let Resolved { plan, anchors, accepted, texts } = done.unwrap_or_else(|reason| {
         let summary = format!("Ответ отклонён целиком: {reason}");
         report = Report {
             format: 2,
@@ -266,7 +291,7 @@ fn checked(packet: &Packet, reply: &Reply, lazy_check: bool) -> Check {
             summary: summary.clone(),
             ..Report::default()
         };
-        Resolved { plan: Plan { summary, ..Plan::default() }, anchors: Vec::new(), accepted: Vec::new(), document: packet.text.clone() }
+        Resolved { plan: Plan { summary, ..Plan::default() }, anchors: Vec::new(), accepted: Vec::new(), texts: Texts { edited: packet.text.clone(), document: packet.text.clone() } }
     });
 
     let is_unreached = |edit: &RejectedEdit| edit.reason.contains(NOT_SUPPLIED);
@@ -287,7 +312,8 @@ fn checked(packet: &Packet, reply: &Reply, lazy_check: bool) -> Check {
         completion_prompt: undecided.as_deref().map(completion_prompt),
         undecided,
         status_prompt: asks_status.then(|| status_lines::prompt(packet, &needed, &given)),
-        document_sha256: digest(document.as_bytes()),
+        document_sha256: digest(texts.document.as_bytes()),
+        texts,
         report,
     }
 }
@@ -304,7 +330,7 @@ struct Resolved {
     anchors: Vec<String>,
     /// The place each accepted edit names, and its number in the reply.
     accepted: Vec<(usize, usize)>,
-    document: String,
+    texts: Texts,
 }
 
 /// An edit that breaks no rule by itself.
@@ -477,7 +503,8 @@ fn resolve(packet: &Packet, reply: &Reply, lazy_check: bool, report: &mut Report
 
     let (closings, items_rejected) = closings(packet, reply, &report.sources);
     let numbers: Vec<i64> = closings.iter().map(|closing| closing.number).collect();
-    let items = settle(&rendered(&packet.document, &spliced), &packet.text, &packet.queue, &numbers);
+    let edited = rendered(&packet.document, &spliced);
+    let items = settle(&edited, &packet.text, &packet.queue, &numbers);
     check_registry(packet, &spliced, &decisions, &named)?;
 
     let count = |outcome| report.sources.iter().filter(|source| source.outcome == outcome).count();
@@ -506,7 +533,7 @@ fn resolve(packet: &Packet, reply: &Reply, lazy_check: bool, report: &mut Report
     report.summary = summary.clone();
     let edits = edits.into_iter().map(|edit| planned(packet, edit)).collect();
     let plan = Plan { summary, decisions, edits, questions: reply.questions.clone(), closings };
-    Ok(Resolved { plan, anchors, accepted, document: items.document })
+    Ok(Resolved { plan, anchors, accepted, texts: Texts { edited, document: items.document } })
 }
 
 // MARK: - One edit

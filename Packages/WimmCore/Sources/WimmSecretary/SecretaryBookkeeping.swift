@@ -16,13 +16,14 @@ public struct SecretaryBookkeepingReport: Codable, Sendable, Equatable {
     public var findings: [String] = []
 }
 
+/// Only for a pass whose agent works with tools and leaves `result.json`. A packet's reply is written by
+/// the Rust core (`src/apply.rs`), and so are the repairs without a pass (`src/reconcile.rs`).
 /// The registry remains authoritative for semantic status. Only explicitly reviewed
 /// sources with a matching get_note receipt are copied into Wimm. No backlog re-marking.
 enum SecretaryBookkeeping {
     static func finish(task: SecretaryTask, result: SecretaryResult,
                        store: AgentMarkStore = AgentMarkStore(),
-                       recordings: (() async -> [URL])? = nil, applyChanges: Bool = true,
-                       reconcileMediaAliases: Bool = false, timing: SecretaryFileTiming? = nil) async -> SecretaryBookkeepingReport {
+                       recordings: (() async -> [URL])? = nil) async -> SecretaryBookkeepingReport {
         var report = SecretaryBookkeepingReport()
         guard result.reviewedSources != nil || result.sourceDecisions != nil else {
             report.findings = ["result.json must contain reviewed_sources or source_decisions (an empty array is allowed)."]
@@ -52,12 +53,11 @@ enum SecretaryBookkeeping {
             if task.usesSourceDecisions, let originalRegistry {
                 try SecretaryRegistryRevision.validate(snapshot: originalRegistry, current: data, sources: bySource, runID: task.id)
             }
-            timing?.checkpoint("registry_validation", subtotal: "bookkeeping")
             var updates: [String: [String: Any]] = [:]
             let receiptURL = SecretaryReadReceipt.logURL(runID: task.id, store: store)
             let receiptData = (try? Data(contentsOf: receiptURL)) ?? Data()
             let receipts = try receiptData.split(separator: 10).map { try JSONDecoder().decode(SecretaryReadReceipt.self, from: Data($0)) }
-            let files = reviewed.isEmpty && !reconcileMediaAliases ? [] : await (recordings ?? { await FileRepository().recordings() })()
+            let files = reviewed.isEmpty ? [] : await (recordings ?? { await FileRepository().recordings() })()
             let allowed = Set(files.map { $0.standardizedFileURL.path })
             var changes: [String: AgentMarkStore.Mark?] = [:]
             let existing = try store.marks()
@@ -124,28 +124,18 @@ enum SecretaryBookkeeping {
                         text: receipt.text, analysis: receipt.analysis, wording: fingerprint.wording)
                 } catch { report.findings.append(error.localizedDescription) }
             }
-            timing?.checkpoint("receipt_validation", subtotal: "bookkeeping")
             let removals = SecretaryLibraryReconciliation.removals(sources: sources, task: task)
             for (id, source) in removals { updates[id] = source }
             report.removedSources = removals.keys.sorted()
-            if reconcileMediaAliases {
-                let aliases = SecretaryLibraryReconciliation.mediaAliases(sources: sources, task: task, marks: existing, indexedFiles: files)
-                for (id, row) in aliases { updates[id] = row }
-                let visible = SecretaryLibraryReconciliation.visibleAgain(sources: sources, task: task, indexedFiles: files)
-                for (id, row) in visible where updates[id] == nil { updates[id] = row }
-                report.remappedSources = Set(aliases.keys).union(visible.keys).sorted()
-            }
             let nextSources = sources.map { row in (row["source_id"] as? String).flatMap { updates[$0] } ?? row }
             let nextRegistry = try SecretaryRegistryRevision.patched(data: registryData, original: data, sources: sources, updates: updates, task: task)
-            timing?.checkpoint("registry_update_plan", subtotal: "bookkeeping")
             let documentData = try Data(contentsOf: task.workspace.document)
             let references = try SecretaryCitationDefinitions.repair(document: documentData, sources: nextSources)
             guard try Data(contentsOf: registry) == registryData,
                   try Data(contentsOf: task.workspace.document) == documentData else {
                 throw Failure("Registry/document changed during finalization; nothing applied.")
             }
-            timing?.checkpoint("citation_repair_plan", subtotal: "bookkeeping")
-            if applyChanges && (nextRegistry != registryData || references.data != documentData) {
+            if nextRegistry != registryData || references.data != documentData {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let backup = directory.appendingPathComponent("registry-before-host.json")
                 if !FileManager.default.fileExists(atPath: backup.path) {
@@ -161,20 +151,13 @@ enum SecretaryBookkeeping {
                 if nextRegistry != registryData { try nextRegistry.write(to: registry, options: .atomic) }
                 if references.data != documentData { try references.data.write(to: task.workspace.document, options: .atomic) }
             }
-            timing?.checkpoint("registry_and_document_write", subtotal: "bookkeeping")
             report.registryUpdated = updates.count
             report.referencesAdded = references.ids.count
             // Keep valid progress even when an unrelated historical source is missing.
-            if applyChanges, !changes.isEmpty { try store.update(changes) }
-            timing?.checkpoint("mark_write", subtotal: "bookkeeping")
+            if !changes.isEmpty { try store.update(changes) }
             report.stored = changes.count
             report.storedSources = changes.values.compactMap { $0?.source }.sorted()
-            var projectedMarks = existing
-            for (file, mark) in changes { projectedMarks[file] = mark }
-            report.findings += try checkDocument(task: task, sources: nextSources,
-                marks: applyChanges ? store.marks() : projectedMarks,
-                documentData: applyChanges ? nil : references.data)
-            timing?.checkpoint("final_document_check", subtotal: "bookkeeping")
+            report.findings += try checkDocument(task: task, sources: nextSources, marks: store.marks())
         } catch { report.findings.append(error.localizedDescription) }
         return report
     }
@@ -188,9 +171,9 @@ enum SecretaryBookkeeping {
         return (directory ?? task.workspace.document.deletingLastPathComponent()).appendingPathComponent(path).standardizedFileURL
     }
 
-    private static func checkDocument(task: SecretaryTask, sources: [[String: Any]], marks: [String: AgentMarkStore.Mark], documentData: Data? = nil) throws -> [String] {
+    private static func checkDocument(task: SecretaryTask, sources: [[String: Any]], marks: [String: AgentMarkStore.Mark]) throws -> [String] {
         var findings: [String] = []
-        let document = try documentData.map { String(decoding: $0, as: UTF8.self) } ?? String(contentsOf: task.workspace.document, encoding: .utf8)
+        let document = try String(contentsOf: task.workspace.document, encoding: .utf8)
         let definitions = try NSRegularExpression(pattern: #"^\[([SUW][0-9]+)\]:\s*(\S+)"#, options: .anchorsMatchLines)
         // Captures are read through NSString: converting each UTF-16 range to String
         // indices walks the document from its start, once per citation.

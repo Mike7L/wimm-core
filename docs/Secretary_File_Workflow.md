@@ -203,16 +203,18 @@ handled by `secretary comments` first. Private mode refuses this raw-text workfl
 
 Each operation takes the existing workspace lock briefly. No agent session/window
 edit lock is held while the editor thinks; optimistic version checks protect the
-commit instead. Before applying, Wimm backs up the document, saves the original
-registry snapshot, checks source receipts and exact document blocks, then uses
-the existing apply, verification and bookkeeping paths. Only reviewed sources
-receive marks; explicitly deferred pending sources remain unacknowledged. The
-pass boundary advances using the remaining queue, never past unreviewed changes.
+commit instead. Applying is one operation of the Rust core (`src/apply.rs`): it
+checks the reply, source receipts and exact document blocks once more, makes every
+file in memory, then backs up the document and the registry and writes. Only
+reviewed sources receive marks; explicitly deferred pending sources remain unacknowledged. The
+pass boundary advances to the start of the pass, or to the oldest note that still
+waits after it: the queue is counted anew, not taken from `prepare`.
 
 A successful session is consumed. Repeating the same response returns its stored
 report without another write. A different response is refused. An interrupted or
 failed apply is not blindly retried: inspect run artifacts/backups and prepare
-again after resolving the failure. Multi-file application is not a filesystem
+again after resolving the failure. An apply that was refused has written nothing
+and can be repeated once its reason is gone. Multi-file application is not a filesystem
 transaction; successful document writes can precede a bookkeeping/I/O failure.
 Prepared sessions are exports, not running dispatcher jobs, so they have no
 `run.json` until apply begins. State and exports are retained for audit. New
@@ -346,7 +348,8 @@ included in these smoke measurements.
 > which `apply` refuses. Use `prepare` and `apply`.
 >
 > **2026-12-25:** `secretary replay` was removed: it prepared a new packet under the old
-> run id and answered it with the old reply. `apply` no longer writes `document.diff`.
+> run id and answered it with the old reply. `apply` no longer writes `document.diff`,
+> and its `timings_ms` has one `apply` stage in place of the ten of the bookkeeping.
 
 ## Rebuildable local cache
 

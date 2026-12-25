@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
+use chrono::Datelike;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -154,7 +155,7 @@ fn newest(packet: &Packet, cited: &BTreeSet<String>) -> Option<String> {
     let newest = cited.iter().filter_map(|id| dates.get(id.as_str())).max()?;
     let parts: Vec<usize> = newest.split('-').filter_map(|part| part.parse().ok()).collect();
     let [year, month @ 1..=12, day @ 1..=31] = parts[..] else { return None };
-    let year = if i32::try_from(year) == Ok(packet.year) { String::new() } else { format!(" {year}") };
+    let year = if i32::try_from(year) == Ok(packet.created.year()) { String::new() } else { format!(" {year}") };
     Some(format!("{day} {}{year}", MONTHS[month - 1]))
 }
 

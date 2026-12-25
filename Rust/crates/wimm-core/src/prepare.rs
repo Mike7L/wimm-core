@@ -27,6 +27,7 @@ use crate::packet;
 use crate::receipts::{PartialView, ReadReceipt};
 use crate::registry::{self, place, spelled, whole, Holds, Registry};
 use crate::retranscription::Queue;
+use crate::review_queue::QUEUE;
 use crate::store::{extension_lowercased, is_listed_extension, preview_image_session_base, sidecar_path, AUDIO_EXTENSIONS};
 use crate::waiting::{has_new_words, is_derived_audio, modified, waits};
 use crate::workspace::Workspace;
@@ -81,6 +82,8 @@ pub struct Packet {
     pub previews: HashMap<String, ReadReceipt>,
     /// Rows for notes that the registry does not have, as JSON text.
     pub new_sources: String,
+    /// Only for the comparison with what Swift listed.
+    #[serde(skip)]
     pub waiting: Vec<WaitingNote>,
     /// The files the packet was made from, in base64: an answer is applied only to these versions.
     pub document: String,
@@ -88,7 +91,7 @@ pub struct Packet {
     pub queue: String,
 }
 
-/// What waited for a pass, for the boundary the pass may set.
+/// What waited for a pass.
 #[derive(Debug, Serialize)]
 pub struct WaitingNote {
     pub file: String,
@@ -125,7 +128,7 @@ pub fn prepare(store: &Store, asked: &Request) -> Result<Packet, Refusal> {
     registry.check_batches()?;
     let document_bytes = bytes(&asked.document)?;
     let document = Snapshot::new(words(&asked.document, &document_bytes)?);
-    let queue_path = workspace.root.join("secretary/review_queue.md");
+    let queue_path = workspace.root.join(QUEUE);
     let queue = bytes_if_any(&queue_path)?;
     let queue_text = words(&queue_path, &queue)?;
     let log = workspace.root.join("secretary/change_log.md");
@@ -669,17 +672,31 @@ fn row_of<'a>(rows: &[&'a Row], name: &str) -> Option<&'a Row> {
 }
 
 /// Every row of a parsed registry has one.
-fn id(row: &Row) -> &str {
+pub(crate) fn id(row: &Row) -> &str {
     text(row, "source_id").unwrap_or_default()
 }
 
 /// Any value but `false` counts: `wimm_unindexed` holds a reason.
-fn flag(row: &Row, key: &str) -> bool {
+pub(crate) fn flag(row: &Row, key: &str) -> bool {
     !matches!(row.get(key), None | Some(Value::Null | Value::Bool(false))) && row.get(key).and_then(whole) != Some(0)
 }
 
 pub(crate) fn is_removed(row: &Row) -> bool {
     flag(row, "removed_from_wimm") || flag(row, "wimm_unindexed")
+}
+
+/// Anything but a clear no: a hold with an odd `active` is never taken for a free row.
+pub(crate) fn is_active(row: &Row) -> bool {
+    let active = row.get("user_exclusion").and_then(Value::as_object).and_then(|hold| hold.get("active"));
+    active.is_some_and(|active| !active.is_null() && whole(active) != Some(0))
+}
+
+/// Appends to a list in the row, which is made if there is none.
+pub(crate) fn add(row: &mut Row, key: &str, entry: Value) {
+    match row.get_mut(key) {
+        Some(Value::Array(list)) => list.push(entry),
+        _ => drop(row.insert(key.into(), json!([entry]))),
+    }
 }
 
 /// On a volume that ignores case, one folder has several names.
@@ -701,7 +718,7 @@ pub(crate) fn bytes_if_any(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// Other bytes than UTF-8 would be lost when the file is written again.
-fn words<'a>(path: &Path, bytes: &'a [u8]) -> Result<&'a str, String> {
+pub(crate) fn words<'a>(path: &Path, bytes: &'a [u8]) -> Result<&'a str, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     std::str::from_utf8(bytes).map_err(|_| format!("{name} is not UTF-8 text; repair it first. Nothing read or acknowledged."))
 }

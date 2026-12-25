@@ -6,16 +6,19 @@
 //! Every call answers `{"ok":{…}}` or `{"error":{"code":…,"message":…}}`. An
 //! error's text is fixed by its code, so it never carries note text, a path, an
 //! ID or the request.
+use crate::apply;
 #[cfg(target_os = "macos")]
 use crate::holds;
 use crate::library::{SnapshotError, StudioLibrary};
 use crate::model::{self, ModelError, Models};
 use crate::note_edit;
+use crate::open_items;
 use crate::phone::{self, PhoneError};
 use crate::phone_create::{self, Moment};
 use crate::phone_document;
 use crate::prepare;
 use crate::recall::{self, SearchSnapshot};
+use crate::reconcile;
 use crate::registry;
 use crate::reply_check;
 use crate::section_round;
@@ -36,7 +39,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Grows with every change that a caller of the secretary's operations must have:
 /// `SecretaryCore.interface` in Swift says what that program needs.
-const SECRETARY_INTERFACE: u32 = 6;
+const SECRETARY_INTERFACE: u32 = 7;
 
 /// One library root: its cache and the snapshots still in use. Calls may come
 /// from several threads at once, but none during or after `close`.
@@ -203,6 +206,13 @@ struct Session {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SecretaryApply {
+    apply: apply::Request,
+    utc_offset: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SecretaryWaiting {
     /// The personal document, whose registry names the notes on hold.
     document: String,
@@ -316,6 +326,11 @@ fn moment(utc_offset: i32) -> Result<Moment, Failure> {
     Ok(Moment { now: Utc::now(), zone })
 }
 
+/// Tells two runs of one second apart.
+fn tag() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..4].into()
+}
+
 fn window(since: Option<i64>, until: i64) -> Result<recall::Window, Failure> {
     Ok(recall::Window { since: since.map(date).transpose()?, until: Some(date(until)?), updated_since: None })
 }
@@ -399,8 +414,7 @@ impl Core {
             "secretary_hold" => {
                 let q: holds::Request = fields(request)?;
                 let Moment { now, zone } = moment(q.utc_offset)?;
-                let tag = uuid::Uuid::new_v4().simple().to_string();
-                Ok(match holds::run(&self.store, &q, now.with_timezone(&zone), &tag[..4]) {
+                Ok(match holds::run(&self.store, &q, now.with_timezone(&zone), &tag()) {
                     Ok(report) => json!({"report":report}),
                     Err(reason) => json!({"refused":reason}),
                 })
@@ -434,6 +448,31 @@ impl Core {
                 Ok(check) => json!({"check":check}),
                 Err(reason) => json!({"refused":reason}),
             }),
+            // Only the request itself may be wrong or refused as a whole; what stopped half way is in the answer.
+            "secretary_apply" => {
+                let q: SecretaryApply = fields(request)?;
+                let Moment { now, zone } = moment(q.utc_offset)?;
+                Ok(match apply::apply(&self.store, q.apply, now.with_timezone(&zone)) {
+                    Ok(applied) => json!({"applied":applied}),
+                    Err(reason) => json!({"refused":reason}),
+                })
+            }
+            "secretary_reconcile" => {
+                let q: reconcile::Request = fields(request)?;
+                let Moment { now, zone } = moment(q.utc_offset)?;
+                Ok(match reconcile::reconcile(&self.store, &q, now.with_timezone(&zone), &tag()) {
+                    Ok(bookkeeping) => json!({"bookkeeping":bookkeeping}),
+                    Err(reason) => json!({"refused":reason}),
+                })
+            }
+            "secretary_items" => {
+                let q: open_items::Request = fields(request)?;
+                let Moment { now, zone } = moment(q.utc_offset)?;
+                Ok(match open_items::number_document(&q, now.with_timezone(&zone), &tag()) {
+                    Ok(numbered) => json!({"numbered":numbered}),
+                    Err(reason) => json!({"refused":reason}),
+                })
+            }
             "model_start" => {
                 let q: model::Start = fields(request)?;
                 Ok(self.models.start(q)?)
@@ -987,13 +1026,38 @@ mod tests {
         let payload: Value = serde_json::from_str(packet["payload"].as_str().unwrap()).unwrap();
         assert_eq!((&payload["sources"][0]["source"], &payload["remaining"]), (&json!("S1"), &json!(0)));
         assert!(payload["sources"][0]["full_text"].as_str().unwrap().contains("Маяк покрасили."));
-        assert_eq!((&packet["waiting"][0]["file"], packet["receipts"].as_array().unwrap().len()), (&json!("a.md"), 1));
+        assert_eq!((packet.get("waiting"), packet["receipts"].as_array().unwrap().len()), (None, 1));
         let mut picked = ask.clone();
         picked["offer"] = json!({"unread":[]});
         assert_eq!(client.ok(picked), json!({"nothing":true}));
         let mut unknown = ask;
         unknown["offer"] = json!("all");
         assert_eq!(client.code(unknown), "invalid_request");
+    }
+
+    #[test]
+    fn repairs_and_numbers_are_refused_in_private_mode_and_a_refusal_is_an_answer() {
+        let (dir, _folder) = library(&[]);
+        let client = Client::open(dir.path());
+        let workspace = tempfile::tempdir().unwrap();
+        for folder in ["secretary/runs", "docs"] {
+            fs::create_dir_all(workspace.path().join(folder)).unwrap();
+        }
+        let document = workspace.path().join("docs/me.md");
+        let text = "# Я\n\nФакт. **[D]**\n";
+        fs::write(&document, text).unwrap();
+        let repair = json!({"op":"secretary_reconcile", "private":false, "document":document, "apply":true, "relink":[], "utc_offset":0});
+        let items = json!({"op":"secretary_items", "private":false, "document":document, "previous":null, "run":null, "utc_offset":0});
+        for ask in [&repair, &items] {
+            let mut private = ask.clone();
+            private["private"] = json!(true);
+            assert_eq!(client.code(private), "private_mode");
+        }
+        assert!(client.ok(repair.clone())["refused"].as_str().unwrap().contains("me.sources.json"));
+        assert_eq!(fs::read_to_string(&document).unwrap(), text);
+        assert_eq!(client.ok(items), json!({"numbered":{"opened":[1], "vanished":[]}}));
+        fs::write(workspace.path().join("docs/me.sources.json"), r#"{"sources":[],"source_count":0,"counts":{}}"#).unwrap();
+        assert_eq!(client.ok(repair)["bookkeeping"]["referencesAdded"], 0);
     }
 
     #[test]

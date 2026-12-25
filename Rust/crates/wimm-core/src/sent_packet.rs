@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Datelike, FixedOffset};
+use chrono::{DateTime, FixedOffset};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -15,6 +15,7 @@ use crate::library::NoteKind;
 use crate::prepare::{bytes, bytes_if_any, text, Row};
 use crate::receipts::digest;
 use crate::registry::{self, Registry};
+use crate::review_queue::QUEUE;
 use crate::workspace::Workspace;
 
 #[derive(Deserialize)]
@@ -59,14 +60,21 @@ pub(crate) struct Version {
 
 impl Version {
     pub(crate) fn is_current(&self) -> bool {
+        self.current().is_some()
+    }
+
+    /// The note's fingerprint, while the note is still what the model got.
+    pub(crate) fn current(&self) -> Option<Fingerprint> {
         let path = Path::new(&self.file);
         let note = Source::of_file(path, NoteKind::of(path));
         let now = Fingerprint::of_source(&note);
-        note.sidecar.is_some_and(|bytes| digest(&bytes) == self.sha256) && now.text == self.text && now.analysis == self.analysis
+        let is_same = note.sidecar.is_some_and(|bytes| digest(&bytes) == self.sha256) && now.text == self.text && now.analysis == self.analysis;
+        is_same.then_some(now)
     }
 }
 
 pub(crate) struct Packet {
+    pub(crate) path: PathBuf,
     pub(crate) text: String,
     pub(crate) document: Snapshot,
     pub(crate) queue: String,
@@ -74,12 +82,15 @@ pub(crate) struct Packet {
     pub(crate) input: Map<String, Value>,
     /// The blocks that the model has.
     pub(crate) supplied: HashSet<usize>,
+    /// The registry as it is on disk.
+    pub(crate) registry: Vec<u8>,
     /// Of the registry alone.
     pub(crate) rows: Vec<Row>,
     pub(crate) new_sources: Vec<Row>,
     pub(crate) sources: Vec<Version>,
     pub(crate) previews: Vec<Version>,
-    pub(crate) year: i32,
+    /// When the packet was made, by the clock on the wall.
+    pub(crate) created: DateTime<FixedOffset>,
 }
 
 impl Packet {
@@ -94,7 +105,7 @@ impl Packet {
         let read = |path: &Path| bytes(path).map_err(|_| CHANGED);
         let document = read(&given.document)?;
         let registry = read(&registry::path(&given.document))?;
-        let queue = bytes_if_any(&Workspace::of(&given.document)?.root.join("secretary/review_queue.md"))?;
+        let queue = bytes_if_any(&Workspace::of(&given.document)?.root.join(QUEUE))?;
         let queue_sha256 = digest(&queue);
         let was = &given.sha256;
         if digest(&document) != was.document || digest(&registry) != was.registry || queue_sha256 != was.queue {
@@ -107,6 +118,7 @@ impl Packet {
         let zone = FixedOffset::east_opt(given.utc_offset).ok_or("Packet has no valid time.")?;
         let created = DateTime::from_timestamp_millis(given.created).ok_or("Packet has no valid time.")?;
         Ok(Packet {
+            path: given.document,
             text,
             document,
             queue: String::from_utf8_lossy(&queue).into_owned(),
@@ -114,10 +126,11 @@ impl Packet {
             input,
             supplied,
             rows: Registry::parse(&registry)?.rows,
+            registry,
             new_sources: serde_json::from_str(&given.new_sources).map_err(|_| "Packet has no list of new sources.")?,
             sources: given.sources,
             previews: given.previews,
-            year: created.with_timezone(&zone).year(),
+            created: created.with_timezone(&zone),
         })
     }
 

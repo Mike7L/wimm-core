@@ -22,27 +22,16 @@ struct SecretaryPacket {
         let sourceDecisions: [SecretaryResult.SourceDecision]
         let edits: [Edit]
         let questions: [String]
-        /// Open matters the host accepted for closing (`check`): a closing
-        /// reaches `apply` only through validation.
-        var closedItems: [SecretaryOpenItems.Closing]? = nil
-        /// SHA-256 of the document as the check says it will be; `apply` writes no other.
-        var documentSHA: String? = nil
+        /// Open matters that the reply closes.
+        let closings: [Closing]
+        /// Nothing to write.
+        var isEmpty: Bool { sourceDecisions.isEmpty && edits.isEmpty && questions.isEmpty }
     }
+    struct Closing: Decodable, Equatable { let number: Int, source: String }
     struct Failure: LocalizedError {
         let errorDescription: String?
         init(_ message: String) { errorDescription = message }
     }
-
-    struct DecisionIssue: Codable {
-        let source: String
-        let message: String
-    }
-    struct InvalidDecisions: LocalizedError {
-        let issues: [DecisionIssue]
-        var errorDescription: String? { issues.map(\.message).joined(separator: "\n") }
-    }
-
-    static let changeLogPath = "secretary/change_log.md"
 
     let task: SecretaryTask
     let documentData: Data
@@ -55,14 +44,9 @@ struct SecretaryPacket {
     let fullSourcesByID: [String: String]
     let payload: [String: Any]
     let system: String
-    /// Format-2 heading insertions: blocks the host chose as anchors although the model never saw them.
-    var hostAnchors: Set<String> = []
     /// Format-2 triage previews of sources above the solo limit, by source id. Never in `selected`:
     /// their only outcome is "not a note" (noise), never an edit or a read.
     var previewReceipts: [String: SecretaryReadReceipt] = [:]
-    /// Everything that waited for a pass when this packet was prepared, for the boundary: with
-    /// the journals still waiting for quiet, without user holds. nil in a restored packet.
-    var waiting: [SecretaryWaitingNote]? = nil
 
     var hostQueues: SecretaryHostQueues {
         SecretaryHostQueues(waitingForText: (payload["no_text_sources"] as? [Any])?.count ?? 0,
@@ -441,124 +425,5 @@ struct SecretaryPacket {
                   fingerprint.text == receipt.text, fingerprint.analysis == receipt.analysis else { return sourceID }
             return nil
         }
-    }
-
-    func apply(_ plan: Plan, prompt: String, marks: AgentMarkStore = AgentMarkStore()) throws -> SecretaryResult {
-        guard !PrivateMode.isEnabled else { throw SecretaryError.privateMode }
-        // What is written here is marked right after, so it is not written while marks cannot be read.
-        _ = try marks.marks()
-        guard receipts.allSatisfy(\.allAvailableTextSupplied) else {
-            throw Failure("Packet has incomplete text coverage; nothing applied.")
-        }
-        let ids = plan.sourceDecisions.map(\.source)
-        guard Set(ids) == Set(selected), ids.count == selected.count else { throw Failure("Packet decisions must cover exactly the supplied sources.") }
-        let allowed = try Self.blockIDs(prompt: prompt).union(hostAnchors)
-        let edits = try materializedEdits(plan.edits, allowed: allowed)
-        guard plan.questions.count <= 20,
-              plan.questions.allSatisfy({ !$0.isEmpty && $0.count <= 2000 }), plan.summary.count <= 2000 else { throw Failure("Invalid packet edits/questions.") }
-        let byID = Dictionary(uniqueKeysWithValues: blocks.map { ($0.id, $0) })
-        let doc = NSMutableString(string: String(decoding: documentData, as: UTF8.self))
-        let definition = try NSRegularExpression(pattern: #"^\[[SUW][0-9]+\]:"#, options: .anchorsMatchLines)
-        for edit in edits.sorted(by: { byID[$0.block]!.start > byID[$1.block]!.start }) {
-            let block = byID[edit.block]!
-            guard definition.firstMatch(in: block.text, range: NSRange(block.text.startIndex..., in: block.text)) == nil,
-                  definition.firstMatch(in: edit.text, range: NSRange(edit.text.startIndex..., in: edit.text)) == nil,
-                  !edit.text.contains("\u{0000}") else { throw Failure("Citation definitions cannot be edited by packet output.") }
-            doc.replaceCharacters(in: NSRange(location: block.start, length: block.length), with: edit.text)
-        }
-        if let sourceID = changedSources().first {
-            throw Failure("Packet source changed while model was working (\(sourceID)); nothing applied.")
-        }
-        let queueURL = task.workspace.root.appendingPathComponent("secretary/review_queue.md")
-        let registryURL = task.workspace.document.deletingPathExtension().appendingPathExtension("sources.json")
-        guard try Data(contentsOf: task.workspace.document) == documentData, try Data(contentsOf: registryURL) == registryData,
-              try (ExistingFile.data(at: queueURL) ?? Data()) == queueData else { throw Failure("Packet workspace changed while model was working; nothing applied.") }
-        // Validate statuses/duplicate targets before any workspace mutation.
-        let rowByID = try SecretaryRegistry.parse(registryData).indexed(adding: newSources)
-        let citation = try NSRegularExpression(pattern: #"\[(S[0-9]+)\]"#)
-        for edit in edits {
-            let text = edit.text as NSString
-            for match in citation.matches(in: edit.text, range: NSRange(location: 0, length: text.length)) {
-                guard rowByID[text.substring(with: match.range(at: 1))] != nil else { throw Failure("Packet edit invented an unknown S citation.") }
-            }
-        }
-        var issues: [DecisionIssue] = []
-        for (id, receipt) in zip(selected, receipts) {
-            do {
-                guard let row = rowByID[id] else { throw Failure("\(id): not in registry.") }
-                _ = try SecretaryRegistryRevision.revised(row, decision: plan.sourceDecisions.first { $0.source == id }!, receipt: receipt, task: task, known: Set(rowByID.keys))
-            } catch {
-                issues.append(DecisionIssue(source: id, message: error.localizedDescription))
-            }
-        }
-        if !issues.isEmpty { throw InvalidDecisions(issues: issues) }
-        let queueBefore = String(decoding: queueData, as: UTF8.self)
-        var queueAfter = queueBefore
-        if !plan.questions.isEmpty {
-            let queue = queueBefore
-            var number = SecretaryReviewQueue.lastNumber(in: queue)
-            let questions = plan.questions.map { question -> String in number += 1; return SecretaryReviewQueue.item(number: number, question: question) }.joined(separator: "\n")
-            let marker = "## Открытые вопросы"
-            let revised: String
-            if let range = queue.range(of: marker) {
-                let suffix = String(queue[range.upperBound...])
-                let end = suffix.range(of: "\n## ")?.lowerBound ?? suffix.endIndex
-                let body = String(suffix[..<end])
-                let existing = body.trimmingCharacters(in: .whitespacesAndNewlines) == "Нет." ? "\n\n" : body
-                revised = String(queue[..<range.upperBound]) + "\n\n" + questions + "\n" + existing + String(suffix[end...])
-            }
-            else { revised = queue + "\n\n" + marker + "\n\n" + questions + "\n" }
-            queueAfter = revised
-        }
-        // Open matters: number the placeholders the edits brought, take out the markers of accepted
-        // closings and journal them. A document without markers and a reply without closings pass unchanged.
-        let before = String(decoding: documentData, as: UTF8.self)
-        let items = SecretaryOpenItems.settle(document: doc as String, queue: queueAfter, closing: plan.closedItems ?? [],
-                                              date: SecretaryOpenItems.day(task.createdAt), previous: before)
-        if let expected = plan.documentSHA, SecretaryBookkeeping.digest(Data(items.document.utf8)) != expected {
-            throw Failure("The document would not become what the check of the reply says; nothing applied.")
-        }
-        let logURL = task.workspace.root.appendingPathComponent(Self.changeLogPath)
-        let log = try ExistingFile.data(at: logURL) ?? Data()
-        let directory = task.workspace.runDirectory(task.id)
-        for receipt in receipts { try receipt.append(to: SecretaryReadReceipt.logURL(runID: task.id, store: marks)) }
-        if !FileManager.default.fileExists(atPath: directory.appendingPathComponent(SecretaryRegistryRevision.snapshotName).path) {
-            try SecretaryRegistryRevision.snapshot(registryData, directory: directory)
-        }
-        try queueData.write(to: directory.appendingPathComponent(Self.queueBeforeName), options: .atomic)
-        if !newSources.isEmpty {
-            try Self.addingSources(newSources, data: registryData).write(to: registryURL, options: .atomic)
-        }
-        if items.document != before {
-            try Data(items.document.utf8).write(to: task.workspace.document, options: .atomic)
-        }
-        if items.queue != queueBefore { try Data(items.queue.utf8).write(to: queueURL, options: .atomic) }
-        let line = "\n\(SecretaryClock.stamp(task.createdAt)) · \(task.id) · packet · \(selected.joined(separator: ", ")) · \(plan.summary.replacingOccurrences(of: "\n", with: " "))\n"
-        try (log + Data(line.utf8)).write(to: logURL, options: .atomic)
-        return SecretaryResult(summary: plan.summary, reviewedSources: [], sourceDecisions: plan.sourceDecisions,
-            changedFiles: [task.workspace.doc, Self.changeLogPath] + (items.queue == queueBefore ? [] : ["secretary/review_queue.md"]), questions: plan.questions)
-    }
-
-    /// Ids of the document blocks in a model input (prompt JSON).
-    static func blockIDs(prompt: String) throws -> Set<String> {
-        guard let input = try JSONSerialization.jsonObject(with: Data(prompt.utf8)) as? [String: Any],
-              let blocks = input["document_blocks"] as? [[String: Any]] else { throw Failure("Packet input has no document blocks.") }
-        return Set(blocks.compactMap { $0["id"] as? String })
-    }
-
-    static func addingSources(_ added: [[String: Any]], data: Data) throws -> Data {
-        let patch = try SecretaryJSONPatch(data), members = try patch.members(0..<data.count)
-        let registry = try SecretaryRegistry.parse(data)
-        guard let range = members.first(where: { $0.key == "sources" })?.value else { throw Failure("registry: no sources array") }
-        let rows = registry.rows
-        guard var counts = registry.root["counts"] as? [String: Int] else { throw Failure("registry: counts is not an object of numbers") }
-        counts["pending", default: 0] += added.count
-        let addition = try added.map { String(decoding: try SecretaryJSONPatch.encode($0, indent: 4), as: UTF8.self) }.joined(separator: ",\n")
-        var edits: [(Range<Int>, Data)] = [(range.upperBound - 1..<range.upperBound - 1, Data(((rows.isEmpty ? "" : ",") + "\n" + addition + "\n").utf8))]
-        for (key, value) in [("source_count", rows.count + added.count as Any), ("counts", counts as Any)] {
-            guard let member = members.first(where: { $0.key == key }) else { throw Failure("registry: no \(key)") }
-            edits.append((member.value, try SecretaryJSONPatch.encode(value)))
-        }
-        return try patch.applying(edits)
     }
 }

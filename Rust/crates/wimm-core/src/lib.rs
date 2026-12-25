@@ -1,12 +1,16 @@
 //! Wimm core in Rust: the on-disk note library (same layout as the Swift apps),
 //! microphone capture into AAC/ADTS or Ogg Opus, literal recall and an MCP server over it.
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod apply;
 #[cfg(target_os = "macos")]
 pub mod audio;
 #[cfg(windows)]
 #[path = "audio_windows.rs"]
 pub mod audio;
 pub mod changes;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod citation_links;
 pub mod document;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod earlier_passes;
@@ -29,7 +33,7 @@ pub mod mirror;
 mod note_edit;
 pub mod ogg;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-mod open_items;
+pub mod open_items;
 pub mod outbox;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod packet;
@@ -44,10 +48,12 @@ pub mod pictures;
 pub mod prepare;
 pub mod privacy;
 pub mod recall;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod reconcile;
 #[cfg(any(target_os = "macos", windows))]
 pub mod recorder;
 pub mod registry;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod registry_edit;
 pub mod receipts;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -56,6 +62,8 @@ mod reply;
 pub mod reply_check;
 pub mod retranscription;
 pub mod review;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod review_queue;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod section_round;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

@@ -2,11 +2,11 @@ import Foundation
 import WimmInfrastructure
 
 /// What a model's reply would do, worked out by the Rust core: the sections it still needs
-/// (`src/section_round.rs`), and which of its edits stand (`src/reply_check.rs`). Nothing is written here;
-/// `apply` writes what the check allows.
+/// (`src/section_round.rs`), and which of its edits stand (`src/reply_check.rs`). Nothing is written here
+/// (`SecretaryPacketApply.swift`).
 extension SecretaryPacket {
     /// The packet as the core takes it. `input` is what the model was shown.
-    private struct Sent: Encodable {
+    struct Sent: Encodable {
         struct Digests: Encodable { let document: String, registry: String, queue: String }
         struct Version: Encodable {
             let id: String, file: String, sha256: String, text: String, analysis: String
@@ -99,34 +99,45 @@ extension SecretaryPacket {
         var before: [String: String]? = nil
     }
 
+    /// The packet and everything the model answered.
+    struct Asked: Encodable {
+        let packet: Sent, reply: String, completion: Completion?, status: String?, lazyCheck: Bool
+        enum CodingKeys: String, CodingKey { case packet, reply, completion, status, lazyCheck = "lazy_check" }
+    }
+
     private struct CheckQuestion: RustCoreRequest {
         let op = "secretary_check"
-        let `private` = PrivateMode.isEnabled
-        let packet: Sent, reply: String, completion: Completion?, status: String?, lazyCheck: Bool
-        enum CodingKeys: String, CodingKey { case op, `private`, packet, reply, completion, status, lazyCheck = "lazy_check" }
+        let asked: Asked
+        private enum CodingKeys: String, CodingKey { case op, `private` }
+
+        func encode(to encoder: Encoder) throws {
+            try asked.encode(to: encoder)
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(op, forKey: .op)
+            try values.encode(PrivateMode.isEnabled, forKey: .private)
+        }
     }
 
     private struct CheckAnswer: Decodable {
         struct Plan: Decodable {
-            struct Closing: Decodable { let number: Int, source: String }
             let summary: String, decisions: [SecretaryResult.SourceDecision], edits: [Edit], questions: [String], closings: [Closing]
         }
         struct Check: Decodable {
-            let report: EditsReport, plan: Plan, anchors: Set<String>
+            let report: EditsReport, plan: Plan
             let asksToRead: Bool, sectionsNeeded: [String]
-            let undecided: [String]?, completionPrompt: String?, statusPrompt: String?, documentSHA: String
+            let undecided: [String]?, completionPrompt: String?, statusPrompt: String?
             enum CodingKeys: String, CodingKey {
-                case report, plan, anchors, undecided
+                case report, plan, undecided
                 case asksToRead = "asks_to_read", sectionsNeeded = "sections_needed", completionPrompt = "completion_prompt"
-                case statusPrompt = "status_prompt", documentSHA = "document_sha256"
+                case statusPrompt = "status_prompt"
             }
         }
         let check: Check?, refused: String?
     }
 
     struct ReplyCheck {
-        /// This packet with the sources that `plan` decides, for `apply`.
-        let packet: SecretaryPacket
+        /// For `apply`, which checks the reply again.
+        let asked: Asked
         let plan: Plan
         let report: EditsReport
         /// The reply asks for sections and is no answer yet.
@@ -144,17 +155,12 @@ extension SecretaryPacket {
     ///   - lazy: do not trust a long list without reasons.
     func check(_ reply: String, completion: Completion? = nil, status: String? = nil, lazy: Bool = true,
                input: String, core: RustCore) throws -> ReplyCheck {
-        let answer: CheckAnswer = try core.call(CheckQuestion(
-            packet: Sent(self, input: input), reply: reply, completion: completion, status: status, lazyCheck: lazy))
+        let asked = Asked(packet: try Sent(self, input: input), reply: reply, completion: completion, status: status, lazyCheck: lazy)
+        let answer: CheckAnswer = try core.call(CheckQuestion(asked: asked))
         guard let check = answer.check else { throw Failure(answer.refused ?? "The core did not check the reply.") }
-        let closings = check.plan.closings.map { SecretaryOpenItems.Closing(number: $0.number, source: $0.source) }
-        let plan = Plan(summary: check.plan.summary, sourceDecisions: check.plan.decisions, edits: check.plan.edits, questions: check.plan.questions,
-                        closedItems: closings.isEmpty ? nil : closings, documentSHA: check.documentSHA)
-        let named = Set(check.report.edits.flatMap(\.sources))
-        let ignored = Set((check.report.previews ?? []).filter { $0.outcome == "not_a_note" }.map(\.id))
-        let packet = selectingSources(Set(plan.sourceDecisions.map(\.source)), keepingNewSources: named)
-            .addingPreviews(ignored, from: self).withHostAnchors(check.anchors)
-        return ReplyCheck(packet: packet, plan: plan, report: check.report, asksToRead: check.asksToRead, sectionsNeeded: check.sectionsNeeded,
+        let plan = Plan(summary: check.plan.summary, sourceDecisions: check.plan.decisions, edits: check.plan.edits,
+                        questions: check.plan.questions, closings: check.plan.closings)
+        return ReplyCheck(asked: asked, plan: plan, report: check.report, asksToRead: check.asksToRead, sectionsNeeded: check.sectionsNeeded,
                           undecided: check.undecided ?? [], completionPrompt: check.completionPrompt, statusPrompt: check.statusPrompt)
     }
 }
