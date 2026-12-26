@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import WimmDomain
 import WimmInfrastructure
@@ -116,5 +117,56 @@ final class StudioTimelineTests: XCTestCase {
         XCTAssertEqual(StudioTimeline.durationLabel(60), "1 ч")
         XCTAssertEqual(StudioTimeline.durationLabel(70.4), "1 ч 10")
         XCTAssertEqual(StudioTimeline.durationLabel(612), "10 ч")
+    }
+
+    /// Right after a start the library is still being read: the panel must not look empty, and the first notes
+    /// must appear in the column that had none.
+    func testPanelShowsThatItLoadsAndThenTheNotes() async throws {
+        let model = panels()
+        func view(_ notes: [StudioLibraryNote], revision: UInt64, isLoading: Bool) -> StudioTimelineView {
+            StudioTimelineView(notes: notes, revision: revision, isLoading: isLoading, document: nil, panels: model)
+        }
+        let host = NSHostingView(rootView: view([], revision: 0, isLoading: true))
+        host.sizingOptions = []
+        host.appearance = NSAppearance(named: .aqua)
+        host.frame = NSRect(x: 0, y: 0, width: 300, height: 500)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil) }
+        window.contentView = host
+        window.orderFrontRegardless()
+
+        /// Whether the column between the zoom picker and the legend has anything drawn in it.
+        func drawnRows() throws -> Int {
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let scale = bitmap.pixelsHigh / 500
+            return (45 * scale..<400 * scale).filter { y in
+                let first = bitmap.colorAt(x: 4 * scale, y: y)?.brightnessComponent ?? 0
+                return stride(from: 8 * scale, to: 292 * scale, by: 2).contains { x in
+                    abs((bitmap.colorAt(x: x, y: y)?.brightnessComponent ?? 0) - first) > 0.15
+                }
+            }.count
+        }
+        func settle(_ isDone: () throws -> Bool) async throws -> Bool {
+            for _ in 0..<40 {
+                if try isDone() { return true }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return false
+        }
+        func hasSpinner(_ view: NSView) -> Bool { view is NSProgressIndicator || view.subviews.contains(where: hasSpinner) }
+
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(hasSpinner(host), "an unread library must show that it loads")
+
+        let first = [entry("a.txt", at: date(20, 8), text: "первая"), entry("b.txt", at: date(20, 9), text: "вторая")]
+        host.rootView = view(first, revision: 1, isLoading: true)
+        let isShown = try await settle { try !hasSpinner(host) && drawnRows() > 10 }
+        XCTAssertTrue(isShown, "the first notes must be drawn while the rest is read")
+
+        host.rootView = view([], revision: 2, isLoading: false)
+        let isEmptyTold = try await settle { try !hasSpinner(host) && (1...60).contains(drawnRows()) }
+        XCTAssertTrue(isEmptyTold, "an empty library says so")
     }
 }

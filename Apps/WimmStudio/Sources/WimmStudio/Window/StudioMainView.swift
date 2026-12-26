@@ -290,6 +290,7 @@ private struct StudioTimelinePanelHost: View {
 
     var body: some View {
         StudioTimelineView(notes: recentNotes.allNotes, revision: recentNotes.revision,
+                           isLoading: recentNotes.isLoading, errorMessage: recentNotes.errorMessage,
                            document: document, panels: panels)
     }
 }

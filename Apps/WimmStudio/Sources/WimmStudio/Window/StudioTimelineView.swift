@@ -13,6 +13,9 @@ import WimmInfrastructure
 struct StudioTimelineView: View {
     let notes: [StudioLibraryNote]
     let revision: UInt64
+    /// The library is still being read: no notes yet does not mean there are none.
+    let isLoading: Bool
+    var errorMessage: String?
     let document: PersonalDocument?
     let panels: StudioWindowModel
 
@@ -40,11 +43,19 @@ struct StudioTimelineView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            if let timeline {
+            if let timeline, !timeline.buckets.isEmpty {
                 column(timeline)
-            } else {
+            } else if timeline == nil || isLoading || timeline?.totalCount != notes.count {
                 Spacer()
                 ProgressView().controlSize(.small)
+                Spacer()
+            } else {
+                Spacer()
+                Text(emptyText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
                 Spacer()
             }
             Divider()
@@ -56,10 +67,17 @@ struct StudioTimelineView: View {
         }
         .task(id: TaskKey(revision: revision, count: notes.count, newest: notes.last?.id, zoom: zoom, cited: citedNames, citedOnly: citedOnly)) {
             let notes = notes, zoom = zoom, cited = citedNames, citedOnly = citedOnly
-            timeline = await Task.detached(priority: .userInitiated) {
+            let built = await Task.detached(priority: .userInitiated) {
                 StudioTimeline(notes: notes, zoom: zoom, citedMetadataNames: cited, citedOnly: citedOnly)
             }.value
+            // A newer list has its own task: an older one that ends later must not replace it.
+            if !Task.isCancelled { timeline = built }
         }
+    }
+
+    private var emptyText: String {
+        if notes.isEmpty { return errorMessage ?? "Заметок пока нет" }
+        return "В документе нет ссылок на заметки"
     }
 
     private func column(_ timeline: StudioTimeline) -> some View {

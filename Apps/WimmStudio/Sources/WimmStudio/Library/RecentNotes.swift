@@ -41,6 +41,9 @@ final class RecentNotes {
     /// What was asked for is being read, not the rest of the library.
     @ObservationIgnored private var runsRequest = false
     @ObservationIgnored private var currentWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Of the first reading, until the whole library is on the screen: what a slow start is told by in the log.
+    @ObservationIgnored private var started: ContinuousClock.Instant? = .now
+    @ObservationIgnored private var firstShown: Duration?
 
     /// `keep: .newest` for a light Studio, which has no list.
     init(limit: Int = RecentNotes.page, keep: LibraryView.Keep = .all) {
@@ -124,6 +127,17 @@ final class RecentNotes {
         if let newest = answer.newest { notes = newest.reversed() }
         if let hasOlder = answer.hasOlder, hasOlder != hasOlderHUDNotes { hasOlderHUDNotes = hasOlder }
         if shown != nil || answer.newest != nil { revision &+= 1 }
+        logStart()
+    }
+
+    private func logStart() {
+        guard let started else { return }
+        let elapsed = ContinuousClock.now - started
+        if firstShown == nil { firstShown = elapsed }
+        guard unread == 0, let firstShown else { return }
+        self.started = nil
+        let seconds = { (time: Duration) in String(format: "%.1f", time / .seconds(1)) }
+        log("[Notes] library_loaded notes=\(allNotes.count) first=\(seconds(firstShown))s all=\(seconds(elapsed))s")
     }
 
     private func nextAsk() -> LibraryView.Ask {
