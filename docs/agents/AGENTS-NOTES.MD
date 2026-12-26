@@ -48,7 +48,11 @@ merging or splitting cards. See [voice tags](AGENTS-AUDIO.MD).
 | --- | --- |
 | What Rust reads a note into (text, date, folding, empty notes) | `RULES` in `Rust/crates/wimm-core/src/phone.rs` for `Cache/VoiceSearch/notes-v1.snapshot`. A test pins it |
 
-The lists of Studio and the iPhone keep nothing on disk.
+Studio's list leaves its rows in `Cache/StudioLibrary/rows.json` for the next start
+(`src/library_view/kept.rs`). A row is taken over only while the note's files are
+the ones it was read from, and only by the same code: `build.rs` names the code by
+a hash of the sources, so no version is raised by hand and the first start after
+an update of the core reads everything. The iPhone's list keeps nothing on disk.
 
 ## Old attachments
 

@@ -61,9 +61,21 @@ final class ShoulderVoicePlayer {
     /// TeraTTSv2 is loaded and warmed; until then the system voice reads.
     private(set) var isReady = false
 
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
-    private let format = AVAudioFormat(standardFormatWithSampleRate: TeraSpeech.sampleRate, channels: 1)!
+    /// The engine with its player. Building it asks the system for its audio components, and a
+    /// launch waited up to a second for them (2026-12-26): `prepare` builds it off the main
+    /// thread, and a line that comes before that builds it itself.
+    private final class Output: @unchecked Sendable {
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        let format = AVAudioFormat(standardFormatWithSampleRate: TeraSpeech.sampleRate, channels: 1)!
+
+        init() {
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+        }
+    }
+
+    private var output: Output?
     private var preparing: Task<Void, Never>?
     /// Bumped by `stop()`; work from an older generation is dropped.
     private var generation = 0
@@ -87,17 +99,16 @@ final class ShoulderVoicePlayer {
     /// Breath between two lines.
     private static let pause = 0.12
 
-    init() {
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: format)
-    }
-
     /// Loads TeraTTSv2 in the background (downloads once if needed, never in private mode).
     func prepare() {
         guard !isReady, preparing == nil, TeraSpeech.canPrepare else { return }
         preparing = Task { [weak self] in
             do {
                 try await TeraSpeech.shared.prepare()
+                if self?.output == nil {
+                    let built = await Task.detached { Output() }.value
+                    if let self, self.output == nil { self.output = built }
+                }
                 self?.isReady = true
                 self?.lastSynthesis = Date()
             } catch {
@@ -166,11 +177,14 @@ final class ShoulderVoicePlayer {
         chain = nil
         synthesizing = 0
         resetTimeline()
-        player.stop()
-        engine.stop()
+        output?.player.stop()
+        output?.engine.stop()
     }
 
     private func play(_ samples: [Float], index: Int) {
+        let output = output ?? Output()
+        self.output = output
+        let (engine, player, format) = (output.engine, output.player, output.format)
         let frames = samples.count + Int(TeraSpeech.sampleRate * Self.pause)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
               let channel = buffer.floatChannelData?[0] else {
@@ -207,10 +221,10 @@ final class ShoulderVoicePlayer {
 
     /// The player's rendered position; `heard` subtracts the output latency to get what is audible now.
     private func renderedFrame(heard: Bool = true) -> AVAudioFramePosition? {
-        guard let node = player.lastRenderTime, node.isSampleTimeValid,
-              let time = player.playerTime(forNodeTime: node) else { return nil }
+        guard let output, let node = output.player.lastRenderTime, node.isSampleTimeValid,
+              let time = output.player.playerTime(forNodeTime: node) else { return nil }
         guard heard else { return time.sampleTime }
-        let latency = AVAudioFramePosition((engine.outputNode.presentationLatency * format.sampleRate).rounded())
+        let latency = AVAudioFramePosition((output.engine.outputNode.presentationLatency * output.format.sampleRate).rounded())
         return time.sampleTime - latency
     }
 

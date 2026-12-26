@@ -43,6 +43,11 @@ impl Lib {
         View::new(self.store.clone(), Folder::Recordings, keep, false)
     }
 
+    /// As Studio opens its list.
+    fn kept(&self) -> View {
+        self.view(Keep::All).kept_on_disk().unwrap()
+    }
+
     /// Eight typed notes of June.
     fn june(&self) -> Vec<String> {
         let names: Vec<String> = (1..=8).map(|day| typed(&format!("06-{day:02}_10"))).collect();
@@ -99,9 +104,22 @@ fn told(answer: &Value, key: &str) -> Vec<String> {
     answer[key].as_array().unwrap_or_else(|| panic!("no {key}: {answer}")).iter().map(name).collect()
 }
 
+/// Waits until the rows are on the disk, and lets the next call write them again.
+fn written(view: &mut View) {
+    let disk = view.disk.as_mut().unwrap();
+    if let Some(saving) = disk.saving.take() {
+        saving.join().unwrap();
+    }
+    disk.saved = None;
+}
+
 /// Lists and reads everything.
 fn fresh(lib: &Lib) -> Window {
-    let (mut view, mut window) = (lib.view(Keep::All), Window::default());
+    whole(&mut lib.view(Keep::All))
+}
+
+fn whole(view: &mut View) -> Window {
+    let mut window = Window::default();
     let mut answer = view.look(&ask(Ask::All, None)).unwrap();
     loop {
         window.take(&answer);
@@ -715,6 +733,46 @@ fn in_another_time_zone_the_dates_are_read_again() {
     assert_eq!(view.look(&ask(Ask::Moved, None)).unwrap()["moved"], false);
 }
 
+/// A note saved on a journey is asked for by its name. Its date there must not be left on the disk as one of home.
+#[test]
+fn a_note_saved_in_another_time_zone_brings_a_new_listing() {
+    let lib = left_by_studio();
+    let page = || serde_json::from_slice::<Value>(&fs::read(kept::file(&lib.store)).unwrap()).unwrap();
+    let home = page();
+    let mut view = lib.kept();
+    whole(&mut view);
+    let name = typed("06-22_10");
+    lib.put(&name, "в дороге");
+    view.zone = || [-1, 1];
+    written(&mut view);
+    let there = view.look(&ask(files(&[&name]), None)).unwrap();
+    assert_eq!(there["moved"], true);
+    assert!(there["left"].as_u64().unwrap() > 0);
+    written(&mut view);
+    assert_eq!(page(), home);
+    view.look(&ask(Ask::Hurry, None)).unwrap();
+    written(&mut view);
+    assert_eq!(page()["zone"], json!([-1, 1]));
+
+    // Back home before anything was asked there, and a change of the zone during a call.
+    let mut view = lib.kept();
+    view.look(&ask(Ask::All, None)).unwrap();
+    view.look(&ask(Ask::Hurry, None)).unwrap();
+    written(&mut view);
+    let home = page();
+    lib.put(&name, "ещё раз");
+    view.look(&ask(files(&[&name]), None)).unwrap();
+    written(&mut view);
+    assert_ne!(page(), home);
+    let before = page();
+    view.disk.as_mut().unwrap().is_old = true;
+    view.zone = || [-1, 1];
+    view.save();
+    written(&mut view);
+    assert!(view.disk.as_ref().unwrap().is_old);
+    assert_eq!(page(), before);
+}
+
 /// The newest notes are read once more than their rows, and a change can fall between the two.
 #[test]
 fn a_change_that_is_taken_back_is_not_kept() {
@@ -744,6 +802,143 @@ fn without_the_folder_no_note_is_told_as_gone() {
     fs::rename(&away, &folder).unwrap();
     let rest = view.look(&ask(Ask::Step, least(2))).unwrap();
     assert_eq!((told(&rest, "rows").len(), &rest["gone"], &rest["total"]), (5, &json!([]), &json!(8)));
+}
+
+/// A library with every kind of row, read once by a Studio that has quit.
+fn left_by_studio() -> Lib {
+    let lib = library();
+    lib.hud();
+    lib.put("Wimm_2026-06-03_10-00-00_AAAAAAAA.m4a", "звук");
+    lib.meta("Wimm_2026-06-03_10-00-00_AAAAAAAA.m4a", json!({"duration":61.7, "transcription":{"localTranscript":"# Лодка\nдоски"}}));
+    lib.put("Wimm_2026-06-04_10-00-00_BBBBBBBB.m4a", "тишина");
+    lib.put("picture.heic", "");
+    lib.put("\u{438}\u{306}од.txt", "по буквам");
+    let mut view = lib.kept();
+    assert_eq!(whole(&mut view).0, fresh(&lib).0);
+    written(&mut view);
+    lib
+}
+
+fn unreadable(_: &Path, _: &NoteFile, _: Wanted) -> Reading {
+    panic!("read again")
+}
+
+/// The next start reads no note that is as it was, and shows the same.
+#[test]
+fn a_start_takes_over_what_the_last_one_read() {
+    let lib = left_by_studio();
+    let file = kept::file(&lib.store);
+    let before = fs::metadata(&file).unwrap();
+    assert_eq!((before.mode() & 0o777, fs::metadata(file.parent().unwrap()).unwrap().mode() & 0o777), (0o600, 0o700));
+
+    let mut view = lib.kept();
+    view.read = unreadable;
+    let (mut window, first) = (Window::default(), view.look(&ask(Ask::All, least(2))).unwrap());
+    window.take(&first);
+    assert_eq!((&first["left"], told(&first, "newest").len()), (&json!(0), 2));
+    assert_eq!((window.0, first["total"].as_u64()), (fresh(&lib).0, Some(fresh(&lib).0.len() as u64)));
+    // Nothing is new, so nothing is written.
+    written(&mut view);
+    assert_eq!(fs::metadata(&file).unwrap().ino(), before.ino());
+}
+
+#[test]
+fn a_start_reads_only_what_changed_since() {
+    let lib = left_by_studio();
+    let (changed, new, gone, canceled) = (typed("06-05_10"), typed("06-20_10"), typed("06-06_10"), typed("06-07_10"));
+    lib.put(&changed, "другой текст");
+    lib.put(&new, "новая");
+    lib.drop(&gone);
+    lib.meta(&canceled, json!({"isCanceled":true}));
+
+    let mut view = lib.kept();
+    let first = view.look(&ask(Ask::All, None)).unwrap();
+    assert_eq!((&first["left"], &first["gone"]), (&json!(3), &json!([])));
+    let names = told(&first, "rows");
+    assert!([&changed, &new, &gone, &canceled].iter().all(|name| !names.contains(name)));
+    let mut window = Window::default();
+    window.take(&first);
+    window.take(&view.look(&ask(Ask::Hurry, None)).unwrap());
+    assert_eq!(window.0, fresh(&lib).0);
+
+    // It leaves the change for the start after it, without the note that is gone.
+    written(&mut view);
+    assert!(!fs::read_to_string(kept::file(&lib.store)).unwrap().contains(&gone));
+    let mut next = lib.kept();
+    next.read = unreadable;
+    assert_eq!(whole(&mut next).0, fresh(&lib).0);
+}
+
+/// Another zone, another version of the code, and a file that is cut off or gone.
+#[test]
+fn rows_that_cannot_be_trusted_are_read_again() {
+    let lib = left_by_studio();
+    let file = kept::file(&lib.store);
+    let page = fs::read_to_string(&file).unwrap();
+    let all = fresh(&lib).0;
+    let left = |view: &mut View| view.look(&ask(Ask::All, None)).unwrap()["left"].as_u64().unwrap() as usize;
+    assert_eq!(left(&mut lib.kept()), 0);
+
+    let mut abroad = lib.kept();
+    abroad.zone = || [-1, 1];
+    assert!(left(&mut abroad) >= all.len());
+    let older = page.replacen(env!("WIMM_CORE_CODE"), "0000", 1);
+    assert_ne!(older, page);
+    for damaged in [&older, &page[..page.len() / 2], ""] {
+        fs::write(&file, damaged).unwrap();
+        assert!(left(&mut lib.kept()) >= all.len());
+    }
+    fs::remove_file(&file).unwrap();
+    assert_eq!(whole(&mut lib.kept()).0, all);
+}
+
+/// A note that could not be read is no row to start with.
+#[test]
+fn only_whole_readings_are_kept() {
+    let lib = library();
+    let names = lib.june();
+    let mut view = lib.kept();
+    view.read = |path, file, wanted| {
+        assert!(!path.ends_with("Wimm_2026-06-01_10-00-00.txt"));
+        Reading { is_whole: !path.ends_with("Wimm_2026-06-02_10-00-00.txt"), ..view::read(path, file, wanted) }
+    };
+    assert_eq!(whole(&mut view).0.len(), 7);
+    written(&mut view);
+    let mut next = lib.kept();
+    assert_eq!(next.look(&ask(Ask::All, None)).unwrap()["left"], 2);
+    assert_eq!(whole(&mut next).names().len(), 2);
+    assert_eq!(names.len(), 8);
+}
+
+/// While notes keep coming, the rows are written now and then, not with each of them.
+#[test]
+fn rows_are_not_written_after_every_note() {
+    let lib = library();
+    lib.june();
+    let mut view = lib.kept();
+    assert!(view.look(&ask(Ask::All, None)).unwrap()["left"] != 0 && view.disk.as_ref().unwrap().saved.is_none());
+    whole(&mut view);
+    let first = view.disk.as_ref().unwrap().saved;
+    assert!(first.is_some());
+    let name = typed("06-21_10");
+    lib.put(&name, "ещё одна");
+    view.look(&ask(files(&[&name]), None)).unwrap();
+    assert!(view.disk.as_ref().unwrap().saved == first && view.disk.as_ref().unwrap().is_old);
+    view.disk.as_mut().unwrap().saved = Instant::now().checked_sub(SAVING_AGE);
+    view.look(&ask(Ask::Step, None)).unwrap();
+    assert!(!view.disk.as_ref().unwrap().is_old);
+    written(&mut view);
+    assert!(fs::read_to_string(kept::file(&lib.store)).unwrap().contains(&name));
+}
+
+/// The others hold whole texts, or not every note.
+#[test]
+fn only_the_list_of_recordings_is_kept() {
+    let lib = library();
+    let view = |folder, keep, is_searched| View::new(lib.store.clone(), folder, keep, is_searched).kept_on_disk().is_some();
+    assert!(view(Folder::Recordings, Keep::All, false));
+    assert!(!view(Folder::Recordings, Keep::All, true) && !view(Folder::Recordings, Keep::Newest, false));
+    assert!(!view(Folder::Trash, Keep::All, false));
 }
 
 mod model;

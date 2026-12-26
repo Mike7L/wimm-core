@@ -157,7 +157,7 @@ fn canonical_legacy_note_path(rel_path: &str) -> String {
     format!("Recordings/{}", String::from_utf8_lossy(&restored))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Stamp {
     #[cfg(unix)]
     file_identity: Option<(u64, i64, i64)>,

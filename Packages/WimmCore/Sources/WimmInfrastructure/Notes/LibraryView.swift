@@ -112,10 +112,13 @@ public final class LibraryView: Sendable {
     private let number: UInt64
     private let queue = DispatchQueue(label: "com.wimm.library", qos: .utility, autoreleaseFrequency: .workItem)
 
-    /// Reads nothing yet. `isSearched` keeps the texts that `find` looks through.
-    public init(core: RustCore? = .current, folder: Folder = .recordings, keep: Keep = .all, isSearched: Bool = false) throws {
+    /// Reads nothing yet. `isSearched` keeps the texts that `find` looks through. `isKept`, for a list of all recordings,
+    /// starts with the rows that the last such view left on the disk and reads only the notes that changed since.
+    public init(core: RustCore? = .current, folder: Folder = .recordings, keep: Keep = .all, isSearched: Bool = false,
+                isKept: Bool = false) throws {
         guard let core else { throw NoteReadError(code: "no_core") }
-        let opened: Opened = try core.ask("library_open", ["folder": folder.rawValue, "keep": keep.rawValue, "search": isSearched])
+        let opened: Opened = try core.ask("library_open", ["folder": folder.rawValue, "keep": keep.rawValue, "search": isSearched,
+                                                           "kept": isKept])
         self.core = core
         number = opened.view
     }

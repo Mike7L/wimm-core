@@ -28,6 +28,9 @@ struct Open {
     /// Keeps what `library_find` looks through.
     #[serde(default)]
     search: bool,
+    /// Starts with what was read before, and leaves on the disk what it reads.
+    #[serde(default)]
+    kept: bool,
 }
 
 #[derive(Deserialize)]
@@ -72,7 +75,11 @@ pub(crate) fn answer(store: &Store, views: &Mutex<Views>, op: &str, mut request:
     match op {
         "library_open" => {
             let q: Open = fields(request)?;
-            Ok(json!({"view":library_view::open(views, View::new(store.clone(), q.folder, q.keep, q.search))}))
+            let mut view = View::new(store.clone(), q.folder, q.keep, q.search);
+            if q.kept {
+                view = view.kept_on_disk().ok_or(Fault::Invalid)?;
+            }
+            Ok(json!({"view":library_view::open(views, view)}))
         }
         "library_view" => {
             let number = request.remove("view").and_then(|view| view.as_u64()).ok_or(Fault::Invalid)?;

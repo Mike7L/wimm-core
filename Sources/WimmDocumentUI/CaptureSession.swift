@@ -1578,15 +1578,21 @@ public final class CaptureSession {
 
     /// Loads the owner voice model ahead of the first note when owner-only mode is on, so a
     /// pressed button finds it ready. Safe to repeat; the model stays loaded afterwards.
+    /// Whether it is installed is checked by `prepare`: that hashes the weights, for which the
+    /// launch waited on the main thread.
     @discardableResult
     public func warmOwnerVoice() -> Task<Void, Never>? {
-        guard ownerVoiceOnly, ownerAvailabilityProvider().isReady else { return nil }
+        guard ownerVoiceOnly else { return nil }
         if let ownerVoiceWarmup { return ownerVoiceWarmup }
         let scorer = ownerScorerFactory()
-        let task = Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
             let started = ContinuousClock.now
             do {
-                _ = try await scorer.prepare()
+                guard try await scorer.prepare().isReady else {
+                    // The next call looks again.
+                    await self?.forgetOwnerVoiceWarmup()
+                    return
+                }
                 log("[Capture] owner voice model warmed in \(ContinuousClock.now - started)")
             } catch {
                 log("[Capture] owner voice warm-up failed: \(error.localizedDescription)")
@@ -1595,6 +1601,8 @@ public final class CaptureSession {
         ownerVoiceWarmup = task
         return task
     }
+
+    private func forgetOwnerVoiceWarmup() { ownerVoiceWarmup = nil }
 
     /// Never holds the microphone back: the system sound joins when its stream
     /// is up, and a refusal leaves an ordinary microphone note.

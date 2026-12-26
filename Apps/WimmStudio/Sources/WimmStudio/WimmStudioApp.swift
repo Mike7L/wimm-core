@@ -256,12 +256,17 @@ private struct StudioAppCommands: Commands {
 @MainActor
 @Observable
 final class StudioAppDelegate: NSObject, NSApplicationDelegate {
-    let capture = CaptureSession()
-    let documentModel = DocumentModel(url: DocumentProfile.enabled ? DocumentProfile.documentURL : nil)
     /// A light Studio has no list and keeps only the newest notes.
     /// (`mode` is declared below, so the static is read directly; a document-profile
-    /// run measures the whole library.)
-    let recentNotes = RecentNotes(keep: StudioLaunchMode.current == .light && !DocumentProfile.enabled ? .newest : .all)
+    /// run measures the whole library.) First of all, so that the notes are read
+    /// while the rest is built.
+    let recentNotes: RecentNotes = {
+        let notes = RecentNotes(keep: StudioLaunchMode.current == .light && !DocumentProfile.enabled ? .newest : .all)
+        if !DocumentProfile.enabled, !StoragePaths.isTestProcess { notes.listEarly() }
+        return notes
+    }()
+    let capture = CaptureSession()
+    let documentModel = DocumentModel(url: DocumentProfile.enabled ? DocumentProfile.documentURL : nil)
     let panels = StudioWindowModel()
     let sleepPrevention = SleepPrevention()
     private var hudPanel: ResponsiveHUDPanel?

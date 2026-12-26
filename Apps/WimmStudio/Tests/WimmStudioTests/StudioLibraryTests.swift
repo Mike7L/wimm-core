@@ -211,12 +211,44 @@ final class StudioLibraryTests: XCTestCase {
         XCTAssertEqual(names(recent.allNotes), files.dropFirst().map(\.lastPathComponent) + [added.lastPathComponent])
     }
 
+    /// The first Studio leaves its rows on the disk. The next one starts to read before anybody asks, and still knows
+    /// what was written before it was asked.
+    func testAnEarlyStartKnowsWhatWasWrittenMeanwhile() async throws {
+        let library = try openTestLibrary()
+        let files = try write(june(1...8), in: library)
+        let first = RecentNotes(limit: 3)
+        first.reload()
+        await first.waitUntilLoaded()
+        let rows = StoragePaths.baseDirectory().appendingPathComponent("Cache/StudioLibrary/rows.json")
+        for _ in 0..<500 where !FileManager.default.fileExists(atPath: rows.path) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rows.path))
+
+        try write(["Wimm_2026-06-20_10-00-00.txt"], in: library)
+        try FileManager.default.removeItem(at: files[0])
+        let next = RecentNotes(limit: 3)
+        next.listEarly()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(next.allNotes.isEmpty && !next.isLoading, "nothing is shown before it is asked for")
+        try write(["Wimm_2026-06-21_10-00-00.txt"], in: library)
+        next.reload()
+        await next.waitUntilLoaded()
+        let expected = june(2...8) + ["Wimm_2026-06-20_10-00-00.txt", "Wimm_2026-06-21_10-00-00.txt"]
+        XCTAssertEqual(names(next.allNotes), expected)
+        XCTAssertEqual(next.notes.map(\.file), Array(expected.suffix(3)))
+        XCTAssertNil(next.errorMessage)
+    }
+
     func testWithoutACoreTheListSaysSo() async {
         RustCore.current = nil
         let recent = RecentNotes()
         recent.reload()
         await recent.waitUntilLoaded()
         XCTAssertEqual(recent.errorMessage, NoteReadError(code: "no_core").localizedDescription)
+        let early = RecentNotes()
+        early.listEarly()
+        early.reload()
+        await early.waitUntilLoaded()
+        XCTAssertEqual(early.errorMessage, recent.errorMessage)
     }
 
     func testDocumentCitedNotesIgnoresUncitedRecordingsAndUpdatesCitedOnes() async throws {

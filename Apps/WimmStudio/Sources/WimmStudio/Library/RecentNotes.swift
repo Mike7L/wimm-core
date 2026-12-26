@@ -30,6 +30,8 @@ final class RecentNotes {
 
     @ObservationIgnored private let list: StudioLibraryList
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The first listing, when it was started before anybody asked.
+    @ObservationIgnored private var early: Task<LibraryView.Answer, Error>?
     /// At first, and after a failure, which may have lost the names of changed files.
     @ObservationIgnored private var mustList = true
     @ObservationIgnored private var pendingReload = false
@@ -50,6 +52,16 @@ final class RecentNotes {
         hudLimit = limit; baseHUDLimit = limit
         list = StudioLibraryList(keep: keep)
     }
+
+    /// Starts reading while the app still builds its windows. Every other request waits for the main thread, which is busy
+    /// with them for the first second or two.
+    func listEarly() {
+        guard mustList, task == nil, early == nil else { return }
+        let list = list, newest = wantedNewest
+        early = Task.detached(priority: .userInitiated) { try await list.look(.all, newest: newest) }
+    }
+
+    private var wantedNewest: LibraryView.Newest { .init(least: hudLimit, since: Calendar.current.startOfDay(for: Date())) }
 
     /// Scrolling back in the HUD: one more page of older notes. A call before the last page has arrived adds nothing.
     func showOlderInHUD() {
@@ -114,7 +126,15 @@ final class RecentNotes {
         let ask = nextAsk()
         if ask != .step { runsRequest = true }
         if ask != .moved, !isLoading { isLoading = true }
-        let answer = try await list.look(ask, newest: .init(least: hudLimit, since: Calendar.current.startOfDay(for: Date())))
+        let answer: LibraryView.Answer
+        if ask == .all, let early {
+            self.early = nil
+            // It is older than the request: what was written in between has moved the folder.
+            pendingCheck = true
+            answer = try await early.value
+        } else {
+            answer = try await list.look(ask, newest: wantedNewest)
+        }
         if ask == .all { mustList = false }
         unread = answer.left
         let news = await list.news

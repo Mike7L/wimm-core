@@ -196,6 +196,30 @@ final class OwnerVoiceCaptureTests: XCTestCase {
         XCTAssertEqual(prepares, 1)
     }
 
+    /// The launch does not check on the main thread whether the model is there; a warm-up that finds none is no warm-up.
+    func testAVoiceModelThatIsNotThereIsLookedForAgain() async throws {
+        let suite = "wimm.owner-voice-warmup.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        OwnerVoiceGatePolicy.saveEnabled(true, to: defaults)
+        let scorer = ScriptedOwnerScorer(decisions: [], readiness: .missingModels)
+        var checks = 0
+        let capture = CaptureSession(
+            deviceSourceFactory: { _ in ScriptedMicrophone() },
+            liveFactory: { CountingLiveASR(text: "") },
+            ownerScorerFactory: { scorer },
+            ownerAvailabilityProvider: { checks += 1; return .missingModels },
+            ownerGatePolicy: fastPolicy(),
+            availableInputsProvider: { [] },
+            systemDefaultUIDProvider: { nil },
+            preferences: defaults
+        )
+        for _ in 0..<2 { await capture.warmOwnerVoice()?.value }
+        let prepares = await scorer.prepareCount
+        XCTAssertEqual(prepares, 2)
+        XCTAssertEqual(checks, 0)
+    }
+
     func testEnablingMidRecordingNeverDeletesAlreadyOpenNoteAndDisablingWhileWaitingOpensNote() async throws {
         cleanRecordings()
         defer { cleanRecordings() }
@@ -352,13 +376,18 @@ private actor ScriptedOwnerScorer: OwnerVoiceScoring {
     private var decisions: [Bool]
     private var index = 0
 
-    init(decisions: [Bool]) { self.decisions = decisions }
+    private let readiness: OwnerVoiceAvailability
+
+    init(decisions: [Bool], readiness: OwnerVoiceAvailability = .ready) {
+        self.decisions = decisions
+        self.readiness = readiness
+    }
 
     private(set) var prepareCount = 0
 
     func prepare() async throws -> OwnerVoiceAvailability {
         prepareCount += 1
-        return .ready
+        return readiness
     }
 
     func score(samples16k _: [Float]) async throws -> OwnerVoiceCheckResult? {

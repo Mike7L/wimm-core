@@ -12,8 +12,8 @@ use std::os::unix::fs::MetadataExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
-use std::time::{Duration, SystemTime};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local};
 use serde::Deserialize;
@@ -32,6 +32,10 @@ const HURRIED_STEP: usize = 1024;
 const HURRIED_READERS: usize = 4;
 /// A file rewritten in place does not move its folder; after this long the files are looked at again.
 const LISTING_AGE: Duration = Duration::from_secs(30 * 60);
+/// What changed since only has to be read at the next start, so the rows are not written after every note.
+const SAVING_AGE: Duration = Duration::from_secs(30 * 60);
+
+mod kept;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -195,6 +199,17 @@ struct Held {
     note: Value,
 }
 
+/// The rows on the disk.
+#[derive(Default)]
+struct Disk {
+    /// Not compared with the files yet. Empty after the first listing.
+    kept: kept::Kept,
+    /// They say something else than the view.
+    is_old: bool,
+    saved: Option<Instant>,
+    saving: Option<JoinHandle<()>>,
+}
+
 pub(crate) struct View {
     store: Store,
     folder: Folder,
@@ -215,6 +230,8 @@ pub(crate) struct View {
     listed: Option<(Option<FolderStamp>, SystemTime, Zone)>,
     readings: u64,
     revision: u64,
+    /// `None` for a view that leaves nothing on the disk.
+    disk: Option<Disk>,
     read: fn(&Path, &NoteFile, Wanted) -> Reading,
     zone: fn() -> Zone,
 }
@@ -225,8 +242,16 @@ impl View {
         let wanted = Wanted { trashed_at: folder == Folder::Trash, folded: is_searched };
         View {
             store, folder, keep, wanted, items: BTreeMap::new(), dates: HashMap::new(), told: HashSet::new(), changed: HashSet::new(),
-            newest: Vec::new(), has_older: None, pictures_at: None, listed: None, readings: 0, revision: 0, read: view::read, zone,
+            newest: Vec::new(), has_older: None, pictures_at: None, listed: None, readings: 0, revision: 0, disk: None, read: view::read, zone,
         }
+    }
+
+    /// Takes over what the last one of its kind had read, and leaves the same for the next. Only for a list of all
+    /// recordings: one that is searched keeps whole texts.
+    pub(crate) fn kept_on_disk(mut self) -> Option<View> {
+        let is_list = self.folder == Folder::Recordings && self.keep == Keep::All && !self.wanted.folded;
+        self.disk = is_list.then(Disk::default);
+        is_list.then_some(self)
     }
 
     pub(crate) fn look(&mut self, look: &Look) -> Result<Value, SnapshotError> {
@@ -238,6 +263,12 @@ impl View {
                 _ => SnapshotError::Unreadable,
             })?;
         }
+        let is_abroad = self.listed.as_ref().is_some_and(|(_, _, zone)| *zone != (self.zone)());
+        if is_abroad && !matches!(look.ask, Ask::Moved | Ask::All) {
+            // Rows with the dates of two zones do not go together, least of all on the disk.
+            self.list()?;
+            is_listed = true;
+        }
         match &look.ask {
             Ask::Moved if !self.is_due() => {}
             Ask::Moved | Ask::All => {
@@ -246,7 +277,7 @@ impl View {
             }
             Ask::Step => self.step(look),
             Ask::Hurry => self.hurry(look),
-            Ask::Files(names) => is_listed = self.reload(names)?,
+            Ask::Files(names) => is_listed |= self.reload(names)?,
         }
         let newest = look.newest.and_then(|asked| self.tell_newest(asked));
         let (rows, gone) = self.tell_rows();
@@ -254,6 +285,7 @@ impl View {
             self.revision += 1;
         }
         let hidden = self.items.values().filter(|item| matches!(item.known, Known::Hidden)).count();
+        self.save();
         Ok(json!({
             "revision":self.revision,
             "moved":is_listed,
@@ -293,6 +325,9 @@ impl View {
             // On a journey the same names mean other moments.
             self.items.values_mut().for_each(|item| item.known = Known::Unread);
         }
+        if let (None, Some(disk)) = (&self.listed, &mut self.disk) {
+            disk.kept = kept::load(&self.store, listed.2);
+        }
         let mut gone: HashSet<Arc<str>> = self.dates.keys().cloned().collect();
         for (path, file) in files {
             let Some(name) = path.file_name().map(|name| name.to_string_lossy()) else { continue };
@@ -300,6 +335,10 @@ impl View {
             self.mark(&name, &file);
         }
         gone.iter().for_each(|name| self.remove(name));
+        if let Some(disk) = &mut self.disk {
+            // What is left there has no file any more, or another one.
+            disk.is_old |= !std::mem::take(&mut disk.kept).is_empty();
+        }
         self.listed = Some(listed);
         Ok(())
     }
@@ -312,6 +351,9 @@ impl View {
             if !matches!(item.known, Known::Unread) && (is_read(file) || is_read(&NoteFile::of(self.path().join(name)))) {
                 return;
             }
+        }
+        if known.is_none() && self.take_over(name, file) {
+            return;
         }
         // Its date can have changed as well, and the newest notes are looked for by date.
         let date = file.latest_date().timestamp_millis();
@@ -326,11 +368,54 @@ impl View {
         self.items.insert((date, name), Item { stamp: None, reading: 0, known: Known::Unread });
     }
 
+    /// Whether the disk has the note as its files are now.
+    fn take_over(&mut self, name: &str, file: &NoteFile) -> bool {
+        let Some(disk) = &mut self.disk else { return false };
+        let Some(kept) = disk.kept.get(name) else { return false };
+        // Paired as in `mark`.
+        let stamps = [|_: &Path, file: &NoteFile| file.stamp(), |path: &Path, _: &NoteFile| NoteFile::of(path.to_path_buf()).stamp()];
+        let path = self.store.recordings_dir().join(name);
+        let Some(stamp) = stamps.iter().map(|stamp| stamp(&path, file)).find(|stamp| kept.is_of(stamp)) else { return false };
+        let Some(kept) = disk.kept.remove(name) else { return false };
+        self.readings += 1;
+        let name: Arc<str> = Arc::from(name);
+        let known = kept.face.map_or(Known::Hidden, |face| Known::Row(Box::new(face)));
+        self.dates.insert(name.clone(), kept.date);
+        self.changed.insert(name.clone());
+        self.items.insert((kept.date, name), Item { stamp: Some(stamp), reading: self.readings, known });
+        true
+    }
+
+    /// Leaves the rows on the disk once all are read.
+    fn save(&mut self) {
+        let Some(disk) = &mut self.disk else { return };
+        let Some((_, _, zone)) = self.listed.as_ref().filter(|_| disk.is_old) else { return };
+        let is_due = disk.saved.is_none_or(|at| at.elapsed() >= SAVING_AGE);
+        // The zone can change while notes are read: the next call lists them again.
+        if !is_due || (self.zone)() != *zone || self.items.values().any(|item| matches!(item.known, Known::Unread)) {
+            return;
+        }
+        let rows = self.items.iter().filter_map(|((date, name), item)| {
+            let face = if let Known::Row(face) = &item.known { Some(&**face) } else { None };
+            Some(kept::Row::new(&**name, item.stamp.as_ref()?, *date, face))
+        });
+        disk.saving = kept::save(&self.store, *zone, rows.collect());
+        disk.is_old = false;
+        disk.saved = Some(Instant::now());
+    }
+
     fn remove(&mut self, name: &str) {
         if let Some(key) = self.key(name) {
+            self.outdate();
             self.items.remove(&key);
             self.dates.remove(name);
             self.changed.insert(key.1);
+        }
+    }
+
+    fn outdate(&mut self) {
+        if let Some(disk) = &mut self.disk {
+            disk.is_old = true;
         }
     }
 
@@ -421,6 +506,7 @@ impl View {
             return self.remove(name);
         }
         self.readings += 1;
+        self.outdate();
         let Some((mut key, mut item)) = self.key(name).and_then(|key| self.items.remove_entry(&key)) else { return };
         item.stamp = Some(stamp).filter(|_| reading.as_ref().is_some_and(|reading| reading.is_whole));
         item.reading = self.readings;

@@ -10,7 +10,7 @@ use std::io::{self, BufReader, ErrorKind, Read};
 use std::path::Path;
 
 use chrono::{DateTime, Local};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
@@ -199,7 +199,7 @@ fn heading(text: &str, preview: &str) -> usize {
 
 // MARK: - The rules
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum State {
     Text,
@@ -334,8 +334,16 @@ fn milliseconds(raw: Option<&str>) -> Option<i64> {
 
 // MARK: - A row
 
+/// Which of the two names it has: `.meta.json`, or the older `.metadata.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Sidecar {
+    Meta,
+    Metadata,
+}
+
 /// What a list draws of a note, without its name and date.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Face {
     pub preview: Option<String>,
     pub heading: usize,
@@ -345,7 +353,7 @@ pub(crate) struct Face {
     pub is_chat: bool,
     pub state: State,
     pub trashed_at: Option<i64>,
-    pub sidecar: Option<&'static str>,
+    pub sidecar: Option<Sidecar>,
     /// What `library_find` looks through, only where it is asked for.
     pub folded: Option<String>,
 }
@@ -450,9 +458,9 @@ fn is_chat(path: &Path, source: Option<&str>, typed: Option<&str>) -> bool {
                 && typed.is_some_and(|typed| sessions::session_of(typed).is_some()))
 }
 
-fn sidecar_kind(file: &NoteFile) -> Option<&'static str> {
+fn sidecar_kind(file: &NoteFile) -> Option<Sidecar> {
     let name = file.sidecar()?.to_str()?;
-    is_sidecar_name(name).then(|| if name.ends_with(".meta.json") { "meta" } else { "metadata" })
+    is_sidecar_name(name).then(|| if name.ends_with(".meta.json") { Sidecar::Meta } else { Sidecar::Metadata })
 }
 
 // MARK: - An open note

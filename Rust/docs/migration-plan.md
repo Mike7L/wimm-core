@@ -263,7 +263,8 @@ frameworks. There is no Swift fallback: without the core each of these says so.
   split by voice (`src/note_change/speakers.rs`). Swift: `LibraryView.swift` and
   `LibraryNote.swift` ask, `StudioLibraryList.swift` holds the rows of Studio and
   `RecordingListModel.swift` those of the iPhone. The simulator links the core too.
-- The list is not kept on disk. With 13,000 invented notes a release build on the Mac gives
+- Studio's list leaves its rows on the disk for the next start (`src/library_view/kept.rs`, 2026-12-26);
+  the rules are in `docs/agents/AGENTS-NOTES.MD`. The iPhone's does not. With 13,000 invented notes a release build on the Mac gives
   the newest notes in 99–110 ms and the whole list for 0.8 s of CPU (2026-12-25).
   Those notes were too small. Michael's library (15,000 notes, 166 MB of sidecars, 130 MB of
   typed text) took 7–10 s of CPU, and Studio's list was whole 66 s after a start on a busy

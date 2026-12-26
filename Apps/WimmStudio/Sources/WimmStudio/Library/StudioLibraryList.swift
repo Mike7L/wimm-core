@@ -29,7 +29,7 @@ actor StudioLibraryList {
 
     /// The first call has to be `.all`: naming files lists nothing.
     func look(_ ask: LibraryView.Ask, newest: LibraryView.Newest? = nil) async throws -> LibraryView.Answer {
-        let view = try view ?? LibraryView(folder: folder, keep: keep)
+        let view = try view ?? LibraryView(folder: folder, keep: keep, isKept: folder == .recordings && keep == .all)
         if self.view == nil { self.view = view; path = StudioNotePath.folder(folder) }
         do {
             let answer = try await view.look(ask == .step && !isWhole ? .hurry : ask, newest: newest)

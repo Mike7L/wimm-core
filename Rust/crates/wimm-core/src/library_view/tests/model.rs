@@ -129,15 +129,30 @@ struct Seat {
     /// Whether one of them was rewritten in place.
     is_silent: bool,
     is_paged: bool,
+    is_kept: bool,
 }
 
 impl Seat {
     fn new(lib: &Lib, folder: Folder, keep: Keep, is_paged: bool) -> Seat {
         let view = View::new(lib.store.clone(), folder, keep, !is_paged);
-        Seat { view, folder, window: Window::default(), newest: Vec::new(), revision: 0, untold: Vec::new(), is_silent: false, is_paged }
+        Seat { view, folder, window: Window::default(), newest: Vec::new(), revision: 0, untold: Vec::new(), is_silent: false, is_paged, is_kept: false }
+    }
+
+    /// One that starts with what the one before it left on the disk.
+    fn kept(lib: &Lib) -> Seat {
+        Seat { view: lib.kept(), is_kept: true, ..Seat::new(lib, Folder::Recordings, Keep::All, false) }
+    }
+
+    /// Studio quits and starts again.
+    fn reopen(&mut self, lib: &Lib) {
+        written(&mut self.view);
+        *self = Seat::kept(lib);
     }
 
     fn look(&mut self, look: &Look) -> Value {
+        if self.is_kept {
+            written(&mut self.view);
+        }
         let answer = self.view.look(look).unwrap();
         self.window.take(&answer);
         if let Some(newest) = answer["newest"].as_array() {
@@ -225,10 +240,13 @@ impl Seat {
             assert_eq!(held, rest, "{look:?}");
         } else {
             self.check(&plain);
+            assert_eq!(answer["total"], plain.rows.len());
+            if self.is_kept {
+                return;
+            }
             let query = dice.pick(&["лак", "мой", "plain", "йод", "лодк"]);
             let found = plain.words.iter().filter(|(_, words)| view::holds(words, &view::fold(query))).map(|(name, _)| name.clone()).collect();
             assert_eq!(self.view.find(query), Some((found, 0)));
-            assert_eq!(answer["total"], plain.rows.len());
         }
     }
 }
@@ -238,6 +256,7 @@ fn play(seed: u64, rounds: usize) {
     let mut seats = [
         Seat::new(&lib, Folder::Recordings, Keep::All, false), Seat::new(&lib, Folder::Recordings, Keep::All, true),
         Seat::new(&lib, Folder::Recordings, Keep::Newest, false), Seat::new(&lib, Folder::Trash, Keep::All, false),
+        Seat::kept(&lib),
     ];
     for _ in 0..rounds {
         let moved = || FolderStamp::of(&lib.store.recordings_dir());
@@ -246,6 +265,9 @@ fn play(seed: u64, rounds: usize) {
         for seat in &mut seats {
             seat.untold.extend(if seat.folder == Folder::Trash { trash.clone() } else { recordings.clone() });
             seat.is_silent |= seat.folder == Folder::Recordings && before == moved();
+            if seat.is_kept && dice.roll(4) == 0 {
+                seat.reopen(&lib);
+            }
             if dice.roll(3) > 0 {
                 seat.round(&lib, &mut dice);
             }
