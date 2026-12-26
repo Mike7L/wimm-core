@@ -50,18 +50,7 @@ final class RustMarksWriteTests: XCTestCase {
         let rust = try startRust()
         defer { rust.kill() }
         let store = store, stop = Flag()
-        let swift = Task.detached { () throws -> (writes: Int, lost: Int) in
-            var mine: [String: String] = [:], writes = 0, lost = 0
-            while !stop.isSet || writes < 20 {
-                let file = Self.note(20 + writes % 20)
-                try store.update([file: Self.mark("swift \(writes)")])
-                mine[file] = "swift \(writes)"
-                writes += 1
-                let marks = try store.marks()
-                lost += mine.filter { marks[$0.key]?.comment != $0.value }.count
-            }
-            return (writes, lost)
-        }
+        let swift = Task.detached { try Self.writeMarks(to: store, until: stop) }
         let result = Result { try writeMarks(with: rust) }
         // Also after an error: it would make the folder again after `tearDown`.
         stop.set()
@@ -74,6 +63,20 @@ final class RustMarksWriteTests: XCTestCase {
         XCTAssertEqual(marks[Self.gone], bystander)
         XCTAssertEqual(marks[Self.note(3)]?.text, try typedNoteFingerprint(root.appendingPathComponent("Recordings/\(Self.note(3))")).text)
         XCTAssertEqual(try store.pass()?.asOf, Date(timeIntervalSince1970: 1_796_457_619))
+    }
+
+    /// Swift's side, a function of its own: as the task's closure Swift 6.3 refuses to compile it.
+    private static func writeMarks(to store: AgentMarkStore, until stop: Flag) throws -> (writes: Int, lost: Int) {
+        var mine: [String: String] = [:], writes = 0, lost = 0
+        while !stop.isSet || writes < 20 {
+            let file = note(20 + writes % 20)
+            try store.update([file: mark("swift \(writes)")])
+            mine[file] = "swift \(writes)"
+            writes += 1
+            let marks = try store.marks()
+            lost += mine.filter { marks[$0.key]?.comment != $0.value }.count
+        }
+        return (writes, lost)
     }
 
     /// Returns how often a mark or the boundary was not as Rust had left it.
