@@ -30,8 +30,8 @@ const CHARACTERS_PER_MINUTE: f64 = 700.0;
 const SHORTEST_MINUTES: f64 = 10.0 / 60.0;
 /// A sidecar above this has a step of its own.
 pub(crate) const LARGE_SIDECAR: u64 = 1_000_000;
-/// Above this one is read as a stream, which is several times slower but holds none of it in memory.
-const STREAMED_SIDECAR: u64 = 8_000_000;
+/// Above this one is read as a stream, which is several times slower but holds none of it in memory. The iPhone has less.
+const STREAMED_SIDECAR: u64 = if cfg!(any(test, target_os = "ios")) { 8_000_000 } else { 32_000_000 };
 /// Between the reference dates of Swift and of Unix.
 const REFERENCE_SECONDS: f64 = 978_307_200.0;
 
@@ -134,16 +134,22 @@ fn stands_alone(c: char) -> bool {
         | '\u{48A}'..='\u{52F}' | '\u{2010}'..='\u{2027}' | '\u{20AC}' | '\u{2116}')
 }
 
-/// Swift's `count`.
+/// Swift's `count`. Between two characters that stand alone one always ends, so only the pieces with another one in them
+/// are looked at the slow way: an arrow or an emoji in a chat of megabytes must not cost a second.
 fn characters(text: &str) -> usize {
-    let mut count = 0;
-    for c in text.chars() {
-        if !stands_alone(c) {
-            return text.graphemes(true).count();
+    // `is_plain`: the piece is one character that stands alone.
+    let (mut count, mut start) = (0, 0);
+    let (mut was_alone, mut is_plain) = (false, true);
+    for (at, c) in text.char_indices() {
+        let is_alone = stands_alone(c);
+        if is_alone && was_alone {
+            count += if is_plain { 1 } else { text[start..at].graphemes(true).count() };
+            (start, is_plain) = (at, true);
         }
-        count += 1;
+        is_plain &= is_alone;
+        was_alone = is_alone;
     }
-    count
+    count + text[start..].graphemes(true).count()
 }
 
 /// Where the first `count` characters end, when something follows them.

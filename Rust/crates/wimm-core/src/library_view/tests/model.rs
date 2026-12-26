@@ -168,13 +168,14 @@ impl Seat {
             only = Some(dice.pick(&[Only::All, Only::Voice, Only::Photo, Only::Scan, Only::Text, Only::Chat, Only::Untranscribed]));
         }
         let ask = match dice.roll(6) {
+            0 if dice.roll(2) == 0 => Ask::Hurry,
             0 => Ask::Step,
             1 => Ask::All,
             2 => Ask::Moved,
             _ => Ask::Files(self.untold.clone()),
         };
         // A file rewritten in place does not move its folder.
-        if ask != Ask::Step && !(ask == Ask::Moved && self.is_silent) {
+        if !matches!(ask, Ask::Step | Ask::Hurry) && !(ask == Ask::Moved && self.is_silent) {
             self.untold.clear();
             self.is_silent = false;
         }
@@ -208,9 +209,10 @@ impl Seat {
             if answer["left"] == 0 {
                 break;
             }
-            answer = self.look(&Look { ask: Ask::Step, newest: None, rows, only });
+            let ask = if dice.roll(2) == 0 { Ask::Hurry } else { Ask::Step };
+            answer = self.look(&Look { ask, newest: None, rows, only });
         }
-        assert_eq!(answer["left"], 0, "{look:?} {answer} {:?}", self.view.unread(&look));
+        assert_eq!(answer["left"], 0, "{look:?} {answer} {:?}", self.view.unread(&look, 1));
         // Below its page a window holds some of the rows, and none that is wrong.
         if let (Some(rows), Some(only)) = (rows, only) {
             let mut held: Vec<Value> = self.window.names().iter().map(|name| self.window.0[*name].clone()).collect();

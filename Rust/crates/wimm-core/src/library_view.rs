@@ -12,6 +12,7 @@ use std::os::unix::fs::MetadataExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Local};
@@ -26,6 +27,9 @@ use crate::view::{self, Face, Reading, Wanted, LARGE_SIDECAR};
 
 /// Notes of one step.
 const STEP: usize = 128;
+/// Notes of one step while somebody waits for the whole list, and how many threads read them.
+const HURRIED_STEP: usize = 1024;
+const HURRIED_READERS: usize = 4;
 /// A file rewritten in place does not move its folder; after this long the files are looked at again.
 const LISTING_AGE: Duration = Duration::from_secs(30 * 60);
 
@@ -53,6 +57,8 @@ pub(crate) enum Ask {
     All,
     /// The next of the notes not read yet.
     Step,
+    /// More of them at once, by several threads: for a window on the screen that does not have the whole list yet.
+    Hurry,
     /// These have changed.
     Files(Vec<String>),
 }
@@ -239,6 +245,7 @@ impl View {
                 is_listed = true;
             }
             Ask::Step => self.step(look),
+            Ask::Hurry => self.hurry(look),
             Ask::Files(names) => is_listed = self.reload(names)?,
         }
         let newest = look.newest.and_then(|asked| self.tell_newest(asked));
@@ -254,7 +261,7 @@ impl View {
             "gone":gone,
             "newest":newest,
             "has_older":self.has_older.filter(|_| look.newest.is_some()),
-            "left":self.unread(look).1,
+            "left":self.unread(look, 0).1,
             "total":self.items.len() - hidden,
         }))
     }
@@ -398,10 +405,21 @@ impl View {
 
     /// `stamp` is from before the reading. One note that breaks off must not take the others with it.
     fn read_file(&mut self, name: &str, path: &Path, file: &NoteFile, stamp: Stamp) {
+        let reading = self.reading(path, file, &stamp);
+        self.keep_reading(name, stamp, reading);
+    }
+
+    fn reading(&self, path: &Path, file: &NoteFile, stamp: &Stamp) -> Option<Reading> {
+        if !stamp.has_file() {
+            return None;
+        }
+        catch_unwind(AssertUnwindSafe(|| (self.read)(path, file, self.wanted))).ok()
+    }
+
+    fn keep_reading(&mut self, name: &str, stamp: Stamp, reading: Option<Reading>) {
         if !stamp.has_file() {
             return self.remove(name);
         }
-        let reading = catch_unwind(AssertUnwindSafe(|| (self.read)(path, file, self.wanted))).ok();
         self.readings += 1;
         let Some((mut key, mut item)) = self.key(name).and_then(|key| self.items.remove_entry(&key)) else { return };
         item.stamp = Some(stamp).filter(|_| reading.as_ref().is_some_and(|reading| reading.is_whole));
@@ -415,8 +433,8 @@ impl View {
         self.items.insert(key, item);
     }
 
-    /// The next notes to read for what is asked, and how many there are.
-    fn unread(&self, look: &Look) -> (Vec<Arc<str>>, usize) {
+    /// The next notes to read for what is asked, at most `most`, and how many there are.
+    fn unread(&self, look: &Look, most: usize) -> (Vec<Arc<str>>, usize) {
         let only = look.only.unwrap_or(Only::All);
         let (mut next, mut left, mut counted) = (Vec::new(), 0, 0);
         if self.keep == Keep::Newest {
@@ -429,7 +447,7 @@ impl View {
                 Known::Unread if is_asked && only.may_admit(name) || self.told.contains(name) => {
                     left += 1;
                     counted += 1;
-                    if next.len() < STEP {
+                    if next.len() < most {
                         next.push(name.clone());
                     }
                 }
@@ -441,7 +459,7 @@ impl View {
     }
 
     fn step(&mut self, look: &Look) {
-        for (index, name) in self.unread(look).0.iter().enumerate() {
+        for (index, name) in self.unread(look, STEP).0.iter().enumerate() {
             let (path, file, stamp) = self.open(name);
             // One of megabytes has a step of its own: a save waits no longer than for that.
             let is_large = stamp.sidecar_len() > LARGE_SIDECAR;
@@ -452,6 +470,27 @@ impl View {
             if is_large {
                 break;
             }
+        }
+    }
+
+    /// Every thread takes each fourth note, so that the long chats of one day are not all in one of them.
+    fn hurry(&mut self, look: &Look) {
+        let names = self.unread(look, HURRIED_STEP).0;
+        let view = &*self;
+        let readings: Vec<_> = thread::scope(|scope| {
+            let readers: Vec<_> = (0..HURRIED_READERS.min(names.len())).map(|first| {
+                let names = names.iter().skip(first).step_by(HURRIED_READERS);
+                scope.spawn(move || names.map(|name| {
+                    let (path, file, stamp) = view.open(name);
+                    let reading = view.reading(&path, &file, &stamp);
+                    (name, stamp, reading)
+                }).collect::<Vec<_>>())
+            }).collect();
+            // What a broken-off thread had stays unread, and is asked for again.
+            readers.into_iter().flat_map(|reader| reader.join().unwrap_or_default()).collect()
+        });
+        for (name, stamp, reading) in readings {
+            self.keep_reading(name, stamp, reading);
         }
     }
 

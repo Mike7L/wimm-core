@@ -477,7 +477,7 @@ fn a_panic_in_one_note_leaves_the_others() {
     view.read = broken;
     let (mut window, first) = (Window::default(), view.look(&ask(Ask::All, least(2))).unwrap());
     window.take(&first);
-    let rest = view.look(&ask(Ask::Step, None)).unwrap();
+    let rest = view.look(&ask(Ask::Hurry, None)).unwrap();
     window.take(&rest);
     assert_eq!((window.0.len(), window.0.contains_key(&names[2]), &rest["left"]), (7, false, &json!(0)));
     // The next listing tries it again.
@@ -518,6 +518,15 @@ fn a_step_takes_128_notes_or_one_large() {
     }
     // 139 are newer than the large one: a full step, the rest up to it, it alone, the others.
     assert_eq!(left, [200, 72, 61, 60, 0]);
+
+    // In a hurry the large one is read among the others, and nothing else is told than by steps.
+    let (mut view, mut window) = (lib.view(Keep::All), Window::default());
+    window.take(&view.look(&ask(Ask::All, None)).unwrap());
+    let answer = view.look(&ask(Ask::Hurry, None)).unwrap();
+    window.take(&answer);
+    assert_eq!((view.readings, &answer["left"]), (200, &json!(0)));
+    assert_eq!(window.0, fresh(&lib).0);
+    assert_eq!(view.look(&ask(Ask::Hurry, None)).unwrap()["rows"], json!([]));
 }
 
 #[test]

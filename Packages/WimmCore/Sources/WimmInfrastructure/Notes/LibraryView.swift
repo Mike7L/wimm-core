@@ -62,6 +62,8 @@ public final class LibraryView: Sendable {
         case all
         /// The next notes that are not read yet, while `left` is above 0.
         case step
+        /// More of them at once, by several threads, while a window on the screen waits for the whole list.
+        case hurry
         /// Names of files that were written, added or removed.
         case files([String])
     }
@@ -127,6 +129,7 @@ public final class LibraryView: Sendable {
         case .moved: request["ask"] = "moved"
         case .all: request["ask"] = "all"
         case .step: request["ask"] = "step"
+        case .hurry: request["ask"] = "hurry"
         case .files(let names): request["ask"] = ["files": names]
         }
         if let newest {

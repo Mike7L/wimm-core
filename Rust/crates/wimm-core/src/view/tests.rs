@@ -165,6 +165,20 @@ fn a_preview_is_one_line_of_120_characters() {
 }
 
 #[test]
+fn characters_are_counted_piece_by_piece_as_swift_counts_them() {
+    let parts = ["я", "a", " ", "\n", "\r\n", "\r", "→", "👨\u{200D}👩", "🇩🇪", "🇩", "\u{306}", "и\u{306}", "\u{200D}", "\u{600}", "©", "\u{FE0F}",
+                 "가", "\u{1100}", "\u{1161}", "क\u{94D}", "ष", "❤", "―", "\u{AD}", "─"];
+    // Every three of them in a row, with what stands alone before and after.
+    for at in 0..parts.len().pow(3) {
+        let [a, b, c] = [1, parts.len(), parts.len().pow(2)].map(|step| parts[at / step % parts.len()]);
+        for text in [format!("{a}{b}{c}"), format!("да {a}{b}{c}, нет {c}{a}")] {
+            assert_eq!(characters(&text), text.graphemes(true).count(), "{text:?}");
+        }
+    }
+    assert_eq!(characters(""), 0);
+}
+
+#[test]
 fn a_heading_is_marked_by_its_length() {
     let length = |text: &str| preview(text).map_or(0, |preview| heading(text, &preview));
     assert_eq!(length("# План на день\nКупить чай"), 14);

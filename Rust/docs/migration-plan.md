@@ -265,6 +265,13 @@ frameworks. There is no Swift fallback: without the core each of these says so.
   `RecordingListModel.swift` those of the iPhone. The simulator links the core too.
 - The list is not kept on disk. With 13,000 invented notes a release build on the Mac gives
   the newest notes in 99–110 ms and the whole list for 0.8 s of CPU (2026-12-25).
+  Those notes were too small. Michael's library (15,000 notes, 166 MB of sidecars, 130 MB of
+  typed text) took 7–10 s of CPU, and Studio's list was whole 66 s after a start on a busy
+  Mac, because its steps ran one by one at utility priority (2026-12-26). Now only the pieces
+  of a text with an unusual character are counted by grapheme, sidecars up to 32 MB are read
+  whole on the Mac, and until Studio has the whole list it asks to `hurry`: 1,024 notes at once
+  by four threads. The same library on the same busy Mac: 3.6–4.1 s instead of 14.2 s, with
+  equal rows. Measure such changes on the real library, read-only.
 - What the user notices in the lists: a note without a date in its name has the date that
   Алёна and MCP give it, so some move to another day. Canceled recordings are in no list,
   on the iPhone too. The old folder `~/Applications/Wimm/Recordings` is not read. Studio

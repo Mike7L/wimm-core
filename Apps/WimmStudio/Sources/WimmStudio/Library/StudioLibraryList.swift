@@ -19,6 +19,9 @@ actor StudioLibraryList {
     private var rows: [String: StudioLibraryNote] = [:]
     /// Rows of the view before this one, which this one has not told yet. They stay until it has read everything.
     private var untold: Set<String> = []
+    /// The library was read whole once. Until then the windows show a part of it: at a low priority a busy Mac
+    /// took over a minute (2026-12-26).
+    private var isWhole = false
     /// Rows that came, changed or went since `notes` was last asked for.
     private(set) var news = 0
 
@@ -29,7 +32,8 @@ actor StudioLibraryList {
         let view = try view ?? LibraryView(folder: folder, keep: keep)
         if self.view == nil { self.view = view; path = StudioNotePath.folder(folder) }
         do {
-            let answer = try await view.look(ask, newest: newest)
+            let answer = try await view.look(ask == .step && !isWhole ? .hurry : ask, newest: newest)
+            if answer.left == 0 { isWhole = true }
             for name in answer.gone where rows.removeValue(forKey: name) != nil { news += 1 }
             // A file that was rewritten is told again even when its row reads the same.
             for row in answer.rows {
