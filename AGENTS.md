@@ -46,7 +46,8 @@ Before changing **read tools** for Алёна or MCP, have the test session run
 
 - The editor makes all edits. Delegate tests, builds, branch integration,
   commits, pushes, installs and deploys together to a separate junior session
-  (Codex Terra or Sol, Claude Code Sonnet, Antigravity Hydrogen). Include only
+  (Codex Terra or Sol, Claude Code Sonnet, Antigravity Hydrogen). A main
+  Claude Code session already on Sonnet runs them itself. Include only
   requested or necessary operations. Test first. On failure stop and return
   to the editor for fixes. Instruction-only edits need no app build.
 - “App” means iOS, delivered via TestFlight. Update Studio only by name.
